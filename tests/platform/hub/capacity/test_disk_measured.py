@@ -5,8 +5,6 @@ work volume binds only by what lands on it, and the last 15 GiB of a device are 
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from agent_hub.capacity import disk
@@ -61,7 +59,7 @@ def test_reservations_of_grants_not_yet_measured_count_once_per_volume() -> None
     judged, so the second waits - no double spend; a reservation outside the work volume does not bind it."""
     figures = measured(140, 40, work=(140, 40))
     assert disk.judge_measured(figures, 60 * GIB, work=True) == disk.FITS
-    after_first: dict[str, Any] = {"reserved_container_mib": 60 * GIB, "reserved_work_mib": 60 * GIB}
+    after_first = {"reserved_container_mib": 60 * GIB, "reserved_work_mib": 60 * GIB}
     assert disk.judge_measured(figures, 60 * GIB, work=True, **after_first) == disk.LATER
     assert disk.binding_room_mib(figures, work=True, reserved_container_mib=60 * GIB) == 40 * GIB
 

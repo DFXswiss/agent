@@ -25,11 +25,9 @@ every writer of an operation's state takes before it changes one (`agent_hub.out
 These paths hold the task and session rows when they need that lock, and a registration takes the lock before the
 task row (`agent_hub.operations.register.register`): waiting for it there could close a circle with a registration of
 the same task. So they only try it (`audit.chain.try_audit_lock`, ADR-1191: no wait for a lock another transaction
-holds). A waiting child of `reschedule` takes it before its rows instead and waits in the lock's queue for at most
-`audit.chain.BRIEF_WAIT_MS` (`_turn` with `queued`, ADR-2928): under load a try found it held pass after pass, and the
-child was never judged. While another transaction holds it, the session's transaction is rolled back (`AuditHeld`),
-logged `reschedule.held` and left for a later pass. With the switch on that holds for every waiting child (`_waiting`
-reads each before its placement); a main session, and every session while the switch is off, is placed after the lock as
+holds): while another transaction holds it, the session's transaction is rolled back (`AuditHeld`), logged
+`reschedule.held` and left for a later pass. With the switch on that holds for every waiting child (`_waiting` reads
+each before its placement); a main session, and every session while the switch is off, is placed after the lock as
 `develop` takes it (`_one`: task row, session row, then a wait for the lock - the order `develop` has). With the switch
 on a first child's task and session rows are only tried as well (`FIRST`; one another transaction holds is rolled back,
 logged `reschedule.child_held` and left for a later pass), and a first child that has waited `child_retry.OVERDUE` is
@@ -75,14 +73,14 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld, brief_audit_lock, try_audit_lock
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Candidate, Decision, NoPlacement, Placement
@@ -180,7 +178,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
         act = partial(_waiting, wg=wg, read=anywhere and bool(of_parent), online_seconds=online_seconds)
         tried = bool(first_child) and bool(first_child[0])  # a first child, the switch on (`FIRST`)
         try:
-            placed += _turn(context, task_id, session_id, act, tried=tried, queued=anywhere and bool(of_parent))
+            placed += _turn(context, task_id, session_id, act, tried=tried)
         except AuditHeld:
             LOG.info("reschedule.held session=%s", session_id)  # rolled back, left for a later pass
         except psycopg.errors.LockNotAvailable:
@@ -242,20 +240,15 @@ def end_leftovers(context: Any) -> int:
     return handled
 
 
-def _turn(
-    context: Any, task_id: UUID, session_id: UUID, act: Turn, *, tried: bool = False, queued: bool = False
-) -> int:
+def _turn(context: Any, task_id: UUID, session_id: UUID, act: Turn, *, tried: bool = False) -> int:
     """`act` for one waiting session in its own short transaction, under the lock order of the tasks area (task row,
     then session row, `_locked`); 0 without `act` for a session that got a device or ended meanwhile, and with `tried`
     for a task or session that does not exist. `tried`: the rows are only tried (`end_leftovers`, and a first child in
     `reschedule` while the switch `child_anywhere` is on), so
-    `psycopg.errors.LockNotAvailable` while another transaction holds either, which rolls the transaction back.
-    `queued`: the global audit lock comes first, waited for briefly (`brief_audit_lock`, module docstring). The
+    `psycopg.errors.LockNotAvailable` while another transaction holds either, which rolls the transaction back. The
     effects go out after the commit."""
     effects = Effects()
     with transaction(context.pool) as connection:
-        if queued:
-            brief_audit_lock(connection)
         now = context.clock()
         locked = _locked(connection, task_id, session_id, tried=tried)
         if locked is None:
@@ -401,7 +394,6 @@ def _one(
             device = UUID(decision.device_id)
             child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
-        _log_waiting(session_id, decision, now)
         return 0
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
     # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
@@ -424,31 +416,11 @@ def _one(
         # the task waits for this reason already (a follow-up to a task whose former session never got a device): the
         # follow-up's new session still tells its author, once per prompt (`_told_waiting`)
         _told_waiting(connection, session_id, decision, now, effects)
-        _log_waiting(session_id, decision, now)
         return 0
     place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
     if isinstance(decision, NoPlacement):
         _told_waiting(connection, session_id, decision, now, effects)
     return 1 if isinstance(decision, Placement) else 0
-
-
-LOG_EVERY = timedelta(minutes=5)
-"""How often the log names why one session still waits (`_log_waiting`); a changed reason at once."""
-_LOGGED: dict[UUID, tuple[str, datetime]] = {}
-"""Per waiting session the reason and the time of its last line `scheduler.waiting`; entries older than `LOG_EVERY` go
-with the next line."""
-
-
-def _log_waiting(session_id: UUID, decision: NoPlacement, now: datetime) -> None:
-    """The log line of a session this worker leaves waiting (ADR-2928): the reason and, per device, the point it failed
-    on with what was short (`core.judge`), at a change of the reason and every `LOG_EVERY`."""
-    last = _LOGGED.get(session_id)
-    if last is not None and last[0] == decision.reason and now - last[1] < LOG_EVERY:
-        return
-    for old in [key for key, (_, at) in list(_LOGGED.items()) if now - at >= LOG_EVERY]:
-        _LOGGED.pop(old, None)
-    _LOGGED[session_id] = (decision.reason, now)
-    LOG.info("scheduler.waiting session=%s reason=%s %s", session_id, decision.reason, decision.detail)
 
 
 FOLLOW_UP_SQL = (

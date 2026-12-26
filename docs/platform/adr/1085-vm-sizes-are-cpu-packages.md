@@ -504,7 +504,6 @@ The owner's order of 2026-12-19: no aggregate disk quota of the work VMs, the ru
 hub as measured, and the hub alone allocates (rule E-76).
 Production showed why: on the six M6 devices (APFS container 228.225 GiB) only 110.2 to 133.4 GiB were really free, while
 the booking of D3 (the volume less `HOST_DISK_RESERVE_GIB` less the nominal disks) promised 188 GiB.
-Points 2 and 3 are amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md): what the disks are expected to take decides, with a reserve.
 
 1. D3 and its addendum of 2026-12-15 are replaced on every class: no `HOST_DISK_RESERVE_GIB`, no class exception of M5,
    no `WORKVM_DISK_QUOTA_GIB` and no APFS quota of the work volume.

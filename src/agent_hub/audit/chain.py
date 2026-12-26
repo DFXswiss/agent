@@ -439,23 +439,6 @@ def try_audit_lock(connection: psycopg.Connection[Any]) -> None:
         raise AuditHeld
 
 
-BRIEF_WAIT_MS = 80
-"""The longest wait of `brief_audit_lock`, below the 100 ms every statement keeps (ADR-1191)."""
-
-
-def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
-    """Take the global audit lock (`AUDIT_LOCK`) for the transaction, waiting in its queue for at most `BRIEF_WAIT_MS`,
-    else raise `AuditHeld` (the caller rolls back). For a step that must get its turn while the lock is busy, where a
-    try finds it held nearly every time. Only as the first lock of a transaction, before any row (the one lock order,
-    `agent_hub.sessions.taskstate`): then the wait closes no circle and holds up nobody. The bound stays for the later
-    locks of the transaction, which end as `psycopg.errors.LockNotAvailable`."""
-    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{BRIEF_WAIT_MS}ms",))
-    try:
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-    except psycopg.errors.LockNotAvailable as held:
-        raise AuditHeld from held
-
-
 _LOCK_WAITING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)"
 _LOCK_TRYING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_try_advisory_xact_lock(%s)"
 

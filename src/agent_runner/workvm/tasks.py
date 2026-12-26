@@ -4,19 +4,19 @@ goes after its capture; then every VM taken goes, ADR-087 section 5), then every
 pool entry was assigned) the boundary guard (every live VM and pool entry goes when the host filter check fails), the
 idle pass of the platform browser sessions (`browser_idle`) and of the work VMs (an idle VM is stopped and gives its
 slot back), the pressure pass (idle work VMs give way while the host's really free memory is below the reserve,
-ADR-364), the space pass (an unused VM goes while the disk is short, ADR-2928), the slot pass (the slots against the
-instances Lima lists and the sessions, ADR-059 addendum 4), the sweep of failed deletions and orphan instances, the warm
-pool refill, and the removal of the result files of test runs whose time passed (ADR-2488). A volume of the slot homes
-that does not hang at its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it
-does. Every round first takes a fresh look at the volume (`volume_pass`, before the retried reconciliations too: mounted
-back when it was unmounted, the alarm while it stays away); every deletion a pass decides because something is absent
-waits for a fresh look and for the volume to have stayed in place since the pass gathered that evidence
-(`WorkVms.volume_gone`). Every pass of this task that stops or deletes VMs is held while the volume is away
-(`WorkVms.volume_away`): the reconciliation of the test runs and of the work VMs, the browser idle pass with its sweep,
-the idle pass, the pressure pass, the space pass, the slot pass, the sweep and the pool refill - except the boundary
-guard (`guard_pass`): a host filter that no longer holds is a breach of the boundary, and every VM goes at once whatever
-the volume (an instance whose deletion counted as done stays on the volume and the sweep deletes it as an orphan once
-the volume is back). The task ends at once on a device without work VMs."""
+ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
+of failed deletions and orphan instances, the warm pool refill, and the removal of the result files of test runs whose
+time passed (ADR-2488). A volume of the slot homes that does not hang at
+its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. Every round
+first takes a fresh look at the volume (`volume_pass`, before the retried reconciliations too: mounted back when it was
+unmounted, the alarm while it stays away); every deletion a pass decides because something is absent waits for a fresh
+look and for the volume to have stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). Every
+pass of this task that stops or deletes VMs is held while the volume is away (`WorkVms.volume_away`): the
+reconciliation of the test runs and of the work VMs, the browser idle pass with its sweep, the idle pass, the pressure
+pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that no
+longer holds is a breach of the boundary, and every VM goes at once whatever the volume (an instance whose deletion
+counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back). The task ends at
+once on a device without work VMs."""
 
 from __future__ import annotations
 
@@ -89,7 +89,6 @@ async def run_workvm(context: Any) -> None:
         await _round(workvms, "pressure_pass", workvms.pressure_pass())
         await _round(workvms, "slot_pass", workvms.slot_pass())
         await _round(workvms, "sweep", workvms.sweep())
-        await _round(workvms, "space_pass", workvms.space_pass())
         await _round(workvms, "pool_pass", workvms.pool_pass())
         await _round(workvms, "run_files_pass", runs_of(context, workvms).files_pass())
         with contextlib.suppress(TimeoutError):

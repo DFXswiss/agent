@@ -11,9 +11,9 @@ with the scores of all candidates (`Placement.detail`, ADR-819 section 11), and 
 placed session in the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order,
 the decision log and the log line `access.chosen`); without one the session waits (`device_id` NULL) and the task
 stays `scheduling` with the scheduler's reason (none for a session a request leaves for the scheduler's worker right
-after its answer, `agent_hub.scheduler.core.AFTER_ANSWER`, ADR-2431) - when that reason becomes `load_unknown` or
-`capacity_exhausted` the line `scheduler.waiting session= reason= not_eligible=` names each device with the point it
-failed on, once per change of the reason. Both end with the `session` frame and the task derivation.
+after its answer, `agent_hub.scheduler.core.AFTER_ANSWER`, ADR-2431) - when that reason becomes `load_unknown` the line
+`scheduler.waiting session= reason=load_unknown not_eligible=` names the devices without a measurement, once per
+change of the reason. Both end with the `session` frame and the task derivation.
 The frame of a newly created main session also carries the task's `task_usage`
 (`agent_hub.consumption.totals.usage_totals`): the context share is the newest main session's, unknown until its
 first usage item, so the chat's usage strip drops the former main session's share at once. Callers hold the task row
@@ -32,7 +32,7 @@ import psycopg
 
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.models import access
-from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, LOAD_UNKNOWN, Decision, Placement
+from agent_hub.scheduler.core import LOAD_UNKNOWN, Decision, Placement
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, refresh_task
@@ -71,9 +71,8 @@ def place(
     else:
         # a session left for the scheduler's worker waits without a reason until the worker decides (`AFTER_ANSWER`)
         reason = decision.reason or None
-        if reason in (LOAD_UNKNOWN, CAPACITY_EXHAUSTED) and task.state_reason != reason:
-            # once per change of the reason: each device is named with the point it failed on (ADR-819 section 11), a
-            # full one with what is short (ADR-2928)
+        if reason == LOAD_UNKNOWN and task.state_reason != reason:
+            # once per change of the reason: the devices without a load measurement are named (ADR-819 section 11)
             LOG.info("scheduler.waiting session=%s reason=%s %s", session_id, reason, decision.detail)
     frame = rows.session_frame(connection, session_id)
     if created:

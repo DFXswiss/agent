@@ -1229,8 +1229,6 @@ class WorkVms:
 
     def __init__(self, deps: Deps) -> None:  # noqa: PLR0915 - one statement per piece of the manager's state
         self.deps = deps
-        self.space_short = False
-        """The last `space_pass` found no room for a further start beside the reserve."""
         self.pool_gib = deps.settings.sizes[POOL_CPUS][2]
         self.base_gib = 0
         """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
@@ -2911,7 +2909,7 @@ class WorkVms:
                 len(await records.pool(self.deps.db)) >= size
                 or slot is None
                 or not (await self._fits(2 * memory_mib))[0]
-                or not await self._disk_fits(2 * disk_gib, POOL_CPUS, count=2, pool_gib=disk_gib, reserve=True)
+                or not await self._disk_fits(2 * disk_gib, POOL_CPUS, count=2, pool_gib=disk_gib)
             ):
                 return 0
             lima_name = self.deps.lima_for(slot).name(_lima_suffix())
@@ -2981,56 +2979,23 @@ class WorkVms:
         except Exception as error:  # the sweep deletes the instance as an orphan later (HOT-59)
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
 
-    async def _disk_fits(
-        self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int, reserve: bool = False
-    ) -> bool:
-        """The device's last physical check of the disk of `count` new VMs (`disk_gib` together, each charged as a
-        start, `diskfit.start_gib`; `cpus` only names them): the measured free space of every volume the new disks land
-        on - the container, and the work volume while it has a limit of its own - holds them beside what every disk that
-        is not deleted is expected to take (`Deps.disk_measured`, `diskfit.Figures.room_mib`, #1855, ADR-2928). The hub
-        judges every grant by the same figures and also by its reservations and the reserve, so it never asks more than
-        this lets through; no quota or nominal sum of the device's own (owner order of 2026-12-19). `reserve`: also
-        beside the reserve and one more start, for a VM the hub did not ask for (the warm pool). Each pool entry counts
-        with the disk its clone really got (`Pooled.disk_gib`), one recorded without it with `pool_gib`. Unknown
-        figures: the hub's judgement stands."""
-        del cpus
+    async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int) -> bool:
+        """The device's last physical check of the disk of `count` new VMs (`disk_gib` together; `cpus` and `count`
+        only name them): the measured free space of every volume the new disks land on - the container, and the work
+        volume while it has a limit of its own - holds them beside what every disk that is not deleted may still take
+        (`Deps.disk_measured`, `agent_runner.vm.diskfit`, #1855). The hub judges every grant by the same figures and
+        also by its reservations, so it never asks more than this lets through; no quota, reserve or nominal sum of
+        the device's own (owner order of 2026-12-19). Each pool entry counts with the disk its clone really got
+        (`Pooled.disk_gib`), one recorded without it with `pool_gib`. Unknown figures: the hub's judgement stands."""
+        del cpus, count
         found = await self.deps.disk_measured(pool_gib)
         if found is None:
             return True
-        need = diskfit.start_gib(-(-disk_gib // count)) * count + (diskfit.START_GIB if reserve else 0)
-        return need * 1024 <= found.room_mib(reserve=reserve)
-
-    async def space_pass(self) -> int:
-        """Give disk back in time (ADR-2928): while the device's room beside the reserve holds no further start
-        (`diskfit.Figures.room_mib` below `START_GIB`; the hub places nothing new here then), one VM nobody uses goes
-        per pass - a ready pool entry of the work VMs, else a ready warm VM of the sessions, else the oldest stopped
-        work VM. Running work is never ended. One per pass, so the next pass judges by the space measured after it.
-        The number given back (0 or 1); nothing while the figures are not known or the volume of the slot homes is
-        away. Each change between short and not short is logged once."""
-        if await self.volume_away():
-            return 0
-        found = await self.deps.disk_measured(self.pool_gib)
-        room = None if found is None else found.room_mib(reserve=True)
-        short = room is not None and room < diskfit.START_GIB * 1024
-        if short != self.space_short:
-            self.space_short = short
-            self.deps.log(f"runner.workvm space_{'short' if short else 'ok'} room_mib={room}")
-        if not short:
-            return 0
-        if await self._drop_one_pooled(free_mib=0, need_mib=0, disk_short=True):
-            given = "pool"
-        else:
-            async with self.slot_lock:
-                finish = await self.deps.claim_agent_pool()
-            if finish is not None:
-                await self._finish_yielded([finish])
-                given = "agent_pool"
-            elif await self._drop_one_stopped():
-                given = "stopped"
-            else:
-                return 0
-        self.deps.log(f"runner.workvm space_given_back from={given} room_mib={room}")
-        return 1
+        need_mib = disk_gib * 1024
+        rooms = [found.container_free_mib - found.container_growth_mib]
+        if found.work_free_mib is not None:
+            rooms.append(found.work_free_mib - found.work_growth_mib)
+        return need_mib <= min(rooms)
 
     async def _yield_agent_pool(
         self, yielded: list[Callable[[], Awaitable[None]]], disk_gib: int, cpus: int, pool_gib: int
@@ -3064,13 +3029,12 @@ class WorkVms:
 
     async def disk_figures(self) -> dict[str, int]:
         """The disk figures of the heartbeat's capacity, measured only and judged only by the hub (rule E-76;
-        contracts/changes/DISK-MEASURED.md, #1855): the free space per volume, what the disks there may still take and
-        what they are expected to take (contracts/changes/DISK-EXPECTED.md; `Deps.disk_measured`,
-        `agent_runner.vm.diskfit`), when they were measured (`disk_measured_s`, the runner's wall clock in seconds,
-        taken before the measurement), `workvm_disk_reclaim_mib`, what a start takes back by itself (the ready pool
-        entries and the stopped work VMs), and `workvm_disk_base_mib`, the disk of the current image's clone base (no
-        clone gets less, `_clone_gib`; 0 before it was asked). None while the free space is not known: the hub then
-        judges the device as a runner before these figures."""
+        contracts/changes/DISK-MEASURED.md, #1855): the free space per volume and what the disks there may still take
+        (`Deps.disk_measured`, `agent_runner.vm.diskfit`), when they were measured (`disk_measured_s`, the runner's
+        wall clock in seconds, taken before the measurement), `workvm_disk_reclaim_mib`, what a start takes back by
+        itself (the ready pool entries and the stopped work VMs), and `workvm_disk_base_mib`, the disk of the current
+        image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while the free space is not
+        known: the hub then judges the device as a runner before these figures."""
         # the time first, then the measurement: every row it reads is at least as new as this time, so the hub counts
         # every grant and VM after it (less a margin) as not held yet (`diskroom.RESERVED_SQL`, review 2 of #1855)
         measured_s = int(self.deps.now().timestamp())

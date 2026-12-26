@@ -186,7 +186,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.vm import diskfit, guest_stand, records
+from agent_runner.vm import guest_stand, records
 from agent_runner.vm.capacity import (
     Candidate,
     Capacity,
@@ -1428,7 +1428,7 @@ class VmManager:
     async def _restart_disk(self, vm_id: str) -> int:
         """The disk a restart of the VM `vm_id` books, read under the slot lock from the store's row (`_slot`): a
         stopped VM takes nothing more while it is stopped (`Pool.disk_room_gib`, #1855), so its restart books its whole
-        disk (`_slot` charges it as a start, `diskfit.start_gib`), checked
+        disk - what it may grow by once it runs, with the blocks it holds counted as possibly shared (APFS) - checked
         against the measured room like a clone's disk (`_take_slot`). A `stopping` row books the same: its stop may end
         before the VM runs again; as long as it is `stopping` it counts twice, on the safe side. 0 for a row in any
         other state or gone."""
@@ -1550,8 +1550,6 @@ class VmManager:
             if restart_of is not None:
                 # the growth of a restart from the store's row now, under the lock (review 1 of #1306)
                 disk_gib = await self._restart_disk(restart_of)
-            # charged as every start until it is measured (ADR-2928), at the check and while it is in flight
-            disk_gib = diskfit.start_gib(disk_gib)
             short = await self._free_slot(wg_id, size, disk_gib)
             self.reserved += 1
             self.reserved_mib += footprint
@@ -1651,8 +1649,7 @@ class VmManager:
         `memory_mib` (its own size, `_slot`): None when the VM fits now, `yielding` when idle work VMs hold the room,
         `short` when room must be given back. A clone's or a restart's disk (`disk_gib`) must fit the device's
         measured disk room (`Pool.disk_room_gib`, #1855: the measured free space less what every running disk and every
-        disk in flight is expected to take), else `disk`; both disk checks are the same on every class. `disk_gib` is
-        what a start is charged (`diskfit.start_gib`, `_slot`)."""
+        disk in flight may still take), else `disk`; both disk checks are the same on every class."""
         env = self.env
         need = vm_footprint_mib(memory_mib)  # with its host share
         # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)

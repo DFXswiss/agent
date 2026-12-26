@@ -161,11 +161,6 @@ def test_a_reported_counter_is_read_once_for_the_scheduler_and_the_disk_stamp(va
     assert diskroom.stamp({diskroom.BASE: value}) == ((diskroom.BASE, expected),)
 
 
-def holds(item: Candidate) -> bool:
-    """The device's disk holds one new session VM."""
-    return not item.disk_short(item.new_disk_mib(1))
-
-
 def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     """`Reserved.measured`: the disk of the live image builds in a reservation counts only beside the figures it was
     judged against (`Reserved.image_figures`, a `diskroom.stamp`); beside other ones - a heartbeat between the two
@@ -173,12 +168,7 @@ def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     disk share 0) nor a work VM's disk (`capacity.disk.judge`: `LATER`) is judged. Without an image build counted
     (None, the switch off) the figures are judged as before; the stamp is no part of the comparison of two
     reservations."""
-    figures = {
-        diskroom.CONTAINER_FREE: 40 * 1024,
-        diskroom.CONTAINER_GROWTH: 0,
-        diskroom.MEASURED_AT: 100,
-        DISK_SIZE: 120 * 1024,
-    }
+    figures = {diskroom.CONTAINER_FREE: 40 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100}
     same = diskroom.Reserved(work_mib=10 * 1024, image_figures=diskroom.stamp(figures))
     other = replace(same, image_figures=diskroom.stamp({**figures, diskroom.MEASURED_AT: 99}))
     unstamped = replace(same, image_figures=None)
@@ -189,13 +179,14 @@ def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     capacity = Capacity.of(figures)
     judged = [disk.judge(capacity, 20 * 1024, reserved=found) for found in (same, other, unstamped)]
     assert judged == [disk.FITS, disk.LATER, disk.FITS]
-    shares = [free_share(0, 0, figures, found).disk_milli for found in (same, other, unstamped)]
+    sized = {**figures, DISK_SIZE: 120 * 1024}
+    shares = [free_share(0, 0, sized, found).disk_milli for found in (same, other, unstamped)]
     assert shares == [250, 0, 250]
 
 
 POOL_TWO = {"pool_ready": 2, "vm_pool_cpus": 1}
 """Two ready one-core pool VMs: with another workgroup's pending one-core VM, a one-core placement's need is negative
-(`Candidate.new_disk_mib`: the pool serves both, and the other workgroup's reserved clone comes back)."""
+(`Candidate.disk_fits`: the pool serves both, and the other workgroup's reserved clone comes back)."""
 
 
 @pytest.mark.parametrize(
@@ -221,7 +212,7 @@ def test_a_refused_room_admits_no_negative_need(
     """Review 2 of #2231 at 0c4c085: a refusal was the room -1, and a placement's need may be negative - here -15 GiB,
     where two ready pool VMs serve this session and another workgroup's pending one-core VM, whose reserved clone
     comes back -, so `need <= room` admitted beside figures that may not be judged at all. The refusal is no number
-    now (`diskroom.REFUSED`) and `Candidate.disk_short` answers it first; a genuinely measured negative room (the
+    now (`diskroom.REFUSED`) and `Candidate.disk_fits` answers it first; a genuinely measured negative room (the
     control: 10 GiB free less the image build's 10 GiB and the other workgroup's 15 GiB) is still compared as before."""
     promise = diskroom.Reserved(
         work_mib=10 * 1024,
@@ -234,7 +225,7 @@ def test_a_refused_room_admits_no_negative_need(
     assert (room == -15 * 1024) is admitted
     assert (room is diskroom.REFUSED) is not admitted
     candidate = replace(dev(A), capacity=Capacity.of(figures), reserved=promise, session_cpus=1)
-    assert holds(replace(candidate, session_disk_mib=15 * 1024)) is admitted
+    assert replace(candidate, session_disk_mib=15 * 1024).disk_fits(1) is admitted
 
 
 @pytest.mark.parametrize(
@@ -246,7 +237,7 @@ def test_an_image_builds_promise_beside_no_measured_figures_admits_nothing(unmea
     """`Reserved.measured` with an outstanding promise to an image build (`Reserved.image_mib`): a heartbeat after the
     measured placement that carries no measured disk figure - none, or only the legacy room - cannot account for the
     promise, so neither a work VM's disk (`capacity.disk.judge`: `LATER`, never the legacy `FITS`) nor a session VM's
-    room (`diskroom.session_room_mib`: `REFUSED`) nor the session's fallback to the free disk (`Candidate.disk_short`)
+    room (`diskroom.session_room_mib`: `REFUSED`) nor the session's fallback to the free disk (`Candidate.disk_fits`)
     admits, although both reads saw the same figures; a measured heartbeat admits again. Without a promise
     (`image_mib` 0) the same figures are judged as before, and with the switch off (`image_figures` None) nothing is
     compared."""
@@ -258,14 +249,14 @@ def test_an_image_builds_promise_beside_no_measured_figures_admits_nothing(unmea
     capacity = Capacity.of(unmeasured)
     assert [disk.judge(capacity, 20 * 1024, reserved=item) for item in found] == [disk.LATER, disk.FITS, disk.FITS]
     assert [diskroom.session_room_mib(unmeasured, item) for item in found] == [diskroom.REFUSED, None, None]
-    held = [holds(replace(dev(A), capacity=capacity, reserved=item)) for item in found]
+    held = [replace(dev(A), capacity=capacity, reserved=item).disk_fits(1) for item in found]
     assert held == [False, True, True]
     measured_again = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024, diskroom.CONTAINER_GROWTH: 0}
     recovered = replace(promise, image_figures=diskroom.stamp(measured_again))
     assert recovered.measured(measured_again)
     assert disk.judge(Capacity.of(measured_again), 20 * 1024, reserved=recovered) == disk.FITS
     assert diskroom.session_room_mib(measured_again, recovered) == 90 * 1024
-    assert holds(replace(dev(A), capacity=Capacity.of(measured_again), reserved=recovered))
+    assert replace(dev(A), capacity=Capacity.of(measured_again), reserved=recovered).disk_fits(1)
     incomplete = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024}
     assert not replace(promise, image_figures=diskroom.stamp(incomplete)).measured(incomplete)
 
@@ -372,13 +363,9 @@ NOT_ELIGIBLE: list[tuple[str, Candidate, str]] = [
     ("never reported a score", dev(A, load=None, vm="running"), "none"),
     ("its score is 31 seconds old", dev(A, load=0, age=31, vm="running"), "stale(31)"),
     ("its score is an hour old", dev(A, load=0, age=3600), "stale(3600)"),
-    ("no free slot and no VM", dev(A, load=0, free=0), "full(slots)"),
-    ("the disk too full for a new VM", dev(A, load=0, disk=1000), "full(disk need_mib=20480 free_mib=1000)"),
-    (
-        "its VM is full and no slot is free",
-        dev(A, load=0, per_vm=2, free=0, vms=(Vm("vm-1", "running", 2),)),
-        "full(slots)",
-    ),
+    ("no free slot and no VM", dev(A, load=0, free=0), "full"),
+    ("the disk too full for a new VM", dev(A, load=0, disk=1000), "full"),
+    ("its VM is full and no slot is free", dev(A, load=0, per_vm=2, free=0, vms=(Vm("vm-1", "running", 2),)), "full"),
     ("refused the workgroup since its last report", dev(A, load=0, refused=True, vm="running"), "refused"),
 ]
 
@@ -412,7 +399,7 @@ def test_the_first_failed_point_is_named_in_the_order_of_the_points() -> None:
         (replace(everything, online=True, keys=True), "unpaid"),
         (replace(everything, online=True, keys=True, unpaid=False), "none"),
         (replace(everything, online=True, keys=True, unpaid=False, load=measured(5, 40)), "stale(40)"),
-        (replace(everything, online=True, keys=True, unpaid=False, load=measured(5)), "full(slots)"),
+        (replace(everything, online=True, keys=True, unpaid=False, load=measured(5)), "full"),
         (replace(dev(A, refused=True), load=measured(5)), "refused"),
     ]
     for item, word in steps:
@@ -540,7 +527,7 @@ def test_a_chosen_vm_counts_alone_and_a_full_one_is_left() -> None:
     full = pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1, pending=3)], preferred=A)
     assert isinstance(full, Placement)
     assert full.device_id == A
-    assert f"preferred={A}:full(vm)" in full.detail
+    assert f"preferred={A}:full" in full.detail
     assert pick([dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2),), pinned_vm=V1)], preferred=A) == NoPlacement(
         "capacity_exhausted"
     )
@@ -563,14 +550,15 @@ ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
         2500,
     ),
     ("room left after pending", dev(A, per_vm=3, free=0, vms=(Vm(V1, "running", 1),), pending=1), 1, False, 2500),
-    # ADR-2928: beside a running VM of the workgroup no disk of a further session VM is asked for, also not of a runner
-    # that measures its VM's room (#1855 asked for one); a further VM it needs all the same is its own last check
+    # #1855: a runner that measures its VM's room clones another VM when that one is full, and the hub reserves that VM
+    # for the session - so a full disk takes no session even beside a running VM; an older runner that names the room of
+    # its VMs (`sessions_per_vm`) still takes it there without new disk
     (
         "the disk too full beside a running VM whose room the runner measures",
         dev(A, disk=0, vm="running"),
-        1,
+        0,
         False,
-        2500,
+        None,
     ),
     ("the disk too full but a running VM with room by count", dev(A, per_vm=4, disk=0, vm="running"), 1, False, 2500),
     ("a stopped VM", dev(A, free=0, vm="stopped"), 2, False, 6500),

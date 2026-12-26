@@ -91,8 +91,6 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "disk_container_size_mib",
         "disk_work_free_mib",
         "disk_work_growth_mib",
-        "disk_container_expected_mib",
-        "disk_work_expected_mib",
         "vm_pool_cpus",
         "disk_measured_s",
         *LOAD_KEYS,
@@ -101,8 +99,7 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
 """Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325; the
 inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load measurement of ADR-819,
 contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md; the container's size of
-the free figure, contracts/changes/FREE-FIGURE.md; what the disks are expected to take,
-contracts/changes/DISK-EXPECTED.md)."""
+the free figure, contracts/changes/FREE-FIGURE.md)."""
 DROPPED_CAPACITY_KEYS = frozenset({"cpu_load_pct", "cpu_load_max_pct"})
 """The two counters of DEVICE-CPU that a runner of the release before ADR-819 still sends (the load average per core
 and the admission's bound). For the one roll-out step of ADR-819 section 9 the hub accepts them, so such a device stays
