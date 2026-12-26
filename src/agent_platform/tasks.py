@@ -75,7 +75,7 @@ KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses worki
 
 The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent as the hub derives
 it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `result`, `question`, `merge`,
-`assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
+`pull`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
 (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
 hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
 TASK-SESSION-FACTS.md). The runtime (`runtime_s`, `agent_platform.sessions.runtime_seconds`) is the hub's as well.
@@ -490,9 +490,9 @@ def waiting_reason(row: dict[str, Any]) -> str | None:
 
 
 def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
-    """A field the hub derives on the task's attention record (`agent_state`, `next_action`; contracts/changes/
-    ATTENTION-STATE.md): the web shows the same value. None without a usable record (none yet, another task's) or
-    without the field (an older hub)."""
+    """A field the hub derives on the task's attention record (`agent_state`, `reason`, `next_action`;
+    contracts/changes/ATTENTION-STATE.md): the web shows the same value. None without a usable
+    record (none yet, another task's) or without the field (an older hub)."""
     if isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
         value = record.get(name)
         if isinstance(value, str):
@@ -883,6 +883,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "device_failure": device_failure(_main_row(answer)),
         **urgencyhold.task_hold(answer),
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
+        "agent_reason": record_field(row, answer.get("attention"), "reason"),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
         "last_change": _time(row.get("last_change_at")),
         "waiting": waiting_reason(row),
@@ -1280,6 +1281,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "prompt_pending": pending,
         "next_after": after,
         "agent_state": record_field(row, found.get("attention"), "agent_state"),
+        "agent_reason": record_field(row, found.get("attention"), "reason"),
         "next_action": record_field(row, found.get("attention"), "next_action"),
     }
 

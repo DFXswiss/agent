@@ -330,10 +330,11 @@ def test_a_suspended_session_whose_test_run_ended_is_closed_without_the_lock(sce
 def test_the_checks_of_a_judged_request_hold_without_the_lock(scene: Moves) -> None:
     """Another size than its ticket's, a size the caller's class does not offer, and another operation."""
     found = start(scene, "work")
+    scene.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", scene.short.id)  # it offers no 16 cores
     with held(scene):
         assert found.post().json() == LEFT
         assert found.post(cpus=2).status_code == 400
-        assert Start(scene, "work", found.session, 3).post(cpus=63).status_code == 400
+        assert Start(scene, "work", found.session, 3).post(cpus=16).status_code == 400
         assert scene.desk.rows("SELECT count(*) FROM hub.work_start") == [(1,)]
     later.wait()
 

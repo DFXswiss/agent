@@ -77,6 +77,15 @@
 # (agent_hub_device_start_failures of agent_hub.prom, rule E-78 point 6): the
 # hub gives no new work there while another device can take it.
 #
+# agent-hub-device-prompts-late (warning, 2m). A prompt waits longer than 10
+# seconds for its delivery on a device
+# (agent_hub_device_prompt_wait_seconds of agent_hub.prom, measured by the hub
+# from its own rows; agent_hub.scheduler.delivery): the runner there is
+# delayed, also while the machine is free. On 2026-12-26 a ready session of a
+# device with 128 sessions got its first prompt after 4 minutes 38 seconds.
+# With 3 such prompts the hub gives no new work there while another device can
+# take it.
+#
 # agent-hub-restarts-unclean (warning, 0m). More than one start of the hub
 # process within 24 hours followed a process that ended without its orderly
 # stop (agent_hub_unclean_starts{window="24h"} of agent_hub.prom, counted by
@@ -2891,6 +2900,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [2] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-device-prompts-late
+        title: Prompts wait for their delivery on a device
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Prompts wait more than 10 seconds for their delivery on a device
+          description: >-
+            agent_hub_device_prompt_wait_seconds of a device is above 10 for 2
+            minutes: a session that is ready does not get its prompt. With 3 or
+            more such prompts (agent_hub_device_prompts_waiting) the hub places
+            no new work there while another device can take it (03-api.md 4.6.2
+            point 9). Look at the runner process of the device (its CPU and
+            agent-runner-loop-stalls), not at the load of the machine; a single
+            waiting prompt points to the session named by the hub's watchdog.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, device) (agent_hub_device_prompt_wait_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [10] }
                   operator: { type: and }
                   query: { params: [C] }
 
