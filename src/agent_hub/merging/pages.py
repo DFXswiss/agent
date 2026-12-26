@@ -7,10 +7,10 @@ of the filter. The hub counts at most `TOTAL_MAX` + 1 of them, which says "more 
 them is answered as before.
 
 A page and its total read the rows they need and no others: the live rows of a list (`Kind.live`, bounded by the hub)
-and the rows of one pull request come from an index of their own, read whole inside a subquery with `OFFSET 0` -
-without it the planner may walk the list's order and pass every ended row to find them -, and every other page walks
-the list's order. The ended rows are counted as all rows without the live ones, so the count reads the order's index
-and not the state of each row.
+and the rows of one pull request or one person come from an index of their own, read whole inside a subquery with
+`OFFSET 0` - without it the planner may walk the list's order and pass every ended row to find them -, and every
+other page walks the list's order. The ended rows are counted as all rows without the live ones, so the count reads
+the order's index and not the state of each row.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class Kind:
 @dataclass(frozen=True)
 class Asked:
     """What a request asks of a list: its window, only the live (True) or only the ended rows (False), and a condition
-    of one pull request with its parameters (`requests.only_pull`)."""
+    of one pull request (`requests.only_pull`) or one person (`grants.only_person`) with its parameters."""
 
     window: paging.Window
     live: bool | None = None
@@ -95,8 +95,8 @@ def _page(kind: Kind, ask: Asked) -> str:
 def _count(kind: Kind, ask: Asked) -> str:
     """The statement of the total (module docstring). A count that can meet its bound names the order of the list, so it
     reads the first entries of the order's index: without the order the planner reads the table from its start until
-    the next vacuum, past every row of others. The live rows and those of one pull request are few and name none, else
-    the planner may walk the order's index past every other row to find them."""
+    the next vacuum, past every row of others. The live rows and those of one pull request or one person are few and
+    name none, else the planner may walk the order's index past every other row to find them."""
     where = f"{kind.scope} = %(scope)s{ask.only}"
     order = f" ORDER BY {kind.at} DESC, id DESC"
     if ask.live is False and not ask.only:

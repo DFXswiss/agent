@@ -9,14 +9,14 @@ A request without the new parameters gets exactly the answer of before.
 ## Changed
 
 - Contract: `api/workgroup-merge-grants.request.json` (`GET /v1/workgroups/{wg}/merge-grants`)
-  - Added: `before`, `limit` (`1` to `200`) and `state` (`open`, `revoked`).
+  - Added: `before`, `limit` (`1` to `200`), `state` (`open`, `revoked`), and `person`, only together with `state` `open`: the open grants of one person.
 - Contract: `api/workgroup-merge-requests.request.json` (`GET /v1/workgroups/{wg}/merge-requests`)
   - Added: `before`, `limit`, `state` (`live`, `ended`), and `repo` with `number`, only together: the requests of one pull request.
 - Contract: `api/org-merge-managers.request.json` (`GET /v1/orgs/{org}/merge-managers`)
   - Added: `before`, `limit` and `state` (`live`, `ended`).
 - Contract: `api/workgroup-merge-grants.response.json`, `api/workgroup-merge-requests.response.json`, `api/org-merge-managers.response.json`
   - Added: the optional `next_before`, on every answer of a request with a parameter, and `total` on its first page.
-- A malformed value is `400 request_invalid`, for `state`, `before`, `repo` and `number` at the name of the parameter; `repo` without `number` is refused at `/number`, `number` without `repo` at `/repo`.
+- A malformed value is `400 request_invalid`, for `state`, `before`, `repo`, `number` and `person` at the name of the parameter; `person` without `state` `open` is refused at `/state`, `repo` without `number` is refused at `/number`, `number` without `repo` at `/repo`.
 
 ## Meaning
 
@@ -26,6 +26,8 @@ A request without the new parameters gets exactly the answer of before.
   With `state` a row that ends between two pages leaves the live rows and joins the ended ones at its old place: it can be on no later page of either.
 - `total` counts the rows of the filter, at most 10,001, which says more than 10,000.
 - `state` `open` of the grants is the state of the row: a grant whose end passed is open until somebody revokes it, as the list showed it before.
+- `person` needs the right of the list and no other: every reader of the workgroup reads every grant of it.
+  It finds a person's open grants however many others the list holds; a person without one, or unknown, has an empty page with `total` 0.
 - `cut` is false on a page: what a page leaves out, the next one answers.
 
 ## Order of the releases
@@ -36,7 +38,7 @@ Both ship in one hub image and one release, so there is no separate deployment a
 ## Hub
 
 - `agent_hub.merging.pages` reads the pages of all three lists; no counter is stored and no migration is needed.
-- The live rows and the rows of one pull request are read through their own indexes, the ended ones are counted as all rows without the live ones.
+- The live rows, the rows of one pull request and the open grants of one person are read through their own indexes, the ended ones are counted as all rows without the live ones.
 - The list of the grants asks once instead of twice whether the caller manages, and the sentences of the blockers of refused requests are built once.
 - Tests: `tests/platform/hub/merging/test_merge_pages.py`, the timing in `test_merge_pages_timing.py`.
 
@@ -44,4 +46,5 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 - Each `.request`: `valid/first.json`, `next.json`; `invalid/limit-over-200.json`, `state-unknown.json`.
 - `api/workgroup-merge-requests.request/valid/one-pull-request.json`; `invalid/number-zero.json`.
+- `api/workgroup-merge-grants.request/valid/one-person.json`; `invalid/person-malformed.json`.
 - Each `.response`: `valid/page.json`, `last-page.json`; `invalid/total-over-bound.json`, `total-negative.json`.

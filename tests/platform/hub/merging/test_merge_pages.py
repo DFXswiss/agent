@@ -174,6 +174,43 @@ def test_the_pages_of_one_pull_request_hold_its_requests_once(checkpoints: Check
     assert _walk(checkpoints, path, "requests", limit="3", state="live", **one) == (whole[8:], 1)
 
 
+def test_the_open_grants_of_one_person_are_found_among_all(checkpoints: Checkpoints) -> None:
+    """Five open grants of one person among others and one revoked, asked by the person and by another reader: every
+    page of them in the order of the whole list, and none of another workgroup."""
+    desk, admin, clock = checkpoints.outbox.desk, checkpoints.scene.admin.id, checkpoints.outbox.hub.clock
+    path, person = grants_path(checkpoints), checkpoints.scene.reader.id
+    for index in range(6):
+        if index % 2 == 0:
+            clock.advance(1)
+        at = clock()
+        ended = (admin, at) if index == 5 else (None, None)
+        for who in (person, uuid7()):
+            desk.execute(GRANT, uuid7(), desk.org, desk.wg, who, f"p-{index}", admin, at, *ended)
+    desk.execute(GRANT, uuid7(), desk.org, uuid7(), person, "elsewhere", admin, clock(), None, None)
+    clock.advance(1)
+    rows = _read(checkpoints, path)["grants"]
+    mine = [row for row in rows if row["person_id"] == person and row["revoked_at"] is None]
+    assert len(mine) == 5
+    one = {"state": "open", "person": person}
+    assert _walk(checkpoints, path, "grants", limit="2", **one) == (mine, 5)
+    status, other = error(checkpoints.scene.writer.browser.get(path, params=one))
+    assert (status, other["grants"], other["total"]) == (200, mine, 5)
+    none = _read(checkpoints, path, state="open", person=str(uuid7()))
+    assert (none["grants"], none["total"], none["next_before"]) == ([], 0, None)
+
+
+def test_a_person_needs_an_id_and_the_open_grants(checkpoints: Checkpoints) -> None:
+    path, reader = grants_path(checkpoints), checkpoints.scene.reader
+    for params, pointer in (
+        ({"state": "open", "person": "alice"}, "/person"),
+        ({"state": "open", "person": ""}, "/person"),
+        ({"person": reader.id}, "/state"),
+        ({"state": "revoked", "person": reader.id}, "/state"),
+    ):
+        answer = error(reader.browser.get(path, params=params, extensions=NOT_CONTRACT))
+        assert answer == (400, {"error": "request_invalid", "detail": {"pointers": [pointer]}}), params
+
+
 def test_a_new_request_and_a_new_grant_lead_their_pages(checkpoints: Checkpoints) -> None:
     writer = checkpoints.scene.writer
     _seed(checkpoints, 1, 3)

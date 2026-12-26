@@ -4,9 +4,10 @@ PostgreSQL.
 
 Volume of the measured workgroup and organization: 100,000 ended requests - every tenth refused with the 20 blockers a
 request keeps at most - and 500 live ones, older than every ended one, so a plan that walks the list's order to find
-them passes all of them; 30,000 revoked grants and 199 open ones; 20,000 ended managers and 99 live ones, each likewise
-the oldest. Beside them 50,000 requests, 10,000 grants and 10,000 managers of others. Every total but those of the
-live rows and of one pull request is beyond `pages.TOTAL_MAX`, the most a count reads.
+them passes all of them; 30,000 revoked grants and 199 open ones, 3,000 and 20 of them of one person; 20,000 ended
+managers and 99 live ones, each likewise the oldest. Beside them 50,000 requests, 10,000 grants and 10,000 managers
+of others. Every total but those of the live rows, of one pull request and of one person is beyond
+`pages.TOTAL_MAX`, the most a count reads.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of its calls below 100 ms, and so is every statement of the three reads by the
@@ -53,10 +54,12 @@ SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/front-api', n, 'develop', repeat('a', 40
 SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
   'other-key-' || n, 'merged', repeat('c', 40), NULL, NULL, %(now)s, %(now)s, %(now)s FROM generate_series(1, 50000) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by, revoked_at)
-SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'develop', false, %(admin)s, %(now)s - n * interval '1 minute',
+SELECT {V7}, %(org)s, %(wg)s, CASE WHEN n %% 10 = 0 THEN %(person)s::uuid ELSE {V7} END, 'dfxswiss/docs', 'develop',
+  false, %(admin)s, %(now)s - n * interval '1 minute',
   %(admin)s, %(now)s FROM generate_series(1, 30000) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
-SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'b-' || n, false, %(admin)s, %(now)s - interval '300 days'
+SELECT {V7}, %(org)s, %(wg)s, CASE WHEN n <= 20 THEN %(person)s::uuid ELSE {V7} END, 'dfxswiss/docs', 'b-' || n,
+  false, %(admin)s, %(now)s - interval '300 days'
   FROM generate_series(1, 199) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
 SELECT {V7}, {V7}, {V7}, {V7}, 'dfxswiss/app', 'develop', false, {V7}, %(now)s FROM generate_series(1, 10000) n;
@@ -83,6 +86,7 @@ def _prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypat
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
+    values["person"] = scene_.reader.id
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
     reader = scene_.reader.browser
@@ -129,6 +133,12 @@ def _prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypat
     live = {"repo": "DFXswiss/front-api", "number": "77", "state": "live"}
     assert read(paths["merge-requests"], live)()["total"] == 1
     bench.routes["merge-requests of one pull request, live"] = read(paths["merge-requests"], live)
+    person = {"state": "open", "person": scene_.reader.id, "limit": "10"}
+    body = read(paths["merge-grants"], person)()
+    assert (len(body["grants"]), body["total"]) == (10, 20)
+    bench.routes["merge-grants of one person"] = read(paths["merge-grants"], person)
+    after = {**person, "before": body["next_before"]}
+    bench.routes["merge-grants of one person, second page"] = read(paths["merge-grants"], after)
     return bench
 
 

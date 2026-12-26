@@ -38,6 +38,8 @@ _LIST = (
 STATES = ("open", "revoked")
 """The values of `state`: the open grants, also those whose end passed, and the revoked ones."""
 KIND = pages.Kind("hub.merge_grant", _COLUMNS, "wg_id", "set_at", "revoked_at IS NULL")
+_ONLY_PERSON = " AND person_id = %(person)s"
+"""Only the grants of one person; the open ones by the index `merge_grant_open`."""
 _ONE = f"SELECT {_COLUMNS} FROM hub.merge_grant WHERE id = %s AND wg_id = %s"
 """One grant of a workgroup; `revoke` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
 `tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
@@ -66,6 +68,11 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
         "revoked_by": None if revoked_by is None else str(revoked_by),
         "revoked_at": None if revoked_at is None else format_time(revoked_at),
     }
+
+
+def only_person(person: UUID) -> tuple[str, dict[str, Any]]:
+    """The condition of `pages.Asked.only` for the grants of one person, and its parameters."""
+    return _ONLY_PERSON, {"person": person}
 
 
 def list_grants(connection: Connection, user: UUID, wg: UUID, page: pages.Asked | None = None) -> dict[str, Any]:

@@ -18,6 +18,10 @@
         "open",
         "revoked"
       ]
+    },
+    "person": {
+      "description": "only the open grants of this person, always together with `state` `open`; 400 request_invalid at `state` otherwise",
+      "$ref": "../common.json#/$defs/uuid"
     }
   },
   "additionalProperties": false

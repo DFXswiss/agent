@@ -1,7 +1,8 @@
 """Routes of merge grants, merge requests and the merge freeze (ADR-1660; feature `merge_requests`):
 
 - The lists of grants, requests and managers answer whole as before, or with `limit`, `before` or `state` one page with
-  the total (`pages`); the requests also with `repo` and `number`, those of one pull request.
+  the total (`pages`); the requests also with `repo` and `number`, those of one pull request, and the open
+  grants with `person`, those of one person.
 - `GET /v1/workgroups/{wg}/merge-grants` (`wg:read`), `POST /v1/workgroups/{wg}/merge-grants` and
   `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:member` and a live merge manager, never a session):
   `grants`.
@@ -34,6 +35,7 @@ from uuid import UUID
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_uuid
 from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -58,6 +60,20 @@ def _grants(context: HubContext, user: UUID, wg: UUID, page: pages.Asked | None)
         return grants.list_grants(connection, user, wg, page)
 
 
+def _only_person(person: str | None, state: str | None) -> tuple[str, dict[str, Any]] | None:
+    """The query's person, None without one; `400 request_invalid` at `/person` for another form than an ID, at
+    `/state` without `state=open`: only the open grants, at most `grants.MAX_OPEN`, have an index by person."""
+    if person is None:
+        return None
+    try:
+        found = cast(UUID, parse_uuid(person))
+    except ValueError:
+        raise HubError("request_invalid", detail={"pointers": ["/person"]}) from None
+    if state != grants.STATES[0]:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    return grants.only_person(found)
+
+
 @router.get(GRANTS, auth="browser", right="wg:read", read_resource="workgroup.merge_grants", feature=MERGE_REQUESTS)
 async def get_merge_grants(
     context: Context,
@@ -67,8 +83,9 @@ async def get_merge_grants(
     before: str | None = None,
     limit: str | None = None,
     state: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
-    page = pages.asked(before, limit, state, grants.STATES)
+    page = pages.asked(before, limit, state, grants.STATES, only=_only_person(person, state))
     return await asyncio.to_thread(_grants, context, cast(UUID, principal.principal_id), path_id(wg), page)
 
 
