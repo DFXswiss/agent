@@ -1,7 +1,7 @@
 # ADR-2721: Read the course of the subscriptions from prepared rows only
 
 Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 (option A for the two open points of V11), reversible by the owner.
-Point 7 amended 2026-12-26 by #2897: the backfill of a token file checks its samples before it writes, and `prepared` is read before the rows.
+Point 7 amended 2026-12-26 by #2897: the backfill of a token file checks its samples before it writes, and `prepared` is read before the rows; amended again by #2958: the check of the newest rows after a start.
 Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 and 4 and [ADR-091](091-subscriptions-at-a-glance.md) §3c; builds on the step tables of #2448 and their backfill of #2458.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
@@ -66,6 +66,8 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    So before it writes, a step takes the device's row of `hub.device_stream`, by which the device's pushes follow each other, without waiting for it, and checks that the read samples it used are still stored (`steps._hold_file`).
    When a push runs or a sample is gone, it writes nothing and leaves its cursor; the next step reads the samples again.
    The migration `20261226121933_subscription_step_repair` removes such rows an earlier backfill may have left, and only then lets it do the token files again.
+   An earlier hub release that still writes after the migration, or after a rollback, stores samples without their newest row.
+   So after each start the job `subscriptions.check_newest` goes once over the pairs of record and owner and of device and token file, and brings a newest row up to the newest stored sample; it works like the backfill, one pair per transaction, and never waits for a push.
 8. **The hub's start.**
    While the served pool opens its lanes it runs the summary's reads once, on the first connection it opens, for both lanes together and before any connection is lent (`pool.Rehearsed`, `subscriptions.rehearsal`).
    It reads for at most 100 persons with a live browser session, and 10 sessions of each, what a request without a course reads, then the prepared rows of every subscription and token file in the four lengths, in small statements of their own.
@@ -104,6 +106,8 @@ Rejected:
 - Of six requests at once right after such a restart with an empty disk cache some still go over 100 ms: 11 of 72 on four cores, at most 138 ms.
   Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
   That is a remaining violation of ADR-1191; this decision does not excuse it.
+  Several pages of the summary at once go over 100 ms without a restart as well, from three at once on: one takes about 23 ms of processor time and the hub's one process computes them in turn (#2958, [V11](../hub-call-inventory/V11.md)).
+- A push waits at most 4.0 ms for the device's row a step of the backfill holds ([F-PR2958](../hub-call-inventory/F-PR2958.md)).
 - A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
   The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.
   That too is a remaining violation of ADR-1191 and keeps V11 open; the disk is repaired in a task of its own, and until 2027-01-24 the red run `hub/models: subscriptions` is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)), by the owner's decision of 2026-12-26.

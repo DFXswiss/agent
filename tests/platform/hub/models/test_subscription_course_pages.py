@@ -18,9 +18,10 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.analysis.reads import MAX_DAYS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import coursepages, stepcourse, summary
+from agent_hub.subscriptions import coursepages, history, stepcourse, summary
 from tests.platform.hub.models.steps_support import filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_step_course import _reference, _Scene, _window
@@ -260,6 +261,47 @@ def test_a_course_asked_for_without_an_end_keeps_the_end_of_its_first_page(
     # a page asked for with an end does not continue a pass without one
     cursor = _get(scene.writer, params)["history_page"]["next"]
     assert _get(scene.writer, {**params, "until": until}, cursor)["history_page"]["restarted"] is True
+
+
+@pytest.mark.parametrize(
+    "longest",
+    [(timedelta(seconds=history.MAX_POINTS * 300), 300), (timedelta(days=MAX_DAYS), 21_600)],
+    ids=["most steps", "most days"],
+)
+def test_the_longest_course_without_an_end_comes_in_all_of_its_pages(
+    keys: Keys, scene: _Scene, pages: list[list[str]], monkeypatch: pytest.MonkeyPatch, longest: tuple[timedelta, int]
+) -> None:
+    """Review 2 of #2897: the span is as long as the hub allows at the first page; checked against the clock of a
+    later page it was too long (`400 request_invalid`). Its pages are checked against the end of their pass, also when
+    the pass starts again; a new course of that span is refused by then."""
+    monkeypatch.setattr(coursepages, "PAGE", 3)
+    length, step = longest
+    since = format_time(keys.hub.clock() - length)
+    params = {"names": scene.query["names"], "since": since, "step": str(step)}
+    countable = _countable(scene)
+    pages.clear()
+    answer = _get(scene.writer, params)
+    first = answer["history_page"]["next"]
+    span = [answer["general"]["history"][name] for name in ("since", "until", "step")]
+    while answer["history_page"]["next"] is not None:
+        keys.hub.clock.advance(7)
+        cursor = answer["history_page"]["next"]
+        answer = _get(scene.writer, params, cursor)
+        assert answer["history_page"]["restarted"] is False
+        assert [answer["general"]["history"][name] for name in ("since", "until", "step")] == span
+    assert [key for found in pages for key in found] == countable
+    # the pass is over: its cursor names no end any more, and the span is too long now
+    refused = scene.writer.browser.get(SUMMARY, params={**params, "cursor": first})
+    assert refused.status_code == 400
+    # a pass that starts again keeps the end
+    params["since"] = format_time(keys.hub.clock() - length)
+    first = _get(scene.writer, params)["history_page"]["next"]
+    keys.hub.clock.advance(7)
+    second = _get(scene.writer, params, first)
+    span = [second["general"]["history"][name] for name in ("since", "until", "step")]
+    again = _get(scene.writer, params, first)
+    assert again["history_page"]["restarted"] is True
+    assert [again["general"]["history"][name] for name in ("since", "until", "step")] == span
 
 
 def _value(rng: random.Random) -> float:
