@@ -54,7 +54,9 @@ def check_filters(connection: Any, user: UUID, filters: read.Filters) -> None:
 
 
 def _list(context: HubContext, user: UUID, filters: read.Filters, before: str | None, limit: int) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    # one snapshot for the page and its total
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         check_filters(connection, user, filters)
         return read.list_entries(connection, user, filters, before=before, limit=limit)
 

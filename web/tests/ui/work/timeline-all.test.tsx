@@ -214,7 +214,7 @@ describe('the full list of the timeline', () => {
     w.pages[''] = [];
     mountTimeline(w.t, `${timelinePath(w.t, '/all')}?parent=not-an-id`);
     await waitFor(() =>
-      expect(screen.getByTestId('timeline.page.empty')).toHaveTextContent('This topic has no epics yet.'),
+      expect(screen.getByTestId('timeline.page.empty')).toHaveTextContent('This topic has no epics yet:'),
     );
     expect(screen.getByTestId('timeline.page.title')).toHaveTextContent('Epics of Payments');
   });
