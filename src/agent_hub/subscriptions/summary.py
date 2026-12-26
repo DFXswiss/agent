@@ -193,6 +193,9 @@ class Query:
     the other one is null in the answer."""
     cursor: tuple[str, int] | None = None
     """The page of the course asked for (`cursor`, only with a span; `coursepages.cursor_of`), None: the first."""
+    open_end: bool = False
+    """The span was asked for without `until`: it ends at the time of the request, and every page of a pass at the
+    end of its first one (`coursepages.Pass.span`)."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -230,7 +233,8 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
     cursor = coursepages.cursor_of(params.get("cursor"))
     if cursor is not None and span is None:
         raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
-    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")), cursor)
+    ahead, variants = _ahead(params.get("ahead"), span), _variants(params.get("variant"))
+    return Query(names, span, ahead, variants, cursor, span is not None and until is None)
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -1407,18 +1411,18 @@ def read(
     )
     if query.span is None:
         return Inputs(rows)
-    span = query.span
     page = coursepages.select(
         user,
         query.cursor,
-        span=span,
+        span=query.span,
+        open_end=query.open_end,
         variants=query.variants,
         names=query.names,
         countable=[row for row in rows if not unverifiable(row)],
         lines=lines_of(rows, ms_of(now)),
         now=now,
     )
-    held = stepcourse.held(span, page.run.now)
+    held = stepcourse.held(page.run.span, page.run.now)
     return Inputs(rows, stepcourse.read(connection, user, page.rows, orgs, span=held, now=page.run.now), page)
 
 
