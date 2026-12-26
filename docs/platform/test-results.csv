@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T16:52:18Z,148.988,4,pass,
+hub/audit,2026-12-26T19:30:40Z,250.456,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-26T18:18:00Z,290.861,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-26T18:02:16Z,54.199,4,pass,
+hub/backup,2026-12-26T19:33:56Z,170.113,4,pass,
 
 hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
+hub/crypto and db,2026-12-26T19:21:06Z,216.930,4,pass,
 
 hub/dates and events,2026-12-26T15:14:55Z,372.863,4,fail,2027-01-09T00:00:00Z
 
@@ -123,7 +123,7 @@ hub/logs,2026-12-26T16:19:04Z,187.054,2,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
-hub/measuring runs,2026-12-26T17:55:39Z,110.032,2,fail,2027-01-10T00:00:00Z
+hub/measuring runs,2026-12-26T19:24:00Z,96.969,4,fail,2027-01-10T00:00:00Z
 
 hub/merging,2026-12-26T15:41:23Z,334.472,2,pass,
 
@@ -183,7 +183,7 @@ hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
 
 hub/pull request flow,2026-12-26T17:37:55Z,116.285,4,pass,
 
-hub/pulls,2026-12-26T18:02:23Z,217.555,2,fail,2027-01-05T00:00:00Z
+hub/pulls,2026-12-26T19:25:11Z,359.241,4,fail,2027-01-05T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
