@@ -442,6 +442,7 @@ def test_a_start_whose_image_is_replaced_during_its_clone_is_made_from_the_new_o
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sources = replace_the_image(monkeypatch)
+    world.bases["wp-t-wimg-1"] = 100  # larger than the VM's booked disk; the new image's base is not
 
     async def body(vms: WorkVms) -> WorkVm | None:
         created = await vms.request(session(), {"cpus": 4})
@@ -450,6 +451,8 @@ def test_a_start_whose_image_is_replaced_during_its_clone_is_made_from_the_new_o
     vm = world.run(body)
     assert vm is not None
     assert (vm.state, vm.image) == ("running", "wp-t-wimg-next")
+    assert vm.disk_gib < 100
+    assert f'.disk="{vm.disk_gib}GiB"' in world.sets[vm.lima_name]  # the row names the disk the VM really has
     assert sources == ["wp-t-wimg-1", "wp-t-wimg-next"]
     assert [call for call, _slot in world.calls if call in ("clone", "delete", "start")] == [
         "clone",
@@ -543,6 +546,29 @@ def test_the_sweep_deletes_orphan_instances_and_logs_a_failure(world: World) -> 
     assert "wp-t-wbase-0000" not in world.instances
     assert any("orphan_delete_failed" in line for line in world.logs)
     assert any("base_delete_failed" in line for line in world.logs)
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_the_sweep_of_slots_that_share_one_lima_home_keeps_the_vms_of_the_others(world: World, pooled: bool) -> None:
+    """In self mode a slot without a VM lists the VMs of every slot: only an instance without a row or pool entry is
+    an orphan."""
+    world.instances["wp-t-wvm-deadbeef"] = "Running"
+
+    async def body(vms: WorkVms) -> tuple[int, str]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        name = vm.lima_name
+        if pooled:  # the same instance as an entry of the pool
+            await records.update(vms.deps.db, vm.id, state="deleted", deleted_at=world.now)
+            entry = records.Pooled(name, vm.slot, vm.image, vm.memory_mib, "ready", world.now, vm.disk_gib)
+            await records.pool_add(vms.deps.db, entry)
+        world.slot_of.clear()  # every slot lists every instance
+        return await vms.sweep(), name
+
+    swept, name = world.run(body)
+    assert swept == 1
+    assert world.instances == {name: "Running"}
 
 
 def test_a_sweep_finds_a_row_that_changed_meanwhile(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

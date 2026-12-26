@@ -2767,7 +2767,8 @@ class WorkVms:
         except LimaError:
             raise error from None
         self.deps.log(f"runner.workvm image_replaced workvm_id={probe.id} image={ready}")
-        await records.update(self.deps.db, probe.id, image=ready)
+        # with the booked disk: the base of the new image may be smaller than the one before (`_clone_disk`)
+        await records.update(self.deps.db, probe.id, image=ready, disk_gib=probe.disk_gib)
         return replace(probe, image=ready)
 
     async def _clone_disk(self, lima: Lima, base: str, probe: WorkVm) -> WorkVm:
@@ -4983,15 +4984,14 @@ class WorkVms:
         orphans: list[tuple[int, Lima, str]] = []
         for slot, lima, instances in listed:
             marker = lima.prefix + "wvm-"
+            # also for a slot without a VM: in self mode every slot lists the one Lima home with the VMs of all slots
+            orphans += [(slot, lima, i.name) for i in instances if i.name.startswith(marker) and i.name not in known]
             if slot not in held:
                 if any(instance.name.startswith(lima.prefix + image.BASE_PREFIX) for instance in instances):
                     await self._end_bases(slot)
-                orphans += [(slot, lima, instance.name) for instance in instances if instance.name.startswith(marker)]
                 continue
             for instance in instances:
-                if instance.name.startswith(marker) and instance.name not in known:
-                    orphans.append((slot, lima, instance.name))
-                elif instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
+                if instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
                     async with self._base_lock(slot):
                         await self._delete_orphan(step, slot, lima, instance.name, kind="base")
         if not orphans or await self.volume_gone(step, f"orphans={len(orphans)}", evidence):
