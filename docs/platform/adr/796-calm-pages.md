@@ -601,15 +601,19 @@ It widens C3 from the landing pages to every page and changes C4:
 - A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
 - If there are more, one link with the total leads to a page of its own for this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
 - Only a page whose single purpose is one list has no limit of 10; it has search, filters and order (`FullListPage`).
-- A control such as "50 more entries – show", "Load more" or "Load all" exists nowhere: a list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document.
+- A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere: a list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document.
 - Loading while scrolling is the one way for the whole client, not numbered pages.
   The shared `WindowedList` already keeps a bounded window, the reading position, the focus and `aria-setsize`/`aria-posinset`, and the hub's lists page by cursor.
 - A failed read shows its error with "Try again"; that is no control for more.
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
-- A conversation is the single purpose of its view, so it has no limit of 10; its earlier messages come while scrolling as well.
+- The hub does the filter, the order or the grouping wherever it can.
+- Only where the content is sealed or the hub has no such order does a list page read the further pages by itself, one request at a time, and say how many it has read.
+- A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched.
+- Only a conversation (chat, transcript, messages) is the single purpose of its view and has no limit of 10; its older entries come while scrolling.
+- The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
 
 `/o/:org/pulls` has no exception to C3 any more while the feature `pulls_one_page` is on: each of its lists has ten entries and a list page, and the page is no full-list page.
-Its exceptions to C6 and C14 stay, and it may be higher than C2 allows.
+Its exceptions to C6 and C14 stay, and it may be higher than C2 allows (`C2_ACCEPTED` of `web/e2e/volume/calm.ts`).
 Where a section above gives a list on a page with other content more entries, or names a control for more, this section holds.
 The web client is brought to the rule area by area; the guard's list of open routes only shrinks, and a new list follows the rule from its first commit.
 

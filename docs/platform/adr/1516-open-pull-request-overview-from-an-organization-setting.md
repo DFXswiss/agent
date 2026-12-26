@@ -260,13 +260,16 @@ The rule, for the whole web client ([ADR-796](796-calm-pages.md) section 12, [06
 - A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
 - If there are more, one link with the total leads to a page of its own for this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
 - Only a page whose single purpose is one list has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
-- A control such as "50 weitere Einträge – anzeigen", "Load more" or "Load all" exists nowhere.
+- A control such as "50 weitere Einträge – anzeigen", "Load more", "Load all" or "Search further" exists nowhere.
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
 
 The decision how a list page brings further entries, for the whole client: it loads while scrolling and has no numbered pages.
 
 - The shared `WindowedList` already keeps a bounded window of rows, the reading position, the focus and `aria-setsize`/`aria-posinset`, and the hub's lists page by cursor, which knows no page number.
 - A failed read shows its error with "Try again"; that is no control for more.
+- The hub does the filter, the order or the grouping wherever it can.
+- Only where the content is sealed or the hub has no such order does a list page read the further pages by itself, one request at a time, and say how many it has read.
+- A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched.
 
 What it means for `/o/:org/pulls`:
 

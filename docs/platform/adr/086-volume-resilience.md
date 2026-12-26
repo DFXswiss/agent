@@ -88,6 +88,7 @@ Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organiz
   Amended 2026-12-26: "Load more" is gone, the next page is read while scrolling; a list on a page that shows anything else as well loads at most its 10 entries.
   A title search (decrypted in the browser) scans at most 10 further pages per request and
   says "Searched 2 000 of N tasks – search further".
+  Amended 2026-12-26: "search further" is no control any more; the next step of at most 10 pages starts by itself while scrolling, and the list says how far it has searched.
 - **Terminal:** chunks are kept in arrays that grow by push (no copy per chunk); follow mode keeps the newest 8 MiB of
   output in memory and the xterm scrollback is 10 000 lines; history mode loads pages around the chosen position.
   Older output is reloaded from the hub, never lost.

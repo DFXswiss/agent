@@ -135,7 +135,7 @@ The review does not change files.
   If there are more, one link with the total ("Alle 137 anzeigen" / "Show all 137") leads to a page of its own for this list, which keeps the chosen filters.
   Only a page whose single purpose is one list has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
   A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document; this is the one way for the whole client, and there are no numbered pages.
-  A control such as "50 more entries – show", "Load more" or "Load all" exists nowhere.
+  A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere.
   A failed read shows its error with "Try again", which is no such control.
   The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
   The web client is brought to this rule area by area; the guard's list of open routes only shrinks, and a new list follows the rule from its first commit.

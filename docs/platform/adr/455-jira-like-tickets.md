@@ -5,7 +5,7 @@ number beside the unique text field of §2, the `blocks` link of §4 as the depe
 with a query beside the saved views of §6, the new fields in the table, the history and the import, and the table's
 sorts, group counts and ranges over values the hub holds – the day ranges of §6 among them – evaluated by the hub;
 the package that changes a statement of this ADR names it in its own pull request
-Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: no button "load all" exists; for an order or a grouping the hub cannot make, the table reads the further pages by itself and says how many it has read.
+Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: no button "load all" exists; where the content is sealed or the hub has no such order, the table reads the further pages by itself, one request at a time, and says how many it has read.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

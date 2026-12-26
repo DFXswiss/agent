@@ -217,7 +217,7 @@ For a change of the web client each of these is a defect:
   The same holds for a list with more entries that lacks the one link "Show all {n}" with the total to a page of its own, or whose link loses the chosen filters.
   Only a page whose single purpose is one list has no limit of 10.
   The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
-- A control brings further entries of a list, such as "50 more entries – show", "Load more" or "Load all", or a list page has numbered pages (C4).
+- A control brings further entries of a list, such as "50 more entries – show", "Load more", "Load all" or "Search further", or a list page has numbered pages (C4).
   A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document ([06-web.md section 12.4](docs/platform/spec/06-web.md#124-lists-and-time)).
   "Try again" beside the error of a failed read is no such control.
 - Each violation of the two points above blocks the merge: it is a finding of the class `merge_blocker` with the harm `rule`.

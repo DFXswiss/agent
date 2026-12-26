@@ -1940,14 +1940,15 @@ This situation view keeps its row entries and has no view switch.
 **Bounded search.**
 Titles are encrypted, so the title search filters the loaded rows ("My tasks" does not: the hub
 applies it, above).
-One search request
-(a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
+One step of the search
+(a new search text or filter starts the first) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
 once 50 rows match or no list has a further page; a load already running is awaited, a replaced request stops.
 Then the
 list says "Searched the N most recent tasks."
-("Searched X of N tasks." once the hub reports a total) with a "Search
-further" button that starts the next request of at most 10 pages.
-While a search is active, scrolling reads no further page; the search goes on with "Search further".
+("Searched X of N tasks." once the hub reports a total).
+The next step of at most 10 pages starts by itself when the end of the results comes into view while scrolling, so results
+that do not fill the view are searched further at once; there is no button for it.
+Once no list has a further page, the list says that every task was searched.
 
 **Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), E-41).**
 Beside the composer of §5.1 and in §5.1a,
@@ -2054,8 +2055,8 @@ table (`TableView`) or the board as further modes of the same view:
   The list shows them all.
 - Sort by every column (a click on the header: ascending, descending, none).
   Activity, creation and urgency descending
-  are hub orders; every other order sorts the loaded rows: the table then reads the further pages by itself, one after the other,
-  and says how many tasks it has read.
+  are hub orders; every other order sorts the loaded rows: the table then reads the further pages by itself, one
+  request at a time, and says how many tasks it has read.
   While grouped it does the same to count the groups, also in a hub order.
   The hub's order of a query part over the number, urgency, creation or last activity, which ADR-906 invariant 7 makes
   the table's (WM-25), is not sent yet: no index serves it, so each page reads and sorts every task of the workgroup
@@ -2774,7 +2775,7 @@ The task list links here
   "Add link": the kind and a
   task picked by number or by title among the task lists of the readable workgroups – also one not loaded yet: the
   bounded search of §5.1a reads further pages until the number's task or a page of title matches is found (at most
-  `SCAN_PAGES` pages per request, with "Searched the N most recent tasks." and "Search further") –,
+  `SCAN_PAGES` pages per step, with "Searched the N most recent tasks."; the next step starts by itself while scrolling) –,
   `POST /v1/tasks/{task}/links` on this task (the inverse kinds "is blocked by" and "is duplicated by" with
   `direction: in`).
   A hub without the routes (404) shows "The hub does not support links between tasks yet."
@@ -2900,11 +2901,11 @@ blocks (§12.3c).
   "Change the parent" opens the picker: the hub's tasks
   one level above (an epic above a standard task, a standard task above a sub-task, built-in and own types of that
   level) in the task's workgroup other than the task itself - the task list with the hub part of a query, 50 a page, at
-  most 4 pages ("Search further", "N tasks one level above searched.", "Every task one level above was searched.") -
+  most 4 pages, each read by itself while scrolling ("N tasks one level above searched.", "Every task one level above was searched.") -
   filtered by a word of the title (titles are sealed: D-906-11 case 1), a number (`12`, `#12`: the hub's query) or a
   key (resolved through the hub, §5.2e "Keys"); a key of another level or workgroup says so, a former key is named
   one.
-  How far its search went is said by the shared status of a bounded search (`ScanStatus` of the task lists), which keeps "Search further" while a page of the picker is read.
+  How far its search went is said by the shared status of a bounded search (`ScanStatus` of the task lists), which says so while a page of the picker is read.
   "Remove the parent" for a standard task; a sub-task always keeps one.
   `PUT …/fields` with `parent_id`; `409 hierarchy` reads "… is not one level above it in the same workgroup."
 - **Epic** (`task.epic`, `task.color`): on an epic, a writer chooses its colour among the eight label colours (buttons
@@ -2942,8 +2943,7 @@ blocks (§12.3c).
   never falls to the body.
   A control that reads again keeps the focus while it reads or hands it on before it goes: "Read the parent again"
   stays (`aria-disabled`) until the parent arrives and then gives it to the parent's link; "Search again" of a number
-  gives it to the picker's search field; "Search further" stays (`aria-disabled`) while a page is read and, gone after
-  the last or the fourth page, gives it to the search field; "Read the children again" stays until the children are
+  gives it to the picker's search field; a page the picker reads while scrolling never takes the focus; "Read the children again" stays until the children are
   read and then gives it to the section; "Try again" of the full list's first page gives it to the page's search field.
   The step that asks for a resolution takes the focus on its group while the resolutions are read, the retry when
   their read failed ("Read the resolutions again"), the first resolution once they arrive while the focus is still in
@@ -3013,11 +3013,11 @@ The tab "Costs" is the one place of the charges (their total, per session the to
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
 Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
-The tab is the design's card "History" with a capped card table (at most 480 px from `md`, the head of its columns sticky at its top, every row reachable): When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
+The tab is the design's card "History" with a capped card table (its first ten entries, the others on its list page, §12.3c C3): When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
 On a phone the time and who stand on one line and the change below.
 Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
 When a source has more pages than are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only the newest N sealed field events of this task were read …".
-The entries are a windowed list (list `task.history`, ADR-086).
+On the list page the entries are a windowed list (list `task.history`, ADR-086).
 A refused audit read (for example `403`) is the reason with "Try again".
 Entries: created, captured or imported (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded").
 Further entries: status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).
@@ -3182,8 +3182,8 @@ table: Session (the name indented 16 px a level, the link to `/o/:org/s/:session
 (the relative time, the exact time on demand) and Status (ring and word), and the row menu with "Start tmux" (below) and
 "Details": a sheet with the device and its reachability, the runtime, the usage, the role, who triggered the session,
 why the hub ended it, how many subagents it started, a subagent's identity and purpose.
-The table is capped at 480 px from `md` with its head in view and every row reachable by scrolling.
-The tree is flattened depth first (the depth indents a row) into a
+The tab shows the first ten rows, and "Show all {n}" leads to the list page of the task's sessions (§12.3c C3).
+The tree is flattened depth first (the depth indents a row), on the list page into a
 windowed list `task.sessions` (100 rows at first, 50 per move, at most 200 rendered); one selector delivers the task's
 sessions and their usage, rows are memoized.
 The reachability of the sessions' devices is read once for the list
@@ -3292,8 +3292,8 @@ View type of the UI health report: `starts`.
 word), When (the relative time) and the row menu, whose "Details" opens the dialog with the operation's card (subject,
 facts, errors, who did it), its transitions (with the log time), decrypted params and result, with
 the same readable views of issue and pull request lists and of a read issue as the chat card (§5.2).
-The table is capped at 480 px from `md` with its head in view and every row reachable by scrolling.
-The rows are a windowed list `task.operations` (100 rows at first, 50 per move, at most 200 rendered); older pages
+The tab shows the first ten rows, and "Show all {n}" leads to the list page of the task's operations (§12.3c C3).
+On the list page the rows are a windowed list `task.operations` (100 rows at first, 50 per move, at most 200 rendered); older pages
 (50 each) are loaded while scrolling, when the window reaches the loaded end.
 One selector builds the views of the task's
 operations (memoized per row and per operation's events).
@@ -6767,9 +6767,10 @@ A **list page** is a sub-page whose single purpose is one list.
 - A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
 - If there are more, one link with the total leads to the list page of this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
 - Only a list page has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
-- A control such as "50 more entries – show", "Load more" or "Load all" exists nowhere: a list page brings further entries by itself while scrolling (§12.4).
+- A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere: a list page brings further entries by itself while scrolling, and a search goes on the same way (§12.4).
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
-- A conversation is the single purpose of its view and has no limit of 10; its earlier messages come while scrolling as well.
+- Only a conversation (chat, transcript, messages) is the single purpose of its view and has no limit of 10; its older entries come while scrolling.
+- The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
 - Where another section of this document still gives such a list more entries or a control for more, this rule holds.
 - The web client is brought to the rule area by area; the guard's list of open routes only shrinks, and a new list follows the rule from its first commit.
 
@@ -6868,11 +6869,12 @@ On a list page the window moves by itself while scrolling: near either end of th
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
-The one exception is a filter, an order or a grouping the hub cannot make: it needs every row, so the list then reads the
-further pages by itself and says how many it has read.
-The bounded title search keeps its own limit and its "Search further" (§5.1a).
+The hub does the filter, the order or the grouping wherever it can.
+The one exception is a list page whose content is sealed or whose order the hub does not have: it needs every row, so the
+list then reads the further pages by itself, one request at a time, and says how many it has read.
+A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched (§5.1a).
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",
-"Load more" or "Load all"; "Jump to the newest" stays, because it leads back and brings no further entries.
+"Load more", "Load all" or "Search further"; "Jump to the newest" stays, because it leads back and brings no further entries.
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least
