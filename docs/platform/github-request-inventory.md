@@ -142,7 +142,7 @@ Verdicts that hold only once a query on the stored deliveries confirms them; unt
 
 Readers outside the plan whose facts deliveries carry ([other-components.md](github-request-inventory/other-components.md) section 7):
 
-- The release gate workflow, on a cron every 15 minutes and on four events, reads runs, jobs, comments and statuses with the workflow's own token.
+- The release gate workflow, on the events of the release pull request into `main`, reads runs, jobs, comments and statuses with the workflow's own token.
 - The Review 1 gate workflow, the release pull request automation, the run of every heavy suite and the monitoring host's exporter of the Actions queue.
 - A workflow cannot read the hub's stored deliveries, so these stay until the platform takes such a job over; they spend no budget of the platform.
 
