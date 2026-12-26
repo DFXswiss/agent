@@ -92,6 +92,8 @@ BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]
 """A branch of a release rule: segments of letters, digits, `.`, `_` and `-` that start with a letter or digit."""
 ORG_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]")
 """The form of an organization's unique name (ADR-2813), so nothing else of the hub's answer gets into an address."""
+NO_ORG_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+"""The form of a UUID, which no unique name has (`common.json#/$defs/org_unique_name`)."""
 ORG_PAGE = re.compile(r"https://[^/?#]+/o/([^/?#]+)/")
 """The start of a `task_url` below the page of an organization, with the organization as it is written there."""
 DEFAULT_API = "https://api.github.com"
@@ -228,6 +230,8 @@ def org_name_of(value: object) -> OrgName | None:
     if not isinstance(org, str) or UUID.fullmatch(org) is None:
         return None
     if name is not None and (not isinstance(name, str) or ORG_NAME.fullmatch(name) is None):
+        return None
+    if name is not None and NO_ORG_NAME.fullmatch(name) is not None:
         return None
     return OrgName(org, name)
 

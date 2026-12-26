@@ -764,7 +764,9 @@ class HubFake:
         if not self.orgs[org].log.state.is_admin(cast(str, request.user)):
             return 403, {"error": "forbidden"}
         name = (body["unique_name"] or "").lower()
-        if body["unique_name"] is not None and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]", name) is None:
+        fits = re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]", name) is not None
+        is_uuid = re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", name) is not None
+        if body["unique_name"] is not None and (not fits or is_uuid):
             return 400, {"error": "params_invalid", "detail": {"pointers": ["/unique_name"]}}
         had = self.unique_names.setdefault(org, [])
         if name and any(name in names for other, names in self.unique_names.items() if other != org):

@@ -199,6 +199,7 @@ def test_the_builder_replaces_only_the_organization_of_the_task() -> None:
         {"org_id": ORG, "unique_name": 5},
         {"org_id": ORG, "unique_name": "a/b"},
         {"org_id": ORG, "unique_name": "DFX"},
+        {"org_id": ORG, "unique_name": FOREIGN},  # the form of a UUID is no name
     ],
 )
 def test_a_name_out_of_form_gets_into_no_link(value: object) -> None:

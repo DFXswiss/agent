@@ -389,6 +389,7 @@ def test_a_right_lost_while_the_change_waits_refuses_it(
     world: World,
     draft: OrgDraft,
     published: publish.MemoryPublisher,
+    *,
     lost: LiteralString,
     first: str | None,
     name: str | None,
