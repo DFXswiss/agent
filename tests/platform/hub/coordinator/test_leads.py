@@ -553,6 +553,10 @@ def test_a_start_that_is_late_is_logged_audited_and_named_once(ops: Ops, caplog:
         (REPO, "none", {"light_missing": True}, True, True),
         (REPO, "none", {"light_missing": True, "light_unread": True}, False, False),
         (REPO, "none", {"light_missing": False}, False, False),
+        # the hub starts none for a fork or a draft a person holds
+        (REPO, "none", {"light_missing": True, "fork": False, "draft_hold": "none"}, False, True),
+        (REPO, "none", {"light_missing": True, "fork": True}, False, False),
+        (REPO, "none", {"light_missing": True, "draft_hold": "held"}, False, False),
     ],
 )
 def test_the_light_checks_are_absent_only_where_the_hub_knows_it(

@@ -899,10 +899,13 @@ def light_absent(repo: str, rollup: str | None, kept: dict[str, Any] | None, unr
     """The hub knows that no light check of the head has a run (`machine.Facts.light_absent`). Where the platform's CI
     controller runs them (`light.platform_runs`), the head has no check at all (`rollup`, `hub.core_pull.ci`), read
     while the reader reads; elsewhere the usable facts of the head name a required workflow without a run
-    (`light_missing`) and their build could read the runs (`hubfacts.LIGHT_UNREAD`)."""
+    (`light_missing`) and their build could read the runs (`hubfacts.LIGHT_UNREAD`). There the hub starts none for the
+    head of a fork or a draft a person holds (`agent_hub.prflow.plan`), so none is owed."""
     if light.platform_runs(repo):
         return rollup == "none" and not unreadable
-    return kept is not None and kept.get("light_missing") is True and kept.get(hubfacts.LIGHT_UNREAD) is not True
+    if kept is None or kept.get("fork") is True or kept.get("draft_hold", "none") != "none":
+        return False
+    return kept.get("light_missing") is True and kept.get(hubfacts.LIGHT_UNREAD) is not True
 
 
 def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
