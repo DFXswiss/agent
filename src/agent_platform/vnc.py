@@ -392,32 +392,39 @@ async def hand_over(
                 challenge = await asyncio.wait_for(greet(device), pair_seconds)
             except (Refused, SocketClosed, TunnelBroken, TimeoutError):
                 return "refused"
-            viewers = Viewers(lambda reader, writer: challenged(reader, writer, challenge))
-            port = await viewers.listen()
-            try:
-                opener(port)
-                try:
-                    reader, writer, response = await asyncio.wait_for(device.hold(viewers.chosen), accept_seconds)
-                except TimeoutError:
-                    return "not_opened"
-                except (Refused, SocketClosed, TunnelBroken):
-                    return "refused"
-                finally:
-                    viewers.stop()
-                try:
-                    taken = await asyncio.wait_for(accepted(device, response), pair_seconds)
-                except (Refused, SocketClosed, TunnelBroken, TimeoutError):
-                    refuse(writer, UNREACHABLE)
-                    return "refused"
-                if not taken:
-                    refuse(writer)
-                    return "password"
-                writer.write(ACCEPTED + device.buffer)
-                return await splice(reader, writer, socket, device.tunnel)
-            finally:
-                await viewers.close()
+            return await _answered(device, challenge, opener, accept_seconds, pair_seconds)
         finally:
             device.stop()
+
+
+async def _answered(
+    device: DeviceStream, challenge: bytes, opener: Opener, accept_seconds: float, pair_seconds: float
+) -> str:
+    """The viewer's part of `hand_over`: start it, give the device its answer to `challenge` and join the two."""
+    viewers = Viewers(lambda reader, writer: challenged(reader, writer, challenge))
+    port = await viewers.listen()
+    try:
+        opener(port)
+        try:
+            reader, writer, response = await asyncio.wait_for(device.hold(viewers.chosen), accept_seconds)
+        except TimeoutError:
+            return "not_opened"
+        except (Refused, SocketClosed, TunnelBroken):
+            return "refused"
+        finally:
+            viewers.stop()
+        try:
+            taken = await asyncio.wait_for(accepted(device, response), pair_seconds)
+        except (Refused, SocketClosed, TunnelBroken, TimeoutError):
+            refuse(writer, UNREACHABLE)
+            return "refused"
+        if not taken:
+            refuse(writer)
+            return "password"
+        writer.write(ACCEPTED + device.buffer)
+        return await splice(reader, writer, device.socket, device.tunnel)
+    finally:
+        await viewers.close()
 
 
 async def join(

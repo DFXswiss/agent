@@ -31,10 +31,11 @@ def desk(world: World) -> Desk:
     return Desk.build(world)
 
 
-def _open(desk: Desk, user: Actor, **options: Any) -> str:
+def _open(desk: Desk, user: Actor, *, slot: str | None = None) -> str:
     body = {"kind": "login", "id": uuid7()}
-    envelope = desk.request(user, desk.scene.device, "vnc.open", body=body, **options)
-    response = desk.send(user, envelope)
+    envelope = desk.request(user, desk.scene.device, "vnc.open", body=body)
+    sent = {"envelope": envelope} if slot is None else {"envelope": envelope, "slot": slot}
+    response = user.browser.post("/v1/device-requests", json=sent)
     assert response.status_code == 200, response.text
     return str(envelope["header"]["id"])
 
@@ -146,8 +147,9 @@ def _pass(user: Actor, request_id: str) -> str:
 
 def _helper(live: LiveHub, request_id: str, token: str | None) -> ClientConnection:
     """The helper on the person's computer: no signature, only the pass."""
+    path = f"/v1/vnc/{request_id}/helper"
     opener = ws_connect(
-        f"ws://127.0.0.1:{live.port}/v1/vnc/{request_id}/helper",
+        f"ws://127.0.0.1:{live.port}{path}",
         additional_headers={} if token is None else {"Agent-Screen-Pass": token},
         open_timeout=10,
         max_size=2**20,
@@ -166,7 +168,8 @@ def _helper_refused(live: LiveHub, request_id: str, token: str | None) -> None:
 def test_the_persons_pass_joins_the_helper_with_the_device_once(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
     """ADR-106 section 3a: the web page's pass opens the client end of exactly this request, for one use."""
     writer, device = desk.scene.writer, desk.scene.device
-    request_id, other = _open(desk, writer), _open(desk, writer)
+    # two screens, so two slots: a second request of one slot would end the first
+    request_id, other = _open(desk, writer, slot=uuid7()), _open(desk, writer, slot=uuid7())
     replaced, token = _pass(writer, request_id), _pass(writer, request_id)
     for wrong in (None, "", "not-a-pass", replaced):
         _helper_refused(live, request_id, wrong)
@@ -203,7 +206,8 @@ def test_only_the_person_gets_a_pass(hub: HubHarness, live: LiveHub, desk: Desk)
     request_id = _open(desk, writer)
     assert reader.browser.post(f"/v1/vnc/{request_id}/passes", json={}).status_code == 404
     assert writer.browser.post("/v1/vnc/not-a-request/passes", json={}).status_code == 404
-    assert writer.browser.post(f"/v1/vnc/{request_id}/passes", json={"seconds": 600}).status_code == 400
+    longer = writer.browser.post(f"/v1/vnc/{request_id}/passes", json={"seconds": 600}, extensions={"contract": False})
+    assert longer.status_code == 400
     agent = stored_agent(hub, uuid.UUID(writer.id), state="active").client(hub)
     assert agent.post(f"/v1/vnc/{request_id}/passes", json={}).status_code == 403
     login = desk.request(writer, desk.scene.device, "claude.login", body={"mode": "manual"})

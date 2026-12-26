@@ -1297,6 +1297,10 @@ PUT /v1/vault/items/{id}/vm/sessions/{session},3.9,2026-12-24T19:16:06.431Z,
 
 GET /v1/vnc/{request},1.2,2026-12-24T19:16:06.431Z,
 
+GET /v1/vnc/{request}/helper,0.6,2026-12-26T12:40:22.518Z,
+
+POST /v1/vnc/{request}/passes,5.4,2026-12-26T12:37:43.542Z,
+
 GET /v1/whiteboards,61.5,2026-12-24T08:55:43.437Z,
 
 GET /v1/whiteboards/{entry}/history,2.5,2026-12-24T20:39:45.714Z,

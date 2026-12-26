@@ -2925,6 +2925,10 @@
     "web/src/core/browser/shape.ts": [
       "web/tests/core/browser/shape.test.ts"
     ],
+    "web/src/core/browser/takeover.ts": [
+      "web/tests/core/browser/takeover.test.ts",
+      "web/tests/ui/browser-takeover.test.tsx"
+    ],
     "web/src/core/browser/watchlist.ts": [
       "web/tests/core/browser/watchlist.test.ts",
       "web/tests/core/account/browser.test.ts",

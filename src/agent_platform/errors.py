@@ -407,7 +407,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "link_invalid"): (
         'The handler takes only the links of the web\'s buttons: "tmux starten", exactly '
-        "`dfx-agent://open?task=<task_id>&session=<session_id>`, and \"Bildschirm übernehmen\" "
+        '`dfx-agent://open?task=<task_id>&session=<session_id>`, and "Bildschirm übernehmen" '
         "(`dfx-agent://screen?...`); nothing else is opened."
     ),
     ("invalid_argument", "screen_not_opened"): (
@@ -524,8 +524,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "human_only"): (
         "Only a person does this, and this tool acts with an identity of its own. A login's check for humans: the user "
         'clicks into the picture in the web ("Meine Abos"); an agent may only give the automation up (`subscriptions '
-        "check --relay`). The screen of a platform browser: `agent-platform vnc --session <session_id>` opens its page, "
-        'where the user presses "Bildschirm übernehmen".'
+        "check --relay`). The screen of a platform browser: `agent-platform vnc --session <session_id>` opens its "
+        'page, where the user presses "Bildschirm übernehmen".'
     ),
     ("invalid_argument", "owner_only"): (
         "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "

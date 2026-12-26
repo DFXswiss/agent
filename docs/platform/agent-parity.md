@@ -2368,6 +2368,9 @@ persons.
 - Step: action:screen-take-over
   - Way without a person: `browser show`, `browser frames` (an agent watches the screen; taking it over is for the person by design, never a model, ADR-106 §1: `vnc --session` opens the page with the button for the person)
   - Kind: outside
+- Step: next:screen_not_opened
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen; only the person's own click on the page makes a link that opens it, ADR-106 §3a)
+  - Kind: outside
 - Step: next:vnc_target
   - Way without a person: `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay`
   - Kind: outside

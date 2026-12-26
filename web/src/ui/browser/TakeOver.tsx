@@ -59,22 +59,24 @@ function Offered({
   const [failed, setFailed] = useState<string | null>(null);
   const waiting = useRef<() => void>(() => undefined);
   const shown = useRef(true);
-  const openViewer = useCallback(async () => {
+  const openViewer = useCallback(() => {
     waiting.current();
-    try {
-      const pass = await screenPass(app.tasks, request);
-      if (!shown.current) return;
-      setFailed(null);
-      waiting.current = followWithHandler(screenLink(request, pass, key), 'browser.takeover.link', (taken) =>
-        setMissing(!taken),
-      );
-    } catch (error) {
-      if (shown.current) setFailed(requestErrorCode(error));
-    }
+    screenPass(app.tasks, request).then(
+      (pass) => {
+        if (!shown.current) return;
+        setFailed(null);
+        waiting.current = followWithHandler(screenLink(request, pass, key), 'browser.takeover.link', (taken) =>
+          setMissing(!taken),
+        );
+      },
+      (error: unknown) => {
+        if (shown.current) setFailed(requestErrorCode(error));
+      },
+    );
   }, [app, request, key]);
   useEffect(() => {
     shown.current = true;
-    void openViewer();
+    openViewer();
     return () => {
       shown.current = false;
       waiting.current();
@@ -105,12 +107,7 @@ function Offered({
           {t('browser.takeover.missing', { command: INSTALL_COMMAND })}
         </p>
       )}
-      <button
-        type="button"
-        className={SECONDARY}
-        onClick={() => void openViewer()}
-        data-testid="browser.takeover.reopen"
-      >
+      <button type="button" className={SECONDARY} onClick={openViewer} data-testid="browser.takeover.reopen">
         {t('browser.takeover.reopen')}
       </button>
     </div>
