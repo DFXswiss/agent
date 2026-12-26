@@ -13,6 +13,7 @@ request `staging` -> `main` is the single merge order.
 - `canary`: the canary task of a rollout on one closed device (section 13); its hold in the scheduler is
   `agent_hub.scheduler.canary`.
 - `review_page`, `review_runs`: the release review and the security review a person starts on the page of the release
-  pull request, of every core repository (`GET /v1/orgs/{org}/release-reviews`, `release_review` of `POST /v1/tasks`).
+  pull request, of every core repository (`GET /v1/orgs/{org}/release-reviews`, `release_review` of `POST /v1/tasks`);
+  `review_close`, `signals`: the task of a replaced one, closed right after the answer.
 - `update`: the update of one closed device by its own update service (section 14).
 """

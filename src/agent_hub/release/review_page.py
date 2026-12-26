@@ -26,24 +26,27 @@ own `staging` (`_Pull.own`).
 forbidden`, `no_grant`), the pull request is open and known to be the repository's own (`409 conflict`, `not_open`), the
 request names the present head (`stale_head`) and the base, the range and the earlier review `view` answers now
 (`stale_base`), no review of the type runs or passed at the head (`exists`), and the hub takes release records
-(`records_off`: without them the session could only post its text). An unfinished review is ended and its task closed.
+(`records_off`: without them the session could only post its text). An unfinished review is ended in the same
+transaction, so it takes no result any more; its task is closed right after the answer (`review_close`, ADR-1191).
 Who may ask at all - a person, never an agent - is the caller's check (`agent_hub.tasks.service`).
 
-**Lock order** as everywhere: the global audit lock, the replaced review's task, the pull request's row, the reviews.
-All starts hold the audit lock, so of two at once the second finds the first; the index `release_review_running` says
-the same.
+**Lock order** as everywhere: the global audit lock, the pull request's row, the reviews. All starts hold the audit
+lock, so of two at once the second finds the first; the index `release_review_running` says the same. Every writer of a
+task, a session, an operation and a review holds it too, so what the start reads once under it stays true until its
+commit; the pull request, whose reader takes no such lock, has its row held (`_PULL_HELD`).
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, append_audits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
@@ -51,14 +54,13 @@ from agent_hub.merging import grants
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
 from agent_hub.records import kinds
-from agent_hub.release import review_runs
+from agent_hub.release import review_close, review_runs
 from agent_hub.release.review_runs import ENDED, FAILED, PASSED, RUNNING, Run
 from agent_hub.sessions.derive import CLOSED, SUSPENDED
 from agent_hub.sessions.derive import FAILED as SESSION_FAILED
 from agent_hub.sessions.derive import IDLE as SESSION_IDLE
 from agent_hub.sessions.derive import STOPPED as SESSION_STOPPED
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, audit, close_task, lock_task
 
 Connection = psycopg.Connection[Any]
 BASE = "main"
@@ -67,6 +69,8 @@ TYPES = (RELEASE_REVIEW, SECURITY_REVIEW)
 """The reviews of a release, in the order of the answer."""
 NOT_STARTED, UNFINISHED, OUTDATED = "not_started", "unfinished", "outdated"
 STARTABLE = frozenset({NOT_STARTED, FAILED, UNFINISHED, OUTDATED})
+TASK_CLOSED = "task_closed"
+"""Why a review is unfinished whose task is closed already: nothing is left to close when it is replaced."""
 IDLE = timedelta(minutes=15)
 """How long nothing happens in a resting review before it counts as unfinished."""
 START_IN_MAX = 10
@@ -136,7 +140,7 @@ _INSERT = (
     " RETURNING task_id"
 )
 _END = (
-    "UPDATE hub.release_review_run SET state = 'ended', reason = %s, updated_at = %s"
+    "UPDATE hub.release_review_run SET state = 'ended', reason = %s, closing = %s, updated_at = %s"
     " WHERE task_id = %s AND state = 'running'"
 )
 
@@ -204,7 +208,7 @@ def _why(connection: Connection, task: UUID, now: datetime) -> str | None:
     """Why the running review of `task` is unfinished (module docstring); None while it is at work."""
     row = connection.execute(_ALIVE, (task,)).fetchone()
     if row is None or row[0] == CLOSED:
-        return "task_closed"
+        return TASK_CLOSED
     main, working, open_operation = row[1:4]
     if main in (SESSION_FAILED, SESSION_STOPPED):
         return f"session_{main}"
@@ -213,12 +217,12 @@ def _why(connection: Connection, task: UUID, now: datetime) -> str | None:
     return "session_idle" if rests and last is not None and last <= now - IDLE else None
 
 
-def _reviews(connection: Connection, pull: _Pull, now: datetime) -> list[_Review]:
-    """The two reviews of the pull request at its present head, in the order of `TYPES`."""
-    params = {"types": list(TYPES), "repo": pull.repo, "number": pull.number, "head": pull.head}
+def _reviews(connection: Connection, pull: _Pull, now: datetime, types: Sequence[str] = TYPES) -> list[_Review]:
+    """The reviews of `types` of the pull request at its present head, in their order."""
+    params = {"types": list(types), "repo": pull.repo, "number": pull.number, "head": pull.head}
     found = []
     width = len(_COLUMNS.split(", "))
-    for kind, row in zip(TYPES, connection.execute(_RUNS, params).fetchall(), strict=True):
+    for kind, row in zip(types, connection.execute(_RUNS, params).fetchall(), strict=True):
         present = None if row[0] is None else _Row(*row[:width])
         earlier = None if row[width] is None else _Row(*row[width:])
         why = _why(connection, present.task, now) if present is not None and present.state == RUNNING else None
@@ -306,11 +310,6 @@ def _refuse(reason: str) -> HubError:
     return HubError("conflict", detail={"reason": reason})
 
 
-def _of(review: _Review | None) -> _Row | None:
-    """The unfinished review at the head a new one replaces; None when none runs any more."""
-    return None if review is None or review.why is None else review.shown
-
-
 def start(
     connection: Connection,
     asked: Asked | None,
@@ -330,15 +329,10 @@ def start(
     connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     if grants.covering(connection, wg, person=user, repo=asked.repo, base=BASE, now=now) is None:
         raise HubError("forbidden", detail={"reason": "no_grant"})
-    place = TYPES.index(asked.type)
-    before = _pull(connection, org, asked.repo, asked.number)
-    replaced = None if before is None else _of(_reviews(connection, before, now)[place])
-    if replaced is not None:
-        lock_task(connection, replaced.task)  # before the pull request's row (module docstring, lock order)
     pull = _pull(connection, org, asked.repo, asked.number, held=True)
     if pull is None or not pull.open or not pull.own:
         raise _refuse("not_open")
-    review = _reviews(connection, pull, now)[place]
+    [review] = _reviews(connection, pull, now, (asked.type,))
     built = None if review.builds_on is None else review.builds_on.task
     facts = Asked(pull.full_name, pull.number, asked.type, pull.head, pull.base_sha or "", review.from_sha or "", built)
     if asked.head_sha != pull.head:
@@ -349,11 +343,16 @@ def start(
         raise _refuse("exists")
     if not kinds.stored(switches, "release"):
         raise _refuse("records_off")
-    old = _of(review)
+    old = None if review.why is None else review.shown
+    audits = []
     if old is not None:
-        if replaced is None or old.task != replaced.task:  # it came to rest between the two reads: the next click
+        closing = review.why != TASK_CLOSED
+        if connection.execute(_END, (review.why, closing, now, old.task)).rowcount != 1:
             raise _refuse("exists")
-        _end(connection, asked, pull, old, reason=cast(str, review.why), org=org, user=user, now=now, effects=effects)
+        if closing:
+            review_close.mark(effects)
+        ended = Run(old.task, org, old.wg, pull.repo, pull.full_name, pull.number, asked.type, BASE, old.head, ENDED)
+        audits.append(review_runs.audit_row(ended, ENDED, now, user=user, reason=review.why))
     params = {
         "task": task,
         "org": org,
@@ -372,32 +371,5 @@ def start(
     if connection.execute(_INSERT, params).fetchone() is None:
         raise _refuse("exists")
     run = Run(task, org, wg, pull.repo, pull.full_name, pull.number, asked.type, BASE, pull.head, RUNNING)
-    review_runs.audit(connection, run, "started", now, user=user)
+    append_audits(connection, [*audits, review_runs.audit_row(run, "started", now, user=user)])
     effects.org_frame(org, frames.FRAME, {"org_id": str(org)})
-
-
-def _end(
-    connection: Connection,
-    asked: Asked,
-    pull: _Pull,
-    old: _Row,
-    *,
-    reason: str,
-    org: UUID,
-    user: UUID,
-    now: datetime,
-    effects: Effects,
-) -> None:
-    """The person replaced the unfinished review `old`: it ends and its task closes, as `canary._end` closes one."""
-    from agent_hub.sessions import rows  # noqa: PLC0415
-    from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service imports this module
-
-    connection.execute(_END, (reason, now, old.task))
-    run = Run(old.task, org, old.wg, pull.repo, pull.full_name, pull.number, asked.type, BASE, old.head, ENDED)
-    review_runs.audit(connection, run, ENDED, now, user=user, reason=reason)
-    task = lock_task(connection, old.task)
-    if task is not None and task.state != CLOSED:
-        closed = close_task(connection, task, now, HUB, effects)
-        stop_sessions(connection, closed, now, HUB, effects)
-        audit(connection, HUB, "task.close", closed, now, detail={"by": "hub"})
-        effects.org_frame(closed.org_id, "task", rows.task_json(connection, closed.id) or {})

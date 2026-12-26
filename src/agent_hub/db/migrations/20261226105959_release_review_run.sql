@@ -12,6 +12,9 @@
 -- - `state`: `running`, `passed` or `failed` with the release record `record_id` of its main session and its count of
 --   `findings`, or `ended` with a `reason` when a person started a new review in the place of an unfinished one. That a
 --   running review is unfinished is no state: the hub reads it from its task.
+-- - `closing`: the task of a replaced review still has to be closed and its sessions stopped. The request that replaced
+--   it sets it with the end, and the hub closes the task right after the answer (`agent_hub.release.review_close`);
+--   the mark is what a restart in between leaves for the job `release.review_close`.
 --
 -- At most one review of a kind runs per head (`release_review_running`); a failed one may be followed by another at the
 -- same head, and the newest decides.
@@ -45,8 +48,10 @@ CREATE TABLE hub.release_review_run (
   reason      text        CHECK (reason ~ '^[a-z_]{{1,40}}$'),
   findings    smallint    CHECK (findings BETWEEN 0 AND 1000),
   record_id   uuid        UNIQUE REFERENCES hub.pull_record (id),
+  closing     boolean     NOT NULL DEFAULT false,
   created_at  timestamptz NOT NULL,
   updated_at  timestamptz NOT NULL,
+  CHECK (NOT closing OR state = 'ended'),
   CHECK ((state = 'ended') = (reason IS NOT NULL)),
   CHECK ((state IN ('passed', 'failed')) = (record_id IS NOT NULL) AND (record_id IS NULL) = (findings IS NULL)),
   CHECK (state <> 'passed' OR findings = 0),
@@ -57,9 +62,11 @@ CREATE UNIQUE INDEX release_review_running ON hub.release_review_run (repo_id, n
   WHERE state = 'running';
 -- the newest reviews of a kind of a pull request, at its head and before it
 CREATE INDEX release_review_run_newest ON hub.release_review_run (repo_id, number, type, created_at DESC, task_id DESC);
+-- the replaced reviews whose task is still to be closed: nearly always none
+CREATE INDEX release_review_run_closing ON hub.release_review_run (updated_at, task_id) WHERE closing;
 
 CREATE TRIGGER release_review_run_history AFTER UPDATE OR DELETE ON hub.release_review_run
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'task_id', '', '', '', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'task_id', '', '', '');
 
 REVOKE ALL ON hub.release_review_run FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.release_review_run TO {writer};

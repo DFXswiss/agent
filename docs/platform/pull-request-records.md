@@ -293,7 +293,8 @@ A person starts both reviews, the release review and the security review, on the
 - One review of a type runs per head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
   After a failed one a person may start another at the same head, and the newest counts.
 - A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
-  Starting it again ends it and closes its task.
+  Starting it again ends it in the same transaction, so from then on it takes no result; the hub closes its task and stops its sessions right after the answer (`agent_hub.release.review_close`, ADR-1191).
+  A mark on the ended review (`closing`) is what a hub that stops in between finds again; until its task is closed the ended review takes no words from outside either.
 - A start whose page is behind is refused: `stale_head` when the head moved, `stale_base` when only the tip of `main`, the range or the earlier review did.
 - One session handles a review, whatever the organization preselects for its tasks.
 - The task of the review the next one builds on is named to who reads its workgroup or may start one; every other member reads only its head.
