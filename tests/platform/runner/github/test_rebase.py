@@ -469,6 +469,11 @@ def test_a_refused_update_is_settled_by_reading_the_branch() -> None:
     git.patch_error = 422
     git.moved_by_patch = c["c1"]  # someone else won
     assert fails(git).code == "non_fast_forward"
+    ruled, _c2 = world()
+    ruled.patch_error = 422  # a rule of the branch: it did not move, so GitHub's refusal is the answer
+    with pytest.raises(GitHubError) as refused:
+        run(ruled)
+    assert refused.value.kind == "unprocessable"
     git3, _c3 = world()
     git3.patch_error = 500
     with pytest.raises(GitHubError):
