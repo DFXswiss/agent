@@ -32,6 +32,7 @@ from psycopg.rows import dict_row
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm.capacity import vm_footprint_mib
+from agent_runner.vm.diskfit import start_gib
 
 NO_SLOT = -1
 """`WorkVm.slot` of a VM the hub placed on another device: it holds no slot here (the column is NULL)."""
@@ -285,13 +286,25 @@ async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
     return int(rows[0]["gib"])
 
 
+async def disk_starting(db: Any, pool_disk_gib: int) -> int:
+    """GiB the work VMs and pool entries being started are charged (`diskfit.start_gib` each; `pool_disk_gib` for an
+    entry made before its disk was recorded): the measured free space does not show their disks yet (ADR-2928)."""
+    rows = await _rows(
+        db,
+        f"SELECT disk_gib AS gib FROM runner.workvm WHERE state = 'starting' AND {HERE}"
+        " UNION ALL SELECT coalesce(disk_gib, %s) FROM runner.workvm_pool WHERE state = 'starting'",
+        (pool_disk_gib,),
+    )
+    return sum(start_gib(int(row["gib"])) for row in rows)
+
+
 async def disks(db: Any) -> list[dict[str, Any]]:
-    """`slot`, `lima_name`, `disk_gib` and `image` of every work VM of this device that is not deleted: the work VMs'
-    disks of the device's measured figures, each beside its slot's clone base of its image
-    (`service.disk_measured_of`, #1855)."""
+    """`slot`, `lima_name`, `state`, `disk_gib` and `image` of every work VM of this device that is not deleted: the
+    work VMs' disks of the device's measured figures, each beside its slot's clone base of its image
+    (`service.disk_measured_of`, #1855), a `starting` one also charged as a start (`diskfit.start_gib`)."""
     return await _rows(
         db,
-        f"SELECT slot, lima_name, disk_gib, image FROM runner.workvm WHERE state <> 'deleted' AND {HERE}"
+        f"SELECT slot, lima_name, state, disk_gib, image FROM runner.workvm WHERE state <> 'deleted' AND {HERE}"
         " ORDER BY lima_name",
     )
 

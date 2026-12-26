@@ -21,6 +21,7 @@ ROUND = [
     "pressure_pass",
     "slot_pass",
     "sweep",
+    "space_pass",
     "pool_pass",
     "run_files_pass",
 ]
@@ -77,6 +78,10 @@ class FakeWorkVms:
 
     async def sweep(self) -> int:
         self.calls.append("sweep")
+        return 0
+
+    async def space_pass(self) -> int:
+        self.calls.append("space_pass")
         return 0
 
     async def pool_pass(self) -> int:
@@ -339,6 +344,7 @@ def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: 
         "pressure_pass",
         "slot_pass",
         "sweep",
+        "space_pass",
         "pool_pass",
         "run_files_pass",
     ]

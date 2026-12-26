@@ -598,6 +598,8 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
   (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
   it; docker, containerd and the platform browser stop while their directories move.
+  The loop device under the volume writes with direct I/O, set before each mount: through the page cache of the VM's disk a commit on the volume waited for what every other process had written, more than 100 ms under load (measured on 2026-12-26).
+  A device that does not take direct I/O is refused (`direct_io`).
   What the task installs - `/usr`, `/opt`, `/srv`, `/var/cache`, `/var/lib/apt`, `/var/lib/dpkg` - is overlaid with its
   upper layer on the volume (the image's tree below, nothing copied), so the task's installs and its files share one
   encrypted pool; beside the volume grow only the journal (capped at 256 MiB by the image), the other logs, `/etc` and
@@ -1175,7 +1177,7 @@ machine-id at first boot (cloud-init new instance-id).
   (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
   The queue orders nothing: a new session goes
   to the eligible device with the smallest occupancy, then the lowest load score (ADR-1452, ADR-819 §4).
-  But a device with VMs in its queue (`vms_queued`
+  But a device whose queue waits for RAM (`memory_queued_mib`
   above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
   (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364 and its addendum of 2026-12-15: the

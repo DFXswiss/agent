@@ -197,6 +197,7 @@ def test_a_placed_start_waits_for_its_target_and_starts_nothing_here(world: Worl
 
         async def look() -> None:
             states.append((await records.placed(vms.deps.db))[0].state)
+            assert await records.disk_starting(vms.deps.db, 0) == 0  # its disk starts on the other device
 
         hub.on_poll = {3: look, 4: look}
         placed = wire(world, vms, hub)

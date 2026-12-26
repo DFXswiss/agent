@@ -19,7 +19,7 @@
     "(device_id) WHERE (state = 'placed'::text)"
   ],
   "closed": [
-    ["kind", ["list", "test", "time", "enter"]],
+    ["kind", ["test", "time", "enter"]],
     ["state", ["waiting", "placed", "done", "unfinished"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],

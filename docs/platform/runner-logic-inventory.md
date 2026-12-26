@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 92 | 24 | 89 | 205 |
-| total | 424 | 69 | 107 | 600 |
+| low | 92 | 24 | 91 | 207 |
+| total | 424 | 69 | 109 | 602 |
 
-600 items in 1012 modules; 510 modules decide nothing (their line in the module table names why).
+602 items in 1014 modules; 511 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -103,7 +103,7 @@ It adds no item: while the hub's local CI records decide, `local_ci_gate` writes
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
 On 2026-12-26 #2804 (ML-18, the session's device of a placed work VM) added the module line of `src/agent_runner/workvm/placed_source.py`, which names no item.
-They were counted again on 2026-12-26 by #2804 after its merge of develop at 3ef67d9, which had brought in module lines no count above included: 600 items, 1012 module lines, of which 510 name no item.
+They were counted again on 2026-12-26 by #2804 after its merge of develop at 86dcb36, which had brought in the items VM-59 and VM-60 (both low, stays) and module lines no count above included: 602 items, 1014 module lines, of which 511 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4531,7 +4531,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule
   - Where: `src/agent_runner/reconcile/engine.py` `Engine.loop`, `Engine.run_once`
-  - Decides: that the desired state is fetched every 30 s, on every hint and after every reconnect, and in which order the steps run (a failed step halts the run).
+  - Decides: that the desired state is fetched every 30 s, on every hint and after every reconnect, and in which order the steps run (a failed step halts the run); that the steps up to the sessions of the next run do not wait for the later steps of the run before it.
   - Package: -
 - ID: VM-20
   - Risk: low
@@ -4567,6 +4567,20 @@ covers that.
   - Kind: measure-decide
   - Where: `src/agent_runner/vm/golden_switch.py` `GoldenSwitch._still_free` (389); `src/agent_runner/vm/lifecycle.py` `VmManager.active_agents` (445)
   - Decides: that a VM in which an agent unit of a live session runs is not stopped.
+  - Package: -
+- ID: VM-59
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/vm/diskfit.py` `Figures.room_mib`, `reserve_mib`, `start_gib`; `src/agent_runner/vm/pool.py` `Pool.disk_room_mib`
+  - Decides: that a VM whose start does not fit into the measured free space less the reserve is not made (the hub's formula and constants).
+  - Package: -
+- ID: VM-60
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._turn`, `VmManager._room_turn`, `VmManager._join`
+  - Decides: that a start waits 30 s at most for its turn (then it goes back to the hub) and 30 s for a VM another start of its workgroup is making (then it makes its own).
   - Package: -
 - ID: VM-40
   - Risk: low
@@ -5287,6 +5301,8 @@ covers that.
   - Items: CT-24
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
+- Module: `src/agent_runner/contexts/leaving.py`
+  - Items: none - takes the due checkpoint and passes on the hold reasons of `store.checkpoint_holds` before a move
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/obligations.py`
@@ -6664,6 +6680,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/vm/capacity.py`
   - Items: VM-01, VM-02, VM-03, VM-06
+- Module: `src/agent_runner/vm/claims.py`
+  - Items: none - in-process locks: who works on which VM now
 - Module: `src/agent_runner/vm/cli.py`
   - Items: VM-30
 - Module: `src/agent_runner/vm/cli_cordon.py`
@@ -6677,8 +6695,7 @@ covers that.
 - Module: `src/agent_runner/vm/device_class.py`
   - Items: none - keeps the class the hub names for the device and restarts the daemon to size every VM with it
 - Module: `src/agent_runner/vm/diskfit.py`
-  - Items: none - measures and reports only: the free bytes per volume and what each disk may still take (its
-    nominal size less what it provably wrote on its own); the hub computes the room and decides (rule E-76, #1855)
+  - Items: VM-59
 - Module: `src/agent_runner/vm/extensions.py`
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
@@ -6694,7 +6711,7 @@ covers that.
 - Module: `src/agent_runner/vm/hostload.py`
   - Items: none - measures the device's CPU and RAM use; the hub computes the score (physics)
 - Module: `src/agent_runner/vm/lifecycle.py`
-  - Items: VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35
+  - Items: VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35, VM-60
 - Module: `src/agent_runner/vm/lima.py`
   - Items: VM-19, VM-20
 - Module: `src/agent_runner/vm/on_demand.py`
