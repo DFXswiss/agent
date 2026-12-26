@@ -159,8 +159,8 @@ class AtHub:
 
 def _restart_without_warmed_signatures() -> None:
     """The kept signature checks of the hub process as right after a restart, before the job
-    `subscriptions.warm_signatures` judged a record (`verdict._SIGNED` empty): the cold first call checks every
-    signature of the organization's records itself."""
+    `subscriptions.warm_signatures` judged a record (`verdict._SIGNED` empty): the first call of the organization's list
+    names every record as not checked yet, and the checks are made right after it (`agent_hub.subscriptions.checks`)."""
     with verdict._SIGNED_LOCK:
         verdict._SIGNED.clear()
 

@@ -58,7 +58,7 @@ Design: ADR-093 addendum HOT-38.
    hangs.
    The old VM itself is left to the switch.
 6. **Clean-up: everything but the current and the previous golden** (`vm.golden_cleanup`, task `vm-pool`, at most
-   every 10 min): a `retired` golden that no VM (not `deleted`) names is removed - instance, row, build record.
+   every 10 min; since 2026-12-26 the previous one goes as well, rule E-96): a `retired` golden that no VM (not `deleted`) names is removed - instance, row, build record.
    Kept:
    the current one, the previous one (the way back while a release is judged), every golden in use, and everything
    while a release runs (the store's build lock is taken or a row is `building`).

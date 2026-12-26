@@ -209,8 +209,8 @@ DEVICE_FEATURE = "vm.image_build"
 EXECUTOR_FEATURE = "central.images"
 """Announced by a central executor that keeps images and serves them on its archive channel (ML-05, second part)."""
 KEPT = 2
-"""The published images of a kind that are not retired: the current one and the one before (the golden clean-up of
-today's runner keeps the same two, `agent_runner.vm.golden_cleanup`)."""
+"""The published images of a kind that are not retired: the current one and the one before. Today's runner keeps
+only the current one on a device (rule E-96, amendment of 2026-12-26, `agent_runner.vm.golden_cleanup`)."""
 DEFAULT_MAX_BYTES = 16 * 1024**3
 """The size limit of an image an order names none of: a disk image of the VMs, larger than the image archive of a
 build rule (`buildrule.MAX_BYTES_DEFAULT`), within the same bound (`buildrule.MAX_BYTES_RANGE`). The time limit and both

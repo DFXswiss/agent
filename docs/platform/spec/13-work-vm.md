@@ -106,7 +106,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; `images/workvm.yaml` builds the image with 15 GiB (ADR-1085 addendum of 2026-12-19), so a base holds 15 GiB; an image built before with 50 GiB keeps its bases at 50 GiB until the device builds the new one.
   That a VM then holds a larger disk than its row is the owner's decision of 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
   With the 15 GiB image the bases follow the class minimum, so every clone gets exactly the disk of its row.
-  The runner writes the base template `<image>.yaml` again whenever its `disk:` differs, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
+  The runner writes the template of a base for its creation and removes it afterwards, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
   A clone gets the larger of the disk of its cores and its base's disk (`WorkVms._clone_gib`): the disk checks reserve that disk before the clone, and the row records it (`disk_gib`).
   If a base is larger still (its deletion failed, or the image instance in self mode), the clone keeps that base's disk, which the runner reads from Lima before every clone and records (`WorkVms._clone_disk`, `runner.workvm clone_disk`).
 - Scope `task` (default for the main session): the VM of the task.
@@ -133,6 +133,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
+  While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
+  A waiting start of the kind `work` is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
+  In any other state that is no end of the session, such as suspended or `vm_assigning`, it is kept only while a `test.run` of the session runs on the asking device, and ends otherwise (`starts._live`).
   After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
   Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
   A device whose disk holds not even the smallest work VM is strained for a new session, so a new session goes to a device with work storage while there is one (`STRAIN_DISK`).
@@ -502,12 +505,15 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   `runner.workvm.image.source ... state=outdated`, and the root maintenance builds a new image (like the golden) on a
   device with work VMs.
   The VMs keep using the old image until the new one is `ready`.
-  After each build only the two
-  newest `ready` images stay (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
-  and its clone template and becomes `retired`; one that cannot be removed stays `ready` until the next build.
+  After each build only the
+  newest `ready` image stays (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
+  and the template an earlier version kept beside it and becomes `retired`; one that cannot be removed stays `ready` until the next build.
+  A start that read an image just before it was retired is made from the one that is ready now (`WorkVms._base`).
   The
   daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
   that image.
+  An exported image keeps no build instance: `workvm.image.drop_exported` deletes it once the image is registered.
+  A slot has a clone base only while it has a VM: the base is made from the exported disk before the clone and deleted with the slot's last VM or pool entry (`WorkVms._end_bases`); the sweep repeats a deletion that failed.
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
   `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
   for every disk attached later) to `write through`, so the guest sends no flush requests.
