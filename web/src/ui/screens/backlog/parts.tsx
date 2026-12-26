@@ -18,6 +18,7 @@ import {
 import { formatDuration } from '../../../core/work/worklogs';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/backlog';
@@ -218,21 +219,22 @@ export function SprintChoice({
       <label htmlFor={id} className="text-xs font-medium text-theme-text-muted">
         {t('backlog.choice')}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 min-w-0 max-w-full rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
+        options={[
+          { value: '', label: t('backlog.choice.active') },
+          ...planned.map((sprint) => ({
+            value: sprint.id,
+            label: `${name(sprint)} (${t(`backlog.state.${sprint.state}`)})`,
+          })),
+          ...(known ? [] : [{ value, label: t('backlog.choice.other') }]),
+        ]}
         value={value}
-        onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
-        data-testid="board.sprint.choice"
-      >
-        <option value="">{t('backlog.choice.active')}</option>
-        {planned.map((sprint) => (
-          <option key={sprint.id} value={sprint.id}>
-            {`${name(sprint)} (${t(`backlog.state.${sprint.state}`)})`}
-          </option>
-        ))}
-        {!known && <option value={value}>{t('backlog.choice.other')}</option>}
-      </select>
+        onChange={(sprint) => onChange(sprint === '' ? null : sprint)}
+        testId="board.sprint.choice"
+        overlay
+      />
     </div>
   );
 }

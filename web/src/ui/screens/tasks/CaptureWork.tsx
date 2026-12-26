@@ -36,6 +36,7 @@ import { typeLabel, type WorkRow } from '../../../core/work/naming';
 import { loadTypes } from '../../../core/work/types';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import { useWorkNames } from '../../work/hooks';
 import { TaskKey } from '../../work/TaskName';
@@ -197,21 +198,16 @@ export function CaptureWork({
         <label htmlFor={`${id}-type`} className="text-sm font-medium">
           {t('worknav.capture.type')}
         </label>
-        <select
+        <PickerSelect
           id={`${id}-type`}
           className={INPUT}
+          options={choices.map((item) => ({ value: offeredKey(item), label: nameOf(item) }))}
           value={offeredKey(values.type)}
           disabled={disabled}
-          onChange={(event) => choose(event.target.value)}
-          aria-describedby={`${id}-type-note`}
-          data-testid="tickets.capture.type"
-        >
-          {choices.map((item) => (
-            <option key={offeredKey(item)} value={offeredKey(item)}>
-              {nameOf(item)}
-            </option>
-          ))}
-        </select>
+          onChange={choose}
+          describedBy={`${id}-type-note`}
+          testId="tickets.capture.type"
+        />
         <span id={`${id}-type-note`} className="text-xs text-theme-text-muted" data-testid="tickets.capture.type.note">
           {Array.isArray(offer)
             ? ''
@@ -336,21 +332,21 @@ function CapturePlan({
           <label htmlFor={`${id}-sprint`} className="text-sm font-medium">
             {t('backlog.field.sprint')}
           </label>
-          <select
+          <PickerSelect
             id={`${id}-sprint`}
             className={INPUT}
+            options={[
+              { value: '', label: t('backlog.field.backlog') },
+              ...sprints.map((item) => ({
+                value: item.id,
+                label: `${names.name(item)} (${t(`backlog.state.${item.state}`)})`,
+              })),
+            ]}
             value={chosen}
             disabled={disabled || choices.status !== 'ready'}
-            onChange={(event) => onChange({ ...values, sprint: event.target.value })}
-            data-testid="tickets.capture.sprint"
-          >
-            <option value="">{t('backlog.field.backlog')}</option>
-            {sprints.map((item) => (
-              <option key={item.id} value={item.id}>
-                {`${names.name(item)} (${t(`backlog.state.${item.state}`)})`}
-              </option>
-            ))}
-          </select>
+            onChange={(sprint) => onChange({ ...values, sprint })}
+            testId="tickets.capture.sprint"
+          />
           {choices.status === 'error' && (
             <span className="text-xs text-theme-text-muted" data-testid="tickets.capture.sprint.failed">
               {t('backlog.field.failed', { reason: error(choices.code).title })}

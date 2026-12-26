@@ -28,6 +28,7 @@ import {
 } from '../../../../core/work/sprints';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useI18n } from '../../../i18n';
+import { PickerSelect } from '../../../lists/PickerSelect';
 import { useAppEnv } from '../../../shell/context';
 import { PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { useOwnType } from '../../../work/hooks';
@@ -225,26 +226,27 @@ export function SprintSection({ row, writer }: DetailSectionProps) {
             </span>
             <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
               {!epic && (
-                <label className="flex min-w-0 flex-col gap-1 text-xs text-theme-text-subtle">
-                  {t('backlog.field.sprint')}
-                  <select
+                <div className="flex min-w-0 flex-col gap-1 text-xs text-theme-text-subtle">
+                  <label htmlFor={`${id}-sprint`}>{t('backlog.field.sprint')}</label>
+                  <PickerSelect
+                    id={`${id}-sprint`}
                     className={FIELD}
+                    options={[
+                      { value: '', label: t('backlog.field.backlog') },
+                      ...(keepOwn ? [{ value: sprint, label: sprintName(sprint, stored) }] : []),
+                      ...options.map((item) => ({
+                        value: item.id,
+                        label: `${names.name(item)} (${t(`backlog.state.${item.state}`)})`,
+                      })),
+                    ]}
                     value={editing.sprint}
                     // the first field takes the focus where the form opens
                     autoFocus
                     disabled={choices.status !== 'ready'}
-                    onChange={(event) => setEditing({ ...editing, sprint: event.target.value })}
-                    data-testid="task.sprint.input"
-                  >
-                    <option value="">{t('backlog.field.backlog')}</option>
-                    {keepOwn && <option value={sprint}>{sprintName(sprint, stored)}</option>}
-                    {options.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {`${names.name(item)} (${t(`backlog.state.${item.state}`)})`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={(next) => setEditing({ ...editing, sprint: next })}
+                    testId="task.sprint.input"
+                  />
+                </div>
               )}
               <label className="flex min-w-0 flex-col gap-1 text-xs text-theme-text-subtle">
                 {t('backlog.field.points')}

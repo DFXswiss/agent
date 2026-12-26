@@ -6,6 +6,8 @@ import { useId, useState } from 'react';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { createTopic, type Topic, type Urgency, URGENCIES } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
+import { PICKER_LIMIT } from '../../lists/Picker';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import { useGithubSuggestions, usePeople, useTopics } from './tickets';
 import '../../../core/i18n/lazy/tickets';
@@ -91,6 +93,9 @@ export function TicketForm({
     set({ githubRepo: repo, ...(values.githubOrg.trim() === '' && owner !== '' && { githubOrg: owner }) });
   };
   const off = disabled || busy;
+  const newTopic = { value: NEW_TOPIC, label: t('tickets.topic.new') };
+  // with "No topic" and the new one beside the topics
+  const searched = topics.length + 2 > PICKER_LIMIT;
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <div className="flex flex-col gap-1 sm:col-span-2">
@@ -126,47 +131,42 @@ export function TicketForm({
         <label htmlFor={`${id}-person`} className="text-sm font-medium">
           {t('tickets.field.person')}
         </label>
-        <select
+        <PickerSelect
           id={`${id}-person`}
           className={INPUT}
+          options={[
+            { value: '', label: t('tickets.person.none') },
+            ...people.map((person) => ({ value: person.id, label: person.name })),
+          ]}
           value={values.assignee}
           disabled={off}
-          onChange={(event) => set({ assignee: event.target.value })}
-          data-testid={`${prefix}.person`}
-        >
-          <option value="">{t('tickets.person.none')}</option>
-          {people.map((person) => (
-            <option key={person.id} value={person.id}>
-              {person.name}
-            </option>
-          ))}
-        </select>
+          onChange={(assignee) => set({ assignee })}
+          testId={`${prefix}.person`}
+        />
       </div>
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-topic`} className="text-sm font-medium">
           {t('tickets.field.topic')}
         </label>
-        <select
+        <PickerSelect
           id={`${id}-topic`}
           className={INPUT}
+          options={[
+            { value: '', label: t('tickets.topic.none') },
+            // the last one, but before the topics where they are searched: below them only its name would find it
+            ...(searched ? [newTopic] : []),
+            ...topics.map((topic) => ({ value: topic.id, label: topic.name })),
+            ...(searched ? [] : [newTopic]),
+          ]}
           value={creating ? NEW_TOPIC : values.topic}
           disabled={off || lockTopic !== undefined}
-          {...(lockTopic !== undefined && { 'aria-describedby': `${id}-topic-locked` })}
-          onChange={(event) => {
-            const value = event.target.value;
-            setCreating(value === NEW_TOPIC);
-            if (value !== NEW_TOPIC) set({ topic: value });
+          {...(lockTopic !== undefined && { describedBy: `${id}-topic-locked` })}
+          onChange={(topic) => {
+            setCreating(topic === NEW_TOPIC);
+            if (topic !== NEW_TOPIC) set({ topic });
           }}
-          data-testid={`${prefix}.topic`}
-        >
-          <option value="">{t('tickets.topic.none')}</option>
-          {topics.map((topic) => (
-            <option key={topic.id} value={topic.id}>
-              {topic.name}
-            </option>
-          ))}
-          <option value={NEW_TOPIC}>{t('tickets.topic.new')}</option>
-        </select>
+          testId={`${prefix}.topic`}
+        />
         {lockTopic !== undefined && (
           <span
             id={`${id}-topic-locked`}

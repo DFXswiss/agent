@@ -10,7 +10,7 @@
 //   organisation and repository are the dashboard's GitHub filters (one control each, the dashboard hides its own while
 //   the column is shown); the title's header is the dashboard's search (the search field above is hidden while the
 //   column is shown); labels and custom fields filter the opened values in the browser (`core/tasks/table.ts`, applied by the overview with the bounded scan): a
-//   text, options (labels and long option lists through the `Picker`, 20 at a time with a search), a range or
+//   text, options (labels and long option lists through the `Picker`, ten at a time with a search), a range or
 //   yes / no / empty.
 // - Inline edit of a cell where the user may write the task: status, urgency, person (a member of the row's
 //   organization), topic (`PUT …/fields`, its unique texts checked against the target topic first, `checkMove`), title and repository (a new `task.meta`), labels and custom fields (a new
@@ -107,6 +107,7 @@ import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import {
@@ -464,7 +465,7 @@ function FilterChoiceRow({ item }: RowProps<FilterChoice>) {
 
 /**
  * The options of a column filter: labels, the options of a choice field, the workgroups. They grow with the
- * organization, so they are a `Picker` (ADR-086): at most 20 at a time, a search narrows them.
+ * organization, so they are a `Picker` (ADR-086): at most ten at a time, a search narrows them.
  */
 function OptionsFilter({
   label,
@@ -541,7 +542,7 @@ function FilterPopup({
 /**
  * The dashboard's label filter, in the table's header and above the list: the labels' own picker (`LabelPicker`, as
  * a task's labels are chosen: every label not archived and every chosen one – also archived, so it can be cleared –,
- * at most 20 at a time with a search); the button says "All" or "N chosen" (`<testId>.picker.option` its choices).
+ * at most ten at a time with a search); the button says "All" or "N chosen" (`<testId>.picker.option` its choices).
  */
 export function LabelFilter({
   label,
@@ -655,20 +656,14 @@ function ColumnFilterInput({
                 ...topics.map((p) => ({ value: p.id, label: p.name })),
               ];
     return (
-      <select
+      <PickerSelect
         className={INPUT}
-        aria-label={t('ticketing.table.filter-named', { name })}
+        label={t('ticketing.table.filter-named', { name })}
+        options={[{ value: '', label: t('tickets.filter.any') }, ...options]}
         value={tickets[key]}
-        onChange={(event) => onTickets({ ...tickets, [key]: event.target.value })}
-        data-testid={testId}
-      >
-        <option value="">{t('tickets.filter.any')}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        onChange={(next) => onTickets({ ...tickets, [key]: next })}
+        testId={testId}
+      />
     );
   }
   const field = names.field(column);
@@ -931,20 +926,15 @@ function CellEditor({
     );
   } else if (choices !== null) {
     input = (
-      <select
+      <PickerSelect
         id={id}
         className={INPUT}
+        options={choices.map((choice) => ({ value: choice.id, label: choice.label }))}
         value={raw as string}
         disabled={busy}
-        onChange={(event) => setRaw(event.target.value)}
-        data-testid="table.edit.input"
-      >
-        {choices.map((choice) => (
-          <option key={choice.id} value={choice.id}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
+        onChange={setRaw}
+        testId="table.edit.input"
+      />
     );
   } else {
     input = (

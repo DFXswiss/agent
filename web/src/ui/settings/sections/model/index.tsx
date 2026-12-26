@@ -23,6 +23,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { type PickerOption, PickerSelect } from '../../../lists/PickerSelect';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import '../../../../core/i18n/lazy/model';
@@ -31,14 +32,8 @@ const DEFAULT = '';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 
-/** The models the preference offers, as the options of both model rows (main agent and subagents, ADR-1032). */
-function ModelOptions({ choices }: { readonly choices: readonly string[] }) {
-  return choices.map((id) => (
-    <option key={id} value={id}>
-      {id}
-    </option>
-  ));
-}
+/** A model as an option of both model rows (main agent and subagents, ADR-1032). */
+const modelOption = (id: string): PickerOption => ({ value: id, label: id });
 
 export function ModelSection() {
   const { app } = useAppEnv();
@@ -101,43 +96,43 @@ export function ModelSection() {
       <fieldset className="flex flex-col gap-2" data-testid="model.models">
         <legend className="mb-1">{t('model.model.label')}</legend>
         <label htmlFor="model-id">{t('model.model.main')}</label>
-        <select
+        <PickerSelect
           id="model-id"
           className="min-h-11 self-start rounded border border-gray-400 px-4"
+          options={[
+            {
+              value: DEFAULT,
+              label:
+                settings.access === 'platform' && fallback !== null
+                  ? t('model.model.default-named', { model: fallback })
+                  : t('model.model.default'),
+            },
+            ...choices.map(modelOption),
+          ]}
           value={settings.modelId ?? DEFAULT}
-          onChange={(event) =>
-            setSettings({ ...settings, modelId: event.target.value === DEFAULT ? null : event.target.value })
-          }
-          data-testid="model.model"
-        >
-          <option value={DEFAULT}>
-            {settings.access === 'platform' && fallback !== null
-              ? t('model.model.default-named', { model: fallback })
-              : t('model.model.default')}
-          </option>
-          <ModelOptions choices={choices} />
-        </select>
+          onChange={(model) => setSettings({ ...settings, modelId: model === DEFAULT ? null : model })}
+          testId="model.model"
+        />
         {choices.length === 0 && (
           <p className="text-sm text-gray-600" data-testid="model.model.none">
             {t('model.model.none')}
           </p>
         )}
         <label htmlFor="model-subagents">{t('model.model.subagents')}</label>
-        <select
+        <PickerSelect
           id="model-subagents"
           className="min-h-11 self-start rounded border border-gray-400 px-4"
+          options={[
+            { value: DEFAULT, label: t('model.model.subagents.like-main') },
+            // a stored model the preference does not offer is shown as it is: the hub holds and runs it
+            ...(subagents !== null && !choices.includes(subagents) ? [modelOption(subagents)] : []),
+            ...choices.map(modelOption),
+          ]}
           value={subagents ?? DEFAULT}
-          onChange={(event) =>
-            setSettings(withSubagents(others, event.target.value === DEFAULT ? null : event.target.value))
-          }
-          aria-describedby="model-subagents-hint"
-          data-testid="model.subagents"
-        >
-          <option value={DEFAULT}>{t('model.model.subagents.like-main')}</option>
-          {/* a stored model the preference does not offer is shown as it is: the hub holds and runs it */}
-          {subagents !== null && !choices.includes(subagents) && <option value={subagents}>{subagents}</option>}
-          <ModelOptions choices={choices} />
-        </select>
+          onChange={(model) => setSettings(withSubagents(others, model === DEFAULT ? null : model))}
+          describedBy="model-subagents-hint"
+          testId="model.subagents"
+        />
         <p id="model-subagents-hint" className="text-sm text-gray-600" data-testid="model.subagents.hint">
           {t('model.model.subagents.hint')}
         </p>

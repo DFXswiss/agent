@@ -21,6 +21,7 @@ import { type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../
 import { formatNumber } from '../../core/i18n';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
 import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
 import { PAGE, PAGE_TITLE } from './Page';
@@ -298,19 +299,15 @@ function SortSelect({ sorts, testId }: { readonly sorts: readonly SortChoice[] |
   return (
     <span className="flex min-h-11 min-w-0 items-center gap-2 text-sm">
       <label htmlFor={sortId}>{t('calm.list.sort')}</label>
-      <select
+      <PickerSelect
         id={sortId}
         className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+        options={sorts.map((found) => ({ value: found.id, label: found.label }))}
         value={sort.id}
-        onChange={(event) => setSort(event.target.value === sorts[0]!.id ? null : event.target.value)}
-        data-testid={`${testId}.sort`}
-      >
-        {sorts.map((found) => (
-          <option key={found.id} value={found.id}>
-            {found.label}
-          </option>
-        ))}
-      </select>
+        onChange={(id) => setSort(id === sorts[0]!.id ? null : id)}
+        testId={`${testId}.sort`}
+        overlay
+      />
     </span>
   );
 }

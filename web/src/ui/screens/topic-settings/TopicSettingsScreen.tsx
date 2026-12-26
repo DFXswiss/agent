@@ -52,6 +52,7 @@ import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { DIALOG_BUTTON, DialogActions, Sheet } from '../../responsive/Sheet';
 import { useReason } from '../../settings/sections/github/reason';
@@ -418,19 +419,14 @@ function AddDialog({
           <label htmlFor="topicconfig-add" className="text-sm font-medium text-theme-text">
             {t('topicconfig.add.type')}
           </label>
-          <select
+          <PickerSelect
             id="topicconfig-add"
             className={INPUT}
-            value={chosen}
-            onChange={(event) => setChosen(Number(event.target.value))}
-            data-testid="topicconfig.add.choice"
-          >
-            {candidates.map((entry, index) => (
-              <option key={`${entry.issueType}:${entry.typeId ?? ''}`} value={index}>
-                {labelOf(entry).label}
-              </option>
-            ))}
-          </select>
+            options={candidates.map((entry, index) => ({ value: String(index), label: labelOf(entry).label }))}
+            value={String(chosen)}
+            onChange={(index) => setChosen(Number(index))}
+            testId="topicconfig.add.choice"
+          />
         </div>
         <DialogActions>
           <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="topicconfig.add.cancel">

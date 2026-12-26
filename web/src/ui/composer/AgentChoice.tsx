@@ -25,6 +25,7 @@ import {
 } from '../../core/tasks/combination';
 import { requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/combination';
 
@@ -125,46 +126,50 @@ export function AgentChoice({
   const heldText = useHeldText();
   const fallback: Combination | null = setup.default;
   const held = [...new Set(setup.combinations.filter((row) => !offered(row)).map((row) => row.held!))];
+  const options = [
+    ...(current
+      ? [
+          {
+            value: CURRENT,
+            label: t('combination.option.current'),
+            attributes: { 'data-default': 'true', 'data-testid': `${testId}.option` },
+          },
+        ]
+      : []),
+    ...setup.combinations.map((row) => {
+      const name = sameTriple(row, fallback)
+        ? t('combination.option.default', { combination: text.triple(row) })
+        : text.triple(row);
+      return {
+        value: combinationKey(row),
+        label: offered(row) ? name : t('combination.option.held', { combination: name, reason: heldText(row.held!) }),
+        disabled: !offered(row),
+        attributes: {
+          'data-default': String(sameTriple(row, fallback)),
+          'data-held': row.held ?? '',
+          'data-testid': `${testId}.option`,
+        },
+      };
+    }),
+  ];
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm">
         {label ?? t('combination.composer.label')}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-400 px-4"
+        options={options}
         value={value === null ? CURRENT : combinationKey(value)}
         disabled={disabled}
-        onChange={(event) => {
-          if (current && event.target.value === CURRENT) return onChange(null);
-          const found = setup.combinations.find((row) => combinationKey(row) === event.target.value);
+        onChange={(key) => {
+          if (current && key === CURRENT) return onChange(null);
+          const found = setup.combinations.find((row) => combinationKey(row) === key);
           if (found !== undefined && offered(found)) onChange(found);
         }}
-        data-testid={testId}
-      >
-        {current && (
-          <option value={CURRENT} data-default="true" data-testid={`${testId}.option`}>
-            {t('combination.option.current')}
-          </option>
-        )}
-        {setup.combinations.map((row) => {
-          const name = sameTriple(row, fallback)
-            ? t('combination.option.default', { combination: text.triple(row) })
-            : text.triple(row);
-          return (
-            <option
-              key={combinationKey(row)}
-              value={combinationKey(row)}
-              disabled={!offered(row)}
-              data-default={String(sameTriple(row, fallback))}
-              data-held={row.held ?? ''}
-              data-testid={`${testId}.option`}
-            >
-              {offered(row) ? name : t('combination.option.held', { combination: name, reason: heldText(row.held!) })}
-            </option>
-          );
-        })}
-      </select>
+        testId={testId}
+      />
       {held.map((code) => (
         <p key={code} className="text-xs text-gray-600" data-testid={`${testId}.held`} data-held={code}>
           {t(

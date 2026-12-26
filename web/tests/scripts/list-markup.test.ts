@@ -1,8 +1,10 @@
 // U-WEB-list-markup (ADR-086 section 1): every list of the web client goes through the shared `WindowedList` or the
 // searchable `Picker` (`src/ui/lists`). This source test finds markup made by `.map(` – any keyed JSX element produced
 // in a map callback (`<option key>`, `<label key>`, `<div key>`, `<Row key>` …), `<li>`/`<tr>` produced in one, or a
-// map inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. Fixed small lists are allowed by name with their
-// number of places and the reason they stay small; a new unbounded list or dialog choice fails here.
+// map inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. The options of a field that come from data go
+// through `PickerSelect` of the same place: a native `<select>` elsewhere is a closed set of at most ten. Fixed small
+// lists are allowed by name with their number of places and the reason they stay small; a new unbounded list or
+// dialog choice fails here.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -75,8 +77,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/modes/ModeChips.tsx': { count: 1, reason: 'the working modes that are on for a task (at most 64, ADR-098)' },
   'src/ui/screens/task/TaskModes.tsx': {
-    count: 2,
-    reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
+    count: 1,
+    reason: 'the working modes that are on for a task (at most 64, ADR-098); the one to switch on is a PickerSelect',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
   'src/ui/composer/OrderTodos.tsx': {
@@ -116,10 +118,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the three read reaches and the operation types of the platform (closed list) of the profile form',
   },
-  'src/ui/screens/task/TaskProfile.tsx': {
-    count: 1,
-    reason: 'native <option>s of the rights profiles usable in the workgroup (administrative set)',
-  },
   'src/ui/settings/sections/credentials/CredentialList.tsx': {
     count: 1,
     reason: 'one credential per supported kind (closed list)',
@@ -139,25 +137,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
   },
-  'src/ui/pulls/Person.tsx': {
-    count: 1,
-    reason:
-      'native <option>s of the responsible person of one pull-request link: the members of the org (its membership, ' +
-      'complete by design like the person of a task in TicketForm; PR-AGE-RESPONSIBLE)',
-  },
   'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
     reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
   },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
-  'src/ui/settings/sections/vault/VaultView.tsx': {
-    count: 2,
-    reason:
-      "native <option>s of the user's collections: the personal one and one group per organization of GET /v1/me (a " +
-      'handful) with its own collection and the workgroups the user reads (administrative grants, as the native ' +
-      '<option>s of the org workgroups elsewhere)',
-  },
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
     count: 2,
     reason:
@@ -183,17 +168,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'GitHub accounts of one account, each connected by an explicit sign-in at GitHub (administrative set), and the' +
       ' workgroups of a release that could not follow the primary mark (at most 50, `MAX_GITHUB_WGS`, ADR-636)',
   },
-  'src/ui/composer/IdentityChoice.tsx': {
-    count: 1,
-    reason:
-      'native <option>s of the GitHub accounts the user may use (own ones, each an explicit sign-in at GitHub, and' +
-      " company ones, each connected by an admin: the GitHub App of the org, ADR-681, or the operator's account)",
-  },
-  'src/ui/composer/ModelChoice.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the models of the catalog and of the withheld ones (the hub lists at most 256 each, ADR-641)',
-  },
   // how a task is handled (ADR-1012)
   'src/ui/composer/HandlingChoice.tsx': {
     count: 2,
@@ -206,35 +180,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the three ways a task is handled',
   },
   'src/ui/screens/task-handling/TaskHandlingScreen.tsx': {
-    count: 2,
-    reason:
-      "the three model fields of the organization's setting and the native <option>s of the models of the catalog " +
-      '(the hub lists at most 256, ADR-641)',
+    count: 1,
+    reason: "the three model fields of the organization's setting; the models of each are a PickerSelect",
   },
   // captured tasks (E-41, ADR-107)
   'src/ui/screens/tasks/TicketForm.tsx': {
-    count: 5,
+    count: 3,
     reason:
-      "native <option>s of a task's fields: the members of the org (its membership, complete by design like GET " +
-      '/v1/orgs/{org}), its topics (the newest TOPIC_PAGES pages of topic.profile), the GitHub suggestions (the ' +
-      "user's GitHub accounts and the workgroup's repository list, at most 500 by its schema) and the four urgencies",
-  },
-  'src/ui/screens/tasks/TicketFilters.tsx': {
-    count: 1,
-    reason: 'native <option>s of the filters: the three statuses, the four urgencies, the members and topics as above',
+      "the GitHub suggestions (the user's GitHub accounts and the workgroup's repository list, at most 500 by its " +
+      'schema) and the four urgencies; the person and the topic are PickerSelects',
   },
   'src/ui/screens/tasks/CaptureForm.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the workgroups the user may write (administrative grants, as the analysis dialog) and the ' +
-      'custom fields of the chosen topic (at most 50 per topic, ADR-455 section 2)',
+    count: 1,
+    reason: 'the custom fields of the chosen topic (at most 50 per topic, ADR-455 section 2)',
   },
   // Jira-like tickets (ADR-455)
   'src/ui/screens/tasks/fieldkit.tsx': {
-    count: 2,
-    reason:
-      'the options of one single choice field (at most 50 per field; a multiple choice is a searchable Picker) and ' +
-      'the labels of one task (at most 20)',
+    count: 1,
+    reason: 'the labels of one task (at most 20); the options of a choice field are a PickerSelect or a Picker',
   },
   'src/ui/screens/tasks/FieldsDialog.tsx': {
     count: 5,
@@ -251,21 +214,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: "the options of the query field's completion, at most OPTIONS_MAX (20) of core/query/complete.ts",
   },
   'src/ui/screens/tasks/TableView.tsx': {
-    count: 13,
+    count: 11,
     reason:
       'a real table of every loaded row, a sliding window of TABLE_ROWS (200) of them rendered at a time ' +
       '(RowWindow.tsx: "Previous 200" and "Next 200" move it, never more than 200 rows): the ' +
       'columns to choose (the twelve built-ins and the fields of one ' +
       'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
-      'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 50 ' +
-      'options of a field), the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
-      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows',
-  },
-  'src/ui/screens/tasks/Grouping.tsx': {
-    count: 1,
-    reason:
-      'native <option>s of the groupings: five built-ins and the single-choice fields of one topic (at most 50, ADR-455 ' +
-      'section 5a)',
+      'columns, the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
+      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows; the options of a column ' +
+      'filter or cell editor are a PickerSelect',
   },
   'src/ui/screens/task/TaskCustomFields.tsx': {
     count: 3,
@@ -383,10 +340,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the operator subscriptions configured for the platform',
   },
   'src/ui/settings/sections/model/index.tsx': {
-    count: 3,
-    reason:
-      'the fixed access kinds, the models of the catalog for one access kind (one ModelOptions for both model rows, ' +
-      'main agent and subagents, ADR-1032) and the two fallback settings (ADR-081 section 1)',
+    count: 2,
+    reason: 'the fixed access kinds and the two fallback settings (ADR-081 section 1); the models are PickerSelects',
   },
   'src/ui/charts/DataTable.tsx': {
     count: 3,
@@ -395,11 +350,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 5,
+    count: 4,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
-      'of the filter "State" (online, limited, offline; closed list), the seven fixed hardware columns of the sort ' +
-      'select (type, model, chip, variant, cores, memory, disk; closed list), the seven fixed VM ' +
+      'of the filter "State" (online, limited, offline; closed list), the seven fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
@@ -468,10 +422,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
-  'src/ui/screens/board/parts.tsx': {
-    count: 1,
-    reason: 'native <option>s of the boards of a topic (a handful), shared by the board and the backlog',
-  },
   'src/ui/screens/board/BoardScreen.tsx': {
     count: 6,
     reason:
@@ -490,30 +440,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'Mondays of 364 days); the links of a page of ten rows, as marks and as their arrows; and the days of the period ' +
       'as drop targets while a handle is lifted (at most 364, never shown as a list)',
   },
-  'src/ui/screens/tasks/CaptureWork.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list) and of the open ' +
-      'sprints of its Scrum boards (at most 20 per board, the hub bound)',
-  },
   // the backlog and the sprints of a topic (ADR-906 sections 4 and 10, WM-21)
   'src/ui/screens/backlog/BacklogScreen.tsx': {
-    count: 3,
+    count: 1,
     reason:
-      'the backlog of a topic, each list bounded: native <option>s of its further open sprints (at most 19 of the hub ' +
-      'bound of 20; the page shows two sprints), the first tasks of a part (three of a sprint, ten of the backlog ' +
-      'proper; every other one is on the full list /o/:org/topics/:topic/backlog/sprints/:sprint or /backlog/tasks), ' +
-      'and native <option>s of the planned sprints a completed sprint hands its tasks to (at most 19)',
+      'the first tasks of a part of the backlog (three of a sprint, ten of the backlog proper; every other one is on ' +
+      'the full list /o/:org/topics/:topic/backlog/sprints/:sprint or /backlog/tasks); its further sprints and those ' +
+      'a completed sprint hands its tasks to are PickerSelects',
   },
   'src/ui/screens/backlog/parts.tsx': {
-    count: 2,
-    reason:
-      "the three figures of a sprint's health (to do, in progress, completed) and native <option>s of a board's open " +
-      'sprints (at most 20, the hub bound)',
-  },
-  'src/ui/screens/task/work/SprintField.tsx': {
     count: 1,
-    reason: "native <option>s of the open sprints of the Scrum boards of a task's topic (at most 20 per board)",
+    reason: "the three figures of a sprint's health (to do, in progress, completed)",
   },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
   // the organization's configuration of work management (ADR-906 sections 2 and 10, WM-19a)
@@ -523,38 +460,26 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the closed lists of a type in its dialog: native <option>s of the three levels and of the eight colours, and ' +
       'the sixteen icon codes as radio buttons',
   },
-  'src/ui/screens/topic-settings/TopicSettingsScreen.tsx': {
-    count: 1,
-    reason:
-      'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
-      'name yet (at most the five built-in types and the 50 live own types)',
-  },
   'src/ui/screens/topic-settings/BoardsSection.tsx': {
-    count: 5,
+    count: 4,
     reason:
-      'the closed lists of the dialogs of a board: native <option>s of its two modes, four swimlanes and three units, ' +
-      'its live columns (at most 10, LIVE_COLUMNS of the hub) as rows and as native <option>s of the column of a ' +
-      'status, the live statuses of its topic (at most 30, LIVE_STATUSES of a workflow) and its quick filters (at ' +
+      'the closed lists of the dialogs of a board: native <option>s of its two modes, four swimlanes and three ' +
+      'units, its live columns (at most 10, LIVE_COLUMNS of the hub) as rows, ' +
+      'the live statuses of its topic (at most 30, LIVE_STATUSES of a workflow) and its quick filters (at ' +
       'most 10, body_board_profile)',
   },
   'src/ui/screens/automation/RuleScreen.tsx': {
-    count: 3,
-    reason:
-      'the closed list of the workgroups whose runs of a rule are shown (native <option>s of the workgroups of the ' +
-      "organization the reader reads) and the numbered list of a rule's actions in their order (at most ten)",
+    count: 2,
+    reason: "the numbered list of a rule's actions in their order (at most ten) and the lines of a rule's conditions",
   },
   'src/ui/screens/automation/parts.tsx': {
     count: 1,
     reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
   },
 
-  'src/ui/screens/messages/MessagesScreen.tsx': {
-    count: 1,
-    reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
-  },
   'src/ui/analysis/AnalysisButton.tsx': {
-    count: 2,
-    reason: 'native <option>s of the writable workgroups and of the four period presets (ADR-097 section 6)',
+    count: 1,
+    reason: 'native <option>s of the four period presets (ADR-097 section 6)',
   },
   'src/ui/analysis/Adopt.tsx': { count: 1, reason: 'the two whiteboard levels of "Adopt" (workgroup, organization)' },
   'src/ui/screens/members/InviteSection.tsx': {
@@ -568,10 +493,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the four situations behind "More situations" (closed list; the six of the summary are figures of the calm ' +
       'overview) and the other organisations of the user with tasks in the shown tile (a handful, behind a ' +
       'disclosure); the two groupings are a ToggleGroup',
-  },
-  'src/ui/screens/home/HomeScreen.tsx': {
-    count: 1,
-    reason: 'native <option>s of the writable workgroups',
   },
   'src/ui/screens/home/OrgCard.tsx': {
     count: 1,
@@ -598,22 +519,20 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 4,
+    count: 3,
     reason:
-      'native <option>s of the filters behind "More filters and counts": the organizations of the user, the ' +
-      'situations (closed list) and the orders (closed list) - the workgroups and the task states are the filter ' +
+      'native <option>s behind "More filters and counts": the situations (closed list) and the orders (closed list) ' +
+      '- the organizations are a PickerSelect, the workgroups and the task states are the filter ' +
       'card (TasksFilterCard), the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup; ' +
       'and the filters of columns the list does not show, each named in words with what clears it (a handful)',
   },
   'src/ui/screens/milestones/MilestonesScreen.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the filter card of the milestones (the readable workgroups of the organization) and the ' +
-      'three tiles of the open states (a closed list)',
+    count: 1,
+    reason: 'the three tiles of the open states (a closed list)',
   },
   'src/ui/screens/tasks/TasksFilterCard.tsx': {
-    count: 2,
-    reason: 'native <option>s of the filter card: the readable workgroups and the five task states (closed list)',
+    count: 1,
+    reason: 'native <option>s of the five task states (closed list)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
@@ -696,10 +615,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'users a moderator muted, each an explicit moderator action (shown to moderators only, on request)',
   },
   'src/ui/pulls/LinkForm.tsx': {
-    count: 2,
+    count: 1,
     reason:
-      'native <option>s of the first page of the workgroup tasks (PAGE_SIZE, core/tasks/list.ts) and the tasks one ' +
-      'pasted pull request is linked to (at most one per workgroup epoch the browser holds)',
+      'the tasks one pasted pull request is linked to (at most one per workgroup epoch the browser holds); the task ' +
+      'to choose is a PickerSelect',
   },
   'src/ui/screens/home/PullLine.tsx': {
     count: 1,
@@ -733,13 +652,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/milestones/TaskMilestones.tsx': {
     count: 1,
     reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',
-  },
-  'src/ui/screens/milestones/MilestoneForm.tsx': {
-    count: 3,
-    reason:
-      'native <option>s of the form: the scopes the person may create in (the organization and the workgroups they ' +
-      'write), the zones of the zone database (a closed list) and the responsible candidates (the org members, ' +
-      'complete by design, ADR-086 section 2)',
   },
   'src/ui/screens/milestones/MilestoneScreen.tsx': {
     count: 2,
@@ -851,15 +763,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'and the rows',
   },
   'src/ui/calm/FilterBar.tsx': {
-    count: 4,
+    count: 3,
     reason:
-      'the filters of one sub-page (a closed list of its caller): the visible selects (at most three) and those of ' +
-      'the sheet "More filters", the chips of the active ones (the same four lists as before: the chips are one ' +
-      'component per chip now, which the scan counts), and the native <option>s of one filter',
-  },
-  'src/ui/calm/FullListPage.tsx': {
-    count: 1,
-    reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
+      'the filters of one sub-page (a closed list of its caller): the visible fields (at most three) and those of ' +
+      'the sheet "More filters", and the chips of the active ones (one component per chip); the ' +
+      'options of a filter are a PickerSelect',
   },
   'src/ui/calm/LineChart.tsx': {
     count: 2,
@@ -868,14 +776,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "types of the hub's course, at most six), no list of records",
   },
   'src/ui/composer/AgentChoice.tsx': {
-    count: 2,
-    reason:
-      "native <option>s of the allowed combinations (the hub's one table, at most 64, ADR-1027) and one note per " +
-      'distinct reason a combination is held (a closed list of the hub)',
-  },
-  'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
     count: 1,
-    reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
+    reason:
+      'one note per distinct reason a combination is held (a closed list of the hub); the combinations are a ' +
+      'PickerSelect',
   },
   'src/ui/vm/VmCpusSelect.tsx': {
     count: 1,

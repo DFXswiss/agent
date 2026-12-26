@@ -50,6 +50,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf, T0 } from '../core/log/world';
+import { MODELS } from '../core/tasks/models-fixtures';
 import { Secret } from '../../src/core/crypto/secret';
 import {
   asked,
@@ -419,6 +420,30 @@ describe('situation view', () => {
     fireEvent.click(screen.getByTestId('home.new.toggle'));
     expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
     expect(router.state.location.search).toBe('');
+  });
+
+  it.each(['by a click', 'by the keyboard'])('counts a searched choice of the composer as its use, %s', async (how) => {
+    const t = await world();
+    const none = { ...SUMMARY, done_since: 0, open_total: 0 };
+    serve(t, () => none);
+    const [first] = MODELS.models;
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => ({
+      ...MODELS,
+      models: Array.from({ length: 12 }, (_, index) => ({ ...first!, model_id: `m${index}`, label: `Model ${index}` })),
+    }));
+    mount(t, `/o/${t.org}`);
+    const field = await screen.findByTestId('composer.model');
+    fireEvent.click(field);
+    if (how === 'by a click') {
+      fireEvent.click(screen.getAllByTestId('composer.model.option')[3]!);
+    } else {
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter']) fireEvent.keyDown(field, { key });
+    }
+    expect(field).toHaveAttribute('data-value', 'm2');
+    // the first task appears: the used composer stays
+    act(() => putSummary(t.store, t.org, SUMMARY));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    expect(field).toBeInTheDocument();
   });
 
   /** The org's counters of an earlier visit in the store, and the hub's counters of this visit held back until

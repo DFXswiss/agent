@@ -4,10 +4,10 @@ The pictures of the searched choosers of the web client, as pull request #2862 b
 A record of its time: the pictures are not kept up to date afterwards.
 
 **How they were made.**
-With Playwright (Chromium) in a work VM: the components `AccessPicker`, `CheckPicker`, `PickerSelect`, `ActionDialog` and `OrgSwitcher` of the web client with the client's own stylesheet, on a page made only for the pictures.
+With Playwright (Chromium) in a work VM: the components `AccessPicker`, `CheckPicker`, `PickerSelect`, `ActionDialog`, `FilterBar` and `OrgSwitcher` of the web client with the client's own stylesheet, on a page made only for the pictures.
 The names are simulated data ("Workgroup 1", "Organization 1", …), 24 of each.
-It is not the app against a hub: no screen of the app, no shell and no answer of the Agent API is in the pictures, and the titles of the dialogs belong to that page.
-They were made at 390, 820 and 1470 CSS px, each light and dark, in a window 900 px high.
+It is not the app against a hub: no screen of the app, no shell and no answer of the Agent API is in the pictures, and the titles of the dialogs and the list of devices belong to that page.
+They were made at 390, 820 and 1470 CSS px, each light and dark, in a window 900 px high; only `06-small-window` was made at 390x600 alone, light and dark.
 
 **File names.**
 `<number>-<name>-<width>-<light|dark>.png`.
@@ -24,6 +24,12 @@ They were made at 390, 820 and 1470 CSS px, each light and dark, in a window 900
 - Pictures: `04-menu`
   - Screen: the menu of the organizations in the header, opened
   - What it shows: ten of 24 organizations, the search above them, "Create organization" below
+- Pictures: `05-filter-row`
+  - Screen: a filter bar above a list, its workgroup filter opened and not searched
+  - What it shows: the choices lie over the list, so the fields beside them stay where they are; the chosen workgroup is the marked one
+- Pictures: `06-small-window`
+  - Screen: the form field of `03-select` in a window of 390x600, the arrow keys at the tenth choice
+  - What it shows: the marked choice is scrolled into the window
 
 ## Access per workgroup
 
@@ -56,3 +62,17 @@ They were made at 390, 820 and 1470 CSS px, each light and dark, in a window 900
 | 390 px | ![Organization menu, 390 px, light](04-menu-390-light.png) | ![Organization menu, 390 px, dark](04-menu-390-dark.png) |
 | 820 px | ![Organization menu, 820 px, light](04-menu-820-light.png) | ![Organization menu, 820 px, dark](04-menu-820-dark.png) |
 | 1470 px | ![Organization menu, 1470 px, light](04-menu-1470-light.png) | ![Organization menu, 1470 px, dark](04-menu-1470-dark.png) |
+
+## Filter row
+
+| Width | Light | Dark |
+|---|---|---|
+| 390 px | ![Filter row, 390 px, light](05-filter-row-390-light.png) | ![Filter row, 390 px, dark](05-filter-row-390-dark.png) |
+| 820 px | ![Filter row, 820 px, light](05-filter-row-820-light.png) | ![Filter row, 820 px, dark](05-filter-row-820-dark.png) |
+| 1470 px | ![Filter row, 1470 px, light](05-filter-row-1470-light.png) | ![Filter row, 1470 px, dark](05-filter-row-1470-dark.png) |
+
+## Small window
+
+| Window | Light | Dark |
+|---|---|---|
+| 390x600 | ![Small window, 390x600, light](06-small-window-390x600-light.png) | ![Small window, 390x600, dark](06-small-window-390x600-dark.png) |

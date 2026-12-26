@@ -23,6 +23,7 @@ import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { axeViolations, layoutProblems } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
+import { pick } from './helpers/picker.ts';
 import { PageUser } from './helpers/user.ts';
 import { seedBacklog, type BacklogSeed } from './helpers/work.ts';
 import { calmCheck } from './volume/calm.ts';
@@ -186,7 +187,12 @@ test('the fullest backlog the page can show stays calm: one further sprint at a 
   await openBacklog(page, seed);
   // the hub's twenty open sprints: the active one and one further one, never twenty headings
   await expect(page.getByTestId('backlog.part')).toHaveCount(3);
-  expect(await further(page)).toHaveLength(19);
+  // more than ten: the choice is searched, ten of them at a time
+  const choice = page.getByTestId('backlog.further.choice');
+  await choice.click();
+  await expect(page.getByTestId('backlog.further.choice.option')).toHaveCount(10);
+  await expect(page.getByTestId('backlog.further.choice.more')).toContainText('Showing 10 of 19');
+  await choice.press('Escape');
   await expect(page.getByTestId('backlog.further')).toContainText('Further sprints (19)');
   await expect(page.getByTestId('backlog.create.full')).toBeVisible();
   // six tasks in the active sprint, the hub's first five answered, three shown and "Show all"
@@ -198,7 +204,7 @@ test('the fullest backlog the page can show stays calm: one further sprint at a 
   expect(await calmCheck(page, info, 'route:/o/:org/topics/:topic/backlog')).toEqual([]);
   await picture(page, info, '13-backlog-fullest');
   // a further sprint chosen: it shows open instead of the first further one
-  await page.getByTestId('backlog.further.choice').selectOption(seed.further.at(-1)!);
+  await pick(page, 'backlog.further.choice', 'Sprint 20 (Planned)');
   await expect(part(page, seed.further.at(-1)!).getByTestId('backlog.sprint.toggle')).toHaveAttribute(
     'aria-expanded',
     'true',

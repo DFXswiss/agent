@@ -19,6 +19,7 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { personName } from '../names/names';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { usePeople } from '../screens/tasks/tickets';
@@ -127,21 +128,18 @@ export function PersonChange({ org, link }: { readonly org: string; readonly lin
       <label htmlFor={id} className="text-gray-700">
         {t('pulls.person.change')}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 min-w-0 max-w-full self-start rounded border border-gray-300 bg-white px-2"
+        options={[
+          { value: '', label: t('pulls.person.task') },
+          ...options.map((person) => ({ value: person.id, label: person.name })),
+        ]}
         value={value}
         disabled={saving.kind === 'busy'}
-        onChange={(event) => void change(event.target.value)}
-        data-testid="pulls.person.select"
-      >
-        <option value="">{t('pulls.person.task')}</option>
-        {options.map((person) => (
-          <option key={person.id} value={person.id}>
-            {person.name}
-          </option>
-        ))}
-      </select>
+        onChange={(next) => void change(next)}
+        testId="pulls.person.select"
+      />
       {saving.kind === 'saved' && (
         <p role="status" className="text-green-800" data-testid="pulls.person.saved">
           {t('pulls.person.saved')}

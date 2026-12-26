@@ -21,6 +21,7 @@ import { AgentChoice, initialTriple, useAgentSetup, useCombinationText } from '.
 import { useOrgModels } from '../../composer/ModelChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/combination';
 import { PRIMARY } from '../members/ActionDialog';
@@ -101,25 +102,26 @@ function Editor({
       <label htmlFor={`${id}-model`} className="text-sm">
         {t('combination.wg.model')}
       </label>
-      <select
+      <PickerSelect
         id={`${id}-model`}
         className={FORM_FIELD}
+        options={[
+          { value: NO_MODEL, label: t('combination.wg.model.default') },
+          ...(kept ? [{ value: model, label: model }] : []),
+          ...offered.map((item) => ({
+            value: item.modelId,
+            label: item.label,
+            attributes: { 'data-testid': 'wg-settings.agent-default.model.option' },
+          })),
+        ]}
         value={model}
         disabled={status.kind === 'saving'}
-        onChange={(event) => {
-          setModel(event.target.value);
+        onChange={(next) => {
+          setModel(next);
           setStatus({ kind: 'idle' });
         }}
-        data-testid="wg-settings.agent-default.model"
-      >
-        <option value={NO_MODEL}>{t('combination.wg.model.default')}</option>
-        {kept && <option value={model}>{model}</option>}
-        {offered.map((item) => (
-          <option key={item.modelId} value={item.modelId} data-testid="wg-settings.agent-default.model.option">
-            {item.label}
-          </option>
-        ))}
-      </select>
+        testId="wg-settings.agent-default.model"
+      />
       <p className="text-xs text-gray-600">{t('combination.wg.model.hint')}</p>
       {status.kind === 'failed' && (
         <p

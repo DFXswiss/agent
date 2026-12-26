@@ -8,7 +8,7 @@
 // shows a compact overview - the hub's figures of the collection and its first `LANDING` items (`Overview`,
 // `OverviewList`) - and "Show all {n}" leads to the sub-page `/settings/connections/vault?collection=<key>`
 // (`VaultAllPage`, the shared `FullListPage` with the windowed list `settings.vault`, a search over name, purpose and
-// tags). The choice of the collection is native <option>s of the user's collections. The items loaded belong to the
+// tags). The collection is chosen in a `PickerSelect` of the user's collections. The items loaded belong to the
 // collection they were read for (`useVault`): when the chosen collection leaves the user's collections (a blocked log,
 // a lost access) the view falls back to the personal one and reads it. Loaded on demand by `index.tsx` and the route of
 // the sub-page, so it is not part of the first load.
@@ -29,8 +29,9 @@ import { Overview, OverviewList } from '../../../calm/Overview';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { type PickerOption, PickerSelect } from '../../../lists/PickerSelect';
 import type { RowProps } from '../../../lists/WindowedList';
-import { useDirectory } from '../../../screens/tasks/hooks';
+import { useDirectories, useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON } from '../credentials/DevicePicker';
 import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
@@ -118,24 +119,32 @@ function useVault(current: Collection | undefined) {
   return { state, reload, rows, counts: read?.counts ?? null };
 }
 
-/** The options of one organization: its own collection and those of its workgroups, by their names. */
-function OrgOptions({ org, items }: { readonly org: string; readonly items: readonly Collection[] }) {
+/** The collections to choose from: the personal one, then each organization's own and those of its workgroups. */
+function useCollectionOptions(found: readonly Collection[]): readonly PickerOption[] {
   const { t } = useI18n();
-  const directory = useDirectory(org, true);
-  const name = directory.orgName ?? t('vault-view.collection.unnamed-org');
-  return (
-    <optgroup label={name}>
-      {items.map((item) => (
-        <option key={collectionKey(item)} value={collectionKey(item)}>
-          {item.scope === 'org'
-            ? t('vault-view.collection.org', { org: name })
-            : t('vault-view.collection.wg', {
-                workgroup: directory.workgroups.get(item.scopeId) ?? t('vault-view.collection.unnamed-wg'),
-              })}
-        </option>
-      ))}
-    </optgroup>
-  );
+  const orgs = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
+  const directories = useDirectories(orgs);
+  return [
+    ...found
+      .filter((item) => item.org === null)
+      .map((item) => ({ value: collectionKey(item), label: t('vault-view.collection.personal') })),
+    ...orgs.flatMap((org) => {
+      const directory = directories.get(org)!;
+      const name = directory.orgName ?? t('vault-view.collection.unnamed-org');
+      return found
+        .filter((item) => item.org === org)
+        .map((item) => ({
+          value: collectionKey(item),
+          label:
+            item.scope === 'org'
+              ? t('vault-view.collection.org', { org: name })
+              : t('vault-view.collection.wg', {
+                  workgroup: directory.workgroups.get(item.scopeId) ?? t('vault-view.collection.unnamed-wg'),
+                }),
+          group: name,
+        }));
+    }),
+  ];
 }
 
 /** The name of a collection in words (the sub-page's introduction). */
@@ -181,6 +190,7 @@ function LoadState({ state, reload }: { readonly state: State; readonly reload: 
 export function VaultSection() {
   const { t, locale } = useI18n();
   const found = useCollections();
+  const options = useCollectionOptions(found);
   const [chosen, setChosen] = useState<string | null>(null);
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows, counts } = useVault(current);
@@ -188,7 +198,6 @@ export function VaultSection() {
   const [formRound, setFormRound] = useState(0);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   const key = collectionKey(current);
-  const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
   return (
     // the design's vault page: the card "Add an item" with the form inline (writers of the collection), then the card
     // "Agent vault" with the collection to show in its head and its items; from `lg` the two cards stand side by side
@@ -240,20 +249,20 @@ export function VaultSection() {
           <div className={TOOLS}>
             {/* the select keeps its content width (basis auto, at most the row) and only then grows, so it never shrinks
                 below the chosen collection: where the width ends it wraps below its name (#1727) */}
-            <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-xs text-gray-500">{t('vault-view.collection')}</span>
-              <select
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <label htmlFor="vault-collection" className="text-xs text-gray-500">
+                {t('vault-view.collection')}
+              </label>
+              <PickerSelect
+                id="vault-collection"
                 className="min-h-11 min-w-0 max-w-full grow rounded-[10px] border border-gray-300 bg-white px-4 text-sm md:min-h-9"
+                options={options}
                 value={key}
-                onChange={(event) => setChosen(event.target.value)}
-                data-testid="vault.collection"
-              >
-                <option value={collectionKey(found[0]!)}>{t('vault-view.collection.personal')}</option>
-                {byOrg.map((org) => (
-                  <OrgOptions key={org} org={org} items={found.filter((item) => item.org === org)} />
-                ))}
-              </select>
-            </label>
+                onChange={setChosen}
+                testId="vault.collection"
+                overlay
+              />
+            </div>
           </div>
         </div>
         <div className={CARD_BODY}>

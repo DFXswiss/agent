@@ -1,29 +1,29 @@
 // U-WEB-ui-picker-select (ADR-086 section 1): the one choice of a form field – a native select up to ten options, beyond
 // that a combobox that is searched: at most ten matches, their number said, the chosen name kept in view, by mouse,
-// touch and keyboard, closing with Escape without closing the dialog around it.
-import { fireEvent, render, screen, within } from '@testing-library/react';
+// touch and keyboard, closing with Escape without closing the dialog around it, marking the chosen option when it opens
+// and keeping the marked one in the window.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
-import { type PickerOption, PickerSelect } from '../../../src/ui/lists/PickerSelect';
+import { type PickerOption, PickerSelect, type PickerSelectProps } from '../../../src/ui/lists/PickerSelect';
 
 const make = (count: number): PickerOption[] =>
   Array.from({ length: count }, (_, index) => ({ value: `v${index}`, label: `Name ${index}` }));
+
+type Extra = Partial<Omit<PickerSelectProps, 'options' | 'value' | 'onChange' | 'testId' | 'className'>>;
 
 function Field({
   options,
   first = 'v0',
   seen,
-  disabled,
-  invalid,
+  ...rest
 }: {
   readonly options: readonly PickerOption[];
   readonly first?: string;
   readonly seen: (value: string) => void;
-  readonly disabled?: boolean;
-  readonly invalid?: boolean;
-}) {
+} & Extra) {
   const [value, setValue] = useState(first);
   return (
     <>
@@ -38,8 +38,7 @@ function Field({
           setValue(next);
         }}
         testId="pick"
-        {...(disabled === undefined ? {} : { disabled })}
-        {...(invalid === undefined ? {} : { invalid })}
+        {...rest}
       />
     </>
   );
@@ -47,7 +46,7 @@ function Field({
 
 function mount(
   options: readonly PickerOption[],
-  extra: { first?: string; disabled?: boolean; invalid?: boolean } = {},
+  extra: { readonly first?: string } & Extra = {},
 ) {
   const seen = vi.fn();
   const submit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
@@ -68,6 +67,11 @@ const shown = () => screen.queryAllByTestId('pick.option').map((node) => node.te
 const key = (name: string, extra: object = {}) => fireEvent.keyDown(field(), { key: name, ...extra });
 /** The text of the option the arrow keys are at. */
 const marked = () => document.getElementById(field().getAttribute('aria-activedescendant')!)!.textContent;
+
+afterEach(() => {
+  // jsdom has none; one test gives the elements one
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
+});
 
 describe('PickerSelect', () => {
   it('is the native select up to ten options', () => {
@@ -200,6 +204,121 @@ describe('PickerSelect', () => {
   it('can be disabled', () => {
     mount(make(12), { disabled: true });
     expect(field()).toBeDisabled();
+  });
+
+  it('marks the chosen option when it opens, so Enter twice changes nothing', () => {
+    const { seen } = mount(make(34), { first: 'v7' });
+    key('Enter');
+    expect(marked()).toBe('Name 7');
+    key('Enter');
+    expect(shown()).toEqual([]);
+    expect(field()).toHaveValue('Name 7');
+    expect(seen).not.toHaveBeenCalled();
+    // a search marks its first match, a search that is empty again the chosen option
+    fireEvent.change(field(), { target: { value: 'name 1' } });
+    expect(marked()).toBe('Name 1');
+    fireEvent.change(field(), { target: { value: '' } });
+    expect(marked()).toBe('Name 7');
+  });
+
+  it('marks nothing when the chosen option is not among the ten shown, until an arrow key or a search', () => {
+    const { seen } = mount(make(34), { first: 'v20' });
+    key('Enter');
+    expect(shown()).toHaveLength(10);
+    expect(field()).not.toHaveAttribute('aria-activedescendant');
+    // Enter chooses nothing and keeps the choices open
+    key('Enter');
+    expect(shown()).toHaveLength(10);
+    expect(seen).not.toHaveBeenCalled();
+    key('ArrowUp');
+    expect(marked()).toBe('Name 9');
+    key('Escape');
+    key('ArrowDown');
+    expect(field()).not.toHaveAttribute('aria-activedescendant');
+    key('ArrowDown');
+    expect(marked()).toBe('Name 0');
+    key('Enter');
+    expect(seen).toHaveBeenCalledExactlyOnceWith('v0');
+  });
+
+  it('keeps the marked option in the window while the keys move it', () => {
+    const scrolled: [string | null, unknown][] = [];
+    Element.prototype.scrollIntoView = function (this: Element, how) {
+      scrolled.push([this.textContent, how]);
+    };
+    mount(make(12));
+    key('Enter');
+    key('ArrowDown');
+    // a key that moves nothing scrolls nothing
+    key('Shift');
+    key('ArrowUp');
+    key('ArrowUp');
+    const nearest = { block: 'nearest' };
+    expect(scrolled).toEqual([
+      ['Name 0', nearest],
+      ['Name 1', nearest],
+      ['Name 0', nearest],
+      ['Name 9', nearest],
+    ]);
+  });
+
+  it('closes after a press beside it is over, so what follows does not move under the pointer', async () => {
+    mount(make(12));
+    fireEvent.click(field());
+    // a press on the choices is none beside them
+    fireEvent.mouseDown(screen.getByTestId('pick.list'));
+    fireEvent.mouseUp(screen.getByTestId('pick.list'));
+    fireEvent.mouseDown(document.body);
+    fireEvent.blur(field());
+    expect(shown()).toHaveLength(10);
+    fireEvent.mouseUp(document.body);
+    await waitFor(() => expect(shown()).toEqual([]));
+  });
+
+  it('names the group of an option: around it in the native select, before it in the searched field', () => {
+    const grouped = (count: number): PickerOption[] => [
+      { value: '', label: 'Personal' },
+      ...make(count).map((option, index) => ({ ...option, group: index < 2 ? 'Acme' : 'Umbrella' })),
+    ];
+    const { show } = mount(grouped(4), { first: 'v1' });
+    const groups = within(field()).getAllByRole('group');
+    expect(groups.map((group) => [group.getAttribute('label'), group.children.length])).toEqual([
+      ['Acme', 2],
+      ['Umbrella', 2],
+    ]);
+    expect(field().children[0]).toHaveTextContent('Personal');
+    show(grouped(12));
+    expect(field()).toHaveValue('Acme – Name 1');
+    fireEvent.change(field(), { target: { value: 'acme' } });
+    expect(shown()).toEqual(['Acme – Name 0', 'Acme – Name 1']);
+  });
+
+  it.each([3, 12])('passes on its name, description, focus and attributes with %i options', (count) => {
+    const options = make(count).map(
+      (option): PickerOption => ({
+        ...option,
+        title: `About ${option.label}`,
+        ...(option.value === 'v1' && { attributes: { 'data-testid': 'own', 'data-state': 'new' } }),
+      }),
+    );
+    mount(options, { label: 'Owner', describedBy: 'hint', autoFocus: true, attributes: { 'data-key': 'owner' } });
+    expect(field()).toHaveAttribute('aria-label', 'Owner');
+    expect(field()).toHaveAttribute('aria-describedby', 'hint');
+    expect(field()).toHaveAttribute('data-key', 'owner');
+    expect(field()).toHaveFocus();
+    fireEvent.click(field());
+    expect(screen.getByTestId('own')).toHaveAttribute('data-state', 'new');
+    expect(screen.getByTestId('own')).toHaveAttribute('title', 'About Name 1');
+  });
+
+  it('opens in the flow of a form, and over the page in a row of filters', () => {
+    mount(make(12));
+    fireEvent.click(field());
+    expect(screen.getByTestId('pick.list').parentElement).not.toHaveClass('absolute');
+    cleanup();
+    mount(make(12), { overlay: true });
+    fireEvent.click(field());
+    expect(screen.getByTestId('pick.list').parentElement).toHaveClass('absolute');
   });
 
   it('keeps the marked option within a list that got shorter', () => {

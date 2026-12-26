@@ -77,6 +77,7 @@ import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
@@ -695,25 +696,21 @@ export function OverviewScreen() {
             <label htmlFor={orgId} className={FIELD_LABEL}>
               {t('tasks.filter.org')}
             </label>
-            <select
+            <PickerSelect
               id={orgId}
               className={`${FIELD_CONTROL} truncate pr-10`}
-              value={picks.length > 1 ? SEVERAL : shown.length === 1 ? shown[0] : ''}
-              onChange={(event) => setChosenOrgs(event.target.value === '' ? [] : [event.target.value])}
-              data-testid="tasks.filter.org"
-            >
-              <option value="">{t('tasks.filter.org.all')}</option>
-              {picks.length > 1 && (
-                <option value={SEVERAL} disabled>
-                  {t('ticketing.table.chosen', { count: picks.length })}
-                </option>
-              )}
-              {verified.map((id) => (
-                <option key={id} value={id}>
-                  {orgName(id)}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: t('tasks.filter.org.all') },
+                ...(picks.length > 1
+                  ? [{ value: SEVERAL, label: t('ticketing.table.chosen', { count: picks.length }), disabled: true }]
+                  : []),
+                ...verified.map((id) => ({ value: id, label: orgName(id) })),
+              ]}
+              value={picks.length > 1 ? SEVERAL : shown.length === 1 ? shown[0]! : ''}
+              onChange={(next) => setChosenOrgs(next === '' ? [] : [next])}
+              testId="tasks.filter.org"
+              overlay
+            />
           </span>
         )}
         {/* the situation of the start page (`?situation=`): chosen, the list is the hub's list of that situation */}

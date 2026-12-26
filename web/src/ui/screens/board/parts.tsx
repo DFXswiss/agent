@@ -26,6 +26,7 @@ import {
 import { isCategory, isUrgencyCode } from '../../../core/work/codes';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useWorkNames } from '../../work/hooks';
@@ -95,26 +96,22 @@ export function BoardChoice({
       <label htmlFor={id} className="text-xs font-medium text-theme-text-muted">
         {t('board.choice')}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 min-w-0 max-w-full rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
+        options={boards.map((item) => ({ value: item.id, label: nameOf(item) }))}
         value={board.id}
-        onChange={(event) => {
+        onChange={(chosen) => {
           const next = new URLSearchParams(params);
-          next.set('board', event.target.value);
+          next.set('board', chosen);
           next.delete('lane');
           next.delete('qf');
           next.delete('sprint');
           setParams(next);
         }}
-        data-testid={testId}
-      >
-        {boards.map((item) => (
-          <option key={item.id} value={item.id}>
-            {nameOf(item)}
-          </option>
-        ))}
-      </select>
+        testId={testId}
+        overlay
+      />
     </div>
   );
 }

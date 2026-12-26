@@ -7,6 +7,7 @@
 // subscription.
 import type { Page, Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
+import { pick, search } from '../helpers/picker.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';
 
 const API_KEY = 'api-key-not-real';
@@ -43,46 +44,53 @@ async function storeApiKey(page: Page, org: string): Promise<void> {
   await expect(page.getByTestId('composer.prompt')).toBeVisible();
 }
 
-const option = (page: Page, id: string) => page.getByTestId('composer.model').locator(`option[value="${id}"]`);
+/** The choice of the model `id` in the open field "Model": more than ten models are searched. */
+const option = (page: Page, id: string) => page.getByTestId('composer.model.list').locator(`[data-value="${id}"]`);
 
 test('the form "New task" lists the models with their reasons and sends the chosen one', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
   const select = page.getByTestId('composer.model');
-  await expect(select).toHaveValue('');
+  await expect(select).toHaveAttribute('data-value', '');
   // the suite's hub has `task_handling` (and `multi_agent`) on: the default entry is "Default", and the line below the
   // select names what applies without a chosen model (06-web.md section 4.1, ADR-1012 sections 4 and 7, ADR-1027)
-  await expect(select.locator('option').first()).toHaveText(DEFAULT);
+  await expect(select).toHaveValue(DEFAULT);
   await expect(page.getByTestId('composer.model.default-order')).toHaveText(DEFAULT_ORDER);
   // no access of the person serves a Claude model yet: listed, not selectable, with the reason
+  await search(page, 'composer.model', 'opus');
   await expect(option(page, 'claude-opus-5-5')).toHaveText('Claude Opus 5.5 – no access');
-  await expect(option(page, 'claude-opus-5-5')).toBeDisabled();
+  await expect(option(page, 'claude-opus-5-5')).toHaveAttribute('aria-disabled', 'true');
   await expect(option(page, 'claude-opus-4-5')).toContainText('retires 2027-01-22');
   // the models the provider withholds, with their reasons
-  const withheld = page.getByTestId('composer.model.withheld');
-  await expect(withheld).toHaveAttribute('label', 'Not offered by the provider');
-  await expect(withheld.locator('option[value="claude-mythos-5-2"]')).toHaveText(
-    'Claude Mythos 5.2 – only for organizations the provider verified',
+  await select.fill('Not offered by the provider');
+  const withheld = page.getByTestId('composer.model.withheld.option');
+  await expect(withheld).toHaveCount(7);
+  await expect(option(page, 'claude-mythos-5-2')).toHaveText(
+    'Not offered by the provider – Claude Mythos 5.2 – only for organizations the provider verified',
   );
-  await expect(withheld.locator('option[value="claude-opus-4-1-20250805"]')).toHaveText('Claude Opus 4.1 – retired');
-  await expect(withheld.locator('option:not([disabled])')).toHaveCount(0);
+  await expect(option(page, 'claude-opus-4-1-20250805')).toHaveText(
+    'Not offered by the provider – Claude Opus 4.1 – retired',
+  );
+  await expect(page.locator('[data-testid="composer.model.withheld.option"][aria-disabled="false"]')).toHaveCount(0);
   // an own API key offers them
   await storeApiKey(page, user.org);
+  await search(page, 'composer.model', 'opus');
   await expect(option(page, 'claude-opus-5-5')).toHaveText('Claude Opus 5.5');
-  await expect(option(page, 'claude-opus-5-5')).toBeEnabled();
+  await expect(option(page, 'claude-opus-5-5')).toHaveAttribute('aria-disabled', 'false');
   // a model that is never the role model, so the select below shows the chosen model and not the hub's default
-  await select.selectOption('claude-sonnet-5-5');
+  await select.press('Escape');
+  await pick(page, 'composer.model', 'Claude Sonnet 5.5');
   const created = page.waitForRequest(isCreate);
   await sendPrompt(page, 'Summarize the release notes', 'terminal');
   expect((await created).postDataJSON()).toMatchObject({ model_id: 'claude-sonnet-5-5' });
   await page.getByTestId('task.tabs.details').click();
   // the owner's select "Model" of the card "Agent" names the chosen model
-  await expect(page.getByTestId('task.model.select')).toHaveValue('claude-sonnet-5-5');
+  await expect(page.getByTestId('task.model.select')).toHaveValue('Claude Sonnet 5.5');
 });
 
 test('the tab "Details" changes the model of a task and clears it', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
   await storeApiKey(page, user.org);
-  await expect(page.getByTestId('composer.model')).toHaveValue('');
+  await expect(page.getByTestId('composer.model')).toHaveAttribute('data-value', '');
   const created = page.waitForRequest(isCreate);
   await sendPrompt(page, 'Write a short plan', 'terminal');
   // "Default": no model_id
@@ -93,26 +101,26 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   // a new task without a chosen model is stored with the organization's role model of its handling (ADR-1012
   // section 4; the hub's defaults: `session_model` ROLE_MODEL), and the select names the stored model
   // (`task_row.model_id`, 06-web.md section 5.2b) without the line of the default entry
-  await expect(select).toHaveValue(ROLE_MODEL);
-  await expect(select.locator(`option[value="${ROLE_MODEL}"]`)).toHaveText(ROLE_LABEL);
+  await expect(select).toHaveAttribute('data-value', ROLE_MODEL);
+  await expect(select).toHaveValue(ROLE_LABEL);
   await expect(page.getByTestId('task.model.select.default-order')).toHaveCount(0);
   await expect(page.getByTestId('task.model.next-turn')).toHaveCount(0);
   const chosenChange = page.waitForRequest(isModelChange);
-  await select.selectOption('claude-sonnet-5-5');
+  await pick(page, 'task.model.select', 'Claude Sonnet 5.5');
   expect((await chosenChange).postDataJSON()).toEqual({ model_id: 'claude-sonnet-5-5' });
   // after a reload the hub's task row names it
   await page.reload();
   await page.getByTestId('login.submit').click();
-  await expect(select).toHaveValue('claude-sonnet-5-5');
+  await expect(select).toHaveAttribute('data-value', 'claude-sonnet-5-5');
   const cleared = page.waitForRequest(isModelChange);
-  await select.selectOption('');
+  await pick(page, 'task.model.select', DEFAULT);
   expect((await cleared).postDataJSON()).toEqual({ model_id: null });
   // cleared: the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the
   // task's agent has started (the prompt started its main session), so the line below the select names the settings'
   // model (a role model is stored only with a new task, a to-do's first agent or a change of the role, ADR-1012
   // section 4)
-  await expect(select).toHaveValue('');
-  await expect(select.locator('option[value=""]')).toHaveText(DEFAULT);
+  await expect(select).toHaveAttribute('data-value', '');
+  await expect(select).toHaveValue(DEFAULT);
   await expect(page.getByTestId('task.model.select.default-order')).toHaveText(STARTED_ORDER);
   // a touch target of at least 44 px (06-web.md section 12.1)
   expect((await select.boundingBox())!.height).toBeGreaterThanOrEqual(44);

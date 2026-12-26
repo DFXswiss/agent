@@ -59,6 +59,7 @@ export function ActiveOrg({ testId }: { readonly testId: string }) {
         value={active ?? ''}
         onChange={choose}
         testId={`${testId}.select`}
+        overlay
       />
     </div>
   );

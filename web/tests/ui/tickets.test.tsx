@@ -34,6 +34,7 @@ import { record } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { choices, choose } from './lists/choose';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
@@ -162,6 +163,36 @@ describe('capture task', () => {
     expect(screen.queryByTestId('tickets.capture')).toBeNull();
     fireEvent.click(screen.getByTestId('tickets.capture.show'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${body.task_id as string}`));
+  });
+
+  it('searches more than ten topics, with "New topic" before them', async () => {
+    const { t } = await world();
+    putEvents(
+      t.store,
+      t.org,
+      Array.from({ length: 12 }, (_, index) =>
+        event(
+          t,
+          t.org,
+          20 + index,
+          { kind: 'topic.profile', ref: `0190f000-0000-7000-8000-0000000009${String(index).padStart(2, '0')}` },
+          { name: `Area ${String(index).padStart(2, '0')}` },
+        ),
+      ),
+    );
+    mount(t, `/o/${t.org}/capture`, captureRoutes(t, [t.wg]));
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    const topic = screen.getByTestId('tickets.capture.topic');
+    fireEvent.click(topic);
+    expect(
+      choices(topic)
+        .slice(0, 3)
+        .map((option) => option.textContent),
+    ).toEqual(['No topic', 'New topic …', 'Area 00']);
+    choose(topic, 'Area 11');
+    expect(topic).toHaveValue('Area 11');
+    choose(topic, 'New topic …');
+    expect(screen.getByTestId('tickets.capture.topic.name')).toBeInTheDocument();
   });
 
   it('repeats the same request after a failure, explains invalid input and refusals, and cancels', async () => {

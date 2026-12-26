@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterBar, type FilterBarProps, type FilterDef, VISIBLE_CONTROLS } from '../../../src/ui/calm/FilterBar';
 import { useUrlFilters } from '../../../src/ui/calm/useQuery';
+import { choose } from '../lists/choose';
 import { address, mount } from './harness';
 
 const filter = (key: string, label: string, ...options: [string, string][]): FilterDef => ({
@@ -55,6 +56,23 @@ describe('FilterBar', () => {
     expect(onChange).toHaveBeenLastCalledWith('state', 'closed');
     fireEvent.change(search, { target: { value: 'max' } });
     expect(onChange).toHaveBeenLastCalledWith('q', 'max');
+  });
+
+  it('searches the options of a filter with more than ten: over the page in the bar, in the flow in the sheet', () => {
+    const many = (key: string) =>
+      filter(key, key, ...Array.from({ length: 12 }, (_, index): [string, string] => [`v${index}`, `Name ${index}`]));
+    const { node, onChange } = bar({ search: SEARCH, filters: [many('one'), many('two'), many('three')] });
+    mount(node);
+    const field = screen.getByLabelText('one');
+    expect(field).toHaveValue('All');
+    choose(field, 'Name 11');
+    expect(onChange).toHaveBeenLastCalledWith('one', 'v11');
+    fireEvent.click(field);
+    expect(screen.getByTestId('calm.filter.select.list').parentElement).toHaveClass('absolute');
+    fireEvent.keyDown(field, { key: 'Escape' });
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByLabelText('two'));
+    expect(screen.getByTestId('calm.filter.select.list').parentElement).not.toHaveClass('absolute');
   });
 
   it('puts the filters that do not fit behind "More filters" with the number of active ones', async () => {

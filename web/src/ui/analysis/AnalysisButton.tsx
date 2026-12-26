@@ -12,6 +12,7 @@ import { DEFAULT_DAYS, PERIODS, prepareAnalysis, type Scope } from '../../core/a
 import { type PreparedTask, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { RETRYABLE } from '../composer/Composer';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { Sheet } from '../responsive/Sheet';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/analysis';
@@ -80,20 +81,15 @@ function AnalysisDialog({ org, scope, workgroups, initial, name, onClose }: Anal
         <label htmlFor={wgId} className="text-sm font-medium">
           {t('analysis.wg')}
         </label>
-        <select
+        <PickerSelect
           id={wgId}
           className={SELECT}
+          options={workgroups.map((id) => ({ value: id, label: name(id) }))}
           value={wg}
-          onChange={(event) => setWg(event.target.value)}
+          onChange={setWg}
           disabled={sending}
-          data-testid="analysis.wg"
-        >
-          {workgroups.map((id) => (
-            <option key={id} value={id}>
-              {name(id)}
-            </option>
-          ))}
-        </select>
+          testId="analysis.wg"
+        />
         <label htmlFor={periodId} className="text-sm font-medium">
           {t('analysis.period')}
         </label>

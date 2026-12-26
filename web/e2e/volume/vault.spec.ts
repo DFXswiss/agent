@@ -18,12 +18,14 @@ test('route:/settings/connections/vault', async ({ volume }, info) => {
   });
 });
 
-/** The width the closed select needs to show its chosen option in full: a hidden copy of it with only that option, at
- *  its content width, beside it (the same font, padding, border and arrow). */
+/** The width the closed field needs to show its chosen option in full: a hidden select with only that option, at its
+ *  content width, beside it (the same font, padding, border and arrow). Beyond ten collections the field is a searched
+ *  one, an input with the chosen name as its text. */
 async function widths(select: Locator): Promise<{ shown: number; needed: number; text: string }> {
-  return select.evaluate((element: HTMLSelectElement) => {
-    const text = element.selectedOptions[0]?.text ?? '';
-    const probe = element.cloneNode(false) as HTMLSelectElement;
+  return select.evaluate((element: HTMLSelectElement | HTMLInputElement) => {
+    const text = element instanceof HTMLSelectElement ? (element.selectedOptions[0]?.text ?? '') : element.value;
+    const probe = document.createElement('select');
+    probe.className = element.className;
     probe.append(new Option(text));
     probe.style.cssText = 'position:absolute;visibility:hidden;flex:none;width:max-content;max-width:none';
     element.parentElement!.append(probe);
