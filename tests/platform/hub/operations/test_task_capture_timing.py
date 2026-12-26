@@ -27,6 +27,7 @@ from tests.platform.hub.operations.test_task_todos import NUMBER, REPO, _ours, _
 from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, REGISTER, V7, Clock
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.seeding import seeding
 
 READ = "GET /v1/orgs/{org}/repairs/{owner}/{name}"
 RUNS = 15
@@ -82,9 +83,12 @@ def test_a_capture_and_the_read_answer_within_100_ms_at_volume(
     ops: Ops, asking: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     named = ops.scene.new_task()
-    middle = ops.desk.rows(
-        "SELECT list || ',' || entry FROM hub.entry_repair ORDER BY list, entry OFFSET %s LIMIT 1", TASKS // 2
-    )[0][0]
+    with seeding(ops.hub.pool) as connection:  # the test's own search for a cursor over the volume, no call of the hub
+        found = connection.execute(
+            "SELECT list || ',' || entry FROM hub.entry_repair ORDER BY list, entry OFFSET %s LIMIT 1", (TASKS // 2,)
+        ).fetchone()
+    assert found is not None
+    middle = str(found[0])
     quiet(migrated_db, "hub.task", "hub.entry_repair")  # the seed's checkpoints and autovacuum before the timed calls
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)

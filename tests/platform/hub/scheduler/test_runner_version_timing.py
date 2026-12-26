@@ -414,17 +414,20 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
     task, session = _estate(desk, owner)
+    quiet(migrated_db, *SEEDED)  # before the first commit on the hub's pool, which else waits for the estate's writes
     grant_operator(desk, fleet, scene.writer)
     device, executor = UUID(scene.device.id), UUID(scene.other_device.id)
-    desk.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", central.HANDOVER, device)
-    desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", executor)
+    with seeding(hub.pool) as connection:  # the test's own changes of three devices, off the hub's timed pool
+        connection.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", (central.HANDOVER, device)
+        )
+        connection.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", (executor,))
+        if not BASE:
+            # the old device: the scene's device, whose runner named no version
+            connection.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", (device,))
     monkeypatch.setattr(central, "serving", lambda _connection, _root, _function: [executor])
     monkeypatch.setattr(central, "online", lambda _connection, devices, **_options: list(devices))
-    if not BASE:
-        # the old device: the scene's device, whose runner named no version
-        desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", device)
     now, online = hub.clock(), hub.config.device_online_seconds
-    quiet(migrated_db, *SEEDED)
     figures: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
         figures["load.candidates (_rows)"] = _slowest(lambda: load.candidates(connection, desk.wg, now, online))
