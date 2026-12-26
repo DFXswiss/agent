@@ -715,15 +715,6 @@ def test_a_session_is_pointed_at_its_own_merge_operation() -> None:
     assert "newer hub" not in text
 
 
-@pytest.mark.parametrize(
-    ("changes", "code"),
-    [
-        ({"draft": False}, "not_draft"),
-        ({"base": "main"}, "release_pull"),
-        ({"state": "closed"}, "not_open"),
-        ({"task": None}, "no_task"),
-    ],
-)
 def test_pr_ready_leaves_a_pull_request_another_orchestrator_leads(
     tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -748,6 +739,15 @@ def test_pr_ready_leaves_a_pull_request_another_orchestrator_leads(
     assert tool.run("pr", "ready", f"{REPO}#42")[1]["outcome"] == "handed"
 
 
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"draft": False}, "not_draft"),
+        ({"base": "main"}, "release_pull"),
+        ({"state": "closed"}, "not_open"),
+        ({"task": None}, "no_task"),
+    ],
+)
 def test_pr_ready_hands_nothing_it_may_not(
     tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], code: str
 ) -> None:

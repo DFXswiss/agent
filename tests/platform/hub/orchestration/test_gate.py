@@ -164,20 +164,32 @@ def test_a_refusal_names_the_holder_and_the_end_and_changes_nothing(crew: Crew) 
     assert rows[0][0] != "closed"
 
 
+@pytest.mark.parametrize("led", ["task", "pull"])
 @pytest.mark.parametrize("way", ["handover", "end", "expiry"])
-def test_the_next_orchestrator_works_on_after_a_handover_an_end_or_the_expiry(crew: Crew, way: str) -> None:
-    scene, target = Scene(crew), {"repo": "DFXswiss/agent", "number": NUMBER}
+def test_the_next_orchestrator_works_on_after_a_handover_an_end_or_the_expiry(crew: Crew, way: str, led: str) -> None:
+    """While it is led nothing of the write happens; afterwards the same write reaches its route, for a task and for a
+    pull request alike."""
+    scene = Scene(crew)
+    if led == "task":
+        target, ask = {"task_id": scene.task}, ("POST", "/v1/tasks/{task}/close")
+    else:
+        target, ask = {"repo": "DFXswiss/agent", "number": NUMBER}, ("POST", "/v1/workgroups/{wg}/merge-requests")
     crew.release.lead("set", target, until=crew.later(hours=1))
-    ask = ("POST", "/v1/workgroups/{wg}/merge-requests")
-    assert refusal(scene.send(crew.hosted, ask))[1] == "led_by_other"
+    for other in (crew.main, crew.hosted):
+        assert refusal(scene.send(other, ask)) == (409, "led_by_other", crew.release.holder)
     if way == "handover":
-        crew.release.lead("handover", target, to={"name": "hosted"})
+        assert crew.release.lead("handover", target, to={"name": "hosted"})[0] == 200
     elif way == "end":
-        crew.release.lead("end", target)
+        assert crew.release.lead("end", target)[0] == 200
     else:
         crew.hub.clock.advance(3600)
-    assert refusal(scene.send(crew.hosted, ask))[1] != "led_by_other"
     assert refusal(scene.send(crew.main, ask))[1] == ("led_by_other" if way == "handover" else None)
+    status, reason, _holder = refusal(scene.send(crew.hosted, ask))
+    assert reason is None
+    if led == "task":
+        assert status == 200
+        rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", scene.task)
+        assert rows == [("closed",)]
 
 
 def test_the_own_lead_of_a_pull_request_leaves_its_task_free(crew: Crew) -> None:
