@@ -313,6 +313,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time backfill of the step tables and the newest figures reached"
             " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
         ),
+        "fleet_answer": (
+            "latest",
+            "one row: the newest answer of the platform overview the hub built (20261226085904_fleet_answer)",
+        ),
         "subscription_usage_hour_fill": (
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
