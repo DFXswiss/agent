@@ -18,7 +18,8 @@ into a stopped Lima instance in the runner's own Lima home:
    Lima 2.x, `diffdisk` with older Lima) copied sparsely to `<export_dir>/<name>.img` (0644), the disk each slot
    account creates its base `wbase-<hash>` from (`service.Bases`). In self mode the stopped instance itself is the
    clone base and nothing is exported.
-7. `register`: the injected callable records the image (`runner.workvm_image` `ready`).
+7. `register`: the injected callable records the image (`runner.workvm_image` `ready`). An exported image keeps no
+   instance: the build VM is deleted then (`drop_exported`), so the device holds the image once.
 
 Every step is announced as `workvm.image step=<step> name=<instance> seconds=<s>`. Any failure announces
 `workvm.image.failed step=<step> name=<instance>` (plus `path=<path>` when a file operation names one), passes Lima's
@@ -162,10 +163,14 @@ def tag_of(name: str) -> str | None:
     return found.group(1) if found else None
 
 
+BASE_PREFIX = "wbase-"
+
+
 def base_suffix(name: str) -> str:
     """The name (without the Lima prefix) of a slot's clone base of the image `name` (`service.Bases`), which the
-    daemon deletes once the image is `retired` (`WorkVms._delete_orphans`)."""
-    return "wbase-" + hashlib.sha256(name.encode()).hexdigest()[:8]
+    daemon deletes with the slot's last VM (`WorkVms._end_bases`) and once the image is `retired`
+    (`WorkVms._delete_orphans`)."""
+    return BASE_PREFIX + hashlib.sha256(name.encode()).hexdigest()[:8]
 
 
 def freshness(tag: str, ready: str | None) -> str:
@@ -267,10 +272,10 @@ class Builder:
         started = self.clock()
         self.lima.check_version()
         final = self.lima.name(f"wimg-{suffix or f'{self.now():%Y%m%d}-{source_tag(self.images)}'}")
-        if self.lima.get(final) is not None:
+        export = None if self.export_dir is None else self.export_dir / f"{final}.img"
+        if self.lima.get(final) is not None or (export is not None and export.exists()):
             raise RunnerError("workvm_image_exists")
         build = self.lima.name(f"wimg-build-{self.token_hex(4)}")
-        export = None if self.export_dir is None else self.export_dir / f"{final}.img"
         current = build
         try:
             self._provision(build)
@@ -293,6 +298,8 @@ class Builder:
                     with contextlib.suppress(OSError):
                         leftover.unlink(missing_ok=True)
             raise
+        if export is not None:
+            drop_exported(self.lima, final, export, self.announce)
         return Built(name=final, seconds=round(self.clock() - started, 3), export=export)
 
     def _provision(self, name: str) -> None:
@@ -345,6 +352,19 @@ class Builder:
             shutil.rmtree(directory)
 
 
+def drop_exported(lima: Lima, name: str, export: Path, announce: Announce) -> None:
+    """Delete the build instance of an image whose disk is exported: the slots clone from the exported disk alone
+    (`service.Bases`), so the instance is a second copy of it. Never without that disk; a failure is announced
+    (`workvm.image.instance_kept`) and the next build tries again (`retire_superseded`)."""
+    if not export.is_file():
+        return
+    try:
+        if lima.owns(name):
+            lima.delete(name)
+    except LimaError:
+        announce("workvm.image.instance_kept", {"name": name})
+
+
 def _part(export: Path) -> Path:
     return export.with_name(f".{export.name}.part")
 
@@ -376,9 +396,10 @@ def list_images(dsn: str) -> list[Image]:
     return [Image(name=row["name"], state=row["state"], built_at=row["built_at"]) for row in rows]
 
 
-KEEP_READY = 2
-"""Ready work images kept after a build (HOT-60 review): the new one and the one before it, so a clone that read the
-previous image just before the new one was registered still finds its source."""
+KEEP_READY = 1
+"""Ready work images kept after a build: the new one alone. The boot image is the only thing of the work VMs a device
+holds before a start (KONZEPT E-96), once. A start whose base or clone fails because its image was retired
+meanwhile is made once more, from the new one, except for an entry of the warm pool (`WorkVms._replaced`)."""
 
 
 def retire_superseded(
@@ -386,15 +407,18 @@ def retire_superseded(
 ) -> list[str]:
     """Retire every `ready` work image older than the `KEEP_READY` newest (HOT-60 review): the root maintenance builds
     one per change of the image's sources, and each kept its instance in the runner's Lima home and its exported disk.
-    Per image the instance is deleted, the exported disk and the clone template the slots made from it
-    (`<export_dir>/<name>.img`, `.yaml`) are removed, and its record becomes `retired`. A VM is a clone of its own and
-    keeps running. An image that cannot be removed stays `ready` and is tried again after the next build
+    Per image the instance is deleted, the exported disk and the template an earlier version of the runner kept beside
+    it (`<export_dir>/<name>.img`, `.yaml`) are removed, and its record becomes `retired`. A VM is a clone of its own
+    and keeps running. An image that cannot be removed stays `ready` and is tried again after the next build
     (`workvm.image.retire_failed name=<name>`). Returns the retired names, oldest first."""
     newest_first = sorted(
         (row for row in list_images(dsn) if row.state == "ready"),
         key=lambda row: (row.built_at, row.name),
         reverse=True,
     )
+    if export_dir is not None:  # the build instances an earlier version kept beside the exported disks
+        for row in newest_first[:KEEP_READY]:
+            drop_exported(lima, row.name, export_dir / f"{row.name}.img", announce)
     retired: list[str] = []
     for row in reversed(newest_first[KEEP_READY:]):
         try:
