@@ -141,7 +141,9 @@ def test_a_device_whose_disk_holds_the_session_vm_but_not_its_work_vm_gets_no_ne
     roomy = device("b", score=60, free=100, disk_gib=200)
     assert chosen(short, roomy) == "b"
     judged = judge([short, roomy], NOW, strain=True, expect_work=True)
-    assert [(item.device_id, why) for item, why in judged.not_eligible] == [("a", "full")]
+    assert [(item.device_id, why) for item, why in judged.not_eligible] == [
+        ("a", f"full(disk need_mib={SESSION_MIB + WORK_MIB} free_mib={SESSION_MIB + WORK_MIB - GIB})")
+    ]
     # the same device with exactly the disk of both is eligible
     exact = device("a", score=19, free=900, disk_gib=SESSION_MIB // GIB + WORK_MIB // GIB)
     assert chosen(exact, roomy) == "a"
@@ -171,9 +173,9 @@ def test_the_expected_work_vm_needs_its_ram_where_the_device_reports_its_free_ra
     tight = device("a", free=900, memory_free_mib=WORK_RAM - 1)
     enough = device("b", free=100, memory_free_mib=WORK_RAM)
     silent = device("c", free=900)  # reports no free RAM: not judged by it, as before
-    assert not tight.work_fits()
-    assert enough.work_fits()
-    assert silent.work_fits()
+    assert tight.work_short()
+    assert not enough.work_short()
+    assert not silent.work_short()
     assert tight.fit(expect_work=True).level == 0
 
 
@@ -217,21 +219,21 @@ STOPPED_VM = Vm("vm-1", STOPPED, 0, SESSION_MIB)
 
 
 def test_the_restart_of_a_stopped_vm_holds_the_expected_work_vms_beside_it() -> None:
-    """`Candidate.restart_fits` with `extra_mib` (the expected work VMs of a new session): the stopped VM's disk and
+    """`Candidate.restart_disk_mib` with an extra (the expected work VMs of a new session): the stopped VM's disk and
     the extra fit the container's room, one MiB more does not; a restart the hub reserves already
     (`Reserved.restarting`) needs only the extra beside its reservation."""
     item = device("a", free=900, disk_gib=(SESSION_MIB + WORK_MIB) // GIB)
-    assert item.restart_fits(STOPPED_VM)
-    assert item.restart_fits(STOPPED_VM, WORK_MIB)
-    assert not item.restart_fits(STOPPED_VM, WORK_MIB + 1)
+    assert not item.disk_short(item.restart_disk_mib(STOPPED_VM))
+    assert not item.disk_short(item.restart_disk_mib(STOPPED_VM) + WORK_MIB)
+    assert item.disk_short(item.restart_disk_mib(STOPPED_VM) + WORK_MIB + 1)
     reserved = replace(item, reserved=Reserved(restarts=((STOPPED_VM.vm_id, SESSION_MIB),)))
     assert reserved.reserved.restarting(STOPPED_VM.vm_id)
-    assert reserved.restart_fits(STOPPED_VM, WORK_MIB)
-    assert not reserved.restart_fits(STOPPED_VM, WORK_MIB + 1)
+    assert not reserved.disk_short(reserved.restart_disk_mib(STOPPED_VM) + WORK_MIB)
+    assert reserved.disk_short(reserved.restart_disk_mib(STOPPED_VM) + WORK_MIB + 1)
     # another stopped VM is not the reserved restart: its own disk counts beside the reservation, so no extra fits
     other = Vm("vm-2", STOPPED, 0, SESSION_MIB)
-    assert reserved.restart_fits(other)
-    assert not reserved.restart_fits(other, 1)
+    assert not reserved.disk_short(reserved.restart_disk_mib(other))
+    assert reserved.disk_short(reserved.restart_disk_mib(other) + 1)
 
 
 def test_a_new_session_restarts_a_stopped_vm_only_where_its_work_vm_fits_too() -> None:
@@ -249,7 +251,7 @@ def test_a_new_session_restarts_a_stopped_vm_only_where_its_work_vm_fits_too() -
 
 def test_a_chosen_running_vm_keeps_the_session_only_where_its_expected_work_vm_fits() -> None:
     """`Candidate.fit` with `expect_work` through `choose` with `preferred`: the chosen device's running VM
-    (`pinned_vm`) holds the session without new disk, so only the expected work VM's disk decides (`_disk_holds` of the
+    (`pinned_vm`) holds the session without new disk, so only the expected work VM's disk decides (`disk_short` of the
     extra). One MiB short of it, the session goes elsewhere; with exactly that disk it stays."""
     big = 1000 * GIB
     headroom = big - cast(int, diskroom.session_room_mib(_measured(big // GIB)))
@@ -269,7 +271,7 @@ def test_a_chosen_running_vm_keeps_the_session_only_where_its_expected_work_vm_f
     decision = choose([short, other], now=NOW, preferred="a")
     assert isinstance(decision, Placement), decision
     assert decision.device_id == "b"
-    assert "preferred=a:full" in decision.detail
+    assert f"preferred=a:full(disk need_mib={WORK_MIB} free_mib={WORK_MIB - 1})" in decision.detail
     decision = choose([chosen_device(WORK_MIB), other], now=NOW, preferred="a")
     assert isinstance(decision, Placement), decision
     assert decision.device_id == "a"
@@ -344,7 +346,7 @@ def test_the_switch_off_reads_the_statements_of_before(monkeypatch: pytest.Monke
     class Connection:
         def execute(self, statement: str, params: object) -> Any:
             executed.append(statement)
-            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], vm_size.SOLD, 0, [])
+            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], vm_size.SOLD, 0, [], False)
             return SimpleNamespace(fetchall=lambda: [row])
 
     plain = diskroom.reservations(Connection(), ["d-1"], NOW)["d-1"]
@@ -363,7 +365,7 @@ def test_a_device_without_a_class_reserves_no_placed_sessions(monkeypatch: pytes
 
     class Connection:
         def execute(self, statement: str, params: object) -> Any:
-            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], None, 0, [])
+            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], None, 0, [], False)
             return SimpleNamespace(fetchall=lambda: [row])
 
     assert diskroom.reservations(Connection(), ["d-1"], NOW, sessions=True)["d-1"].sessions == ()

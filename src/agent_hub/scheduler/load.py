@@ -405,7 +405,7 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         " d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
         f" {runner_version.meets_sql('d')},"
-        # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
+        # the size and class of a new session VM there (its disk, `Candidate.new_disk_mib`)
         f" w.session_vm_cpus, {vm_size.class_sql('d')}"
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on

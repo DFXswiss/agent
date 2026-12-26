@@ -1,4 +1,4 @@
-"""The session placement by the measured disk (#1855, contracts/changes/DISK-MEASURED.md; `Candidate.disk_fits`).
+"""The session placement by the measured disk (#1855, contracts/changes/DISK-MEASURED.md; `Candidate.new_disk_mib`).
 
 The review of #1855 at 89f8827: the placement gated every new VM with a fixed 20 GiB of free disk (`NEW_VM_DISK_MIB`)
 - too much for the last 15 GiB of a device, too little for a VM of 4 cores (60 GiB), and also for a session that takes a
@@ -105,14 +105,16 @@ def test_the_disk_strain_comes_from_the_measured_room(figures: dict[str, int], s
 
 def test_a_session_beside_a_live_vm_needs_the_disk_of_the_vm_it_may_cause() -> None:
     """#1855: the runner measures its VM's room and clones another when it is full, and the hub reserves that possible
-    VM for the placed session (`diskroom.RESERVED_SQL`). So a session beside the workgroup's running, stopped or pending
+    VM for the placed session (`diskroom.RESERVED_SQL`). So a session beside the workgroup's stopped or pending
     VM is placed only where that VM fits - also when another workgroup's pending VM was promised the room first (the
     reverse order of review 1 at 0be2b9d: the container's last 15 GiB reserved for workgroup B, then workgroup A's
-    session beside its full running VM)."""
+    session beside its VM). Beside a running VM it asks for no new one (ADR-2928): the session goes into that VM, and
+    a runner that finds it full and has no disk for another refuses."""
     from agent_hub.scheduler.core import RUNNING, STOPPED, Vm  # noqa: PLC0415 - only this test
 
     taken_by_b = Reserved(pending=(("b", 15 * GIB),))
-    for vms, pending in (((Vm("vm-a", RUNNING, 3),), 0), ((Vm("vm-a", STOPPED, 0),), 0), ((), 1)):
+    assert candidate(measured(15), vms=(Vm("vm-a", RUNNING, 3),), reserved=taken_by_b).fit().level == 1
+    for vms, pending in (((Vm("vm-a", STOPPED, 0),), 0), ((), 1)):
         assert candidate(measured(15), vms=vms, pending=pending, reserved=taken_by_b).fit().level == 0
         assert candidate(measured(30), vms=vms, pending=pending, reserved=taken_by_b).fit().level > 0
     # an older runner names the room of its VMs itself: a VM with room takes the session without new disk

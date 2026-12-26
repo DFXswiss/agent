@@ -318,7 +318,7 @@ def test_the_weight_counts_only_when_every_device_reports_its_cores() -> None:
     [
         ("paused or offline", dev(A, online=False), "offline"),
         ("broken: repeated start failures", dev(A, failures=FAILING_THRESHOLD), f"failing({FAILING_THRESHOLD})"),
-        ("full: no slot and no VM", dev(A, free=0), "full"),
+        ("full: no slot and no VM", dev(A, free=0), "full(slots)"),
         ("stale data: a score 31 s old", dev(A, age=31), "stale(31)"),
         ("no score at all", dev(A, score=None), "none"),
         ("strained: VMs wait in its queue", dev(A, queued=2), "strained(queue)"),
