@@ -1480,6 +1480,7 @@
   "src/agent_runner/inbox/pull.py": {
    "MAX_ROUNDS": "answer",
    "MAX_SEEN": "answer",
+   "MAX_SEQ": "integer",
    "PAGE_LIMIT": "time"
   },
   "src/agent_runner/install/build.py": {
@@ -2648,7 +2649,12 @@
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external",
    "SETTLED_MAX": "size",
-   "SETTLED_MAX_BYTES": "size"
+   "SETTLED_MAX_BYTES": "size",
+   "SHAPES_MAX": "size",
+   "max_pages": "external"
+  },
+  "src/agent_hub/pulls/told.py": {
+   "KEYS_MAX": "size"
   },
   "src/agent_hub/automerge/hubdecide.py": {
    "SCAN_LIMIT": "size",
