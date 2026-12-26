@@ -10,8 +10,9 @@ controller that answers them (`subagents`, RUN-08). Two kinds cover the rest:
   the outbox audit `read.session.<tool>` (`{result_count}`, result `ok`, target the session).
 - `platform.refused {code, tool, method?}` - an MCP request the guest refused before forwarding or answering it. A
   refused read tool (`params_invalid`, `rate_limited` or - for `get_subagent_result` asked for the session itself and
-  `read_skill` asked for a skill the set does not have - `not_found`, with the name of a read tool) is a read attempt: audit `read.session.<tool>` with result `rejected` and
-  `result_count` 0, no event (nothing was read). A refused size (`vm_size_invalid` of `request_operation`,
+  `read_skill` asked for a skill the set does not have - `not_found`, with the name of a read tool) is
+  a read attempt: audit `read.session.<tool>` with result `rejected` and `result_count` 0, no event (nothing was read).
+  A refused size (`vm_size_invalid` of `request_operation`,
   `workvm_exec` or `workvm_browse`, ADR-1085) is no read: only its fact line. A body over the limit (`size_exceeded`)
   names no tool. Every refusal gets one fact line `runner.session_api refused session_id=... code=... tool=...
   method=...` (KOR-10: the guest journals only the first refused read of a rate-limited stretch); `method` names the

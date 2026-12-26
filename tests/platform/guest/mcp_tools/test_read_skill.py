@@ -1,8 +1,8 @@
-"""The platform tool `read_skill` (03-api.md section 8.1, ADR-433 section 4): a session reads the organization's skills on
-demand - the list, a `SKILL.md`, another file of a skill, in pages that join back to the exact text. The control process
-answers from the installed set; an unknown skill, an unknown path and a path outside the skill get one and the same
-refusal, which names no path of the machine; a read is journaled without the skill's name. Every single read of the
-largest file of the largest set stays within 100 ms through the MCP server.
+"""The platform tool `read_skill` (03-api.md section 8.1, ADR-433 section 4): a session reads the organization's skills
+on demand - the list, a `SKILL.md`, another file of a skill, in pages that join back to the exact text. The control
+process answers from the installed set; an unknown skill, an unknown path and a path outside the skill get one and
+the same refusal, which names no path of the machine; a read is journaled without the skill's name. Every single read of
+the largest file of the largest set stays within 100 ms through the MCP server.
 """
 
 from __future__ import annotations
@@ -100,7 +100,10 @@ def test_a_session_lists_reads_a_skill_and_a_file_it_names(
     install({"review": {"SKILL.md": SKILL_MD.encode(), "notes/list.md": b"- tests\n"}, "b": {"SKILL.md": md("b")}})
     listed = answer(mcp.tool("read_skill", {}))
     assert listed == {
-        "skills": [{"name": "review", "description": "How we review."}, {"name": "b", "description": "What it is for."}],
+        "skills": [
+            {"name": "review", "description": "How we review."},
+            {"name": "b", "description": "What it is for."},
+        ],
         "next_offset": None,
     }
     body = answer(mcp.tool("read_skill", {"skill": "review"}))
@@ -252,6 +255,7 @@ def test_every_rights_profile_and_every_program_is_offered_the_tool(mcp: McpClie
     assert "read_skill" in listed
 
 
+@pytest.mark.timing
 def test_every_read_of_the_largest_file_of_the_largest_set_stays_within_100_ms(
     mcp: McpClient, install: Install, capsys: pytest.CaptureFixture[str]
 ) -> None:

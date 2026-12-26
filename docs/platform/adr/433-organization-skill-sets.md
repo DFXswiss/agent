@@ -9,7 +9,8 @@ Amended on 2026-12-26 (#2945): the skills load on demand, see the [amendment](#a
 - [KONZEPT](../KONZEPT.md): [E-68](../KONZEPT.md#e-68), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no
 - Summary: An org admin names a skill source (GitHub repository, branch or commit, manifest path) for the organization, optionally overridden per workgroup, as a sealed `settings.skills` event;
-  at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit, and the guest installs them for root alone, puts their names and descriptions into the harness and answers the session's reads of the rest with the tool `read_skill` (guest changes `ADR-433-skills`, `ADR-433-on-demand`);
+  at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit;
+  the guest installs them for root alone, puts their names and descriptions into the harness and answers the session's reads of the rest with the tool `read_skill` (guest changes `ADR-433-skills`, `ADR-433-on-demand`);
   the SHA is recorded in a sealed session status and the audit `session.skills`; a source that cannot be used fails the session `skills_unavailable` and notifies the admins
 
 Implements rule [E-68](../KONZEPT.md#e-68) (all development on agent.dfx.swiss, the team's rules in every session) for
@@ -316,7 +317,8 @@ is a separate change (no issue is opened by this ADR):
 Not a hub gate: 7.
 **Claude Code's own skill loading** - no longer needed: since the amendment of 2026-12-26 the harness block holds names
 and descriptions only and a session reads the rest with `read_skill`, for every agent program and without opening the
-`Skill` tool or the session's home. Open: 8.
+`Skill` tool or the session's home.
+Open: 8.
 **Settings across a key rotation** - the client that rotates the
 organization's key seals the newest `settings.skills` of every target again under the new epoch, so a device assigned
 later needs no admin to save the source again (today it fails loudly until one does, section 1).

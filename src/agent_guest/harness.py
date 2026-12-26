@@ -98,8 +98,8 @@ SKILLS_HEADING = "# Organization skills"
 treats it."""
 READ_SKILL_SENTENCE = (
     "Before work a skill's description fits, read its `SKILL.md` with `mcp__platform__read_skill` and"
-    ' `{"skill":"<name>"}`, a file it names with `path` as well, and more text with `offset` set to the `next_offset` of'
-    " the answer."
+    ' `{"skill":"<name>"}`, a file it names with `path` as well, and more text with `offset` set to the `next_offset`'
+    " of the answer."
 )
 SKILLS_CHANGED_SENTENCE = (
     "The organization's skills of this session changed; read a skill of this list again with"
@@ -113,8 +113,8 @@ NO_SKILLS_SENTENCE = (
     f"This session has no organization skills: no `{SKILLS_HEADING}` block of your instructions applies any more."
 )
 SKILLS_REST_SENTENCE = (
-    "Not every change fits here: `mcp__platform__read_skill` without arguments lists the current set; read each skill of"
-    " it again, and one it does not name no longer applies."
+    "Not every change fits here: `mcp__platform__read_skill` without arguments lists the current set; read each skill"
+    " of it again, and one it does not name no longer applies."
 )
 SKILLS_NOTICE_CHARS = 3000
 """The part of a session notice about the skills (``skills_notice``)."""
@@ -487,11 +487,8 @@ def skills_notice(change: SkillsChange, room: int) -> str:
     text = SKILLS_REPLACED_SENTENCE if change.whole else SKILLS_CHANGED_SENTENCE
     if len("\n".join([text, *lines])) <= room:
         return "\n".join([text, *lines])
-    for line in lines:
-        if len(text) + len(line) + len(SKILLS_REST_SENTENCE) + 2 > room:
-            break
-        text += "\n" + line
-    return text + "\n" + SKILLS_REST_SENTENCE
+    parts = ("\n".join([text, *lines[:count], SKILLS_REST_SENTENCE]) for count in range(len(lines), 0, -1))
+    return next((part for part in parts if len(part) <= room), f"{text}\n{SKILLS_REST_SENTENCE}")
 
 
 def notice(

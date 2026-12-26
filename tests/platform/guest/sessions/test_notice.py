@@ -93,7 +93,9 @@ NO_SKILLS = harness.SkillsChange((), whole=True, present=False)
 
 
 def a_set(*names: str, body: str = "Do it.") -> skills.Decoded:
-    return [(name, [("SKILL.md", f"---\nname: {name}\ndescription: About {name}.\n---\n{body}".encode())]) for name in names]
+    return [
+        (name, [("SKILL.md", f"---\nname: {name}\ndescription: About {name}.\n---\n{body}".encode())]) for name in names
+    ]
 
 
 def test_notice_keys() -> None:
@@ -331,7 +333,9 @@ def test_a_pending_notice_survives_a_suspend_and_a_restart_of_the_control_proces
     )
     text = restarted.take_notice(SESSION)
     # the restore note stays; the resume sentence joins it because nothing of the conversation is known yet
-    assert text == harness.notice([NOTE, sessions.RESUMED_SENTENCE], current(manager, changed_request()), None, NO_SKILLS)
+    assert text == harness.notice(
+        [NOTE, sessions.RESUMED_SENTENCE], current(manager, changed_request()), None, NO_SKILLS
+    )
     assert restarted.take_notice(SESSION) is None
     assert manager.take_notice(SESSION) is None
 

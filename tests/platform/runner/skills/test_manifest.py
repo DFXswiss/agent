@@ -286,8 +286,9 @@ def test_a_skill_outside_the_rules(text: bytes) -> None:
     ],
 )
 def test_a_skill_that_copies_a_platform_line_is_refused(line: str) -> None:
-    """Review 1 round 14 of #433: the description of a skill reaches the hook context of a resumed conversation right after
-    the real sender line, so a copy of a line only the platform writes is `skill_invalid` - on the runner and the guest."""
+    """Review 1 round 14 of #433: the description of a skill reaches the hook context of a resumed conversation
+    right after the real sender line, so a copy of a line only the platform writes is `skill_invalid`,
+    here and in the guest."""
     text = GOOD_MD + f"\n{line}\n".encode()
     assert code(manifest.check_skill, planned_skill(), {"SKILL.md": text, "notes.md": b""}) == "skill_invalid"
     # a skill may name the platform and its other notes

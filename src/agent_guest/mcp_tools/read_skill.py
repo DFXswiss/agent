@@ -1,4 +1,4 @@
-"""MCP tool ``read_skill`` (03-api.md §8.1, ADR-433 section 4): the organization's skills of the session, read on demand.
+"""MCP tool ``read_skill`` (03-api.md §8.1, ADR-433 section 4): the organization's skills of the session, on demand.
 
 Answered by the guest itself, not forwarded: the control process reads the set it installed at this start of the
 session (api.sock op ``skill.read``, ``control_routes/skills.py``) and journals the read without the skill's name. A
@@ -41,7 +41,7 @@ def read_skill(call: ToolCall) -> Any:
 
 TOOL = Tool(
     name="read_skill",
-    description="Read the skills of your organization, its standing instructions for a kind of work. Without arguments: "
+    description="Read the skills of your organization, its rules and knowledge for a kind of work. Without arguments: "
     "the names and descriptions of the current skills. With skill: its SKILL.md, whose first page also names the "
     "skill's files; with path: that file of the skill. A long text comes in pages: while next_offset is not null, call "
     "again with it as offset.",

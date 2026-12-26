@@ -1,7 +1,8 @@
 """Read tools of this area at the discovered point `<area>/query_tools.py:TOOLS` (ADR-038; 03-api.md section 8.1,
 ADR-024): the forwarded MCP reads of the guest (`platform.query`, GST-07) except `get_subagent_result` (RUN-11),
-`get_notifications` (answered in the guest, RUN-14) and `read_skill` (answered in the guest, ADR-433). The dispatcher records every outcome as `platform.read` event
-`{tool, arguments, result_count}` and `read.session.<tool>` audit and answers the pending call.
+`get_notifications` (answered in the guest, RUN-14) and `read_skill` (answered in the guest, ADR-433). The dispatcher
+records every outcome as `platform.read` event `{tool, arguments, result_count}` and `read.session.<tool>` audit and
+answers the pending call.
 """
 
 from __future__ import annotations

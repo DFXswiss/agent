@@ -153,9 +153,7 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
         )
     except fetch.Failed as failure:
         await _failed(env, session, found, failure.code, failure.sha)
-    if not manifest.fits_pasting_guest(skill_set) and not await current_guest(
-        context.pool, session.vm_id, READ_GUEST
-    ):
+    if not manifest.fits_pasting_guest(skill_set) and not await current_guest(context.pool, session.vm_id, READ_GUEST):
         await _failed(env, session, found, "guest_outdated", skill_set.sha)
     request["harness"]["skills"] = skill_set.body()
     await _record(env, session, found, sha=skill_set.sha, names=skill_set.names, error=None)
