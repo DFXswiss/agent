@@ -1,0 +1,27 @@
+{
+  "description": "The overview page of a GitHub owner (ADR-2895; 03-api.md section 4.6; contracts/changes/ADR-2895.md): the figures of its maintained repositories and the rows of their lists, with the membership of the organization.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/github/{owner}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/github/{owner}/entries",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    }
+  ]
+}
