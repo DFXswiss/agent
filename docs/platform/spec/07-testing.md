@@ -1122,9 +1122,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop` who wants to know how the results stand; it holds nothing ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
-    and posts the commit status `heavy results check` on that head, which no ruleset requires; the release gate ends a green one on its first judgement after the time in its text
+    and posts the commit status `heavy results check` on that head, which no ruleset requires
 - Workflow: `platform-release-gate.yml` (`release gate`)
-  - Trigger: the release pull request `staging` -> `main`, a release record comment, a run of a light workflow on `staging`, a schedule (cron line four times an hour, in fact far less often), and a manual run on `main`
+  - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head) and a person's re-run, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13)
   - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`; it starts no suite and no measurement
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`

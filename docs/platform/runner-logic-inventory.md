@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 89 | 205 |
 | total | 424 | 69 | 107 | 600 |
 
-600 items in 996 modules; 495 modules decide nothing (their line in the module table names why).
+600 items in 997 modules; 496 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -102,6 +102,7 @@ On 2026-12-24 #2347 (pull request records) added eight module lines: the two leg
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
+On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the module line of `src/agent_runner/workvm/placed_target.py`, which names no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -6792,6 +6793,8 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/placed_target.py`
+  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
 - Module: `src/agent_runner/workvm/reconcile.py`
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
@@ -6800,8 +6803,12 @@ covers that.
   - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) as sealed, numbered records between the two devices and decides nothing: where the VM runs is the hub's placement (transport, format)
   - `ATTEMPTS` (transport): the source reopens a broken stream for the same call under its ID, which the target runs at most once and answers again from its kept result, so a repetition never repeats an effect and is no retry policy
   - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
-  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
+  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for the next record of its answer before it counts the stream as broken
   - `IDLE_SECONDS` (transport): how long the source keeps the calls stream open after the last call answered, so the calls of one tool call share a stream and an idle session holds no place of a device socket
+  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent) before the start counts as failed; it is never repeated
+  - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
+  - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
+  - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/resultfiles.py`
