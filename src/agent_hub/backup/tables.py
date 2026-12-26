@@ -461,6 +461,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dedupe_slot", WG_ROWS),
     # who repairs an ignored entry of a repository's lists, one target per entry of the org's repositories (ADR-2778)
     TableRule("entry_repair", ORG_ROWS),
+    # the measuring runs of the org's core repositories, then their VMs, then their rows (foreign keys, ADR-2852)
+    TableRule("measuring_run", ORG_ROWS),
+    TableRule("measuring_job", ORG_ROWS),
+    TableRule("measuring_row", ORG_ROWS),
     # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
     TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind

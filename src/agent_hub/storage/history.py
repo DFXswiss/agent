@@ -781,6 +781,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
         # the entry's next target once its target is closed or merged, never deleted
         "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
+        # the measuring runs (ADR-2852, 20261226105500_measuring_runs): a run and its VMs move from state to state, a
+        # row gets its report once
+        "measuring_run": (Kept(ORG, ("id",)),),
+        "measuring_job": (Kept(ORG, ("id",)),),
+        "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
         # responsible task changes them, once, never deleted
         "pull_note": (Kept(ORG, ("id",)),),

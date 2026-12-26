@@ -62,6 +62,7 @@ import io
 import math
 import os
 import re
+import shutil
 import sys
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -284,14 +285,17 @@ def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
 def read(text: str) -> dict[str, Row]:
     """The rows of the file's text, by endpoint, with or without blank lines between them; ValueError for a file of
     another shape."""
-    reader = csv.reader(io.StringIO(text))
-    header = next(reader, None)
-    if header is None:
+    try:
+        lines = list(csv.reader(io.StringIO(text)))
+    except csv.Error as error:  # no ValueError by itself, for example a field over the reader's limit
+        raise ValueError(f"no readable CSV: {error}") from error
+    if not lines:
         return {}
+    header = lines[0]
     if tuple(header) not in (HEADER, HEADER[:-1]):
         raise ValueError(f"the header is {','.join(header)!r}, not {','.join(HEADER)!r}")
     rows: dict[str, Row] = {}
-    for number, fields in enumerate(reader, start=2):
+    for number, fields in enumerate(lines[1:], start=2):
         if not fields:
             continue
         row = row_of(fields)
@@ -400,11 +404,25 @@ def alone(path: Path) -> Iterator[None]:
         os.close(directory)
 
 
+@contextlib.contextmanager
+def scratch(prefix: str, parent: Path | None = None) -> Iterator[str]:
+    """A temporary directory. One that cannot be removed at the end is named on standard error and changes no result:
+    what was written before stands."""
+    directory = tempfile.mkdtemp(prefix=prefix, dir=parent)
+    try:
+        yield directory
+    finally:
+        try:
+            shutil.rmtree(directory)
+        except OSError as error:
+            print(f"the temporary directory {directory} was not removed: {error}", file=sys.stderr)
+
+
 def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
     """Write the file at `path` (created when missing) in one replace, in the form it has (`apart`, `full`); with
     `every` each row gets the last column."""
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    with tempfile.TemporaryDirectory(prefix=".response-times-", dir=path.parent) as directory:
+    with scratch(".response-times-", path.parent) as directory:
         temporary = Path(directory, path.name)
         temporary.write_text(text_of(rows, apart(text), every or full(text)), encoding="utf-8")
         os.replace(temporary, path)
