@@ -541,7 +541,7 @@ def candidates(
         Candidate(
             device_id=str(row[0]),
             online=bool(row[2]),
-            capacity=Capacity.of(row[1]),
+            capacity=capacity,
             vms=tuple(vms.get(str(row[0]), ())),
             pending=int(row[4]),
             refused=bool(row[3]),
@@ -554,12 +554,12 @@ def candidates(
             cores=occupancy.cores(row[1]),
             session_cpus=int(row[12] or 0),
             session_disk_mib=_session_disk_mib(row[12], row[13]),
-            session_memory_mib=_session_memory_mib(row[12], row[13], row[1]),
+            session_memory_mib=_session_memory_mib(row[12], row[13], capacity),
             reserved=reserved.get(str(row[0]), diskroom.NONE),
             free_milli=int(row[15]) if by_free and row[15] is not None else None,
             read_at=now,
         )
-        for row in found
+        for row, capacity in ((row, Capacity.of(row[1])) for row in found)  # each stored capacity read once
     ]
 
 
@@ -571,12 +571,12 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
     return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
 
 
-def _session_memory_mib(cpus: Any, vm_class: Any, stored: Any) -> int:
-    """The RAM of a new session VM of `cpus` cores on a device of `vm_class` whose stored capacity is `stored`
+def _session_memory_mib(cpus: Any, vm_class: Any, capacity: Capacity) -> int:
+    """The RAM of a new session VM of `cpus` cores on a device of `vm_class` and `capacity`
     (`vm_size.memory_mib` with its VM memory budget); 0 when either is unknown (`_session_disk_mib`)."""
     if not cpus or vm_class not in vm_size.CLASSES:
         return 0
-    return vm_size.memory_mib(int(cpus), str(vm_class), Capacity.of(stored).vm_memory_budget_mib or None)
+    return vm_size.memory_mib(int(cpus), str(vm_class), capacity.vm_memory_budget_mib or None)
 
 
 def _reservations(
