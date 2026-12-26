@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-pulls.request.json",
+  "title": "GET /v1/device/github-mirror/{owner}/{name}/pulls request",
+  "description": "query parameters: session, the device's session whose operation reads; operation, that operation; through, the delivery an answer projecting named, when the device asks again; base, a base branch; direction, asc or desc (the default); page and per_page as GitHub takes them (1 and 30)",
+  "type": "object",
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "operation": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "through": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,17})$"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "asc",
+        "desc"
+      ]
+    },
+    "page": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,3}$"
+    },
+    "per_page": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]?|100)$"
+    }
+  },
+  "required": [
+    "session",
+    "operation"
+  ],
+  "additionalProperties": false
+}
