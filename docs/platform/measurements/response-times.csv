@@ -391,7 +391,7 @@ GET /v1/device/ci-starts,2.3,2026-12-26T09:25:24.975Z,
 
 POST /v1/device/ci-starts/{start},1.4,2026-12-26T09:25:26.228Z,
 
-GET /v1/device/contexts/{object},8.6,2026-12-26T15:19:35.988Z,
+GET /v1/device/contexts/{object},185.5,2026-12-24T08:58:08.098Z,2027-01-24T00:00:00Z
 
 GET /v1/device/contexts/{object}/chunks/{index},11.8,2026-12-26T15:19:56.071Z,
 
@@ -495,7 +495,7 @@ POST /v1/device/pr-involvement,13.5,2026-12-26T15:24:37.165Z,
 
 POST /v1/device/pr-links,16.8,2026-12-26T15:26:55.829Z,
 
-GET /v1/device/pr-links/{wg}/{epoch}/{tag},6.3,2026-12-26T15:27:53.486Z,
+GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z,2027-01-24T00:00:00Z
 
 POST /v1/device/pr-outcomes,5.3,2026-12-25T20:02:02.298Z,
 
@@ -549,7 +549,7 @@ PUT /v1/device/tasks/{task}/modes/{mode}/driver,2.7,2026-12-26T10:55:59.026Z,
 
 PUT /v1/device/tasks/{task}/monitor/check,5.8,2026-12-26T10:21:14.566Z,
 
-GET /v1/device/tasks/{task}/monitor/check/{version},8.7,2026-12-26T15:31:38.937Z,
+GET /v1/device/tasks/{task}/monitor/check/{version},105.6,2026-12-24T08:53:17.282Z,2027-01-24T00:00:00Z
 
 PUT /v1/device/tasks/{task}/monitor/interval,3.8,2026-12-26T10:15:39.585Z,
 
@@ -557,13 +557,13 @@ PUT /v1/device/tasks/{task}/monitor/mutes/{digest},2.6,2026-12-26T09:29:24.756Z,
 
 PUT /v1/device/tasks/{task}/monitor/runs/{run},17.7,2026-12-26T15:32:00.114Z,
 
-GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed,7.2,2026-12-26T15:32:20.338Z,
+GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed,192.9,2026-12-24T08:53:17.521Z,2027-01-24T00:00:00Z
 
 PUT /v1/device/tasks/{task}/monitor/turns/{ref},5.5,2026-12-26T10:56:00.150Z,
 
 PUT /v1/device/tasks/{task}/monitor/wakes/{wake},3.1,2026-12-26T09:29:24.270Z,
 
-PUT /v1/device/telegram/{owner},17.0,2026-12-26T15:32:41.340Z,
+PUT /v1/device/telegram/{owner},152.6,2026-12-24T08:58:06.170Z,2027-01-24T00:00:00Z
 
 GET /v1/device/terminal/{request},2.3,2026-12-26T10:20:08.903Z,
 
