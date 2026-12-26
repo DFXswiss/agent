@@ -489,7 +489,7 @@ tasks an open task of the device adopted (`_WATCHER`); and the links whose auto-
 its workgroups and dropping those of the other devices at the end (before #2703), it reads what one device watches."""
 _WATCH_COLUMNS = (
     "w.state, w.told_session_id, w.told_key, w.checked_at, w.conflict_key, w.conflict_at, w.conflict_since,"
-    " w.polled_at, w.repo_id, w.number, w.text_mark, w.text_at"
+    " w.polled_at, w.repo_id, w.number, w.text_mark"
 )
 
 
@@ -501,17 +501,17 @@ def _in_order(link: str) -> str:
     )
 
 
-def _assignment(columns: str, join: str = "") -> str:
-    """The assignment's one statement with the `pull` columns `columns` and the further `join` they read (module
-    docstring, "Assignment"), with the parameters `wgs`, `device` and `max`: the page of the links the device watches
-    (`_FOUND`) whose watch is not `merged` or whose auto-merge outcome is pending, and only for the links of that page
-    the told session, the waiting notice and the reader's row of the pull request (`_PULL_STATE`). Each read of one row
-    by its key is a `LATERAL` with `LIMIT 1`, so the plan never reads a whole table for the page (every kept pull
-    request, about 4 ms). It answers exactly what one condition over every link of the workgroups answered
+def _assignment(columns: str, *, judged: bool = False) -> str:
+    """The assignment's one statement with the `pull` columns `columns` and, with `judged`, what `watch_text.COLUMNS`
+    reads (module docstring, "Assignment"), with the parameters `wgs`, `device` and `max`: the page of the links the
+    device watches (`_FOUND`) whose watch is not `merged` or whose auto-merge outcome is pending, and only for the links
+    of that page the told session, the waiting notice and the reader's row of the pull request (`_PULL_STATE`). Each
+    read of one row by its key is a `LATERAL` with `LIMIT 1`, so the plan never reads a whole table for the page (every
+    kept pull request, about 4 ms). It answers exactly what one condition over every link of the workgroups answered
     (`test_pr_watch_assigned_volume.py`)."""
     page = (
         "SELECT f.wg_id, f.epoch, f.tag, f.created_at, f.sealed, f.task_id, f.session_id, f.linked_by, f.main,"
-        f" f.main_state, f.task_open, {_WATCH_COLUMNS} FROM found f"
+        f" f.main_state, f.task_open, {_WATCH_COLUMNS}{', w.text_at' if judged else ''} FROM found f"
         " LEFT JOIN LATERAL (SELECT * FROM hub.pr_link_watch w"
         " WHERE w.wg_id = f.wg_id AND w.epoch = f.epoch AND w.tag = f.tag LIMIT 1) w ON true"
         f" WHERE f.pending OR w.state IS DISTINCT FROM 'merged'{_in_order('f')} LIMIT %(max)s"
@@ -525,13 +525,13 @@ def _assignment(columns: str, join: str = "") -> str:
         f" AND p.task_id = w.task_id), {columns} FROM ({page}) w"
         " LEFT JOIN LATERAL (SELECT s.task_id FROM hub.session s WHERE s.id = w.told_session_id LIMIT 1) ts ON true"
         f"{_pull_repo('w.task_id')} LEFT JOIN LATERAL (SELECT * FROM hub.core_pull cp WHERE cp.repo_id = cr.id"
-        f" AND cp.number = w.number LIMIT 1) cp ON true{join}{_in_order('w')}"
+        f" AND cp.number = w.number LIMIT 1) cp ON true{watch_text.JOIN if judged else ''}{_in_order('w')}"
     )
 
 
 _ASSIGNED = _assignment(PULL_COLUMNS)
 """The assignment while the switch `rounds_from_hub` is off: the columns of before ADR-2032."""
-_ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}, {watch_text.COLUMNS}", watch_text.JOIN)
+_ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}, {watch_text.COLUMNS}", judged=True)
 """The assignment while the switch `rounds_from_hub` or `pr_outcomes_book` is on: `END_COLUMNS` after `PULL_COLUMNS`,
 then the hub's own judgement of the title and text (`watch_text.COLUMNS`)."""
 _NOTICES = (

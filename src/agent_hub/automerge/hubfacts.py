@@ -25,6 +25,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   paths, states and counts stay without any code (`AppRead._pull_files`): GitHub's own list names no head in its path,
   so a kept one could serve another head (three reviews of #2617), and it is read only where the comparison does not
   give the figures GitHub names for the pull request.
+- **A file a repository does not have** (`AppRead._file`): GitHub's `404` carries no ETag, so it cost each rebuild one
+  counted read per missing file; now it is kept, for good at a commit's SHA and confirmed by the free listing of its
+  directory at a branch.
 - **Checks of a draft** (`heldchecks`, `HELD`): the check runs, statuses and workflow runs of a draft's head come from
   the hub's own rows of the webhooks while these are current by that module's rules; the lists of every pull request a
   merge may follow for, and of GitHub's merge commit, are read from GitHub.
@@ -297,6 +300,9 @@ _PULL_FILES_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0
 COMPARE_FILES = 300
 """The files GitHub names in a comparison at most, all on its first page; a pull request with more is listed page by
 page (`AppRead._pull_files`)."""
+_CONTENTS_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/contents/(.+)")
+LISTING_MAX = 1000
+"""GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
 FILE_FACTS = ("filename", "previous_filename", "status", "sha", "additions", "deletions", "changes")
 """What is kept of a changed file, beside whether it changes only `-- requires:` lines (`_file_facts`)."""
 
@@ -373,6 +379,60 @@ class AppRead:
         with _SETTLED_LOCK:
             cache.keep(key, (now.isoformat(), bare, link), size, SETTLED_MAX, SETTLED_MAX_BYTES)
         return answer
+
+    async def _file(self, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
+        """`ask`'s answer of a file or directory at a ref (`/contents/`), without asking again for one GitHub did not
+        find: a `404` has no ETag, so every rebuild paid for each file a repository does not have. What was missing is
+        kept in `SETTLED`. At a commit's SHA it stays missing for good, kept only once GitHub gave that commit after
+        the `404`, so no failure of the access is taken for a missing file. At a branch the listing of its directory
+        says whether it is still missing (`_missing`), a conditional request that is free while the directory stays the
+        same; a listing that names it, or may be cut, asks for the file as before."""
+        cache, match, ref = self.settled_cache, _CONTENTS_RE.fullmatch(path), dict(query).get("ref")
+        if cache is None or match is None or ref is None or len(query) != 1:
+            return await ask()
+        key, fixed = (f"missing:{path}", query), _SHA_IN.fullmatch(ref) is not None
+        with _SETTLED_LOCK:
+            known = key in cache
+            cache.move_to_end(key)
+        if known and (fixed or await self._missing(path, ref)):
+            self.settled += 1
+            raise GitHubAppError("not_found", 404)
+        try:
+            return await ask()
+        except GitHubAppError as error:
+            if error.code != "not_found":
+                raise
+            if fixed and not await self._commit(f"{match.group(1)}/commits/{ref}"):
+                raise
+            with _SETTLED_LOCK:
+                cache.keep(key, (self.clock().isoformat(), None, ""), 1, SETTLED_MAX, SETTLED_MAX_BYTES)
+            raise
+
+    async def _missing(self, path: str, ref: str) -> bool:
+        """Whether the listing of its directory at the branch says that `path` does not exist (`_file`)."""
+        directory, _, name = path.rpartition("/")
+        try:
+            listing = (await self._rest(directory, {"ref": ref})).data
+        except GitHubAppError as error:
+            _swallow(error)
+            return error.code == "not_found"
+        if not isinstance(listing, list) or len(listing) >= LISTING_MAX:
+            return False
+        names = [_obj(entry).get("name") for entry in listing]
+        return all(isinstance(found, str) for found in names) and name not in names
+
+    async def _commit(self, path: str) -> bool:
+        """Whether GitHub gives the commit now, asked whatever was read before; its answer is kept (`SETTLED`)."""
+        cache = self.settled_cache
+        with _SETTLED_LOCK:
+            if cache is not None:
+                cache.drop((f"one:{path}", ()))
+        try:
+            await self._settled("one", path, (), lambda: self._ask(path))
+        except GitHubAppError as error:
+            _swallow(error)
+            return False
+        return True
 
     def _held(self, path: str, query: tuple[tuple[str, str], ...]) -> Any:
         """The hub's own answer of a list of the checks of the draft this context builds (`HELD`), None for any other
@@ -455,7 +515,8 @@ class AppRead:
         if held is not None:
             return RestAnswer(held, "", cached=True)
         return await self._kept(
-            ("one", path, query), lambda: self._settled("one", path, query, lambda: self._ask(path, params))
+            ("one", path, query),
+            lambda: self._file(path, query, lambda: self._settled("one", path, query, lambda: self._ask(path, params))),
         )
 
     async def _ask(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:

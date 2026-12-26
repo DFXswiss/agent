@@ -11,9 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
-from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -22,8 +21,8 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import heldchecks, hubfacts
 from agent_hub.automerge.rules import migrations
-from agent_hub.crypto.ids import uuid7
-from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, OFF, Switches
+from agent_hub.automerge.store import PROTECTED_PATHS
+from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, Switches
 from agent_hub.ghmirror import ci
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer, carries_code
 from tests.platform.hub.automerge import support
@@ -42,11 +41,15 @@ OTHER = "e" * 40
 FILES = f"/repos/{REPO}/pulls/{NUMBER}/files"
 PULL = f"/repos/{REPO}/pulls/{NUMBER}"
 COMPARE = f"/repos/{REPO}/compare/{BASE}...{HEAD}"
+ROOT = f"/repos/{REPO}/contents"
 WORKFLOW = ".github/workflows/ci.yml"
 CONFIG = {
     **parity.CONFIG,
+    "workflow_approval": {"enabled": True, "workflows": [WORKFLOW]},
     "lifecycle": {
         "enabled": True,
+        "auto_ready": False,
+        "ignored_workflows": [],
         "required_workflows": [WORKFLOW],
         "required_checks": {WORKFLOW: ["lint"]},
     },
@@ -59,6 +62,7 @@ OWNER = {
         "name": "app",
         "full_name": REPO,
         "owner": {"login": REPO.partition("/")[0], "id": 70, "type": "Organization"},
+        "updated_at": "2026-11-01T00:00:00Z",
     },
     "organization": {"login": REPO.partition("/")[0], "id": 70},
 }
@@ -85,9 +89,9 @@ class GitHub:
             try:
                 data = self.world.get(path, params)
             except parity.Missing:
-                if path not in self.world.lists and parity._query(path, params) not in self.world.lists:
-                    if not path.endswith(("/comments", "/timeline", "/actions/runs", "/check-runs")):
-                        raise
+                listed = {path, parity._query(path, params)} & self.world.lists.keys()
+                if not listed and not path.endswith(("/comments", "/timeline", "/actions/runs", "/check-runs")):
+                    raise
                 data = self.world.items(path, params, None)
         except parity.Missing:
             self.counted.append(path)
@@ -112,6 +116,8 @@ def world(*runs: dict[str, Any], flows: tuple[dict[str, Any], ...] = ()) -> pari
     found.answers = {
         **{path.replace(f"/pulls/{parity.NUMBER}", f"/pulls/{NUMBER}"): value for path, value in found.answers.items()},
         PULL: draft(),
+        f"/repos/{REPO}/commits/{BASE}": {"sha": BASE},
+        ROOT: [{"name": name} for name in (".github", "README.md", "src")],
         COMPARE: {"status": "ahead", "files": [{**FILE, "patch": "@@ -1 +1 @@"}]},
     }
     found.lists = {
@@ -199,38 +205,82 @@ class Older:
     def build(self, github: GitHub) -> tuple[list[str], dict[str, Any]]:
         read = hubfacts.AppRead(github, self.clock, settled=self.cache)  # type: ignore[arg-type]
         read._pair = lambda *_: None  # type: ignore[method-assign]
-        built = asyncio.run(
-            hubfacts.build(read, STORED, NUMBER, protected=hubfacts_protected(), now=self.clock())
-        )
+        built = asyncio.run(hubfacts.build(read, STORED, NUMBER, protected=PROTECTED_PATHS, now=self.clock()))
         return github.spent(), json.loads(json.dumps(built.facts))
 
 
-def hubfacts_protected() -> tuple[str, ...]:
-    return tuple(parity.PROTECTED_PATHS)
+BEFORE = (27, 5, 5, 9)
+"""The counted requests of the first build, of two rebuilds with nothing changed and of the one after the delivery."""
+AFTER = (0, 0, 0, 0)
 
 
 def test_the_counted_requests_of_a_build(stored: Desk) -> None:
     old, older, new = GitHub(world()), Older(stored), GitHub(world())
-    clock, spent = stored.desk.hub.clock, []
+    clock, before, after = stored.desk.hub.clock, [], []
 
-    def step(*runs: dict[str, Any], flows: tuple[dict[str, Any], ...]) -> None:
-        old.world, new.world = world(*runs, flows=flows), world(*runs, flows=flows)
-        was, now = older.build(old), stored.build(new)
-        assert was[1] == now[1]
-        spent.append((was[0], now[0]))
+    def step(run: dict[str, Any], flow: dict[str, Any]) -> list[str]:
+        old.world, new.world = world(run, flows=(flow,)), world(run, flows=(flow,))
+        (was, facts), (now, same) = older.build(old), stored.build(new)
+        assert same == facts
+        before.append(len(was))
+        after.append(len(now))
+        return now
 
     stored.deliver(("workflow_run", FLOWING), ("check_run", RUNNING))
     stored.stored("pending", {"pending": 1})
-    step(RUNNING, flows=(FLOWING,))
-    clock.advance(hubfacts.REBUILD_UNMERGEABLE_S + 1)
-    stored.reconciled(clock())
-    step(RUNNING, flows=(FLOWING,))
+    first = step(RUNNING, FLOWING)
+    assert not any(path.endswith("/actions/runs") or f"{HEAD}/" in path for path in first if "compare" not in path)
+    for _ in range(2):
+        clock.advance(hubfacts.REBUILD_UNMERGEABLE_S + 1)
+        stored.reconciled(clock())
+        rebuilt = step(RUNNING, FLOWING)
+    assert rebuilt == []
     clock.advance(5)
     stored.deliver(("check_run", DONE), ("workflow_run", FLOWED))
     stored.stored("success", {"success": 1})
-    step(DONE, flows=(FLOWED,))
-    print([(len(a), len(b)) for a, b in spent], spent)
-    raise AssertionError
+    assert step(DONE, FLOWED) == []
+    assert (tuple(before), tuple(after)) == (BEFORE, AFTER)
+
+
+# a file a repository does not have
+
+
+def files_of(github: GitHub, cache: KeptAnswers, path: str, ref: str) -> str | None:
+    return asyncio.run(reader(github, cache).file(STORED, path, ref))
+
+
+def test_a_missing_file_costs_no_second_404() -> None:
+    github, cache = GitHub(world()), KeptAnswers()
+    for _ in range(3):
+        assert files_of(github, cache, "REVIEW.md", BASE) is None
+        assert files_of(github, cache, "deep/er/file.json", "develop") is None
+    commit = f"/repos/{REPO}/commits/{BASE}"
+    parents = [f"{ROOT}/deep/er", f"{ROOT}/deep", ROOT]
+    assert github.spent() == [f"{ROOT}/REVIEW.md", commit, f"{ROOT}/deep/er/file.json", *parents]
+    # the branch gets the file: the listing names it, and it is read
+    github.world.answers[ROOT] = [{"name": "deep"}]
+    github.world.answers[f"{ROOT}/deep"] = [{"name": "er"}]
+    github.world.answers[f"{ROOT}/deep/er"] = [{"name": "file.json"}]
+    github.world.files[("deep/er/file.json", "develop")] = "{}"
+    assert files_of(github, cache, "deep/er/file.json", "develop") == "{}"
+
+
+@pytest.mark.parametrize("listing", [{"name": "x"}, [{"name": 1}], [{"name": "x"}] * hubfacts.LISTING_MAX])
+def test_a_listing_that_may_not_name_every_file_asks_for_it(listing: Any) -> None:
+    github, cache = GitHub(world()), KeptAnswers()
+    github.world.answers[ROOT] = listing
+    assert files_of(github, cache, "CONTRIBUTING.md", "develop") is None
+    github.spent()
+    assert files_of(github, cache, "CONTRIBUTING.md", "develop") is None
+    assert github.spent() == [ROOT, f"{ROOT}/CONTRIBUTING.md"]
+
+
+def test_a_404_of_a_commit_github_does_not_give_is_never_kept() -> None:
+    github, cache = GitHub(world()), KeptAnswers()
+    for _ in range(2):
+        assert files_of(github, cache, "REVIEW.md", OTHER) is None
+    assert github.spent().count(f"{ROOT}/REVIEW.md") == 2
+    assert not cache
 
 
 # ------------------------------------------------------------------------------------- which rows may answer

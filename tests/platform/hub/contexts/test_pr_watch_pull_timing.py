@@ -56,9 +56,10 @@ JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag
 WHERE w.wg_id = %(wg)s AND w.repo_id IS NOT NULL;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, jsonb_build_object('wording', true, 'migration_files',
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, x.facts || jsonb_build_object('wording', true, 'migration_files',
   (SELECT jsonb_agg(md5(p.number || '-' || i)) FROM generate_series(1, 120) i)), true, now(), now()
-FROM hub.core_pull p WHERE p.org_id = %(org)s ON CONFLICT (repo_id, number) DO NOTHING;
+FROM hub.core_pull p, (SELECT facts FROM hub.core_pull_facts WHERE facts IS NOT NULL LIMIT 1) x
+WHERE p.org_id = %(org)s ON CONFLICT (repo_id, number) DO NOTHING;
 ANALYZE hub.pr_link_watch, hub.core_repo, hub.core_pull_task, hub.core_pull_facts
 """
 """Every pull request of the seed with the hub's kept facts (`hub.core_pull_facts`, about 5 kB each). Every link of the

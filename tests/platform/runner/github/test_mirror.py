@@ -14,6 +14,7 @@ import pytest
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import mirror
 from agent_runner.github.executors import EXECUTORS
+from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -28,6 +29,7 @@ PULL = f"/v1/device/github-mirror/{REPO}/pulls/1?{QUERY}"
 COMMENTS = f"/v1/device/github-mirror/{REPO}/issues/1/comments?{QUERY}&after="
 REVIEWS = f"/v1/device/github-mirror/{REPO}/pulls/1/reviews?{QUERY}&after="
 NOT_KEPT = {"kept": False, "reason": "not_current"}
+COMPARE = "GET /repos/{owner}/{repo}/compare/{basehead}"
 WROTE = "2026-12-26T20:00:00Z"
 COMMENT = {"id": 5, "user": {"login": "other-user"}, "created_at": WROTE, "body": "From the hub."}
 REVIEW = {
@@ -98,14 +100,18 @@ def context_for(env: Env, op_type: str) -> OperationContext:
         operation=SimpleNamespace(  # type: ignore[arg-type]
             id=OPERATION, type=op_type, actor_id=ALICE, owner_id=ALICE, wg_id=RELEASED_WG
         ),
-        session=SimpleNamespace(owner_id=ALICE, id=SESSION, parent_id=None, task_id=uuid7()),  # type: ignore[arg-type]
+        session=SimpleNamespace(owner_id=ALICE, id=SESSION, wg_id=RELEASED_WG, parent_id=None, task_id=uuid7()),  # type: ignore[arg-type]
         params={"repo": REPO, "number": 1, "brief": False}
         if op_type.endswith("pull_request")
         else {"repo": REPO, "number": 1},
         data={},
         attempt=1,
-        env=None,
+        env=SimpleNamespace(storage_key=None),  # type: ignore[arg-type]
     )
+
+
+async def no_verdicts(*_args: Any, **_kwargs: Any) -> results.TaskVerdicts:
+    return results.TaskVerdicts([], complete=True)
 
 
 async def run(env: Env, op_type: str = "github.get_pull_request") -> dict[str, Any]:
@@ -170,10 +176,10 @@ def test_a_commit_github_no_longer_names(store_dsn: str, github: GitHub, monkeyp
     async def body(env: Env) -> None:
         assert [entry["path"] for entry in (await run(env))["files"]] == ["src/app.py"]
         assert github.paths()[-1] == TODAY[1]
-        github.faults({"method": "GET", "path": f"/repos/{REPO}/compare/*", "status": 500, "times": 20})
-        with pytest.raises(Exception) as failed:  # noqa: PT011 - the kind is the client's
+        github.faults({"route": COMPARE, "kind": "error", "status": 502, "times": 9})
+        with pytest.raises(OperationFailed) as failed:
             await run(env)
-        assert "not_found" not in str(failed.value)
+        assert (failed.value.code, failed.value.retryable) == ("upstream_error", True)
 
     with_env(store_dsn, github, body)
 
@@ -314,6 +320,7 @@ def test_the_merge_state_in_github_s_words(
 
 
 def test_the_reviews_cost_no_request(store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(results, "task_verdicts", no_verdicts)
     head = the_pull(github)["head"]["sha"]
     hub = use(monkeypatch, {PULL: kept(github), REVIEWS + "0": page("reviews", {**REVIEW, "commit_id": head})})
 

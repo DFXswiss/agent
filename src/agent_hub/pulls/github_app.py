@@ -482,6 +482,10 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
         if self._entries.pop(key, None) is not None:
             self.bytes -= self._sizes.pop(key)
 
+    def drop(self, key: EtagKey) -> None:
+        """Forget the answer of `key`, if one is kept."""
+        self._forget(key)
+
     def clear(self) -> None:
         """Forget every kept answer."""
         self._entries.clear()

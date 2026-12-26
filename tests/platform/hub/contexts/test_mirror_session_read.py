@@ -6,8 +6,6 @@ names its reason, and the device reads GitHub as before."""
 
 from __future__ import annotations
 
-import json
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -20,8 +18,7 @@ from agent_doubles.github.repos import iso
 from agent_hub.crypto.encoding import format_time
 from agent_hub.ghmirror import projector, sessionread
 from agent_hub.pulls import device_pull
-from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import operation
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops, pull_row, repo
 from tests.platform.hub.ghmirror.support import BASE, HEAD, NEXT_HEAD, Sent, deliver, double, pull, stored
@@ -31,6 +28,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
+Database = psycopg.Connection[Any]
 NAME = "Invented-Org/Mirror"
 NUMBER = 12
 KINDS = ("pull", "comments", "reviews")
@@ -39,8 +37,8 @@ KINDS = ("pull", "comments", "reviews")
 class Scene:
     """A core repository both witnesses hold: the reader's row of pull request 12 and the deliveries of the mirror."""
 
-    def __init__(self, ops: Ops, writer: psycopg.Connection[Any]) -> None:
-        self.ops, self.writer, self.double = ops, writer, double()
+    def __init__(self, ops: Ops, writer: Database, owner: Database) -> None:
+        self.ops, self.writer, self.owner, self.double = ops, writer, owner, double()
         self.client = ops.fleet.client(ops.device)
         self.task, self.session = ops.session()
         self.reads = operation(
@@ -82,8 +80,7 @@ class Scene:
             deliver(self.writer, list(sent), at or self.now)
 
     def write(self, statement: str, *values: Any) -> None:
-        with self.writer.transaction():
-            self.writer.execute(cast(Any, statement), values)
+        self.owner.execute(cast(Any, statement), values)
 
     def path(self, kind: str = "pull", **change: Any) -> str:
         values = {"number": NUMBER, "session": self.session, "name": NAME, "after": None, **change}
@@ -106,10 +103,9 @@ class Scene:
 
 
 @pytest.fixture
-def scene(ops: Ops, core_org: CoreOrg, migrated_db: HubDatabase) -> Iterator[Scene]:
+def scene(ops: Ops, core_org: CoreOrg, writer: Database, owner: Database) -> Scene:
     core_org(ops.scene.org)
-    with psycopg.connect(migrated_db.dsn, autocommit=True) as writer:
-        yield Scene(ops, writer)
+    return Scene(ops, writer, owner)
 
 
 def test_the_pull_request_is_the_one_github_sent(scene: Scene) -> None:
@@ -170,8 +166,8 @@ def test_comments_oldest_first_and_only_when_complete(scene: Scene) -> None:
     scene.reader(comments=1)
     assert [found["id"] for found in scene.read("comments")["comments"]] == [902]
     scene.write(
-        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, opened_at)"
-        " SELECT gen_random_uuid(), 'comment', id, owner, repository_id, 'conflict', now() FROM hub.gh_comment"
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, seq, opened_at)"
+        " SELECT gen_random_uuid(), 'comment', id, owner, repository_id, 'missing', 1, now() FROM hub.gh_comment"
         " WHERE id = 902"
     )
     assert scene.reason("comments") == "not_current"
@@ -213,8 +209,8 @@ def test_reviews_are_complete_from_the_opening_delivery_on(scene: Scene) -> None
         }
     ]
     scene.write(
-        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, opened_at)"
-        " SELECT gen_random_uuid(), 'pull_review', id, owner, repository_id, 'conflict', now() FROM hub.gh_review"
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, seq, opened_at)"
+        " SELECT gen_random_uuid(), 'pull_review', id, owner, repository_id, 'missing', 1, now() FROM hub.gh_review"
     )
     assert scene.reason("reviews") == "not_current"
     scene.write("DELETE FROM hub.gh_pull_event WHERE action = 'opened'")
@@ -256,7 +252,7 @@ def test_a_state_that_may_be_behind_is_not_answered(scene: Scene, kind: str) -> 
     assert scene.reason(kind) is None  # the pull request itself was read just now
     scene.reader(read_at=old)
     assert scene.reason(kind) == "not_current"
-    scene.repository(reconciled_at=scene.now, read_error="unreachable")
+    scene.repository(reconciled_at=scene.now, read_error="forbidden")
     assert scene.reason(kind) == "not_current"
     scene.repository(read_error=None)
     assert scene.reason(kind) is None
@@ -272,8 +268,8 @@ def test_a_state_that_may_be_behind_is_not_answered(scene: Scene, kind: str) -> 
     scene.reader(comments=1)
     assert scene.reason(kind) is None  # it came: a comment moves GitHub's time of the pull request too
     scene.write(
-        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, opened_at)"
-        " SELECT gen_random_uuid(), 'pull', id, owner, repository_id, 'conflict', now() FROM hub.gh_pull"
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, seq, opened_at)"
+        " SELECT gen_random_uuid(), 'pull', id, owner, repository_id, 'missing', 1, now() FROM hub.gh_pull"
     )
     assert scene.reason(kind) == "not_current"
 
@@ -312,8 +308,8 @@ def test_a_repository_the_mirror_does_not_hold(scene: Scene) -> None:
     scene.repository(github_id=scene.double.id)
     assert scene.reason() is None
     scene.write(
-        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, opened_at)"
-        " VALUES (gen_random_uuid(), 'repository', %s, %s, 'moved', now())",
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at)"
+        " VALUES (gen_random_uuid(), 'repository', %s, %s, 'moved', 1, now())",
         scene.double.id,
         scene.double.id,
     )
@@ -345,11 +341,11 @@ def test_the_task_s_own_write_sends_the_read_to_github(scene: Scene) -> None:
 )
 def test_a_malformed_question(scene: Scene, change: dict[str, Any], status: int, pointers: list[str] | None) -> None:
     for kind in KINDS:
-        found = scene.client.get(scene.path(kind, **change))
+        found = scene.client.get(scene.path(kind, **change), extensions=NOT_CONTRACT)
         assert found.status_code == status
         if pointers is not None:
-            assert json.loads(found.text)["error"]["detail"] == {"pointers": pointers}
-    found = scene.client.get(scene.path("comments", after="01"))
+            assert found.json()["detail"] == {"pointers": pointers}
+    found = scene.client.get(scene.path("comments", after="01"), extensions=NOT_CONTRACT)
     assert found.status_code == 400
 
 

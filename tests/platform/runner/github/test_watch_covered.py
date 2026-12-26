@@ -232,7 +232,8 @@ def test_the_review_facts_of_a_covered_merge_read_no_pull_request_and_once_per_h
     # the rule of the base alone: the repository and its override, once for the head
     assert client.asked == [f"/repos/{REPO}", f"/repos/{REPO}/contents/{approval_policy.OVERRIDE_PATH}"]
     assert len(hub.calls) == 2  # the hub's records are asked at every read: they change while an obligation waits
-    # a new head the hub names reads the rule of its base again, still no pull request
+    # a new head the hub names in a later round reads the rule of its base again, still no pull request
+    obligations.new_round(env)
     obligations.remember(env, "op", {"read_reviews": True})
     asyncio.run(obligations.read(env, "op", cast(Any, client), REPO, NUMBER, pulled=(later, "main")))
     assert (len(client.asked), obligations.kept(env).owed["op"].head) == (4, later)
