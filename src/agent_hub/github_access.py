@@ -4,13 +4,13 @@ Whether the hub reads or writes a repository on GitHub follows from the organiza
 GitHub installation, never from repository code, an environment name or a host name. Every GitHub path of the hub asks
 this module, with the organization it acts for.
 
-- **The installation of an organization** (`Installation`): the organization-owned GitHub installation the hub holds
-  for one organization. Today a hub reads with at most one, for the organization `AGENT_HUB_CORE_REPOS_ORG`: the
-  installation that organization chose for the one App of DFX Agent (`AGENT_HUB_DFX_APP_*`, its role `reader`,
-  ADR-1759 section 7), else the reader App of `AGENT_HUB_GITHUB_APP_*` (ADR-1137 section 2) with its provisioning
-  record; the start refuses both at once. `installation_for(org_id)` answers the reader App's installation for that
-  organization and None for every other one: an organization without an installation on this hub gets nothing read or
-  written for it, and the hub keeps running.
+- **The installation of an organization** (`Installation`): the organization-owned GitHub installation the hub holds for
+  one organization. Today a hub reads with at most one, for the organization `AGENT_HUB_CORE_REPOS_ORG`: the
+  installation that organization chose for the one App of DFX Agent (`AGENT_HUB_DFX_APP_*`, its role `reader`, ADR-1759
+  section 7) with the further installations of that App it named on other GitHub accounts (ADR-2842), else the reader
+  App of `AGENT_HUB_GITHUB_APP_*` (ADR-1137 section 2) with its provisioning record; the start refuses both at once.
+  `installation_for(org_id)` answers the reader App's installation for that organization and None for every other one:
+  an organization without an installation on this hub gets nothing read or written for it, and the hub keeps running.
 - **The authorized scope** (`Scope`): the intersection of what the organization's installation reaches as GitHub
   reports it (`GET /installation/repositories`, `InstalledRepositories`, read outside every request at most every
   `INSTALLED_SECONDS`, bounded by `MAX_INSTALLED`, kept in the process) and what the organization lists (its listed
@@ -246,11 +246,17 @@ class Scope:
         org_id: str,
         installed: Callable[[], frozenset[str] | None] | None = None,
         *,
+        pending: Callable[[], bool] = lambda: False,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
     ) -> None:
         self.org_id = org_id
         self._source = installed
+        self._pending = pending
+        self._partial = False
+        """Whether the last answer may lack the repositories of a further installation, as its source said right after
+        it (`pending`, ADR-2842): it is asked again as soon as a failed read, and `decides` answers for no account
+        without a repository in it."""
         self._clock = clock
         self._wall = wall
         self.answered_on: float | None = None
@@ -279,11 +285,13 @@ class Scope:
     def _due(self, now: float) -> bool:
         if self._failed_at is not None:
             return now - self._failed_at >= INSTALLED_RETRY_SECONDS
-        return self._installed_at is None or now - self._installed_at >= INSTALLED_SECONDS
+        kept = INSTALLED_RETRY_SECONDS if self._partial else INSTALLED_SECONDS
+        return self._installed_at is None or now - self._installed_at >= kept
 
     def refresh_installed(self) -> frozenset[str]:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
-        transaction): `INSTALLED_SECONDS` after its last answer, `INSTALLED_RETRY_SECONDS` after a failed read, which
+        transaction): `INSTALLED_SECONDS` after its last answer, `INSTALLED_RETRY_SECONDS` after one that may lack
+        repositories (`_partial`) and after a failed read, which
         keeps the last answer and is no answer (`known` stays as it was). The scope after it."""
         now = self._clock()
         if self._source is not None and self._due(now):
@@ -293,6 +301,7 @@ class Scope:
                 self.failures += 1
             else:
                 self._installed, self._installed_at, self._failed_at = found, now, None
+                self._partial = self._pending()
                 self.answered_on, self.failed_on = self._wall(), None
                 self.answers += 1
         return self.repos
@@ -300,7 +309,7 @@ class Scope:
     def set_installed(self, repos: frozenset[str]) -> None:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
         self._installed = frozenset(repo.lower() for repo in repos)
-        self._installed_at, self._failed_at = self._clock(), None
+        self._installed_at, self._failed_at, self._partial = self._clock(), None, False
         self.answered_on, self.failed_on = self._wall(), None
         self.answers += 1
 
@@ -310,6 +319,15 @@ class Scope:
         repository outside the scope is unknown, not refused (the merge writer then waits instead of ending a
         request, ADR-1778)."""
         return self._installed_at is not None
+
+    def decides(self, repo: str) -> bool:
+        """Whether GitHub's answer decides on `repo` (`owner/name`, any case): `known`, and not while that answer may
+        lack the account of `repo` (`_partial`), so the merge writer ends no request of a further account for good only
+        because GitHub did not answer for it yet."""
+        if not self._partial:
+            return self.known
+        owner = repo.lower().partition("/")[0]
+        return any(name.partition("/")[0] == owner for name in self._installed)
 
     @property
     def repos(self) -> frozenset[str]:
@@ -639,6 +657,14 @@ def _provider_installed() -> frozenset[str] | None:
     return None if provider is None else provider.installed_repositories()
 
 
+def _provider_pending() -> bool:
+    """Whether that answer may lack the repositories of a further installation (`DfxAppProvider.further_pending`)."""
+    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
+
+    provider = shared.current()
+    return provider is not None and provider.further_pending()
+
+
 def _shared_reader(config: Any) -> bool:
     """Whether the hub reads through the one App of DFX Agent (`AGENT_HUB_DFX_APP_*` with its organization, ADR-1759
     section 7): the reader App of ADR-1137 is then never configured (no parallel credentials)."""
@@ -656,7 +682,7 @@ def _made(config: Any) -> None:
         if installation is not None:
             _Process.scope = Scope(installation.org_id, InstalledRepositories(installation))
         elif _shared_reader(config):
-            _Process.scope = Scope(str(config.core_repos_org), _provider_installed)
+            _Process.scope = Scope(str(config.core_repos_org), _provider_installed, pending=_provider_pending)
         else:
             _Process.scope = None
         _Process.config = config

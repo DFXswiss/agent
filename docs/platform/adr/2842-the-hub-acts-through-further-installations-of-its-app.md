@@ -34,6 +34,7 @@ Extends [ADR-1759](1759-one-github-app-for-dfx-agent.md) sections 1 to 3 and 6 a
    - The reader answers a hold there as `unavailable`, because `throttled` and `rate_limited` end the pass over all repositories.
    - A definite refusal (missing, suspended, another account, no longer named) ends it and drops its tokens.
    - When GitHub gives no answer, its last verification stays; once that is older than 600 seconds, its tokens are refused, and its repositories stay in the scope.
+   - When GitHub gave no answer since a start, the hub asks again every 30 seconds, and a merge request there waits instead of ending as outside the scope.
 7. A refusal of the organization's own binding ends every installation, because the further ones act only under it.
 8. No feature switch: nothing changes until an admin names a further installation, and the owner ordered no switch.
 
@@ -44,7 +45,7 @@ Extends [ADR-1759](1759-one-github-app-for-dfx-agent.md) sections 1 to 3 and 6 a
   Whoever installed the App on an account agreed to the App acting there.
 - A webhook delivery of a further installation is stored for nobody until the webhook's binding knows it (ADR-2032); the reader's reconciliation reads the repositories meanwhile.
 - Which repositories the hub coordinates and merges is decided as before by the inventory and the merge rules; this decision adds none.
-- The merge writer's own requests are still metered under the first installation; that is corrected before the hub merges in a further account.
+- The merge writer's own requests are metered under the installation of their repository, and a repository's state on the "Pull requests" page names a hold of its own installation.
 
 ## Alternatives considered
 

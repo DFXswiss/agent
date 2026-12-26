@@ -546,6 +546,11 @@ class GitHubApp:
         if self._scope is not None and (repo is None or not self._scope(repo)):
             raise GitHubAppError(NOT_FOUND, 404)
 
+    def guard_on(self, repo: str) -> RateGuard:
+        """The rate guard of the installation that reads `repo` (`owner/name`): this client has one installation and one
+        guard; `dfx_app.reader_app.ReaderApp` answers a further installation's own (ADR-2842)."""
+        return self.guard
+
     def status(self) -> dict[str, Any]:
         """The reader's state for every answer: `ok` with the reconciliation's period, or `throttled` with
         `reset_at`."""

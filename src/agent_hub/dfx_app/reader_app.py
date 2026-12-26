@@ -25,7 +25,8 @@ public repository's issues are readable without it, so only private repositories
   rate limit this client reads from an answer is measured here.
 - A repository of a further installation (ADR-2842) is read under that installation's own guard and meter. A hold there
   is `unavailable` with the provider's code as the message, never `throttled` or `rate_limited`: these end a pass of
-  the reader and of every job that reads with it, and the other account's repositories are not held.
+  the reader and of every job that reads with it, and the other account's repositories are not held; the
+  state of its own repositories names the hold (`guard_on`).
 - A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers of at most `ETAGS_MAX_BYTES`
   bytes together, `github_app.KeptAnswers`; `keep` false keeps nothing, E-67); GraphQL keeps the reader's rules
   (`rateLimit` asked, never `markPullRequestReadyForReview`) and the provider adds its own (no mutation at all for the
@@ -60,6 +61,7 @@ from agent_hub.pulls.github_app import (
     GitHubAppError,
     GraphQLAnswer,
     KeptAnswers,
+    RateGuard,
     RestAnswer,
     _bounded,
     _code,
@@ -148,6 +150,10 @@ class ReaderApp(GitHubApp):
         """The further installation that reads `repo`, from memory; None for the provider's own."""
         found = self._provider.further_on(repo.partition("/")[0])
         return None if found is None else found.installation_id
+
+    def guard_on(self, repo: str) -> RateGuard:
+        """The guard of the installation that reads `repo`, from memory (`DfxAppProvider.guard_of`)."""
+        return self._provider.guard_of(self._further(repo))
 
     def _refused(self, answer: Answer) -> GitHubAppError:
         return GitHubAppError(_code(answer.status), answer.status, message=answer.message)

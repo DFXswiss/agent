@@ -855,7 +855,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
 
 - Scope: the rows of `hub.pull_record_pull` of the organization the hub's existing installation belongs to, in a repository that installation reaches as GitHub last reported it (`github_access.Scope.reaches`) and that the organization does not list.
   A repository listed for the overview only keeps its comments and is never read or written here, as above.
-  Repositories of further installations of the same account (several organizations of one GitHub account) are a later step: the hub reads with one installation today.
+  The repositories of the further installations the organization named count as reached as well ([ADR-2842](adr/2842-the-hub-acts-through-further-installations-of-its-app.md)).
 - The read: at the end of each pass of the reader `pulls.read`, the hub reads at most five due rows, the oldest read first (`agent_hub.records.outside_read`, one GraphQL query each).
   A row is due while it is open or not read yet, or got a new head since its last read, and its last read is older than a minute.
   A row in a repository the installation does not reach, or one the organization lists, is not read: its state becomes `out_of_scope`, and it is due again at a new head and every half hour.

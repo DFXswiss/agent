@@ -16,17 +16,17 @@ the merge writer, the coordination writes and the approval check - takes its tok
   older than `VERIFY_SECONDS` is stale and is renewed before the next token; any mismatch drops every kept token and
   refuses every operation until a verification passes again (`refusal`).
 - **Scope** (`RoleView.client`): an operation of `dfx_app.json`, only for the role it belongs to; only for the
-  provider's organization (`cross_tenant` for any other); only for a repository of the installation's account
-  (`repo_outside_account`), and only for one the account's owners selected for the installation - GitHub refuses the
-  token of any other (`forbidden`, `not_granted`) and the echo check refuses a token of another repository; no list
-  in this code narrows or widens it (the core repository list is an inventory, never a grant). Only when the
-  installation grants every permission of the operation at its level (a missing one is refused, never silently
-  narrowed). A protected operation (a merge) needs an `Authorization` of exactly that repository, pull request and
-  head. The rights of a workgroup and of a person (who may order a merge, which task acts on which pull request) are
-  checked by the calling component before it asks (the merge orders of ADR-1433, the pull request orchestration); the
-  provider is the last gate, for the organization, the installation, the repository and the operation. What the
-  installation reaches as GitHub reports it (`installed_repositories`) is the merge writer's side of the
-  organization's scope (ADR-1778): the writer asks for no token outside it.
+  provider's organization (`cross_tenant` for any other); only for a repository of the installation's account or of a
+  further installation's (`repo_outside_account`), and only for one the account's owners selected for the installation -
+  GitHub refuses the token of any other (`forbidden`, `not_granted`) and the echo check refuses a token of another
+  repository; no list in this code narrows or widens it (the core repository list is an inventory, never a grant). Only
+  when the installation grants every permission of the operation at its level (a missing one is refused, never silently
+  narrowed). A protected operation (a merge) needs an `Authorization` of exactly that repository, pull request and head.
+  The rights of a workgroup and of a person (who may order a merge, which task acts on which pull request) are checked
+  by the calling component before it asks (the merge orders of ADR-1433, the pull request orchestration); the provider
+  is the last gate, for the organization, the installation, the repository and the operation. What the installation
+  reaches as GitHub reports it (`installed_repositories`) is the merge writer's side of the organization's scope
+  (ADR-1778): the writer asks for no token outside it.
 - **Short-lived, least-privilege tokens**: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]`
   and exactly the operation's `permissions`; GitHub's answer must echo exactly those permissions, the selection
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
@@ -41,17 +41,17 @@ the merge writer, the coordination writes and the approval check - takes its tok
   otherwise), and sends GraphQL only for an operation that allows it, a mutation only from the fixed texts of
   its operation (`MUTATIONS`); a protected operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha`
   the authorized head) and the two queue mutations of ADR-1471.
-- **One quota**: every token of the installation shares one rate limit at GitHub, so the provider keeps one
-  `RateGuard` (the reader's rule of ADR-1137 section 3) for every mint and every request of its clients; a rate-limit
-  answer holds every operation until the time GitHub names, and nothing is retried here - the callers keep their own
-  retry rules (the merge executor never retries an unclear write, ADR-1660 section 4). The merge executor's writer
-  sends its requests with its own client (`writer_token`), so the guard holds and observes only its mints. Every
-  request names its credential, so ADR-2032 S0's counter counts it under it (`github_calls.identified`, the one count
-  of the hub's requests), and every answer's rate headers and every held request go into the hub's meter
-  (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): a request with an installation token under that
-  installation (the head read installation's under its own, `_meter_of`), one to a
-  request with the App's JWT (the mints, `GET /app...`) under the App's own bucket (`app:<id>`), so the installation
-  appears in the capacity view, the buckets never mix and each hold is a recorded defect.
+- **One quota per installation**: every token of an installation shares one rate limit at GitHub, so the provider keeps
+  one `RateGuard` of its own installation and one of each further one (`guard_of`) (the reader's rule of ADR-1137
+  section 3) for every mint and every request of its clients; a rate-limit answer holds every operation until the time
+  GitHub names, and nothing is retried here - the callers keep their own retry rules (the merge executor never retries
+  an unclear write, ADR-1660 section 4). The merge executor's writer sends its requests with its own client
+  (`writer_token`), so the guard holds and observes only its mints. Every request names its credential, so ADR-2032 S0's
+  counter counts it under it (`github_calls.identified`, the one count of the hub's requests), and every answer's rate
+  headers and every held request go into the hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): a
+  request with an installation token under that installation (the head read installation's under its own, `_meter_of`),
+  one with the App's JWT (the mints, `GET /app...`) under the App's own bucket (`app:<id>`), so the
+  installation appears in the capacity view, the buckets never mix and each hold is a recorded defect.
 
 - **Head read installation** (ADR-1778 section 9, behind the switch `head_read_installation`): the organization may
   authorize, on its company record that holds the App, one more installation of the same App on another GitHub
@@ -405,8 +405,9 @@ class DfxAppProvider:
         self._further_binding = further
         self._further: dict[int, Further] = {}
         """The verified further installations by their ID (module docstring, "Further installations")."""
-        self._further_asked = False
-        """Whether `verify_further` ran since the provider's own binding was last refused (`installed_repositories`)."""
+        self._further_settled = False
+        """Whether `verify_further` had a definite answer for every named installation, or keeps its verification, since
+        the provider's own binding was last refused (`further_pending`)."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each further installation (`guard_of`), kept over its verifications."""
         self._refusals = 0
@@ -494,6 +495,13 @@ class DfxAppProvider:
         if installation is None or installation == self._app.installation_id:
             return self.meter_identity
         return hub_meter.identity_of(installation)
+
+    def meter_identity_on(self, repo: str) -> str | None:
+        """The meter's identity of the installation on the account of `repo` (`owner/name`), from memory: a verified
+        further one's own, else the provider's (`meter_identity`). For the requests a caller sends with its own client
+        (`agent_hub.dfx_app.tokens.HubTokens`)."""
+        found = self.further_on(repo.partition("/")[0])
+        return self._meter_of(False, None if found is None else found.installation_id)
 
     def guard_of(self, installation: int | None) -> RateGuard:
         """The rate guard of a request for `installation`, also of the App's JWT for it: a further installation's own,
@@ -676,7 +684,7 @@ class DfxAppProvider:
             # the other installations act only under the organization's binding of the App: they end with it
             self._head, self._head_refusal = None, code
             self._further.clear()
-            self._further_asked = False
+            self._further_settled = False
         return DfxAppError(code, status)
 
     def verify(self) -> Verified:
@@ -759,7 +767,7 @@ class DfxAppProvider:
         return ScopedClient(self, operation, canonical, key, authorization)
 
     def writer_token(self, name: str, repo: str, *, tenant: str) -> tuple[str, TokenKey]:
-        """A token of the writer's operation `name` for one repository of the organization's chosen installation, for
+        """A token of the writer's operation `name` for one repository of the organization's installations, for
         the hub's own merge writer (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759 section 7), for the organization
         that asked (`tenant`, the merge request's organization): only the role `writer`, only the provider's
         organization (`cross_tenant` before any request otherwise), with every check of `RoleView.client` but the
@@ -886,9 +894,11 @@ class DfxAppProvider:
         counts. None when the provider is refused or not verified,
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191).
-        With them, the repositories of the verified further installations as their last verification read them; the
-        first answer after a start or a refusal asks for these first (`verify_further`), so it does not leave them out.
-        A failure of theirs never takes away this answer (module docstring, "Further installations")."""
+        With them, the repositories of the verified further installations as their last verification read them; an
+        answer after a start or a refusal asks for these first (`verify_further`) until each has a definite result, so
+        it does not leave them out. A failure of theirs never takes away this answer (module docstring, "Further
+        installations"); `further_pending` then says that it may lack repositories. None also when the provider's own
+        binding was refused meanwhile."""
         try:
             self._fresh()
             with self._lock:
@@ -900,10 +910,12 @@ class DfxAppProvider:
             return None
         if own is None:
             return None
-        if not self._further_asked:
+        if self.further_pending():
             with contextlib.suppress(DfxAppError):
                 self.verify_further()
         with self._lock:
+            if self._refusal is not None or self._verified is None:
+                return None
             return own.union(*(found.repos for found in self._further.values()))
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
@@ -1034,6 +1046,11 @@ class DfxAppProvider:
             wanted = owner.lower()
             return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
 
+    def further_pending(self) -> bool:
+        """Whether a further installation the organization named may be missing from `installed_repositories`: its first
+        check after a start or a refusal had no answer yet (`TRANSIENT`), from memory."""
+        return self._further_binding is not None and not self._further_settled
+
     def _current_further(self, installation_id: int) -> Further:
         """The verified further installation, while its verification is at most `VERIFY_SECONDS` old; an older one is
         `unavailable`, as GitHub did not confirm it since."""
@@ -1058,7 +1075,6 @@ class DfxAppProvider:
         of its failure. `further_ambiguous` ends all of them; a list that could not be read (`binding_unavailable`)
         changes nothing. Used by the hub's jobs only, never in a request (ADR-1191)."""
         if self._further_binding is None:
-            self._further_asked = True
             return {}
         try:
             chosen = self._further_binding(self.tenant, self.identity.app_id)
@@ -1075,9 +1091,10 @@ class DfxAppProvider:
             for kept in list(self._further.values()):
                 if wanted.get(kept.installation_id) != kept.account.id:
                     self._end_further(kept.installation_id)
-            for installation_id in wanted:
+            for installation_id in wanted.keys() - {self._app.installation_id}:
                 self._guards.setdefault(installation_id, RateGuard())
         if ambiguous:
+            self._further_settled = True
             raise DfxAppError("further_ambiguous")
         outcome: dict[int, Further | str] = {}
         for installation_id, account_id in wanted.items():
@@ -1096,7 +1113,12 @@ class DfxAppProvider:
                     raise DfxAppError(self._refusal or "unverified")
                 found = Further(installation_id, account, granted, repos, self._clock())
                 self._further[installation_id] = outcome[installation_id] = found
-        self._further_asked = True
+        with self._lock:
+            if self._refusals == refusals:
+                self._further_settled = all(
+                    installation_id in self._further or code not in TRANSIENT
+                    for installation_id, code in outcome.items()
+                )
         return outcome
 
     # --- the head read installation --------------------------------------------------------------------------------
