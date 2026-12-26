@@ -73,11 +73,13 @@ or family reading holds the record's `hub.subscription_quota` row (`subscription
 snapshot of token files is one device's. A new caller of `history.store_sample` or `store_file_sample` must take such
 a lock first. The steps a request leaves to the job keep this: the request writes its gap row in the sample's
 transaction, so the job sees it only with the committed sample, and the job writes the rows of a committed sample with
-the neighbours it reads then. A sample that commits after the job's lookups writes its own steps (and gap row) with
-that sample as its neighbour; a job row loses to every newer sample and the same sample gives the same figures
-(`UPSERT_RECORD`, `UPSERT_FILE`); and without a later sample in view the job writes no step after the step of the
-sample (for a read one, of the file's newest sample), as the write path does, so it never covers a step a sample it
-did not see is the newest before. The backfill needs no lock either: it writes no sample, only rows from committed
+the neighbours it reads then. A step locks the sample of its gap's bucket first (`GAP_SAMPLE_RECORD`,
+`GAP_SAMPLE_FILE`), the row a request that replaces the sample of that bucket updates, so a replacement and a step of
+the same bucket run one after the other. A sample that commits after the job's lookups writes its own steps (and gap
+row) with that sample as its neighbour; a job row loses to every newer sample and the same sample gives the same
+figures (`UPSERT_RECORD`, `UPSERT_FILE`); and without a later sample in view the job writes no step after the step of
+the sample (for a read one, of the file's newest sample), as the write path does, so it never covers a step a sample
+it did not see is the newest before. The backfill needs no lock either: it writes no sample, only rows from committed
 samples, which the not-older rule merges with the live ones. A deletion of samples does: a step that read them writes
 their steps after the deletion looked, so the deletion of an orphaned registration (`agent_hub.auth.jobs.USER_ROWS`)
 deletes the gap rows of the user's samples and locks the cursor row first. A step of the job `subscriptions.fill_gaps`
@@ -311,14 +313,18 @@ GAP_NEXT_FILE = (
 """The same of the token files."""
 GAP_SAMPLE_RECORD = (
     "SELECT s.owner_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
-    " WHERE s.credential_id = %(id)s AND s.bucket = %(bucket)s"
+    " WHERE s.credential_id = %(id)s AND s.bucket = %(bucket)s FOR UPDATE"
 )
-"""The sample the gap's bucket holds now (its key)."""
+"""The sample the gap's bucket holds now (its key), locked until the step commits: a request that replaces the sample
+of that bucket updates this row (`history.UPSERT_SAMPLE`), so the two run one after the other - the step after the
+request reads the replacing sample, the request after the step sees the step's rows (Review 2 of #2792)."""
 GAP_SAMPLE_FILE = (
     "SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
-    " AND o.bucket = %(bucket)s"
+    " AND o.bucket = %(bucket)s FOR UPDATE"
 )
-"""The same of a token file."""
+"""The same of a token file (`history.STORED_FILE`, `history.UPSERT_OPERATOR`): without the lock a step that read a
+read sample upserted its rows after a request had replaced it with one never read and reset the steps that held it, and
+the read sample's rows beat the reset ones for good (`UPSERT_FILE`)."""
 GAP_DONE_RECORD = "DELETE FROM hub.subscription_step_gap WHERE credential_id = %(id)s AND bucket = %(bucket)s"
 GAP_DONE_FILE = (
     "DELETE FROM hub.operator_step_gap WHERE device_id = %(device)s AND label = %(label)s AND bucket = %(bucket)s"

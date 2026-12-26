@@ -206,6 +206,81 @@ def test_a_pass_of_the_job_completes_at_most_its_samples_each_with_a_pause(keys:
     assert pauses == []
 
 
+def _replaced_during_a_step(keys: Keys, device: str, label: str, at: datetime, entry: dict[str, Any]) -> bool:
+    """A request that keeps `entry` of the device's token file at `at` holds its transaction open while a step of the
+    job starts in another one, then commits; whether the step waited for the request (a lock not granted), after both
+    ended without an error and the step took the gap row."""
+    stored, release = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+    results: list[int | None] = []
+
+    def replace() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                assert history.store_file_sample(connection, UUID(device), label, at, entry)
+                stored.set()
+                assert release.wait(30)
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+            stored.set()
+
+    def step() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                results.append(steps.fill_gap(connection))
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+
+    replacer = threading.Thread(target=replace)
+    replacer.start()
+    assert stored.wait(30)
+    worker = threading.Thread(target=step)
+    worker.start()
+    waited = False
+    for _ in range(200):  # until the step waits for the request's row of the bucket
+        if not worker.is_alive():
+            break
+        if keys.bill.meter.rows("SELECT count(*) FROM pg_locks WHERE NOT granted")[0][0]:
+            waited = True
+            break
+        time.sleep(0.05)
+    release.set()
+    replacer.join(timeout=30)
+    worker.join(timeout=30)
+    assert not replacer.is_alive()
+    assert not worker.is_alive()
+    assert errors == []
+    assert results == [results[0]]
+    assert results[0] is not None
+    return waited
+
+
+def test_a_step_of_the_job_waits_for_a_request_that_replaces_the_sample_of_its_bucket(keys: Keys) -> None:
+    """Review 2 of #2792 (merge blocker, harm data): a request replaces a read sample whose steps wait for the job with
+    one never read of the same bucket and resets the steps that held it, while a step of the job is about to write the
+    steps of that bucket. The step locks the bucket's sample, so it runs after the request has committed and writes the
+    replacing sample's steps; before, it upserted the read sample's rows over the reset ones and deleted the gap row."""
+    meter = keys.bill.meter
+    rng = random.Random(2793)
+    device, label = new_id(), "seat-a"
+    clock = meter.hub.clock()
+    first = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=20)
+    second = bucket_start(clock) - timedelta(seconds=290)
+    replacing = second + timedelta(seconds=60)
+    assert bucket_start(replacing) == bucket_start(second)
+    with transaction(keys.hub.pool) as connection:
+        history.record_operator(connection, UUID(device), [_entry(rng, label, first)], first)
+    drained(keys.hub)
+    with transaction(keys.hub.pool) as connection:
+        history.record_operator(connection, UUID(device), [_entry(rng, label, second)], second)
+    assert _gaps(meter) == 1
+    unread = _subscription(label, "usable", windows=[window("five_hour", 40.0), window("seven_day", 50.0)])
+    assert _replaced_during_a_step(keys, device, label, replacing, unread)
+    drained(keys.hub)
+    assert _gaps(meter) == 0
+    assert _file_table(meter, device, label) == _kept(_file_reference(meter, device, label), replacing)
+
+
 def test_the_deletion_of_a_former_owner_meets_a_step_of_the_job_in_progress(keys: Keys) -> None:
     """A step of the job that writes the steps of a record's former owner commits them before that owner's deletion
     (`auth.jobs.USER_ROWS`, an orphaned registration) deletes the owner's steps: the deletion deletes the gap rows of
