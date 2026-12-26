@@ -102,9 +102,9 @@ device assigned later holds only the epochs from its assignment on and would end
 after the runtime and model filters; the monitor's own placement (`agent_hub.monitorops.placement`) passes its task
 too.
 
-A canary task (ADR-1821 section 13, `agent_hub.scheduler.canary`): until one of its sessions had a device or it ended,
-every device counts as offline for it except the one its operator command named, and that one, closed for the release,
-counts as online for this task alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
+A canary task (ADR-1821 section 13, `agent_hub.scheduler.canary`): until it ended, every device counts as offline
+for it except the one its operator command named, and that one, closed for the release, counts as online for this task
+alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 """
 
 from __future__ import annotations
@@ -957,14 +957,23 @@ def inputs(
         return Inputs([], None, needed)
     if task is not None:
         pin = preference(connection, task, pin, owner, now)
-    booking_on = _bound["mac_booking"] if switches is None else switches.enabled(MAC_BOOKING)
-    if pin is None and booking_on:
-        # ADR-1106: while the workgroup books a dedicated Mac, its sessions start on the device that steers the box,
-        # so every agent of the workgroup can take the Mac (a preference like a chosen device, never the only one)
-        booked = mac_store.device_of_live(connection, wg_id, now)
-        pin = None if booked is None else Pin(booked, None)
-    kept, preferred = pinned(kept, pin)
+    kept, preferred = pinned(kept, mac_preference(connection, wg_id, pin, now, switches))
     return Inputs(kept, preferred)
+
+
+def mac_preference(
+    connection: Connection, wg_id: UUID | str, pin: Pin | None, now: datetime, switches: Switches | None = None
+) -> Pin | None:
+    """`pin`, or without one, while the switch `mac_booking` is on (`switches`, absent: those the app bound), the device
+    that steers the workgroup's live booking of a dedicated Mac (ADR-1106): its sessions start there, so every agent of
+    the workgroup can take the Mac - a preference like a chosen device, never the only one. Read by `inputs` and by the
+    placement of a waiting main session (`agent_hub.scheduler.reschedule`, ADR-2431 decision 9 as amended: the main
+    session of a new task and of a follow-up keeps the preference it had when the request placed it)."""
+    booking_on = _bound["mac_booking"] if switches is None else switches.enabled(MAC_BOOKING)
+    if pin is not None or not booking_on:
+        return pin
+    booked = mac_store.device_of_live(connection, wg_id, now)
+    return None if booked is None else Pin(booked, None)
 
 
 def held(

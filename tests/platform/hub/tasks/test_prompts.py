@@ -108,8 +108,10 @@ def test_a_prompt_reopens_a_closed_task(desk: Desk, task_signals: list[dict[str,
     detail = desk.task(task)
     assert (detail["state"], detail["closed_at"]) == ("starting", None)
     states = desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task)
-    assert [row[0] for row in states] == ["scheduling", "starting", "closed", "starting"]
-    assert [item["state"] for item in task_signals][-2:] == ["closed", "starting"]
+    # the new main session waits in the request and the scheduler's worker places it right after the answer (ADR-2431
+    # decision 9 as amended): the reopened task is `scheduling` until then, as a new task
+    assert [row[0] for row in states] == ["scheduling", "starting", "closed", "scheduling", "starting"]
+    assert [item["state"] for item in task_signals][-3:] == ["closed", "scheduling", "starting"]
 
 
 def _running_only(desk: Desk, task: str) -> tuple[Any, dict[str, Any]]:

@@ -20,11 +20,10 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
 Every `hub.request` line counts, never only the slow ones. An endpoint (`<method> <route>`) whose newest line is newer
 than its row gets that line's duration and time; an endpoint without a newer line keeps its row; a measured route the
 file does not hold yet is added. What is no route of the hub, such as `(unmatched)` for the requests no route serves,
-gets no row and is named on standard error. A line never replaces a newer or equally old row, so feeding the same log
-twice, or an older one, changes nothing. Only a row whose time lies in the future (the clock of a machine was wrong)
-gives way to any line whose time does not. Lines that are no `hub.request` line are ignored; a `hub.request` line
-without a timestamp in front or with a field that does not parse is skipped and counted on standard error. Standard
-library only.
+gets no row and is named on standard error. A line never replaces a newer or equally old row (a row with a time in the
+future, from a wrong clock, counts as older), so feeding the same log twice, or an older one, changes nothing. Lines
+that are no `hub.request` line are ignored; a `hub.request` line without a timestamp in front or with a field that
+does not parse is skipped and counted on standard error. Standard library only.
 
     python3 scripts/response_times.py --routes
 
@@ -185,13 +184,14 @@ def sides(text: str) -> tuple[str, str, str]:
 
 
 def newer(row: Row, held: Row | None) -> bool:
-    """Whether the measurement `row` replaces the row `held`: only when it is newer, nothing was measured yet, or the
-    time of `held` alone lies in the future, which no measurement has."""
+    """Whether the measurement `row` replaces the row `held`: only when it is newer, or nothing was measured yet. A time
+    in the future comes from a wrong clock, so it counts as older than every other time."""
     if held is None or held.measured_at is None:
         return True
     if row.measured_at is None:
         return False
-    return row.measured_at > held.measured_at or row.measured_at <= datetime.now(UTC) < held.measured_at
+    now = datetime.now(UTC)
+    return (row.measured_at <= now, row.measured_at) > (held.measured_at <= now, held.measured_at)
 
 
 def inventory() -> ModuleType:
