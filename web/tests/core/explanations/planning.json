@@ -342,6 +342,7 @@
     "work.dnd.refused.forbidden": "error",
     "work.dnd.refused.hierarchy": "error",
     "work.dnd.refused.not_found": "error",
+    "work.dnd.refused.rank": "error",
     "work.dnd.refused.transition": "error",
     "work.key.ambiguous": "state",
     "work.key.not_found": "state",
