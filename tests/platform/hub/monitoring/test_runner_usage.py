@@ -22,9 +22,12 @@ from agent_hub.monitoring.rollup import (
     backfill_usage,
     bucket_start,
     coarse_start,
+    owned,
+    owners,
     roll_up,
 )
 from tests.platform.hub.monitoring.support import Watch, insert_sample
+from tests.platform.hub.orgs.support import new_id
 
 RANGES = tuple(capacity.RANGES)
 
@@ -165,6 +168,54 @@ def scene(watch: Watch) -> dict[str, list[str]]:
     rollups(watch, "session", foreign, 0, 30, seed=13)
     raw(watch, "session", foreign, 1, 3.0)
     return found
+
+
+def test_both_statements_of_the_ownership_rule_name_the_same_sessions(watch: Watch) -> None:
+    """#2752: `rollup.owners` (the read per session) and `rollup.owned` (the rollup pass) state one rule in two
+    statements: a session is its own, a work VM belongs to the session of its newest raw sample, else to the one its
+    totals were folded for, and an entity without a session row has none."""
+    one, two = sessions(watch, watch.mine.default_wg, watch.admin.id, [(9, None), (9, None)])
+    gone = new_id()
+    # the newest sample decides, not the first one and not the totals
+    raw(watch, "workvm", "wvm-00000001", 5, 1.0, session_id=one)
+    raw(watch, "workvm", "wvm-00000001", 2, 1.0, session_id=two)
+    folded(watch, "wvm-00000001", one)
+    raw(watch, "workvm", "wvm-00000002", 2, 1.0, session_id=one)
+    folded(watch, "wvm-00000003", two)
+    # the newest sample names a session without a row: the totals do not stand in for it
+    raw(watch, "workvm", "wvm-00000004", 2, 1.0, session_id=gone)
+    folded(watch, "wvm-00000004", one)
+    named = {
+        ("session", one): one,
+        ("session", two): two,
+        ("workvm", "wvm-00000001"): two,
+        ("workvm", "wvm-00000002"): one,
+        ("workvm", "wvm-00000003"): two,
+    }
+    unnamed = [
+        ("workvm", "wvm-00000004"),
+        ("workvm", "wvm-00000005"),  # neither samples nor totals
+        ("workvm", one),
+        ("session", gone),
+        ("session", "wvm-00000002"),
+        ("session", f"{{{one}}}"),  # PostgreSQL reads it as the UUID, but it is not the ID's text
+        ("device", one),
+    ]
+    entities = [*named, *unnamed]
+    asked = "WITH c AS (SELECT * FROM unnest(%s::text[], %s::text[]) AS u (entity_kind, entity_id)) "
+    params = ([kind for kind, _ in entities], [entity for _, entity in entities])
+    with watch.hub.pool.connection() as connection:
+        by_owners = connection.execute(asked + owners("c") + " ORDER BY 1, 2", params).fetchall()
+        by_owned = connection.execute(
+            f"{asked}SELECT c.entity_kind, c.entity_id, s.session_id, s.task_id FROM c{owned('c')} ORDER BY 1, 2",
+            params,
+        ).fetchall()
+        task = dict(connection.execute("SELECT id::text, task_id FROM hub.session").fetchall())
+    assert by_owned == by_owners
+    assert {(kind, entity): (str(session), its) for kind, entity, session, its in by_owners} == {
+        entity: (session, task[session]) for entity, session in named.items()
+    }
+    assert len(by_owners) == len(named)
 
 
 def test_the_read_per_person_equals_the_read_per_session(watch: Watch) -> None:

@@ -88,7 +88,7 @@ it is costs no statement.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -96,14 +96,17 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import vm_size
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.chain import held as audit_kept
+from agent_hub.capacity import disk
 from agent_hub.central import buildrule
 from agent_hub.central import store as central
 from agent_hub.centralbuilds import loop, seams
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.scheduler import diskroom
 
 Connection = psycopg.Connection[Any]
 FEATURE = "central.builds"
@@ -176,6 +179,8 @@ TASK_OWNERS = (
 """The organization, workgroup and newest main session of the fixed tasks of a device's orders (`with_owners`; the
 primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
+CLASSES = "SELECT id, vm_class FROM hub.device WHERE id = ANY(%s::uuid[])"
+"""The stored class of the candidates of a sized placement (`ranked_device` with `sized`, the images of ML-05)."""
 REFUSAL_ROWS = 64
 """The newest rows of a rule `refusing` reads, so the statement reads a fixed number of rows however long the rule's
 history grows. A rule writes at most a few rows per pass of the loop (one placement and its refusal, a step or a retry),
@@ -444,37 +449,143 @@ def device_for(
     placed on each device and not ended, which its report may not count yet: they take their room. `refused` are the
     devices that refused a VM of the build's head within the hold (`refusing`, `refusal_hold`): no candidates, whatever
     their report says."""
-    from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
-
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
     if row is None:
         return None
-    cores, taken = int(rule.field("cpus")), placed or {}
+    return ranked_device(
+        connection,
+        row[0],
+        int(rule.field("cpus")),
+        DEVICE_FEATURE,
+        now=now,
+        online_seconds=online_seconds,
+        placed=placed,
+        refused=refused,
+    )
+
+
+def admitted(found: list[Any], classes: Mapping[str, str | None]) -> list[Any]:
+    """Every candidate with room (`ranked_device` without `admits`, the central builds): nothing more to weigh."""
+    return found
+
+
+def ranked_device(
+    connection: Connection,
+    wg_id: UUID | str,
+    cores: int,
+    feature: str,
+    *,
+    now: datetime,
+    online_seconds: int,
+    placed: Mapping[str, tuple[int, int]] | None = None,
+    refused: frozenset[str] = frozenset(),
+    sized: Mapping[str, Sequence[int]] | None = None,
+    disks: dict[str, int] | None = None,
+    unmeasured: set[str] | None = None,
+    admits: Callable[[list[Any], Mapping[str, str | None]], list[Any]] = admitted,
+    found: list[Any] | None = None,
+    reads: diskroom.Reads | None = None,
+) -> str | None:
+    """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
+    has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
+    placement of a central build (`device_for`) and of the build of a VM image (ADR-2020 D-2020-8, ML-05,
+    `agent_hub.images.store`). `placed` and `refused` as in `device_for`.
+
+    `sized` (the images' placement, which holds the placement lock): the cores of every live build each device holds;
+    then the devices are judged as the targets of a placed test run are (`agent_hub.capacity.starts._admit_run`,
+    ADR-1776): the workgroup's devices as they are, never by the size of the workgroup's session VM (`run`), and a
+    device takes the VM only when its class (`hub.device.vm_class`) offers a VM of `cores`, it reports measured disk
+    figures (`diskroom.MEASURED`: a device without them, or with only the legacy room `workvm_disk_room_mib`, which
+    `capacity.disk.judge` admits without its reservations, takes none) and holds the disk the VM's
+    clone takes in its class by those figures less the hub's reservations not yet in them (`capacity.disk.judge`
+    with `diskroom.Reads`, read after the placement lock: the work starts, placed runs and work VMs and the live image
+    builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them - judged against
+    the same disk figures: a device any of whose stored disk figures (`diskroom.STAMPED`) changed between the two
+    reads, a heartbeat in between, takes none in this call, `Reserved.measured` in `capacity.disk.judge`), and its
+    room is judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one
+    free slot per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device
+    that has room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`);
+    `unmeasured` takes the devices that announced `feature` and would be judged but report no measured disk figure, so
+    the placement can say why a build waits. `admits` (the images' placement, `agent_hub.images.store._booking`) keeps
+    those of the candidates with room that also hold the VM beside the hub's bookings, given the candidates' classes.
+
+    `found` (the images' placement, `agent_hub.images.store.place_pass`): the workgroup's candidates the caller read
+    before it took the placement lock, without their reservations (`load.candidates` with `reserved_now` false, the
+    plan). Then the workgroup's candidates are not read again here: the plan's devices are checked against their rows
+    now, after the lock (`load.current`, one statement: a device paused, retired, unassigned or disconnected since the
+    plan is left out), the rest get their occupancy, round and disk reservations read now (`load.refreshed`, as
+    `capacity.room.pick` and
+    `capacity.balance.consider` decide on a plan read before their lock), and the classes, the admission (`admits`) and
+    the announced feature are read now as without it, so every promise another transaction committed between the plan
+    and the lock counts. The reported figures of a candidate are the plan's: while the hub counts the image builds, a
+    heartbeat between the plan and the lock that changed a stamped disk figure makes that device take none in this call
+    (`Reserved.measured` in `capacity.disk.judge`). Without `found` (the central builds, `device_for`) the candidates
+    are read here, after the caller's lock, as before. `reads` (required with `sized`, the images' placement, else a
+    ValueError): the disk reservations of the caller's hold of the placement lock, read once per device for all the
+    builds it ranks (`diskroom.Reads`, its own placed builds counted with `Reads.placed_image`)."""
+    from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
+
+    taken = placed or {}
+    classes: dict[str, str | None] = {}
+    blocked: set[str] = set()
+    run = sized is not None
+    if run and reads is None:
+        raise ValueError("sized goes only with the reads of the caller's hold of the placement lock")
 
     def room(candidate: Any) -> bool:
+        if sized is not None:
+            return sized_room(candidate, classes.get(candidate.device_id), cores, sized.get(candidate.device_id, ()))
         builds, used = taken.get(candidate.device_id, (0, 0))
         free = candidate.capacity.vm_memory_budget_mib - candidate.capacity.vm_memory_used_mib - used * MIB_PER_CORE
         return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
 
+    def sized_room(candidate: Any, vm_class: str | None, cpus: int, held: Sequence[int]) -> bool:
+        if vm_class is None or vm_class not in vm_size.CLASSES or vm_size.CLASSES[vm_class].size(cpus) is None:
+            return False  # the class offers no VM of this size: the build never runs there
+        if not any(key in candidate.capacity.optional for key in disk.MEASURED):
+            blocked.add(candidate.device_id)
+            return False  # no measured disk figure (none or only the legacy room): no reservation could hold its disk
+        need_disk = disk.clone_mib(candidate.capacity, disk.need_mib(cpus, vm_class))
+        # its disk less every promise not yet measured holds no clone of this size now, or a heartbeat came between the
+        # reads of its figures and of its reservations (`Reserved.measured`: judged by the next pass)
+        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS:
+            return False
+        budget = candidate.capacity.vm_memory_budget_mib
+        used = sum(vm_size.memory_mib(held_cpus, vm_class, budget) for held_cpus in held)
+        free = budget - candidate.capacity.vm_memory_used_mib - used
+        need = vm_size.memory_mib(cpus, vm_class, budget)
+        fits = bool(candidate.capacity.vm_slots_free - len(held) >= 1 and free >= need)
+        if fits and disks is not None:
+            disks[candidate.device_id] = need_disk
+        return fits
+
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
-    # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`)
-    found = [
+    # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`);
+    # a plan read before the lock (`found`) is never read again: its devices are checked once against their rows now
+    # (`load.current`: still assigned, active, connected and not closed), then refreshed
+    plan = (
+        load.candidates(connection, wg_id, now, online_seconds, run=run, reads=reads)
+        if found is None
+        else load.current(connection, wg_id, found, now, online_seconds, run=run)
+    )
+    listed = [
         candidate
-        for candidate in load.refreshed(connection, load.candidates(connection, row[0], now, online_seconds))
+        for candidate in load.refreshed(connection, plan, run=run, reads=reads)
         if candidate.online
         and not candidate.below_minimum
         and not candidate.unpaid
         and not candidate.refused
         and candidate.device_id not in refused
-        and room(candidate)
     ]
-    announced = {
-        str(device)
-        for (device,) in connection.execute(
-            ANNOUNCED, ([candidate.device_id for candidate in found], DEVICE_FEATURE)
-        ).fetchall()
-    }
-    eligible = [candidate for candidate in found if candidate.device_id in announced]
+    if sized is not None and listed:
+        rows = connection.execute(CLASSES, ([candidate.device_id for candidate in listed],)).fetchall()
+        classes.update({str(row[0]): None if row[1] is None else str(row[1]) for row in rows})
+    fitting = admits([candidate for candidate in listed if room(candidate)], classes)
+    asked = [candidate.device_id for candidate in fitting] + sorted(blocked)
+    announced = {str(device) for (device,) in connection.execute(ANNOUNCED, (asked, feature)).fetchall()}
+    if unmeasured is not None:
+        unmeasured.update(blocked & announced)
+    eligible = [candidate for candidate in fitting if candidate.device_id in announced]
     # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows of this
     # transaction already, so they count), then the lowest load score - or, while every eligible build device has a
     # free figure (only with the switch `placement_free_figure` on), the highest figure (`core.free_key`, ML-22) -,

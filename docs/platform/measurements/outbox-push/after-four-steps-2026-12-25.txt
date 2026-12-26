@@ -1,0 +1,216 @@
+Run tr-92386ad4553b on b9bc9962: the four steps of the repair, before the scope head was taken later.
+Only the last 8 KiB of a run's output leave its machine, so the report came packed and shortened (level 17: whole ms,
+no plans, no list of statements); every push is in it with its time. First what came as plain text.
+
+green: packages 8s, tree 10s, pip 15s, npm 1s, opaque 29s, database 1s, ruff 2s, format 2s, migrations 1s, types 3s, scene 0s, measure 1277s, endpoint 11s, touched 2s
+markdown exit=1 seconds=2
+rows not started: a check or a test is red
+endpoint: 2026-12-25T05:13:55.924668+00:00 hub.request method=POST route=/v1/device/outbox kind=plain status=200 ms=92.4 budget=ok statements=41 db_ms=70.4
+touched: Response times: 1 touched endpoints, 0 not measured again - POST /v1/device/outbox: measured again
+== red: markdown
+slowest ms (over 100 ms/pushes) in turn 1, 5 ms; turn 2, 0.2 ms; turn 3, 0.2 ms; turn 4, 5 ms
+bursts: 24 | 111.2 (2/44) | 109.9 (1/45) | 78.5 (0/45) | 105.5 (1/44)
+bursts: 24, copy | 42.1 (0/44) | 19.1 (0/45) | 12.8 (0/45) | 24.4 (0/44)
+bursts: 8 | 66.1 (0/96) | 124.5 (16/96) | 129.0 (8/100) | 59.0 (0/96)
+hard limit: 24 | 186.5 (20/20) | 94.3 (0/20) | 92.2 (0/20) | 179.3 (20/20)
+hard limit: 24, copy | 85.7 (0/20) | 16.6 (0/20) | 14.1 (0/20) | 83.7 (0/20)
+hard limit: 8 | 154.2 (26/40) | 58.3 (0/40) | 67.2 (0/40) | 130.3 (18/40)
+idle: 24 | 80.0 (0/20) | 53.7 (0/20) | 50.9 (0/20) | 82.2 (0/20)
+idle: 24, copy | 16.6 (0/20) | 7.3 (0/20) | 12.2 (0/20) | 16.3 (0/20)
+idle: 8 | 37.3 (0/40) | 28.1 (0/40) | 40.0 (0/40) | 40.6 (0/40)
+paced: 24 | 83.4 (0/10) | 52.2 (0/10) | 50.1 (0/10) | 71.1 (0/10)
+paced: 24, copy | 17.2 (0/10) | 5.4 (0/10) | 5.6 (0/10) | 13.8 (0/10)
+paced: 8 | 22.8 (0/20) | 21.0 (0/20) | 22.6 (0/20) | 24.8 (0/20)
+st.: 0
+why the measurement is red: it is not
+proof: waits for a lock inside PostgreSQL of 5 ms and more
+insert of the scope heads: 103 waits, the longest 37.6 ms; 140 inserts took 5 ms or more in the hub, 90 of them hold such a wait; the longest without one 18.4 ms
+lock: ShareLock on transaction N for a row of scope_head 103
+holder: a push of the other device 103; seen in pg_locks with the transaction ID waited for: 86
+the holder at 286 looks during these waits: 81 % between two statements (it waits for the hub); idle after INSERT INTO hub.usage_daily 30 %, idle after SELECT hub.session_access 13 %, idle after RELEASE "_pg3_2" 12 %, idle after SAVEPOINT "_pg3_2" 8 %, idle after SELECT hub.session 8 %, in COMMIT 7 %
+other statements: 0 waits
+37.6 ms, turn 3, 0.2 ms, bursts, 8: backend 3804 in INSERT INTO hub.scope_head waits for ShareLock on transaction 7241, tuple (0,82) in relation "scope_head"; held by backend 3807, a push of the other device, its transaction open for about 44 ms when the wait began, its transaction ID in pg_locks; the holder meanwhile: idle after SELECT hub.org > idle after SAVEPOINT "_pg3_2" > idle after SELECT hub.session > idle after SELECT hub.session_access > idle after RELEASE "_pg3_2" > idle after INSERT INTO hub.usage_daily
+30.1 ms, turn 1, 5 ms, hard limit, 8: backend 3807 in INSERT INTO hub.scope_head waits for ShareLock on transaction 1958, tuple (0,99) in relation "scope_head"; held by backend 3809, a push of the other device, its transaction open for about 41 ms when the wait began, its transaction ID in pg_locks; the holder meanwhile: idle after RELEASE "_pg3_2" > idle after SELECT hub.platform_entry > idle after INSERT INTO hub.usage_daily
+28.5 ms, turn 2, 0.2 ms, bursts, 8: backend 3805 in INSERT INTO hub.scope_head waits for ShareLock on transaction 5141, tuple (0,80) in relation "scope_head"; held by backend 3807, a push of the other device, its transaction open for about 43 ms when the wait began, its transaction ID in pg_locks; the holder meanwhile: idle after SELECT hub.platform_entry > idle after SELECT hub.org > idle after SAVEPOINT "_pg3_2" > idle after SELECT hub.session > idle after SELECT hub.session_access > idle after RELEASE "_pg3_2" > [cut]
+
+==== the packed report
+level 17: no plans, 0 statements below 1000000000.0 ms out, whole ms: True
+machine 2 CPUs 3.8 GiB, Python 3.12.3, {'server_version': '16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)', 'shared_buffers': '128MB', 'fsync': 'on', 'synchronous_commit': 'on', 'max_wal_size': '512MB'}
+events seeded 11765396 of production's 11765396, 99.5 % in one scope
+rows {'task': 3006, 'session': 42194, 'usage_counter': 39712, 'session_access': 22550, 'reservation_counter': 475814, 'cost_hour': 617351, 'token_usage': 242187, 'usage_daily': 33, 'metric_sample': 404188, 'metric_latest': 29595, 'outbox_receipt': 72685, 'device_stream': 102, 'request_nonce': 22561, 'event': 11765456, 'scope_head': 63}, database 12.7 GB, disk free 6.2 GB
+seeded in 305 s; PostgreSQL's own times: True
+push: ms total/statements/outside, pool wait, thread wait, collector, largest statement, statements
+statement: gap before, ms, largest ms of the shape in the case, largest ms in PostgreSQL itself, text
+== the load of the bursts alone, no push running
+611 windows of 52.4 ms in 32.0 s; all threads 22 % of a core (production 32 %)
+busy: all threads 15.2 %, the load's threads 15.2 % (production 15 %)
+bursts: 184 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 54 groups of 3 threads at once
+the thread that returns: 22 times, every 1.41 s (production about 1.4 s)
+windows one thread filled over 60 %: 13, the most 39.3 ms (production at most 44 ms)
+==== turn 1, 5 ms; the slowest of the warm-up 87.4 ms
+== 8, idle: 40 pushes, 0 over, 0 st.
+ms 37*2 35*2 34*2 30*2 29*2 28*3 27 24*2 23*2 22*2 21*3 20 19*3 18*2 17 16*3 15*3 14*4
+== 8, hard limit: 40 pushes, 26 over, 0 st.
+ms 154 152 150 146 140*2 132*2 124*2 122 120 119 117*2 114 112*4 108*2 106*2 104 103 97 93 92*2 90 89*2 88 84 83 82*2 74 70
+== 24, idle: 20 pushes, 0 over, 0 st.
+ms 80 76*3 75 73 71*5 70 69*2 68*2 66*3 64
+== 24, idle, copy: 20 pushes, 0 over, 0 st.
+ms 17 15 13*2 12*5 11*6 10*5
+== 24, hard limit: 20 pushes, 20 over, 0 st.
+ms 186 177 172*2 171 167*2 160*3 149 148 147*2 144 142 140 138 135*2
+== 24, hard limit, copy: 20 pushes, 0 over, 0 st.
+ms 86*2 83*2 77 75 74 73 72*3 70 64 63*3 59 55 52 51
+== 8, the pushes alone at their pace: 0.3 % of the busy, so a group comes about every 0.56 s
+== 8, paced: 20 pushes, 0 over, 0 st.
+ms 23 22 21 20*3 19*3 18*2 17 16*2 15 14 13*2 12*2
+== the bursts and the pushes together: 8
+1732 windows of 51.1 ms in 88.5 s; all threads 25 % of a core (production 32 %)
+busy: all threads 17.8 %, the load's threads 15.2 % (production 15 %)
+bursts: 525 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 154 groups of 3 threads at once
+the thread that returns: 63 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 38, the most 42.5 ms (production at most 44 ms)
+== 8, bursts: 96 pushes, 3 of them beside a burst, 0 over, 0 st.
+ms 66 30 28 27*2 25 24*3 23 22*10 21*5 20*6 19*4 18*14 17*7 16*9 15*10 14*10 13*6 12*5
+== 24, the pushes alone at their pace: 5.1 % of the busy, so a group comes about every 0.84 s
+== 24, paced: 10 pushes, 0 over, 0 st.
+ms 83 75 73 69*3 68 66 64 62
+== 24, paced, copy: 10 pushes, 0 over, 0 st.
+ms 17 16 15 12*3 11*3 10
+== the bursts and the pushes together: 24
+1726 windows of 51.2 ms in 88.3 s; all threads 21 % of a core (production 32 %)
+busy: all threads 16.3 %, the load's threads 9.7 % (production 15 %)
+bursts: 368 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 102 groups of 3 threads at once
+the thread that returns: 62 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 119, the most 51.9 ms (production at most 44 ms)
+== 24, bursts: 44 pushes, 6 of them beside a burst, 2 over, 0 st.
+ms 111 105 99 86 80*2 78 76 75 74 73*2 72*4 70 69*4 68*8 67*4 65*3 64*4 63 61 60 59
+== 24, bursts, copy: 44 pushes, 1 of them beside a burst, 0 over, 0 st.
+ms 42 16*3 15*4 14*4 13*6 12*14 11*8 10*3 8
+==== turn 2, 0.2 ms; the slowest of the warm-up 69.5 ms
+== 8, idle: 40 pushes, 0 over, 0 st.
+ms 28*2 26 24 23 22*2 19*2 17*3 16*7 15*3 14*5 13 12*5 11*6 10
+== 8, hard limit: 40 pushes, 0 over, 0 st.
+ms 58 55 54*2 53*3 52*2 51 49*2 48*2 47*3 46*2 45*2 43*2 42*2 41*3 40*3 38*2 37 36*4 35 34
+== 24, idle: 20 pushes, 0 over, 0 st.
+ms 54 46*2 44*2 42*3 41 40*3 39 38 37*2 36*2 35 34
+== 24, idle, copy: 20 pushes, 0 over, 0 st.
+ms 7 4*3 3*16
+== 24, hard limit: 20 pushes, 0 over, 0 st.
+ms 94 73 72*2 70 69 68 67*2 64 61 60*2 58 57 56 55 54 53 48
+== 24, hard limit, copy: 20 pushes, 0 over, 0 st.
+ms 17 16 12 11*4 10*8 9*2 7 6 5
+== 8, the pushes alone at their pace: 0.8 % of the busy, so a group comes about every 0.58 s
+== 8, paced: 20 pushes, 0 over, 0 st.
+ms 21 20 19*2 18*4 17 16*3 15*2 14*4 13*2
+== the bursts and the pushes together: 8
+1756 windows of 51.0 ms in 89.5 s; all threads 24 % of a core (production 32 %)
+busy: all threads 17.5 %, the load's threads 12.6 % (production 15 %)
+bursts: 513 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 150 groups of 3 threads at once
+the thread that returns: 63 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 22, the most 40.9 ms (production at most 44 ms)
+== 8, bursts: 96 pushes, 69 of them beside a burst, 16 over, 0 st.
+ms 124 123 119 118 116*3 115 114 109 108 107 105 104 103*2 100 98 89 87 85*2 84 83 82 80 77 76 69 64*2 61 60 57 56*3 54*2 51 49 48 47 45 40 39 38 32*3 31*2 30*2 29 28*2 27*4 26 25 24*2 23*2 22*4 21*3 20*3 19*3 18*3 17*2 16*5 15 14*3 13*2
+== 24, the pushes alone at their pace: 4.6 % of the busy, so a group comes about every 0.80 s
+== 24, paced: 10 pushes, 0 over, 0 st.
+ms 52 51 46*2 44 42 41 40 38*2
+== 24, paced, copy: 10 pushes, 0 over, 0 st.
+ms 5*2 4*5 3*3
+== the bursts and the pushes together: 24
+1760 windows of 51.0 ms in 89.7 s; all threads 23 % of a core (production 32 %)
+busy: all threads 17.6 %, the load's threads 9.3 % (production 15 %)
+bursts: 388 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 108 groups of 3 threads at once
+the thread that returns: 64 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 84, the most 49.0 ms (production at most 44 ms)
+== 24, bursts: 45 pushes, 7 of them beside a burst, 1 over, 0 st.
+ms 110 80 71 70 64 63 61 58*2 57 56*2 54*2 53*2 52 51*3 50*2 49*2 48*4 47*2 46 45*4 44*2 43*3 42*2 41 39 37
+== 24, bursts, copy: 45 pushes, 5 of them beside a burst, 0 over, 0 st.
+ms 19 8 7 5*5 4*26 3*11
+==== turn 3, 0.2 ms; the slowest of the warm-up 51.9 ms
+== 8, idle: 40 pushes, 0 over, 0 st.
+ms 40 35 29 26 25*4 24 22*3 21 20*2 19*3 18*4 17*2 16*3 15*3 14*4 13*3 12 11*2
+== 8, hard limit: 40 pushes, 0 over, 0 st.
+ms 67 58 56 53 52*2 51 50*2 49 47*2 46 45 44*3 43*3 42 41*2 40*2 39 38*2 37*2 36 34 33*3 31*3 26 25
+== 24, idle: 20 pushes, 0 over, 0 st.
+ms 51 50*3 49*2 47 46*3 45 44 43 42*2 40*2 38 37 36
+== 24, idle, copy: 20 pushes, 0 over, 0 st.
+ms 12*2 6 5*2 4*11 3*4
+== 24, hard limit: 20 pushes, 0 over, 0 st.
+ms 92 84 83 80*2 79*2 78 75 74 73*3 70 69 68 66 59 58 54
+== 24, hard limit, copy: 20 pushes, 0 over, 0 st.
+ms 14 13 12 11*9 10*7 7
+== 8, the pushes alone at their pace: 1.3 % of the busy, so a group comes about every 0.60 s
+== 8, paced: 20 pushes, 0 over, 0 st.
+ms 23 22 21 20 19 18*4 17*3 16*2 15 14*3 13*2
+== the bursts and the pushes together: 8
+1758 windows of 51.0 ms in 89.7 s; all threads 24 % of a core (production 32 %)
+busy: all threads 17.7 %, the load's threads 12.3 % (production 15 %)
+bursts: 499 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 145 groups of 3 threads at once
+the thread that returns: 64 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 19, the most 41.2 ms (production at most 44 ms)
+== 8, bursts: 100 pushes, 68 of them beside a burst, 8 over, 0 st.
+ms 129 127 124 116 111*2 106 104 100 98 96 94 93 92 90 89 88 87 86*2 84 82*3 80*2 79 76 74 69 67*2 65 64 63*2 62*3 60 59*2 57*2 53 52 50 47 46 41*2 35 29 28*2 27*3 26*3 24*3 23*3 22*4 21*3 20 19*4 18*2 17*5 16*4 15*5 14*2 13*2 11
+== 24, the pushes alone at their pace: 5.9 % of the busy, so a group comes about every 0.91 s
+== 24, paced: 10 pushes, 0 over, 0 st.
+ms 50 49 44 42*3 41*2 39 38
+== 24, paced, copy: 10 pushes, 0 over, 0 st.
+ms 6 5 4*4 3*4
+== the bursts and the pushes together: 24
+1761 windows of 51.1 ms in 90.0 s; all threads 21 % of a core (production 32 %)
+busy: all threads 16.4 %, the load's threads 8.3 % (production 15 %)
+bursts: 349 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 95 groups of 3 threads at once
+the thread that returns: 64 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 77, the most 47.1 ms (production at most 44 ms)
+== 24, bursts: 45 pushes, 3 of them beside a burst, 0 over, 0 st.
+ms 78 60 56 55 54*2 52*3 51*2 50 49 48*3 47*2 46*3 45*3 44*5 43*3 42*2 41 40*5 38 37 36 35 33
+== 24, bursts, copy: 45 pushes, 0 of them beside a burst, 0 over, 0 st.
+ms 13 10 6 5*2 4*25 3*15
+==== turn 4, 5 ms; the slowest of the warm-up 83.9 ms
+== 8, idle: 40 pushes, 0 over, 0 st.
+ms 41 35 34 32 29 28*2 27*2 25 22*2 21*2 20*7 19*3 18*3 17 16 15*3 14*6 13 12
+== 8, hard limit: 40 pushes, 18 over, 0 st.
+ms 130 128 127 124 123 122 121 120 119 118 117*2 111 110*2 109 108*2 100 95 93 92*2 90 86*2 84 83 82*3 81*2 80*2 74 73*2 72 71
+== 24, idle: 20 pushes, 0 over, 0 st.
+ms 82 81 80 79*2 78*2 77*2 76*3 75 73*3 72*2 71*2
+== 24, idle, copy: 20 pushes, 0 over, 0 st.
+ms 16*2 15*2 14*3 13*5 12*4 11*4
+== 24, hard limit: 20 pushes, 20 over, 0 st.
+ms 179 168 167 164 163 162*3 161*2 160*2 159 156 152 142 141 138 137 130
+== 24, hard limit, copy: 20 pushes, 0 over, 0 st.
+ms 84 74*2 73 72*2 67 64*2 63*2 62*2 61 58 56 54 46 45 43
+== 8, the pushes alone at their pace: 0.3 % of the busy, so a group comes about every 0.56 s
+== 8, paced: 20 pushes, 0 over, 0 st.
+ms 25 22 20 19*2 18*5 17 16 14*2 13*2 12*4
+== the bursts and the pushes together: 8
+1735 windows of 51.0 ms in 88.5 s; all threads 25 % of a core (production 32 %)
+busy: all threads 16.9 %, the load's threads 14.0 % (production 15 %)
+bursts: 525 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 154 groups of 3 threads at once
+the thread that returns: 63 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 52, the most 40.8 ms (production at most 44 ms)
+== 8, bursts: 96 pushes, 6 of them beside a burst, 0 over, 0 st.
+ms 59 57 50 33 29 25 24*2 23*3 22*5 21*4 20*12 19*10 18*6 17*9 16*5 15*8 14*15 13 12*8 11 10
+== 24, the pushes alone at their pace: 4.9 % of the busy, so a group comes about every 0.82 s
+== 24, paced: 10 pushes, 0 over, 0 st.
+ms 71 70 69 67 65*2 61 60*3
+== 24, paced, copy: 10 pushes, 0 over, 0 st.
+ms 14 13 12 11*5 10*2
+== the bursts and the pushes together: 24
+1740 windows of 51.4 ms in 89.4 s; all threads 21 % of a core (production 32 %)
+busy: all threads 16.3 %, the load's threads 9.7 % (production 15 %)
+bursts: 378 of one thread, 30.0 to 44.0 ms of CPU (production 30 to 44 ms); 105 groups of 3 threads at once
+the thread that returns: 63 times, every 1.40 s (production about 1.4 s)
+windows one thread filled over 60 %: 101, the most 50.9 ms (production at most 44 ms)
+== 24, bursts: 44 pushes, 3 of them beside a burst, 1 over, 0 st.
+ms 106 92 82 80 73*2 72 71 69 68 67*3 66*6 65 64*3 63*3 62*8 61*4 60*5 59
+== 24, bursts, copy: 44 pushes, 1 of them beside a burst, 0 over, 0 st.
+ms 24 14 13*5 12*10 11*18 10*8 9
+== every wait for a lock of 5 ms and more, ms and holder (o other device, s same, n no push)
+turn 1, 5 ms, hard limit, 8: 9.7o 11.4o 25.5o 9.2o 13.2o 9.2o 13.6o 20.0o 12.0o 10.5o 12.0o 11.2o 18.8o 8.8o 17.0o 30.1o 11.1o 7.1o 10.5o 20.4o 8.3o 10.4o 19.6o 7.5o 18.1o 9.2o 11.3o
+turn 2, 0.2 ms, idle, 8: 12.2o
+turn 2, 0.2 ms, hard limit, 8: 6.8o 5.6o 17.9o 9.0o 7.9o 6.9o 5.4o 9.2o 7.9o 8.4o 5.2o
+turn 2, 0.2 ms, bursts, 8: 9.9o 19.6o 12.6o 26.3o 28.5o 6.1o 19.3o 17.3o 20.3o 15.0o 12.7o
+turn 3, 0.2 ms, idle, 8: 10.9o
+turn 3, 0.2 ms, hard limit, 8: 7.2o 7.2o 8.0o 7.3o 6.3o 6.3o 5.8o 7.3o 6.6o 6.5o 6.9o 9.4o 5.4o
+turn 3, 0.2 ms, bursts, 8: 7.4o 8.8o 9.2o 37.6o 16.2o 9.5o 15.9o 7.5o 15.1o 9.5o 14.0o 15.0o 23.6o 6.1o 9.8o
+turn 4, 5 ms, idle, 8: 5.4o 8.2o
+turn 4, 5 ms, hard limit, 8: 8.8o 10.8o 10.1o 21.6o 12.2o 12.7o 11.5o 9.8o 10.7o 10.9o 21.3o 19.6o 9.0o 17.3o 11.1o 8.6o 9.2o 11.0o 23.3o 11.2o 12.4o 11.6o
+==

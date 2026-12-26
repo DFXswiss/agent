@@ -318,6 +318,147 @@ def test_check_detects_an_anchor_mismatch(live: str) -> None:
     assert firewall.check(FakeRun(answers), SLOTS, 500).problems == ("anchor_mismatch",)
 
 
+BUSY = "pfctl: DIOCGETRULE: Resource busy\n"
+NOTICE = "No ALTQ support in kernel\nALTQ related functions disabled\n"
+"""What macOS' pfctl writes to stderr on every call."""
+
+
+class Reloading:
+    """The filter while something loads it: the reads of `command` take `reads` (stdout, stderr) in turn, the last one
+    for good; every other command answers as the healthy filter. pfctl exits 0 also for a listing a load cut off."""
+
+    def __init__(self, command: Sequence[str], reads: Sequence[tuple[str, str]]) -> None:
+        self.command = tuple(command)
+        self.left = list(reads)
+        self.asked = 0
+
+    def __call__(self, argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if tuple(argv) != self.command:
+            return subprocess.CompletedProcess(list(argv), 0, healthy()[tuple(argv)][1], NOTICE)
+        self.asked += 1
+        out, err = self.left.pop(0) if len(self.left) > 1 else self.left[0]
+        return subprocess.CompletedProcess(list(argv), 0, out, NOTICE + err)
+
+
+def cut(text: str, rules: int) -> str:
+    return "".join(text.splitlines(keepends=True)[:rules])
+
+
+@pytest.mark.parametrize("rules", range(len(LIVE_ANCHOR.splitlines())))
+@pytest.mark.parametrize("after", [EGRESS, "utun7", None])
+def test_check_reads_a_listing_again_that_a_load_cut_off(rules: int, after: str | None) -> None:
+    """2026-12-24: the watcher loaded the anchor again while the runner listed it. The kernel refuses the rest of such
+    a listing, pfctl prints the rules so far and exits 0; the check took them for the whole filter and every work VM
+    of the device was deleted (red before: `anchor_mismatch`, `anchor_missing` without a rule). The rules in effect
+    are read again, whatever the load changed."""
+    run = Reloading(firewall.READ_COMMANDS[1], [(cut(LIVE_ANCHOR, rules), BUSY), (live_anchor(after), "")])
+    assert firewall.check(run, SLOTS, 500) == firewall.Status((), after)
+    assert run.asked == 2
+
+
+def test_check_of_a_listing_cut_every_time_fails_closed() -> None:
+    run = Reloading(firewall.READ_COMMANDS[1], [(cut(LIVE_ANCHOR, 12), BUSY)])
+    assert firewall.check(run, SLOTS, 500) == firewall.Status(("anchor_unread",), None)
+    assert run.asked == firewall.LISTING_READS
+
+
+def test_check_after_a_cut_listing_judges_the_whole_one() -> None:
+    """The load that cut the listing brought a wrong anchor: it fails like any other."""
+    wrong = LIVE_ANCHOR.replace("user = 602", "user = 603", 1)
+    run = Reloading(firewall.READ_COMMANDS[1], [(cut(LIVE_ANCHOR, 5), BUSY), (wrong, "")])
+    assert firewall.check(run, SLOTS, 500).problems == ("anchor_mismatch",)
+
+
+def test_check_never_reads_again_what_a_cut_listing_refutes() -> None:
+    """A rule nobody rendered was in effect: the next listing, though right, does not undo that."""
+    foreign = "pass out quick all user = 601\n" + cut(LIVE_ANCHOR, 5)
+    run = Reloading(firewall.READ_COMMANDS[1], [(foreign, BUSY), (LIVE_ANCHOR, "")])
+    status = firewall.check(run, SLOTS, 500)
+    assert (status.problems, run.asked) == (("anchor_mismatch",), 1)
+    assert status.anchor_additional == ("1*pass-out-quick-slot",)
+
+
+@pytest.mark.parametrize("error", ["", "pfctl: DIOCGETRULE: Invalid argument\n"])
+def test_check_never_reads_a_short_listing_again_that_no_load_cut_off(error: str) -> None:
+    """Rules are missing and nothing shows a load: the filter is wrong, at the first read."""
+    run = Reloading(firewall.READ_COMMANDS[1], [(cut(LIVE_ANCHOR, 12), error), (LIVE_ANCHOR, "")])
+    assert firewall.check(run, SLOTS, 500).problems == ("anchor_mismatch",)
+    assert run.asked == 1
+
+
+@pytest.mark.parametrize(
+    ("reads", "problems", "asked"),
+    [
+        ([("", BUSY), (LIVE_MAIN, "")], (), 2),
+        ([(cut(LIVE_MAIN, 1), BUSY), (LIVE_MAIN, "")], (), 2),
+        ([(cut(LIVE_MAIN, 2), BUSY), (LIVE_MAIN, "")], (), 2),
+        ([("", BUSY)], ("main_unread",), firewall.LISTING_READS),
+        ([("", BUSY), ("", "")], ("not_hooked",), 2),
+        ([('anchor "other" all\n', BUSY), (LIVE_MAIN, "")], ("not_hooked",), 1),
+        ([("pass out quick all\n", BUSY), (LIVE_MAIN, "")], ("not_hooked",), 1),
+    ],
+)
+def test_check_reads_a_cut_listing_of_the_main_ruleset_again(
+    reads: list[tuple[str, str]], problems: tuple[str, ...], asked: int
+) -> None:
+    """The Cloudflare client changes the main ruleset at runtime: the same cut, there `not_hooked`."""
+    run = Reloading(firewall.READ_COMMANDS[2], reads)
+    assert firewall.check(run, SLOTS, 500) == firewall.Status(problems, EGRESS)
+    assert run.asked == asked
+
+
+@pytest.mark.parametrize(
+    ("live", "missing", "additional"),
+    [
+        (
+            LIVE_ANCHOR.replace("user = 602", "user = 603", 1),
+            ("1*pass-out-quick-lo0-tcp-port_ssh-slot",),
+            ("1*pass-out-quick-lo0-tcp-port_ssh-other",),
+        ),
+        (
+            LIVE_ANCHOR.replace("port = smtp", "port = 26"),
+            ("2*block-return-out-quick-tcp-port_25-slot",),
+            ("2*block-return-out-quick-tcp-port_other-slot",),
+        ),
+        (
+            live_slots(),
+            (
+                "1*block-out-quick-not_tunnel-tcp-syn-unknown",
+                "1*block-out-quick-not_tunnel-udp-unknown",
+                "1*block-out-quick-tcp-blocked_table-syn-unknown",
+                "1*block-out-quick-udp-blocked_table-unknown",
+            ),
+            (),
+        ),
+        (LIVE_ANCHOR + "pass in on en0 proto gre all\n", (), ("1*pass-in-interface-proto-any_user",)),
+        (
+            LIVE_ANCHOR + "block drop out quick proto tcp from any to <mine> flags S/S user = 601\n",
+            (),
+            ("1*block-out-quick-tcp-other_table-flags-slot",),
+        ),
+    ],
+)
+def test_a_mismatch_names_what_deviates(live: str, missing: tuple[str, ...], additional: tuple[str, ...]) -> None:
+    answers = healthy()
+    answers[firewall.READ_COMMANDS[1]] = (0, live)
+    status = firewall.check(FakeRun(answers), SLOTS, 500)
+    assert status == firewall.Status(("anchor_mismatch",), EGRESS, (), missing, additional)
+
+
+def test_a_mismatch_names_a_bounded_number_of_kinds_and_nothing_of_the_device() -> None:
+    answers = healthy()
+    internet = f"pass out quick on {EGRESS} proto tcp all user = 601 flags S/SA keep state\n"
+    answers[firewall.READ_COMMANDS[1]] = (0, internet + "pass out quick on en0 all user = 601\n")
+    status = firewall.check(FakeRun(answers), SLOTS, 500)
+    assert status.anchor_additional == ("1*pass-out-quick-interface-slot",)
+    assert len(status.anchor_missing) == firewall.DEVIATION_KINDS + 1
+    assert status.anchor_missing[-1].endswith("*more")
+    counts = [int(kind.split("*")[0]) for kind in status.anchor_missing]
+    assert sum(counts) == len(firewall._rule_signatures(rendered())) - 1
+    named = " ".join((*status.anchor_missing, *status.anchor_additional))
+    assert not any(inner in named for inner in ("601", "602", "47200", "47201", "utun", "en0", "127.", "agentwvm"))
+
+
 def test_check_without_slots_needs_the_guard() -> None:
     """Without slots the anchor still holds the unattributed guard: an empty anchor is missing protection."""
     answers = healthy()

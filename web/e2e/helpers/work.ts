@@ -227,6 +227,268 @@ export async function seedTimeline(user: PageUser, org: string): Promise<Timelin
   return { ...seed, today, blocked, derived, overdue, undated };
 }
 
+/** What `seedBoard` added to `seedWork`. */
+export interface BoardSeed extends WorkSeed {
+  /** The stored board "Delivery" (no swimlane) and its columns "To do", "In progress" (WIP limit 1) and "Done". */
+  readonly board: string;
+  readonly todoColumn: string;
+  readonly doingColumn: string;
+  readonly doneColumn: string;
+  /** The second board "By epic" of the topic, its swimlane the epic. */
+  readonly byEpic: string;
+  /** The quick filters of "Delivery": "Urgent work" (pinned), "Title has rot" (pinned; a part only the browser could
+   *  evaluate, so the board says it is not applied) and "Bugs" (behind "More filters"). */
+  readonly urgentFilter: string;
+  readonly refusedFilter: string;
+  readonly bugsFilter: string;
+  /** The tasks captured into "To do" beyond the board's first ten cards of a column. */
+  readonly more: readonly string[];
+}
+
+/**
+ * The data of the status board (ADR-906 sections 3 and 10; WM-20): the data of the shared parts; the sub-task "Address
+ * form" in progress, so "In progress" holds two tasks over its limit of one; nine more tasks in "To do", so the column
+ * has more cards than the board shows; the stored board "Delivery" with its three columns, its names and quick filters
+ * (`board.profile`), and the board "By epic" with the epic as its swimlane.
+ */
+export async function seedBoard(user: PageUser, org: string): Promise<BoardSeed> {
+  const seed = await seedWork(user, org);
+  await putFields(user, seed.open, { status: 'inProgress' });
+  const more: string[] = [];
+  for (let at = 1; at <= 9; at += 1) {
+    more.push(await captureTask(user, org, seed.wg, { title: `Payment method ${at}` }, { topic_id: seed.topic }));
+  }
+  const [board, todoColumn, doingColumn, doneColumn] = [uuid7(), uuid7(), uuid7(), uuid7()];
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: seed.topic,
+    mode: 'kanban',
+    swimlane: 'none',
+    columns: [
+      { column_id: todoColumn, statuses: ['todo'] },
+      { column_id: doingColumn, statuses: ['inProgress', seed.review], wip_max: 1 },
+      { column_id: doneColumn, statuses: ['completed'] },
+    ],
+  });
+  const [urgentFilter, refusedFilter, bugsFilter] = [uuid7(), uuid7(), uuid7()];
+  await writeOrgEvent(user, org, 'board.profile', board, {
+    name: 'Delivery',
+    columns: { [todoColumn]: 'To do', [doingColumn]: 'In progress', [doneColumn]: 'Done' },
+    quick_filters: [
+      { id: urgentFilter, name: 'Urgent work', query: 'urgency = urgent', pinned: true },
+      { id: refusedFilter, name: 'Title has rot', query: 'title ~ rot', pinned: true },
+      { id: bugsFilter, name: 'Bugs', query: 'type = bug' },
+    ],
+  });
+  const byEpic = uuid7();
+  const [todo, doing, done] = [uuid7(), uuid7(), uuid7()];
+  await user.request('PUT', `/v1/orgs/${org}/boards/${byEpic}`, {
+    expected_version: 0,
+    topic_id: seed.topic,
+    mode: 'kanban',
+    swimlane: 'epic',
+    columns: [
+      { column_id: todo, statuses: ['todo'] },
+      { column_id: doing, statuses: ['inProgress', seed.review] },
+      { column_id: done, statuses: ['completed'] },
+    ],
+  });
+  await writeOrgEvent(user, org, 'board.profile', byEpic, {
+    name: 'By epic',
+    columns: { [todo]: 'To do', [doing]: 'In progress', [done]: 'Done' },
+  });
+  return {
+    ...seed,
+    board,
+    todoColumn,
+    doingColumn,
+    doneColumn,
+    byEpic,
+    urgentFilter,
+    refusedFilter,
+    bugsFilter,
+    more,
+  };
+}
+
+/** What `seedBacklog` added to `seedWork`. */
+export interface BacklogSeed extends WorkSeed {
+  /** The reader's day in UTC when the data were written (`YYYY-MM-DD`). */
+  readonly today: string;
+  /** The stored Scrum board "Sprints" in story points, its columns "To do", "In progress" and "Done". */
+  readonly board: string;
+  /** The active sprint "Checkout sprint" (its goal "Ship the new checkout"), from today for two weeks, with the story
+   *  (5 points, its two sub-tasks with it) and the bug (3 points). */
+  readonly active: string;
+  /** The planned sprint "Fraud checks" with the research task (2 points). */
+  readonly planned: string;
+  /** The planned sprint without a name, empty: named by its number. */
+  readonly unnamed: string;
+  /** The tasks captured into the backlog proper beyond its first ten. */
+  readonly more: readonly string[];
+  /** With `fullest`: the two tasks captured into the active sprint beyond the hub's first five, and the further planned
+   *  sprints without a name, so the board holds the hub's twenty open sprints; else empty. */
+  readonly fuller: readonly string[];
+  readonly further: readonly string[];
+}
+
+/**
+ * The data of the backlog and the sprints (ADR-906 sections 4 and 10; WM-21): the data of the shared parts, the stored
+ * Scrum board "Sprints" of the topic in story points, its active sprint "Checkout sprint" with a goal, the story and
+ * the bug, its planned sprints "Fraud checks" with the research task and a third one without a name, and eleven more
+ * tasks in the backlog proper, so it holds more than the page shows. With `fullest` the fullest backlog the page can
+ * show (calm page C2): two more tasks in the active sprint (six, more than the hub's first five) and seventeen more
+ * planned sprints without a name, the hub's twenty open sprints of a board.
+ */
+export async function seedBacklog(
+  user: PageUser,
+  org: string,
+  { fullest = false }: { readonly fullest?: boolean } = {},
+): Promise<BacklogSeed> {
+  const seed = await seedWork(user, org);
+  const today = new Date().toISOString().slice(0, 10);
+  const board = uuid7();
+  const [todo, doing, done] = [uuid7(), uuid7(), uuid7()];
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: seed.topic,
+    mode: 'scrum',
+    swimlane: 'none',
+    estimate_unit: 'points',
+    columns: [
+      { column_id: todo, statuses: ['todo'] },
+      { column_id: doing, statuses: ['inProgress', seed.review] },
+      { column_id: done, statuses: ['completed'] },
+    ],
+  });
+  await writeOrgEvent(user, org, 'board.profile', board, {
+    name: 'Sprints',
+    columns: { [todo]: 'To do', [doing]: 'In progress', [done]: 'Done' },
+  });
+  const sprint = async (name: string | null, goal?: string): Promise<string> => {
+    const id = uuid7();
+    await user.request('PUT', `/v1/orgs/${org}/sprints/${id}`, { board_id: board });
+    if (name !== null) {
+      await writeOrgEvent(user, org, 'sprint.profile', id, { name, ...(goal !== undefined && { goal }) });
+    }
+    return id;
+  };
+  const active = await sprint('Checkout sprint', 'Ship the new checkout');
+  const planned = await sprint('Fraud checks');
+  const unnamed = await sprint(null);
+  await putFields(user, seed.story, { sprint_id: active, points: 5 });
+  await putFields(user, seed.bug, { sprint_id: active, points: 3 });
+  await putFields(user, seed.research, { sprint_id: planned, points: 2 });
+  await user.request('POST', `/v1/orgs/${org}/sprints/${active}/start`, {
+    start_date: today,
+    end_date: addDays(today, 13),
+  });
+  const more: string[] = [];
+  for (let at = 1; at <= 11; at += 1) {
+    const task = await captureTask(user, org, seed.wg, { title: `Payment method ${at}` }, { topic_id: seed.topic });
+    if (at % 3 === 1) await putFields(user, task, { points: at });
+    more.push(task);
+  }
+  const fuller: string[] = [];
+  const further: string[] = [];
+  if (fullest) {
+    for (const title of ['Card tokens', 'Payout report']) {
+      const task = await captureTask(user, org, seed.wg, { title }, { topic_id: seed.topic });
+      await putFields(user, task, { sprint_id: active, points: 2 });
+      fuller.push(task);
+    }
+    while (further.length < 17) further.push(await sprint(null));
+  }
+  return { ...seed, today, board, active, planned, unnamed, more, fuller, further };
+}
+
+/** What `seedFullestBacklog` wrote. */
+export interface FullestBacklog {
+  readonly topic: string;
+  readonly board: string;
+  readonly active: string;
+}
+
+/**
+ * The fullest backlog the page can show (calm page C2; WM-21) in an organization of its own data, for the volume gate:
+ * a topic "Sprint planning" of its own (key prefix SPR), its stored Scrum board in story points with the hub's twenty open sprints (the
+ * first one active, the others planned, without names), six tasks of the default workgroup in the active sprint (more
+ * than the hub's first five) and eleven in the backlog proper (more than its first ten).
+ */
+export async function seedFullestBacklog(user: PageUser, org: string): Promise<FullestBacklog> {
+  const log = await user.log(org);
+  const wg = log.state.defaultWg;
+  const topic = uuid7();
+  await writeOrgEvent(user, org, 'topic.profile', topic, { name: 'Sprint planning' });
+  await writeOrgEvent(user, org, 'topic.key', topic, { key: 'SPR', former_keys: [] });
+  await user.request('POST', `/v1/orgs/${org}/topics/${topic}/keys/start`, {});
+  const board = uuid7();
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: topic,
+    mode: 'scrum',
+    swimlane: 'none',
+    estimate_unit: 'points',
+    columns: [
+      { column_id: uuid7(), statuses: ['todo'] },
+      { column_id: uuid7(), statuses: ['inProgress'] },
+      { column_id: uuid7(), statuses: ['completed'] },
+    ],
+  });
+  const sprints: string[] = [];
+  while (sprints.length < 20) {
+    const id = uuid7();
+    await user.request('PUT', `/v1/orgs/${org}/sprints/${id}`, { board_id: board });
+    sprints.push(id);
+  }
+  const active = sprints[0]!;
+  const today = new Date().toISOString().slice(0, 10);
+  await user.request('POST', `/v1/orgs/${org}/sprints/${active}/start`, {
+    start_date: today,
+    end_date: addDays(today, 13),
+  });
+  for (let at = 1; at <= 17; at += 1) {
+    const task = await captureTask(user, org, wg, { title: `Planned task ${at}` }, { topic_id: topic });
+    await putFields(user, task, at <= 6 ? { sprint_id: active, points: at } : { points: at });
+  }
+  return { topic, board, active };
+}
+
+/** What `seedLanes` wrote. */
+export interface LanesSeed {
+  readonly topic: string;
+  readonly board: string;
+}
+
+/**
+ * The lanes of a status board for the volume gate (WM-20): a topic "Lanes" of its own with a stored Kanban board whose
+ * swimlane is the urgency, as the hub's volume test of the boards has it (`test_boards_at_volume.py`), and a task of the
+ * default workgroup in every urgency, so the full list of the lanes has a lane of each. The data set's first topic has
+ * only its computed default board, which has no swimlane and so no lanes.
+ */
+export async function seedLanes(user: PageUser, org: string): Promise<LanesSeed> {
+  const log = await user.log(org);
+  const wg = log.state.defaultWg;
+  const topic = uuid7();
+  await writeOrgEvent(user, org, 'topic.profile', topic, { name: 'Lanes' });
+  const board = uuid7();
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: topic,
+    mode: 'kanban',
+    swimlane: 'urgency',
+    columns: [
+      { column_id: uuid7(), statuses: ['todo'] },
+      { column_id: uuid7(), statuses: ['inProgress'] },
+      { column_id: uuid7(), statuses: ['completed'] },
+    ],
+  });
+  for (const urgency of ['low', 'normal', 'high', 'urgent']) {
+    await captureTask(user, org, wg, { title: `Lane task ${urgency}` }, { topic_id: topic, urgency });
+  }
+  return { topic, board };
+}
+
 /** What `seedTaskPage` added to `seedWork`. */
 export interface TaskPageSeed extends WorkSeed {
   /** The resolution "Won't do" of the organization. */

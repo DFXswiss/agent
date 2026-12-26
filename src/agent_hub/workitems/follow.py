@@ -61,6 +61,7 @@ from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, RULE_RUN, Actor, TaskRow, audit, audit_row, lock_tasks
+from agent_hub.tasks.fields import STATUS_KEPT
 from agent_hub.tasks.links import readable_task
 from agent_hub.workitems import store
 
@@ -126,13 +127,16 @@ def defer(connection: Connection, task: UUID) -> None:
     connection.execute("SELECT set_config(%s, %s, true)", (SETTING, str(task)))
 
 
-def room(connection: Connection, topic: UUID | None, count: int) -> None:
+def room(connection: Connection, org: UUID, topic: UUID | None, count: int) -> None:
     """A move that leaves `count` sub-tasks to the job is refused like the move of the triggers before it (`409
-    conflict`, `keys_exhausted`) when `topic` has keys and fewer than `count` numbers left after the request's own
-    task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing numbers meanwhile."""
+    conflict`, `keys_exhausted`) when `topic` of the organization `org` has keys and fewer than `count` numbers left
+    after the request's own task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing
+    numbers meanwhile."""
     if topic is None or count == 0:
         return
-    found = connection.execute("SELECT last FROM hub.topic_key_counter WHERE topic_id = %s", (topic,)).fetchone()
+    found = connection.execute(
+        "SELECT last FROM hub.topic_key_counter WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
     if found is not None and int(found[0]) + count > store.KEY_NUMBER_MAX:
         raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED})
 
@@ -268,7 +272,14 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
         connection.execute("UPDATE hub.task_follow SET attempts = 0 WHERE task_id = %s", (follow.task_id,))
     lock_tasks(connection, batch)
     before = _values(connection, batch)
-    connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = ANY(%s::uuid[])", (topic, batch))
+    settled = _settled(connection, batch)
+    connection.execute(
+        "UPDATE hub.task t SET topic_id = %s,"
+        " status_id = CASE WHEN s.id IS NULL THEN t.status_id ELSE s.target END"
+        " FROM unnest(%s::uuid[]) AS b(id) LEFT JOIN unnest(%s::uuid[], %s::uuid[]) AS s(id, target) ON s.id = b.id"
+        " WHERE t.id = b.id",
+        (topic, batch, list(settled), list(settled.values())),
+    )
     moved = connection.execute(
         f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, {VALUES} FROM hub.task t"
         " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.created_at, t.id",
@@ -287,7 +298,7 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
                 "task.fields",
                 TaskRow(*row[:6]),
                 now,
-                detail={**head, **changed(before.get(row[0]), tuple(row[6:]))},
+                detail={**head, **changed(before.get(row[0]), tuple(row[6:]), keep_status=True)},
             )
             for row in moved
         ],
@@ -354,19 +365,73 @@ def ended(connection: Connection, follow: Follow, now: datetime) -> None:
     )
 
 
+SETTLE_ROUNDS = 3
+"""The reads of the sub-tasks' workflows `_settled` makes at most: a change that gave a topic another workflow between
+the read and the lock is seen by the next read."""
+
+
+def _settled(connection: Connection, batch: list[UUID]) -> dict[UUID, UUID | None]:
+    """The final status of each sub-task of `batch` whose status a change of configuration left to the job
+    `workflows.moves` (an archived status, a status of its topic's earlier workflow), as that job would give it
+    (`agent_hub.workflows.store.final_status`): only the sub-tasks whose final status is not their own. The step gives
+    them that status in the update that changes their topic, so the trigger `task_workflow_status` judges the final
+    status in the new topic - an own, non-default status of the new topic's workflow stays, anything else is the
+    default status - and a sub-task ends where a move of both changes in one go takes it, whichever job comes first
+    (before, a follow that came first left a sub-task whose status was archived in the default status, the move first
+    in the successor).
+
+    The configuration is read under the rows of the workflows the sub-tasks' topics use, `FOR SHARE` as a status
+    change and a step of the moves hold them (`agent_hub.workflows.moves`), so no archive of a status of them commits
+    meanwhile; the sub-tasks' rows are held already (`lock_tasks`), and no change of configuration waits for a task's
+    row, so the order task rows, then workflow rows makes no cycle. A topic given another workflow between the read and
+    the lock is read again (`SETTLE_ROUNDS`)."""
+    from agent_hub.workflows.store import final_status  # noqa: PLC0415 - the workflows area imports the tasks area
+
+    held: set[UUID] = set()
+    found: list[tuple[Any, ...]] = []
+    for _ in range(SETTLE_ROUNDS):
+        found = connection.execute(
+            "SELECT t.id, t.org_id, t.topic_id, t.status_id, w.workflow_id FROM hub.task t"
+            " LEFT JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
+            " WHERE t.id = ANY(%s::uuid[]) AND t.topic_id IS NOT NULL AND t.status_id IS NOT NULL",
+            (batch,),
+        ).fetchall()
+        needed = sorted({cast(UUID, row[4]) for row in found if row[4] is not None} - held)
+        if not needed:
+            break
+        connection.execute(
+            "SELECT 1 FROM hub.workflow WHERE id = ANY(%s::uuid[]) ORDER BY id FOR SHARE", (needed,)
+        ).fetchall()
+        held.update(needed)
+    finals: dict[tuple[UUID, UUID, UUID], UUID | None] = {}
+    settled: dict[UUID, UUID | None] = {}
+    for task, org, topic, status, _workflow in found:
+        key = (cast(UUID, org), cast(UUID, topic), cast(UUID, status))
+        if key not in finals:
+            finals[key] = final_status(connection, *key)
+        if finals[key] != status:
+            settled[cast(UUID, task)] = finals[key]
+    return settled
+
+
 def _values(connection: Connection, tasks: list[UUID]) -> dict[UUID, tuple[Any, ...]]:
     found = connection.execute(f"SELECT t.id, {VALUES} FROM hub.task t WHERE t.id = ANY(%s::uuid[])", (tasks,))
     return {row[0]: tuple(row[1:]) for row in found.fetchall()}
 
 
-def changed(before: tuple[Any, ...] | None, after: tuple[Any, ...]) -> dict[str, Any]:
+def changed(before: tuple[Any, ...] | None, after: tuple[Any, ...], *, keep_status: bool = False) -> dict[str, Any]:
     """Each value of `FOLLOWED` - the status code, `status_id`, `resolution_id`, `key_number`, `sprint_id` - that
-    differs between `before` and `after`, with its new value (IDs as text)."""
-    return {
-        name: value if name in ("status", "key_number") or value is None else str(value)
-        for name, old, value in zip(FOLLOWED, before or (None,) * len(FOLLOWED), after, strict=True)
-        if old != value
-    }
+    differs between `before` and `after`, with its new value (IDs as text). `keep_status`: an own `status_id` also
+    when the move kept it, so the audit alone tells the status after the move, then with `status_kept` (as
+    `agent_hub.tasks.fields.update` names it for the moved task itself; the reports' projection, ADR-906 section 7,
+    WM-12), which tells a kept status from a changed one."""
+    found: dict[str, Any] = {}
+    for name, old, value in zip(FOLLOWED, before or (None,) * len(FOLLOWED), after, strict=True):
+        if old != value or (keep_status and name == "status_id" and value is not None):
+            found[name] = value if name in ("status", "key_number") or value is None else str(value)
+            if old == value:
+                found[STATUS_KEPT] = True
+    return found
 
 
 def backoff(attempts: int) -> timedelta:

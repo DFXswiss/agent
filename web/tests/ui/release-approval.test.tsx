@@ -1,26 +1,34 @@
 // The one release action on the release pull request's page in jsdom (ADR-1821 on ADR-849's mailbox,
 // `ui/release/ReleaseSection.tsx`) against the simulated routes: shown only for an open `staging` -> `main` pull request
-// of DFXswiss/agent to a person with a live release grant while the hub serves merge requests; the key steps inline with
-// fewer than two registered keys; the device's proposal with every line; 0/2, 1/2, 2/2 with one gesture per approval and
-// the merge order after the second; every reason no approval is offered or stored, in words.
+// of DFXswiss/agent to a person with a live release grant while the hub serves merge requests; the key step inline
+// without a registered key; the device's proposal with every line; one gesture, and the approval is the merge order;
+// every reason no approval is offered or stored, in words.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { prepareTarget, sealTarget, storeTarget } from '../../src/core/deploy/targets';
 import { fingerprint, skKeyBlob } from '../../src/core/deploy/sshsig';
 import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
+import { enrollApprovalKey } from '../../src/core/release/approvalKeys';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { TargetsHub } from '../core/deploy/targets-hub';
+import { releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
-import { T0 } from '../core/log/world';
-import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { actor, T0 } from '../core/log/world';
+import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+
+// the registration itself is covered by release-keys.test.tsx; here one test stands in for it
+vi.mock('../../src/core/release/approvalKeys', async (original) => {
+  const real = await original<typeof import('../../src/core/release/approvalKeys')>();
+  return { ...real, enrollApprovalKey: vi.fn(real.enrollApprovalKey) };
+});
 
 const RP = 'agent.dfx.swiss';
 const ORIGIN = 'https://agent.dfx.swiss';
@@ -89,6 +97,7 @@ async function setup(options: { keys?: number } = {}) {
   pull();
   const propose = async (text = releaseText()) =>
     hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] })); // no central executor
   setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig);
   return { t, hub, by, target, auth, keys, keyList, pull, propose };
 }
@@ -122,7 +131,7 @@ const answer = (
 });
 
 describe('the release action', () => {
-  it('shows the signed request and gives two approvals, the second is the merge order', async () => {
+  it('shows the signed request; one approval is the merge order', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
@@ -133,7 +142,6 @@ describe('the release action', () => {
     made.hub.approve = (body) => {
       given.push(body.credential_id as string);
       const fingerprints = given.map((id) => ({ fingerprint: printOf.get(id)!, person_id: made.t.me.id }));
-      if (given.length === 1) return answer(requestId, fingerprints);
       return answer(requestId, fingerprints, 'ordered', {
         id: '0193002d-0000-7000-8000-0000000000c1',
         repo: 'dfxswiss/agent',
@@ -158,7 +166,9 @@ describe('the release action', () => {
     };
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
-    expect(screen.getByTestId('release.approve.warning')).toHaveTextContent('two distinct approval keys');
+    expect(screen.getByTestId('release.approve.warning')).toHaveTextContent(
+      'your approval merges this pull request into main',
+    );
     expect(screen.getAllByTestId('release.approve.line')).toHaveLength(13);
     expect(screen.getByTestId('release.approve.text')).toHaveAttribute('data-request', requestId);
     expect(screen.getByTestId('release.approve.text')).toHaveTextContent('2'.repeat(40));
@@ -166,28 +176,25 @@ describe('the release action', () => {
       'href',
       `https://github.com/DFXswiss/agent/compare/${'1'.repeat(40)}...${'2'.repeat(40)}`,
     );
-    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
-    fireEvent.click(screen.getByTestId('release.approve.give'));
-    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
-    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Your approval is stored.');
-    expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve with your other approval key');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
     fireEvent.click(screen.getByTestId('release.approve.give'));
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Approved');
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Your approval is stored.');
     expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the hub merges this pull request now');
     expect(screen.getByTestId('release.approve.merge')).toHaveTextContent("Merge: Waiting in the hub's queue");
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
-    expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(2);
-    // one key per approval, each once; both signatures went to the device's mailbox
-    expect(given).toEqual(made.keys.map((key) => key.id));
-    expect(made.hub.signatures).toHaveLength(2);
+    expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(1);
+    // one gesture of one key; its signature went to the device's mailbox
+    expect(given).toEqual([made.keys[0]!.id]);
+    expect(made.auth.state.gestures).toBe(1);
+    expect(made.hub.signatures).toHaveLength(1);
     expect(made.auth.state.lastGet!.userVerification).toBe('required');
     // read again: the hub's state with a merge request still to come
     made.hub.approvals[0] = answer(
       requestId,
-      [
-        { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id },
-        { fingerprint: `SHA256:${'B'.repeat(43)}`, person_id: made.t.me.id },
-      ],
+      [{ fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id }],
       'ordered',
     );
     fireEvent.click(screen.getByTestId('release.approve.reload'));
@@ -196,7 +203,244 @@ describe('the release action', () => {
     );
   });
 
-  it('shows a request the hub voided in the background with its reason, and the next proposal at 0/2', async () => {
+  it('hands the sealed GitHub approval in with the approval and shows its state', async () => {
+    const made = await setup({ keys: 2 });
+    const giver = await actor('dev-central');
+    await made.t.world.admitDevice(made.t.me, giver, [made.t.wg]);
+    setLog(made.t.store, made.t.org, made.t.world.log!);
+    const row = { device_id: giver.id, kind: 'platform', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    const central = [giver.id];
+    made.t.client.on('GET /v1/me/devices', () => ({
+      devices: [{ ...row, last_seen_at: null, features: ['github.release_review'] }],
+      central,
+    }));
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id };
+    const other = { ...print, fingerprint: `SHA256:${'B'.repeat(43)}` };
+    const ordered = (github: unknown, merge: unknown = null) => ({
+      ...answer(requestId, [print, other], 'ordered', merge),
+      github_approval: github,
+    });
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return ordered({ state: 'waiting', reason: null, at: null });
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(screen.queryByTestId('release.approve.github')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    const github = () => screen.getByTestId('release.approve.github');
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'waiting'));
+    expect((bodies[0]!.review as { header: unknown }).header).toMatchObject({
+      kind: 'github.release_review',
+      device: giver.id,
+    });
+    expect(screen.queryByTestId('release.approve.github.open')).toBeNull();
+    // the central executor gave it, with the time
+    const at = '2026-12-19T10:01:00.000Z';
+    made.hub.approvals.push(ordered({ state: 'given', reason: null, at }));
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'given'));
+    expect(screen.getByTestId('release.approve.github.at')).toBeVisible();
+    // refused: one sentence says what the person does once
+    made.hub.approvals[0] = ordered({ state: 'refused', reason: 'review_not_connected', at });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'refused'));
+    expect(screen.getByTestId('release.approve.github.reason')).toHaveTextContent('Connect your own GitHub account');
+    expect(screen.getByTestId('release.approve.github.open')).toHaveAttribute(
+      'href',
+      'https://github.com/DFXswiss/agent/pull/2274',
+    );
+    // the central executor could not take it: the person approves at GitHub
+    made.hub.approvals[0] = ordered(null);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'none'));
+    expect(screen.getByTestId('release.approve.github.open')).toBeVisible();
+  });
+
+  it('approves without the GitHub approval when no central executor is there, and says what is left to do', async () => {
+    const made = await setup({ keys: 2 });
+    const device = await actor('dev-own');
+    await made.t.world.admitDevice(made.t.me, device, [made.t.wg]);
+    setLog(made.t.store, made.t.org, made.t.world.log!);
+    // an own device of the person, online and able: it is no central executor, so nothing is sealed to it
+    const row = { device_id: device.id, kind: 'own', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    made.t.client.on('GET /v1/me/devices', () => ({
+      devices: [{ ...row, last_seen_at: null, features: ['github.release_review'] }],
+    }));
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id };
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      const both = [print, { ...print, fingerprint: `SHA256:${'B'.repeat(43)}` }];
+      return { ...answer(requestId, both, 'ordered'), github_approval: null };
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    const github = () => screen.getByTestId('release.approve.github');
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'none'));
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toHaveProperty('review');
+    expect(github()).toHaveTextContent('approve this pull request at GitHub yourself; the hub then merges');
+    expect(screen.getByTestId('release.approve.github.open')).toBeVisible();
+  });
+
+  /** A release both keys ordered whose merge request ended refused; `end` changes the hub's record of it. */
+  async function refusedMerge(reason: string) {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const prints: { fingerprint: string; person_id: string }[] = [];
+    for (const key of made.keys)
+      prints.push({ fingerprint: await fingerprint(skKeyBlob(b64uDecode(key.point), RP)), person_id: made.t.me.id });
+    const end = (state: string, why: string | null, github: unknown = null) => ({
+      ...answer(requestId, prints, 'ordered', {
+        id: '0193002d-0000-7000-8000-0000000000c1',
+        repo: 'dfxswiss/agent',
+        number: 2274,
+        base: 'main',
+        head_sha: '2'.repeat(40),
+        actor_kind: 'user',
+        actor_id: made.t.me.id,
+        origin: 'release',
+        grant_id: '0193002d-0000-7000-8000-000000000081',
+        order_id: null,
+        policy_version: null,
+        idempotency_key: `release-${'a'.repeat(48)}`,
+        attempts: 0,
+        ended_at: state === 'refused' ? '2026-12-19T10:00:00.000Z' : null,
+        state,
+        reason: why,
+        created_at: '2026-12-19T10:00:00.000Z',
+        updated_at: '2026-12-19T10:00:00.000Z',
+      }),
+      reason: state === 'refused' ? why : null,
+      github_approval: github,
+    });
+    made.hub.approvals.push(end('refused', reason));
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    return { ...made, end };
+  }
+  const again = () => screen.queryByTestId('release.approve.again');
+  const noticeKind = (kind: string) =>
+    waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', kind));
+
+  it('offers the same request again after the facts came too late', async () => {
+    await refusedMerge('review_facts_missing');
+    expect(again()).not.toBeNull();
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('approve this release again');
+  });
+
+  it('names a protection rule the hub does not know and offers nothing', async () => {
+    await refusedMerge('rule_required_signatures');
+    expect(again()).toBeNull();
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('(required_signatures)');
+  });
+
+  it('offers the same request again after a merge refused for want of the GitHub approval', async () => {
+    const made = await refusedMerge('review_not_connected');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('this request can be approved again');
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('then approve this release again');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    // the reply is lost before the hub took it: the key's first approval does not count as this one
+    made.hub.approve = () => {
+      throw new HubError('unavailable', 502);
+    };
+    fireEvent.click(again()!);
+    await noticeKind('unclear');
+    expect(again()).toBeNull();
+    // the hub takes the kept approval; the device list does not read, and the page says what is left to do
+    made.t.client.on('GET /v1/me/devices', () => {
+      throw new HubError('unavailable', 503);
+    });
+    made.hub.approve = () => made.end('queued', null);
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await noticeKind('unsealed');
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Approve this pull request at GitHub');
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '2');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the hub merges this pull request now');
+    expect(again()).toBeNull();
+    expect(made.auth.state.gestures).toBe(1);
+  });
+
+  it('approves again after failed checks under the same locks, with the exception of this approval', async () => {
+    const made = await refusedMerge('assessment_failed');
+    expect(again()).toBeEnabled(); // the checks passed since
+    const check = { name: 'platform / unit', state: 'failed' };
+    const red = { checks: [{ ...check, run: 12 }], checks_state: 'red', open: [check.name], lock: 'checks_red' };
+    made.hub.overview = () => releaseOverview({ ...red, exception: { reason: null, checks: [] } });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red'));
+    expect(again()).toBeNull();
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return made.end('queued', null);
+    };
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    fireEvent.click(again()!);
+    await waitFor(() => expect(again()).toBeNull());
+    await waitFor(() => expect(bodies.map((body) => body.exception)).toEqual([[check]]));
+    expect(screen.queryByTestId('release.exception')).toBeNull();
+  });
+
+  it('takes a renewal whose reply was lost as given once the hub ordered the merge again', async () => {
+    const made = await refusedMerge('approvals_missing');
+    made.hub.approve = () => {
+      made.hub.approvals[0] = made.end('queued', null);
+      throw new HubError('unavailable', 504);
+    };
+    fireEvent.click(again()!);
+    await noticeKind('done');
+    expect(again()).toBeNull();
+    expect(screen.queryByTestId('release.approve.resend')).toBeNull();
+  });
+
+  it('offers the other key to approve again once the target no longer allowlists the first', async () => {
+    const made = await refusedMerge('review_no_access');
+    made.hub.approve = () => {
+      throw new HubError('forbidden', 403, { reason: 'key_not_allowlisted' });
+    };
+    for (const [offered, next] of [
+      [0, 1],
+      [1, 0],
+    ] as const) {
+      expect(again()).toHaveAttribute('data-credential', made.keys[offered]!.id);
+      fireEvent.click(again()!);
+      await waitFor(() => expect(again()).toHaveAttribute('data-credential', made.keys[next]!.id));
+      await waitFor(() => expect(again()).toBeEnabled());
+    }
+  });
+
+  it('offers nothing again for another refusal, a closed pull request or an expired request', async () => {
+    const made = await refusedMerge('branch_protected');
+    expect(again()).toBeNull();
+    expect(screen.queryByTestId('release.approve.withheld')).toBeNull();
+    made.hub.approvals[0] = made.end('refused', 'review_unanswered');
+    made.t.clock.now = Date.UTC(2026, 11, 20, 10);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'expired'),
+    );
+    expect(again()).toBeNull();
+    cleanup();
+    made.t.clock.now = NOW;
+    made.pull({ state: 'closed' });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'not_open'),
+    );
+    expect(again()).toBeNull();
+  });
+
+  it('shows a request the hub voided in the background with its reason, and the next proposal without an approval', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
@@ -208,7 +452,7 @@ describe('the release action', () => {
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
-    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
     expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(1);
     expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'stale_head');
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('Staging has a new head');
@@ -222,7 +466,7 @@ describe('the release action', () => {
       expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'not_open'),
     );
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('no longer open');
-    // the device proposes anew: a new request, offered at 0/2; the void one stays void
+    // the device proposes anew: a new request, offered without an approval; the void one stays void
     const next = releaseText(2274, { nonce: 'a'.repeat(32) });
     const nextId = await requestIdOf(next);
     await made.propose(next);
@@ -314,7 +558,7 @@ describe('the release action', () => {
     );
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void');
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
-    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
     expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(1);
     expect(screen.queryByTestId('release.approve.withheld')).toBeNull();
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
@@ -334,7 +578,7 @@ describe('the release action', () => {
     expect(screen.queryByTestId('release.approve.reason')).toBeNull();
   });
 
-  it('says a void request, an open one counted twice, and approvals of other people', async () => {
+  it('says a void request, an open one with its approval, and approvals that no longer count', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
@@ -352,33 +596,91 @@ describe('the release action', () => {
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '2'));
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
-    cleanup();
-    made.hub.approvals[0] = answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: other }]);
-    inApp(made.t, made.auth.credentials, null);
-    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
-    expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve with your approval key');
-    expect(screen.queryByTestId('release.approve.reason')).toBeNull();
-    // a key withdrawn from the allowlist after it approved: the hub keeps the request open at 1/2 and names why
+    // another person's approval that stopped counting: the hub keeps the request open, names why, and one is needed
     const withdrawn = (reason: string) => ({
-      ...answer(requestId, [
-        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: other },
-        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: other },
-      ]),
-      count: 1,
+      ...answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: other }]),
+      count: 0,
       reason,
     });
     for (const [reason, words] of [
       ['key_not_allowlisted', 'does not allowlist it'],
-      ['release_unapproved', 'no longer holds two valid approvals'],
+      ['release_unapproved', 'no longer holds a valid approval of an allowlisted key'],
       ['brand_new', 'reason brand_new'],
     ]) {
       cleanup();
       made.hub.approvals[0] = withdrawn(reason!);
       inApp(made.t, made.auth.credentials, null);
       await waitFor(() => expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', reason));
-      expect(screen.getByTestId('release.approve.count')).toHaveTextContent('1/2 approvals');
+      expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
+      expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve with your approval key');
       expect(screen.getByTestId('release.approve.reason')).toHaveTextContent(words!);
     }
+  });
+
+  it('offers the next registered key after one the target does not allowlist, and the first again after both', async () => {
+    const made = await setup();
+    await made.propose();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    made.hub.approve = () => {
+      throw new HubError('forbidden', 403, { reason: 'key_not_allowlisted' });
+    };
+    const give = () => screen.getByTestId('release.approve.give');
+    for (const [offered, next] of [
+      [0, 1],
+      [1, 0],
+      [0, 1],
+    ] as const) {
+      expect(give()).toHaveAttribute('data-credential', made.keys[offered]!.id);
+      fireEvent.click(give());
+      await waitFor(() => expect(give()).toHaveAttribute('data-credential', made.keys[next]!.id));
+      expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-reason', 'key_not_allowlisted');
+      await waitFor(() => expect(give()).toBeEnabled());
+    }
+    expect(made.auth.state.gestures).toBe(3);
+  });
+
+  it('offers another key after a cancelled gesture, and names the key the button asks for', async () => {
+    const made = await setup();
+    await made.propose();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    const give = () => screen.getByTestId('release.approve.give');
+    const named = () => screen.getByTestId('release.approve.key');
+    expect(named()).toHaveTextContent('Approval key 1');
+    // the first key is lost: its gesture is cancelled, nothing is refused by the hub
+    made.auth.state.refuse = 'NotAllowedError';
+    fireEvent.click(give());
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', 'cancelled'));
+    await waitFor(() => expect(give()).toBeEnabled());
+    expect(give()).toHaveAttribute('data-credential', made.keys[0]!.id);
+    fireEvent.click(screen.getByTestId('release.approve.other_key'));
+    expect(screen.queryByTestId('release.approve.notice')).toBeNull();
+    expect(give()).toHaveAttribute('data-credential', made.keys[1]!.id);
+    expect(named()).toHaveTextContent('Approval key 2');
+    fireEvent.click(screen.getByTestId('release.approve.other_key'));
+    expect(give()).toHaveAttribute('data-credential', made.keys[0]!.id);
+  });
+
+  it('offers no other key to a person with one, and keeps the keys in reach', async () => {
+    const made = await setup({ keys: 1 });
+    await made.propose();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(screen.getByTestId('release.approve.give')).toBeVisible();
+    expect(screen.queryByTestId('release.approve.other_key')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.approve.keys.toggle'));
+    expect(await screen.findByTestId('release.keys.further')).toBeVisible();
+    // a further key is read without closing the key area, so what its registration said stays readable
+    const reads = () => made.t.client.of('GET /v1/me/approval-passkeys').length;
+    const before = reads();
+    vi.mocked(enrollApprovalKey).mockResolvedValueOnce(undefined as never);
+    fireEvent.click(screen.getByTestId('release.keys.further'));
+    fireEvent.click(screen.getByTestId('release.keys.create'));
+    await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(before + 2));
+    await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'done'));
+    expect(flow()).toHaveAttribute('data-view', 'ready');
+    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('An operator allowlists it on the target');
   });
 
   it('says every refusal of an approval in words', async () => {
@@ -421,7 +723,7 @@ describe('a lost reply', () => {
     await made.propose();
     const requestId = await requestIdOf(releaseText());
     const first = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
-    made.hub.approve = () => answer(requestId, [{ fingerprint: first, person_id: made.t.me.id }]);
+    made.hub.approve = () => answer(requestId, [{ fingerprint: first, person_id: made.t.me.id }], 'ordered');
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
     return { ...made, requestId, first };
@@ -458,7 +760,7 @@ describe('a lost reply', () => {
       made.hub.approvals.splice(
         0,
         Infinity,
-        answer(made.requestId, [{ fingerprint: made.first, person_id: made.t.me.id }]),
+        answer(made.requestId, [{ fingerprint: made.first, person_id: made.t.me.id }], 'ordered'),
       );
       void body;
       throw new HubError('unavailable', 504);
@@ -596,29 +898,67 @@ describe('a lost reply', () => {
   });
 });
 
-describe('an open request with both approvals but no order', () => {
+describe('an open request with its approval but no order', () => {
   it('claims no merge, invites no further signature and says a fresh proposal is needed', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
-    // a withdrawn key allowlisted again: the hub counts both stored approvals, but it orders only with a new approval
-    made.hub.approvals.push(
-      answer(requestId, [
-        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id },
-        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: made.t.me.id },
-      ]),
-    );
+    // a withdrawn key allowlisted again: the hub counts the stored approval, but it orders only with a new approval
+    made.hub.approvals.push(answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }]));
     inApp(made.t, made.auth.credentials, null);
-    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '2'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'open');
     expect(screen.getByTestId('release.approve.state')).toHaveTextContent(
-      'Both approvals are given, but this request was not ordered. The device must propose the release again.',
+      'The approval is given, but this request was not ordered. The device must propose the release again.',
     );
     expect(screen.getByTestId('release.approve.flow')).not.toHaveTextContent('merges this pull request');
     expect(screen.queryByTestId('release.approve.merge')).toBeNull();
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
     expect(screen.queryByTestId('release.approve.resend')).toBeNull();
     expect(made.t.client.of(`POST /v1/workgroups/${made.t.wg}/release-approvals`)).toHaveLength(0);
+  });
+});
+
+describe('a read that began before the approval was stored', () => {
+  it('is dropped and asked again, so the stored approval stays shown', async () => {
+    const made = await setup({ keys: 1 });
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    // a further key is registered: the page and its rollout steps read again, and the hub's answers from before the
+    // approval are slow
+    const route = `GET /v1/workgroups/${made.t.wg}/release-approvals`;
+    const current = made.t.client.routes.get(route)!;
+    const late: ((value: unknown) => void)[] = [];
+    made.t.client.on(
+      route,
+      () =>
+        new Promise((resolve) => {
+          late.push(resolve);
+        }),
+    );
+    vi.mocked(enrollApprovalKey).mockResolvedValueOnce(undefined as never);
+    fireEvent.click(screen.getByTestId('release.approve.keys.toggle'));
+    fireEvent.click(await screen.findByTestId('release.keys.further'));
+    fireEvent.click(screen.getByTestId('release.keys.create'));
+    await waitFor(() => expect(late).toHaveLength(2));
+    made.t.client.on(route, current);
+    made.hub.approve = () => {
+      const given = answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }], 'ordered');
+      made.hub.approvals.splice(0, Infinity, given);
+      return given;
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    const reads = made.t.client.of(route).length;
+    await act(async () => late.forEach((resolve) => resolve({ requests: [] })));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    await waitFor(() => expect(made.t.client.of(route).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered');
   });
 });
 
@@ -646,25 +986,84 @@ describe('a reason of the hub that is no refusal', () => {
   });
 });
 
-describe('what the action offers instead', () => {
-  it('shows the key steps inline with fewer than two keys, then the request', async () => {
-    const made = await setup({ keys: 2 });
+describe('an ordered request whose key counts no more', () => {
+  const NOW_MERGING = 'Approved: the hub merges this pull request now.';
+  const UNMERGED = 'Approved, but the hub ended the merge without merging this pull request.';
+  const LAPSED = 'Approved, but the hub does not merge with this approval.';
+
+  // never "the hub merges now" beside "this approval no longer counts": the hub refuses that merge request
+  it.each([
+    [null, null, LAPSED, 'key_retired'],
+    ['queued', null, LAPSED, 'key_retired'],
+    ['running', null, LAPSED, 'key_retired'],
+    ['merged', null, 'Approved: the hub merged this pull request.', null],
+    ['refused', 'release_unapproved', UNMERGED, 'release_unapproved'],
+    ['failed', 'release_untrusted', UNMERGED, 'release_untrusted'],
+    ['cancelled', null, UNMERGED, null],
+  ])('stays approved and follows the merge request (%s)', async (state, why, sentence, shown) => {
+    const made = await setup();
     await made.propose();
-    // the action's own read finds one key, the key steps' read finds both (a second key was just registered)
+    const requestId = await requestIdOf(releaseText());
+    const ended = state !== null && !['queued', 'running'].includes(state);
+    const merge = state && {
+      id: '0193002d-0000-7000-8000-0000000000c1',
+      repo: 'dfxswiss/agent',
+      number: 2274,
+      base: 'main',
+      head_sha: '2'.repeat(40),
+      actor_kind: 'user',
+      actor_id: made.t.me.id,
+      origin: 'release',
+      grant_id: '0193002d-0000-7000-8000-000000000081',
+      order_id: null,
+      policy_version: null,
+      idempotency_key: `release-${'a'.repeat(48)}`,
+      attempts: 1,
+      ended_at: ended ? '2026-12-19T10:01:00.000Z' : null,
+      state,
+      reason: why,
+      created_at: '2026-12-19T10:00:00.000Z',
+      updated_at: '2026-12-19T10:01:00.000Z',
+    };
+    // as the hub answers it: the reason of a refused or failed merge request, else why the stored approval lapsed
+    made.hub.approvals.push({
+      ...answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }], 'ordered', merge),
+      count: 0,
+      reason: why ?? 'key_retired',
+    });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
+    expect(screen.getByTestId('release.approve.count')).not.toHaveTextContent('Not approved yet');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent(sentence);
+    expect(screen.getByTestId('release.approve.count')).not.toHaveTextContent(NOW_MERGING);
+    if (state === null) expect(screen.queryByTestId('release.approve.merge')).toBeNull();
+    else expect(screen.getByTestId('release.approve.merge')).toHaveAttribute('data-state', state);
+    if (shown === null) expect(screen.queryByTestId('release.approve.reason')).toBeNull();
+    else expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', shown);
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+  });
+});
+
+describe('what the action offers instead', () => {
+  it('shows the key step inline without a key, then the request', async () => {
+    const made = await setup({ keys: 1 });
+    await made.propose();
+    // the action's own read finds no key, the key step's read finds one (it was just registered)
     let reads = 0;
     made.t.client.on('GET /v1/me/approval-passkeys', () => {
       reads += 1;
-      return made.keyList(reads === 1 ? made.keys.slice(0, 1) : made.keys);
+      return made.keyList(reads === 1 ? [] : made.keys);
     });
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
     expect(reads).toBeGreaterThanOrEqual(3);
   });
 
-  it('keeps the key steps while fewer than two keys are registered', async () => {
-    const made = await setup({ keys: 1 });
+  it('keeps the key step while no key is registered', async () => {
+    const made = await setup({ keys: 0 });
     inApp(made.t, made.auth.credentials, null);
-    await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'second'));
+    await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'only'));
     expect(flow()).toHaveAttribute('data-view', 'keys');
     expect(screen.queryByTestId('release.approve.reload')).toBeNull();
   });
@@ -709,7 +1108,7 @@ describe('what the action offers instead', () => {
     await waitFor(() =>
       expect(screen.getByTestId('release.approve.failed')).toHaveAttribute('data-code', 'unavailable'),
     );
-    made.t.client.on(`GET /v1/workgroups/${made.t.wg}/release-approvals`, () => ({ requests: [] }));
+    made.t.client.on(`GET /v1/workgroups/${made.t.wg}/release-approvals`, () => ({ requests: [], target: null }));
     fireEvent.click(screen.getByTestId('release.approve.retry'));
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
   });
@@ -805,5 +1204,386 @@ describe('where the action shows', () => {
     await waitFor(() => expect(fail).not.toBeNull());
     again.unmount();
     await act(async () => fail!(new HubError('unavailable', 503)));
+  });
+});
+
+describe('the canary task of the release', () => {
+  const FACTS = { model_access: true, created: [] as string[] };
+  const step = () => screen.getByTestId('release.canary');
+
+  /** The page with a hub that takes a canary; `post` answers or refuses `POST /v1/tasks`. */
+  async function shown(options: { facts?: unknown; given?: boolean; post?: () => void } = {}) {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    const approved = (person = made.t.me.id) =>
+      answer(requestId, [{ fingerprint: print, person_id: person }], 'ordered');
+    made.hub.canary = 'facts' in options ? options.facts : FACTS;
+    made.hub.approve = () => {
+      made.hub.approvals[0] = approved();
+      return made.hub.approvals[0];
+    };
+    if (options.given) made.hub.approvals.push(approved());
+    const tasks: { task_id: string; release_request?: string }[] = [];
+    made.t.client.on(`GET /v1/workgroups/${made.t.wg}`, () => ({ devices: [{}] }));
+    made.t.client.on('POST /v1/tasks', (body) => {
+      const sent = body as { task_id: string; release_request?: string };
+      tasks.push(sent);
+      options.post?.();
+      return {
+        task: taskRow(made.t, { task_id: sent.task_id }),
+        session: sessionRow(made.t, { task_id: sent.task_id }),
+        events: [],
+      };
+    });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    return { ...made, requestId, tasks, approved };
+  }
+  const give = async () => {
+    fireEvent.click(await screen.findByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+  };
+
+  it('is created by itself after the approval, once', async () => {
+    const { tasks, requestId } = await shown();
+    expect(screen.queryByTestId('release.canary')).toBeNull();
+    expect(screen.queryByTestId('release.canary.model_access')).toBeNull();
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(tasks.map((task) => task.release_request)).toEqual([requestId]);
+    expect(screen.queryByTestId('release.canary.create')).toBeNull();
+  });
+
+  it('warns before the approval that no model access is there, and still takes the approval', async () => {
+    const { tasks } = await shown({ facts: { ...FACTS, model_access: false } });
+    expect(screen.getByTestId('release.canary.model_access')).toHaveTextContent('no AI model access');
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(tasks).toHaveLength(1);
+    expect(screen.queryByTestId('release.canary.model_access')).toBeNull();
+  });
+
+  it('says why it was not created, keeps the approval and tries again', async () => {
+    let refuse = true;
+    const { tasks, hub } = await shown({
+      post: () => {
+        if (refuse) throw new HubError('forbidden', 403, { reason: 'release_approval_required' });
+      },
+    });
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'failed'));
+    expect(step()).toHaveTextContent('Your approval stays as it is.');
+    expect(screen.getByTestId('release.canary.reason')).toHaveTextContent('No approval of yours counts');
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Your approval is stored.');
+    refuse = false;
+    fireEvent.click(screen.getByTestId('release.canary.create'));
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(tasks).toHaveLength(2);
+    expect(hub.signatures).toHaveLength(1); // no second approval
+  });
+
+  it('says the text of the catalog for another failure', async () => {
+    await shown({
+      post: () => {
+        throw new HubError('unavailable', 503);
+      },
+    });
+    await give();
+    await waitFor(() =>
+      expect(screen.getByTestId('release.canary.reason')).toHaveAttribute('data-code', 'unavailable'),
+    );
+    expect(screen.getByTestId('release.canary.reason')).not.toBeEmptyDOMElement();
+  });
+
+  it('creates none on a reload: it says the one that is there, or offers the missing one', async () => {
+    const requestId = await requestIdOf(releaseText());
+    const there = await shown({ given: true, facts: { ...FACTS, created: [requestId] } });
+    expect(step()).toHaveAttribute('data-state', 'created');
+    expect(there.tasks).toHaveLength(0);
+    cleanup();
+    const missing = await shown({ given: true });
+    expect(step()).toHaveAttribute('data-state', 'none');
+    expect(missing.tasks).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('release.canary.create'));
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(missing.tasks).toHaveLength(1);
+  });
+
+  it("offers nothing for another person's approval, a void request or an older hub", async () => {
+    const made = await shown({ given: true });
+    const reload = async (change: () => void) => {
+      change();
+      fireEvent.click(screen.getByTestId('release.approve.reload'));
+      await waitFor(() => expect(screen.queryByTestId('release.canary')).toBeNull());
+      await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+      expect(screen.queryByTestId('release.canary')).toBeNull();
+    };
+    await reload(() => (made.hub.approvals[0] = made.approved('0193002d-0000-7000-8000-0000000000d9')));
+    await reload(() => (made.hub.approvals[0] = { ...made.approved(), state: 'void', count: 0 }));
+    await reload(() => {
+      made.hub.approvals[0] = made.approved();
+      made.hub.canary = undefined;
+    });
+    expect(made.tasks).toHaveLength(0);
+  });
+
+  it('follows an approval whose answer was lost once the hub shows it', async () => {
+    const made = await shown();
+    made.hub.approve = () => {
+      made.hub.approvals[0] = made.approved();
+      throw new HubError('unavailable', 503);
+    };
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(made.tasks).toHaveLength(1);
+  });
+});
+
+describe('what the release brings and what locks the click', () => {
+  const RED = ['platform / unit', 'release gate'];
+  const FAILED = RED.map((name) => ({ name, state: 'failed' }));
+  const failing = {
+    checks: [
+      { name: RED[0], state: 'failed', run: 12 },
+      { name: RED[1], state: 'failed', run: null },
+      { name: 'platform / lint', state: 'passed', run: 13 },
+    ],
+    checks_state: 'red',
+    open: RED,
+    exception: { reason: null, checks: [] },
+    lock: 'checks_red',
+  };
+
+  async function shown(change: Record<string, unknown> = {}) {
+    const made = await setup();
+    await made.propose();
+    made.hub.overview = () => releaseOverview(change);
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    await screen.findByTestId('release.overview');
+    return made;
+  }
+
+  it('shows the pull requests, the commit, the checks, the migrations and the switches', async () => {
+    const pulls = Array.from({ length: 12 }, (_item, index) => ({ number: 100 + index, title: `Change ${index}` }));
+    await shown({ pulls, pulls_total: 300 });
+    expect(screen.getByTestId('release.overview.commit')).toHaveAttribute(
+      'href',
+      `https://github.com/DFXswiss/agent/commit/${'2'.repeat(40)}`,
+    );
+    expect(screen.getAllByTestId('release.overview.pull')).toHaveLength(10);
+    expect(screen.getByTestId('release.overview.pulls')).toHaveAttribute('data-count', '300');
+    expect(screen.getByTestId('release.overview.pulls.cut')).toHaveTextContent('first 12');
+    fireEvent.click(screen.getByTestId('release.overview.pulls.more.toggle'));
+    expect(screen.getAllByTestId('release.overview.pull')).toHaveLength(12);
+    expect(screen.getByTestId('release.overview.migration')).toHaveTextContent('hub20261219080000_release');
+    expect(screen.getByTestId('release.overview.switches')).toHaveTextContent('merge_requests');
+    expect(screen.queryByTestId('release.overview.check')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.overview.passed.all.toggle'));
+    expect(screen.getByRole('link', { name: 'platform / unit' })).toHaveAttribute(
+      'href',
+      'https://github.com/DFXswiss/agent/runs/11',
+    );
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+  });
+
+  it('offers no click while the hub names a reason, and says it in one sentence', async () => {
+    const none = { read_at: null, pulls: null, pulls_total: null, migrations: null, switches: null };
+    const reasons: [Record<string, unknown>, string, string][] = [
+      [{ ...none, lock: 'overview_missing' }, 'overview_missing', 'still reading what exactly this commit brings'],
+      [{ lock: 'checks_running' }, 'checks_running', 'still running'],
+      [{ lock: 'checks_missing' }, 'checks_missing', 'has not run'],
+      [{ lock: 'checks_unclear' }, 'checks_unclear', 'no exception is possible'],
+      [{ lock: 'not_mergeable' }, 'not_mergeable', 'conflict'],
+      [{ lock: 'github_unclear' }, 'github_unclear', 'has not said yet'],
+      [{ lock: 'github_behind' }, 'github_behind', 'up to date with main'],
+      [{ lock: 'github_blocked' }, 'github_blocked', 'A rule of GitHub blocks the merge'],
+      [{ lock: 'frozen' }, 'frozen', 'Merges are frozen in this organization.'],
+      [{ lock: 'facts_missing' }, 'facts_missing', 'has not read'],
+      [{ lock: 'release_reviews' }, 'release_reviews', 'missing or not clean'],
+      [{ lock: 'release_head' }, 'release_head', 'no release into main from this branch'],
+      [{ lock: 'fork' }, 'fork', 'comes from a fork'],
+      [{ lock: 'merge_method' }, 'merge_method', 'no merge method'],
+      [{ lock: 'release_blocked' }, 'release_blocked', 'no exception lifts it'],
+      [{ lock: 'merge_criteria' }, 'merge_criteria', "no valid copy of this workgroup's merge criteria"],
+      [{ lock: 'branch_protected' }, 'branch_protected', 'This workgroup protects main'],
+      [{ lock: 'merge_verdicts_unread' }, 'merge_verdicts_unread', 'asks for passed verdicts'],
+      [{ lock: 'separate_duties_unread' }, 'separate_duties_unread', 'asks for separate duties'],
+      [{ lock: 'facts_unread' }, 'facts_unread', 'has not read the checks and approvals yet'],
+      [{ lock: 'checks_not_green' }, 'checks_not_green', 'asks for green checks'],
+      [{ head: '9'.repeat(40) }, 'stale_head', 'new head'],
+      [{ base: '9'.repeat(40) }, 'stale_base', 'new commit'],
+    ];
+    for (const [change, code, words] of reasons) {
+      await shown(change);
+      expect(screen.getByTestId('release.locked')).toBeDisabled();
+      expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', code);
+      expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent(words);
+      expect(screen.getByTestId('release.approve.withheld')).not.toHaveTextContent('Your approval is kept');
+      expect(screen.queryByTestId('release.approve.give')).toBeNull();
+      expect(screen.queryByTestId('release.exception')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('locks the click while the overview cannot be read and opens it with the next read', async () => {
+    const made = await setup();
+    await made.propose();
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    await waitFor(() => expect(screen.getByTestId('release.overview.unread')).toHaveAttribute('data-failed', 'true'));
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'overview_unread');
+    made.hub.overview = () => releaseOverview();
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.give')).toBeEnabled());
+  });
+
+  it('releases in spite of red checks only with the tick, and sends exactly the named checks', async () => {
+    const made = await shown(failing);
+    const requestId = await requestIdOf(releaseText());
+    const bodies: Record<string, unknown>[] = [];
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }]);
+    };
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent('tick the box');
+    for (const name of RED) expect(screen.getByTestId('release.exception')).toHaveTextContent(name);
+    expect(screen.getByTestId('release.exception')).not.toHaveTextContent('platform / lint');
+    const tick = screen.getByTestId('release.exception.tick');
+    fireEvent.click(tick);
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+    fireEvent.click(tick);
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
+    fireEvent.click(tick);
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
+    expect(bodies.map((body) => body.exception)).toEqual([FAILED]);
+  });
+
+  it('lists the open checks once: with the box for a person who may except them, else without', async () => {
+    const skipped = { name: 'platform / docs', state: 'skipped', run: 14 };
+    const change = { ...failing, checks: [...failing.checks, skipped] };
+    const rows = () => screen.getAllByTestId('release.overview.check').map((row) => row.textContent);
+    await shown(change);
+    expect(rows()).toEqual(RED.map((name) => `Failed${name}`));
+    expect(screen.queryByTestId('release.overview.checks')).toBeNull();
+    expect(screen.getByTestId('release.exception')).toHaveTextContent('did not pass (2)');
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByTestId('release.overview.skipped.all')).toHaveTextContent('GitHub takes as passed: 1');
+    fireEvent.click(screen.getByTestId('release.overview.skipped.all.toggle'));
+    expect(rows()).toContain('Skippedplatform / docs');
+    cleanup();
+    await shown({ ...change, exception: { reason: 'exception_not_admin', checks: [] } });
+    expect(rows()).toEqual(RED.map((name) => `Failed${name}`));
+    expect(screen.getByTestId('release.overview.checks')).toHaveAttribute('data-count', '2');
+  });
+
+  it('takes the tick away when a check the person saw running failed', async () => {
+    const running = [{ name: 'platform / unit', state: 'running', run: 12 }];
+    const open = ['platform / unit'];
+    const made = await shown({ ...failing, checks: running, open, checks_state: 'running', lock: 'checks_running' });
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+    made.hub.overview = () => releaseOverview({ ...failing, checks: [{ ...running[0], state: 'failed' }], open });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.exception.names')).toHaveTextContent('Failed'));
+    expect(screen.getByTestId('release.exception.tick')).not.toBeChecked();
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
+  });
+
+  it('takes the tick away with a further red check', async () => {
+    const made = await shown(failing);
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    const further = { name: 'platform / further', state: 'failed', run: 14 };
+    made.hub.overview = () =>
+      releaseOverview({ ...failing, checks: [...failing.checks, further], open: [...RED, further.name] });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.exception.names')).toHaveTextContent('further'));
+    expect(screen.getByTestId('release.exception.tick')).not.toBeChecked();
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
+  });
+
+  it('names a missing and a running check with its state, and releases with the tick', async () => {
+    const checks = [
+      { name: 'platform / browser', state: 'missing', run: null },
+      { name: 'platform / unit', state: 'running', run: 12 },
+    ];
+    const open = checks.map((check) => check.name);
+    await shown({ ...failing, checks, open, checks_state: 'running', lock: 'checks_running' });
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_running');
+    expect(screen.getByTestId('release.exception.names')).toHaveTextContent('Has not runplatform / browser');
+    expect(screen.getByTestId('release.exception.names')).toHaveTextContent('Runningplatform / unit');
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+  });
+
+  it('offers no tick where this person can give no exception, and says why', async () => {
+    const reasons: [string, string[], string][] = [
+      ['exception_not_admin', [], 'only an admin of this organization on the platform'],
+      ['github_rules_unread', [], 'no fresh reading of which checks GitHub requires'],
+      ['github_requires_checks', [RED[0]!], "only an account on GitHub's bypass list could merge"],
+    ];
+    for (const [reason, checks, words] of reasons) {
+      await shown({ ...failing, exception: { reason, checks } });
+      expect(screen.queryByTestId('release.exception')).toBeNull();
+      expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', reason);
+      expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent(words);
+      const required = screen.queryByTestId('release.exception.required');
+      if (checks.length === 0) expect(required).toBeNull();
+      else {
+        expect(required).toHaveTextContent(RED[0]!);
+        expect(required).not.toHaveTextContent(RED[1]!);
+      }
+      cleanup();
+    }
+  });
+
+  it('sends a kept approval again with the box ticked since', async () => {
+    const made = await shown();
+    const requestId = await requestIdOf(releaseText());
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      if (bodies.length === 1) throw new HubError('conflict', 409, { reason: 'checks_running' });
+      return answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }]);
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('still running'));
+    made.hub.overview = () => releaseOverview(failing);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    fireEvent.click(await screen.findByTestId('release.exception.tick'));
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect('exception' in bodies[0]!).toBe(false);
+    expect(bodies[1]).toEqual({ ...bodies[0], exception: FAILED });
+  });
+
+  it('sends no exception for a green head, and says the refusal of one that no longer fits', async () => {
+    const made = await shown();
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      throw new HubError('conflict', 409, { reason: 'exception_mismatch' });
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('changed since you'));
+    expect('exception' in bodies[0]!).toBe(false);
+  });
+
+  it('shows a locked button where nothing can be approved yet', async () => {
+    const made = await setup();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'none'));
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'none');
   });
 });

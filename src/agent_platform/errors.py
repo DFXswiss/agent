@@ -7,6 +7,9 @@ code of `agent_runner.sync.codes`, a crypto code of `agent_runner.crypto.errors`
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 NEXT: dict[str, str] = {
     "not_paired": (
         "Run `agent-platform pair --hub <url>` on the computer where the user's browser runs (add `--remote` when "
@@ -114,13 +117,13 @@ NEXT: dict[str, str] = {
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
         "text sent while the orchestrator is starting or waiting is kept (`orchestrator_starting`), not refused: by "
-        "the device that serves its session for about five minutes, then the chat is told it was not delivered; while "
-        "no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
+        "the device that serves its session for up to 23 hours, handed over by itself once the orchestrator runs; "
+        "while no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
     ),
     "orchestrator_starting": (
         "The hub names this session as the hosted orchestrator of this task, but its main session is still starting "
         "(or continued after a device failure): nothing was sent; the device that serves the session hands the "
-        "message over again every few seconds for about five minutes, then the chat is told it was not delivered."
+        "message over by itself once it runs and keeps it for up to 23 hours, so it need not be sent again."
     ),
     "prompt_taken": (
         "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by this "
@@ -173,8 +176,9 @@ NEXT: dict[str, str] = {
         "`merged` need nothing. `--anyway` sends the instruction without this check."
     ),
     "pr_state_unavailable": (
-        "The hub holds no state of the pull request (see `reason` and `state_line`): `not_kept` - the hub keeps only "
-        "the core repositories of its organization, this is none of them; `no_row` - the hub has not read it (yet); "
+        "The hub holds no state of the pull request (see `reason` and `state_line`): `not_kept` - the hub keeps a "
+        "state row only for the core repositories of its organization, this is none of them (of a closed task's "
+        "link of another repository it reads only whether it ended); `no_row` - the hub has not read it (yet); "
         "`not_installed`, `forbidden` or `alias_unmapped` - the hub's GitHub App cannot read the repository. No device "
         "reads it instead. `--anyway` sends the instruction without this check."
     ),
@@ -188,6 +192,7 @@ NEXT: dict[str, str] = {
         "whether it may control Terminal was answered No: allow it in System Settings > Privacy & Security > "
         "Automation, then try again; `open` names the command that opens the window by hand."
     ),
+    # the user's own path keeps its text of before (ORG-KAS.md); the organization's is `NEXT_FOR_ORG`
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
         "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
@@ -209,6 +214,7 @@ NEXT: dict[str, str] = {
         "organization, register it under the organization; `installation_unknown`: an `--installation` is not one of "
         "the App's; `bot_unknown`, `response_invalid` or `unreachable`: run the command again later."
     ),
+    # the user's own path keeps its text of before (ORG-KAS.md); the organization's is `NEXT_FOR_ORG`
     "kas_incomplete": (
         "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
         "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
@@ -220,6 +226,32 @@ NEXT: dict[str, str] = {
     ),
 }
 CODES = frozenset(NEXT)
+# The next step of a code for a failure of one organization's command (`org_id`, `for_org`): its own text with
+# `--org <org_id>` inside every command it names, so the command runs as printed once `<org_id>` is filled in
+# (`PlatformError.to_json`); a text of `NEXT_FOR_REASON` for the failure's reason still comes first. The reasons only an
+# organization's run has (`reread_failed`, `takeover_lost`, `reservation_check_failed`) are named here alone.
+NEXT_FOR_ORG: dict[str, str] = {
+    "kas_refused": (
+        "The KAS API of the mail provider refused the organization's stored KAS login or answered in a form this tool "
+        "does not read (see `reason`), so nothing was changed. Check the login with `agent-platform credentials "
+        "show-kas --org <org_id>` and store it again with `agent-platform credentials set-kas --org <org_id> --login "
+        "<login>` (password on stdin); `unreachable` means the provider could not be reached: run the command again "
+        "later."
+    ),
+    "kas_incomplete": (
+        "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
+        "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
+        'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
+        "provider may have replaced it already, run the command again for that subscription to set a known one. "
+        "`store_failed`: the password was replaced at the provider but not stored, run the command again for that "
+        "subscription. `reread_failed`, `takeover_lost` (the run lost its reservation of the organization's login) or "
+        "`reservation_check_failed` (the run could not read or renew that reservation, see `error` and `hub_error`; it "
+        "stopped before the next subscription): nothing was sent for it, run the command again. The command again for "
+        "one subscription is `agent-platform subscriptions mailbox --from-kas --org <org_id> --id <subscription_id>`. "
+        "`check_failed` or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check "
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --check`."
+    ),
+}
 # A different next step for one reason of a code (the texts are fixed here as well).
 NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("install_failed", "admin_dialog_over_ssh"): (
@@ -249,6 +281,92 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("install_failed", "handler_foreign_app"): (
         'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
         "so it is left alone. Move it away, then run `agent-platform window install` again."
+    ),
+    ("invalid_argument", "renewal_due"): (
+        "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
+        "with a refresh token the provider has replaced; no job was started: run `agent-platform subscriptions "
+        "transfer --org <org_id> --program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+    ),
+    ("invalid_argument", "renewal_due_job"): (
+        "The access token of this login became due for its renewal while the move ran, so its item stays pending in "
+        "the job `transfer_id`: after `retry_after` go on with exactly that job, `agent-platform subscriptions "
+        "transfer --org <org_id> --job <transfer_id>` (also on the way back); a new transfer of the same login is "
+        "refused while this one is pending, for at most an hour."
+    ),
+    ("hub_unreachable", "transfer_unconfirmed"): (
+        "The answer to the start of the transfer `transfer_id` was lost, so the hub may or may not hold it: look it up "
+        "and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
+    ("hub_refused", "transfer_unconfirmed"): (
+        "The answer to the start of the transfer `transfer_id` did not verify, so the hub may or may not hold it: look "
+        "it up and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
+    ("invalid_argument", "transfer_pending"): (
+        "This login is reserved by the pending item of an earlier transfer `transfer_id` that can still finish, so no "
+        "second one was started: go on with exactly that job, `agent-platform subscriptions transfer --org <org_id> "
+        "--job <transfer_id>` (`--back --job <transfer_id>` brings a moved login back). A new transfer releases the "
+        "item by itself once it is an hour old, its starter is no admin of its organization any more, or it moves the "
+        "login to another organization."
+    ),
+    ("invalid_argument", "program_missing"): (
+        "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
+        "nothing was changed."
+    ),
+    ("invalid_argument", "same_account"): (
+        "The organization already holds a subscription of this account (`subscription_id`), and two logins of one "
+        "account share one quota, so nothing was moved. Keep one of them: remove the organization's with "
+        "`agent-platform subscriptions remove --id <subscription_id>` and move yours again, or keep yours as it is."
+    ),
+    ("invalid_argument", "same_account_login"): (
+        "The organization already holds a login of this account (`subscription_id`), and two logins of one account "
+        "share one quota, so this login was taken back: its new record was removed, or one that existed was logged out "
+        "and kept its name and note. The other one is unchanged. Sign in with another account, and end this login at "
+        "`revoke_at` if you no longer need it."
+    ),
+    ("invalid_argument", "program_org"): (
+        "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
+        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."
+    ),
+    ("invalid_argument", "program_options"): (
+        "The second agent program signs in with its own code in the browser, so the options of the first program's "
+        "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
+        "out. `--name`, `--note`, `--device` and `--wait` do."
+    ),
+    ("invalid_argument", "first_program_only"): (
+        "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
+        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+    ),
+    ("hub_refused", "first_program_full"): (
+        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
+        "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
+    ),
+    ("hub_refused", "second_program_full"): (
+        "The organization already holds the most further subscriptions of the second agent program; nothing was "
+        "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
+        "subscriptions remove --id <subscription_id>`), then run the command again."
+    ),
+    ("hub_refused", "program_exists"): (
+        "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
+        "holds one: to take one back, first move or delete your own (`agent-platform credentials list`). An "
+        "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
+        "environment."
+    ),
+    ("hub_refused", "not_moved_by_you"): (
+        "The hub moves a subscription of an organization back only to the person whose move brought it there, so "
+        "nothing was moved: that person runs `agent-platform subscriptions transfer --org <org_id> --back --id <id>`. "
+        "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
+    ),
+    ("hub_refused", "program_further_off"): (
+        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
+        "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
+        "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
+    ),
+    ("hub_refused", "program_device_outdated"): (
+        "The device's runner keeps only one subscription of the second agent program per organization, so nothing was "
+        "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
+        "command again once the device is updated."
     ),
     ("invalid_argument", "provider_sign_in"): (
         "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
@@ -318,6 +436,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--tz` names no time zone the query language takes: give `UTC` or the name of a region's zone as the zone "
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
+    ),
+    ("hub_refused", "course_changing"): (
+        "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
+        "removed or changed its use), so the hub started the course again each time; nothing is printed as complete. "
+        "Run `agent-platform subscriptions history` again shortly."
     ),
     ("hub_refused", "tz_invalid"): (
         "The hub does not list the time zone of this search, although this machine does: it is an old name of a zone "
@@ -406,13 +529,121 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
         "set-kas --login <login>`, then run the command again."
     ),
+    ("invalid_argument", "org_kas_login_missing"): (
+        "The organization holds no KAS login (or you are no active admin of it): an admin stores it once with "
+        "`printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login> --org <org_id>`, or moves "
+        "an own one there with `agent-platform credentials move-kas --org <org_id>`; then run the command again."
+    ),
     ("invalid_argument", "kas_target"): (
         "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
         "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
     ),
+    ("invalid_argument", "kas_org_option"): (
+        "`--org` goes only with `--from-kas` (on a hub with `org_kas` and `org_subscriptions` on): it names the "
+        "organization whose KAS login and subscriptions it takes."
+    ),
     ("invalid_argument", "kas"): (
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
         "stdin."
+    ),
+    ("invalid_argument", "kas_org_missing"): (
+        "The KAS login belongs to an organization, and you are in no team organization: name one with `--org "
+        "<org_id>` (`agent-platform org list`)."
+    ),
+    ("invalid_argument", "kas_not_admin"): (
+        "Only an active admin of the organization moves a KAS login there, and you are none, so nothing was moved. "
+        "Ask an admin to store the organization's KAS login (`agent-platform credentials set-kas --login <login> "
+        "--org <org_id>`, password on stdin), then delete your own with `agent-platform credentials delete --kind "
+        "kas`. If a replaced agent of yours wrote it (`agent-platform credentials list` says so), run `agent-platform "
+        "credentials rotate --force` first."
+    ),
+    ("invalid_argument", "kas_org_ambiguous"): (
+        "You are in several team organizations and an admin of several of them or of none: name the organization of "
+        "the KAS login with `--org <org_id>` (`agent-platform org list`)."
+    ),
+    ("invalid_argument", "kas_not_org"): (
+        "The KAS login is the organization's, so `--from-kas` takes the organization's subscriptions only. Move your "
+        "own subscription to the organization first (`agent-platform subscriptions transfer --org <org_id> --domain "
+        "<domain>`), or give it its own mailbox by hand (`agent-platform subscriptions mailbox --id <id> "
+        "--mailbox-password-stdin ...`)."
+    ),
+    ("not_found", "org_kas_missing"): (
+        "The organization holds no KAS login, or you are no active admin of it (the hub answers both alike). An admin "
+        "stores it with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login> --org "
+        "<org_id>`, or moves an own one there with `agent-platform credentials move-kas --org <org_id>`."
+    ),
+    ("hub_refused", "org_kas_off"): (
+        "The organization's KAS login is switched off on this hub (`org_kas` or `org_subscriptions` off), or the hub "
+        "does not have it yet; "
+        "nothing was changed. Until it is switched on the KAS login is your own as before: `agent-platform "
+        "credentials set-kas` and `credentials list`."
+    ),
+    ("hub_refused", "org_kas_exists"): (
+        "The organization holds a KAS login already, so your own one was not moved and stays as it is. Compare them "
+        "(`agent-platform credentials show-kas --org <org_id>`, `agent-platform credentials list`), then remove your "
+        "own with `agent-platform credentials delete --kind kas`, or the organization's with `agent-platform "
+        "credentials delete-kas --org <org_id>` and move again (`agent-platform credentials move-kas --org <org_id>`)."
+    ),
+    ("hub_refused", "org_owned"): (
+        "The KAS login belongs to the organization now, so no own KAS login is stored any more. Store the "
+        "organization's with this version of the tool (`agent-platform credentials set-kas --login <login> --org "
+        "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
+    ),
+    ("hub_refused", "human_only"): (
+        "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
+        "organization that holds it for one, and shows its password only to the person's own identity, never to an "
+        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
+        "credentials reveal-kas --org <org_id>`)."
+    ),
+    ("hub_refused", "kas_takeover_running"): (
+        "Another run of `subscriptions mailbox --from-kas` holds the organization's KAS login until `until` (an admin "
+        "replaces mailbox passwords with it), so nothing was sent to the provider and nothing changed. Run the command "
+        "again after it ended (`agent-platform credentials show-kas --org <org_id>` names a running one as "
+        "`takeover`); a run that stopped without ending frees the login at `until` by itself."
+    ),
+    ("hub_refused", "owner_changed"): (
+        "The subscription changed owner meanwhile (a transfer to or from the organization), so nothing was written to "
+        "it; see its owner with `agent-platform subscriptions list` or `agent-platform subscriptions org --org "
+        "<org_id>` and run the command again."
+    ),
+    ("hub_refused", "mailbox_present"): (
+        "The subscription got its own mailbox meanwhile, so nothing was written; see it with `agent-platform "
+        "subscriptions list` and run the command again if needed."
+    ),
+    ("hub_refused", "address_changed"): (
+        "A login replaced the subscription's address meanwhile, so the mailbox was not written to it; see it with "
+        "`agent-platform subscriptions org --org <org_id>` and run the command again if needed."
+    ),
+    ("hub_refused", "org_key_missing"): (
+        "You hold no key of the current epoch of the organization's credential key (at most of an older one), so its "
+        "records do not open here and nothing was changed. If the epoch is new, another holder passes it on to you by "
+        "itself: run the command again in a few minutes. If the admin who made that epoch was removed or demoted, its "
+        "keys count for nobody any more and never reach you (ADR-1892, open questions); no command of this tool "
+        "repairs that. To avoid it, an admin who stays runs `agent-platform subscriptions org-rotate --org <org_id>` "
+        "before the admin who made the current epoch is removed or demoted."
+    ),
+    ("hub_refused", "org_rotate_first"): (
+        "The organization's KAS login was stored by an admin who has left, and this write would create a new epoch of "
+        "the organization's credential key without sealing that login again, so nobody could open it any more; nothing "
+        "was stored. An admin who stays rotates the key first with `agent-platform subscriptions org-rotate --org "
+        "<org_id>`, which seals the KAS login again under that admin's name; then run the command again."
+    ),
+    ("hub_refused", "rotation_too_large"): (
+        "The records of the organization hold more than 4 MiB together, the most one rotation of its credential key "
+        "takes; nothing was changed, and the key is still the one of before. Remove subscriptions or company GitHub "
+        "accounts the organization no longer needs, or shorten long notes of its subscriptions, then run "
+        "`agent-platform subscriptions org-rotate --org <org_id>` again."
+    ),
+    ("hub_refused", "kas_unverifiable"): (
+        "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "
+        "changed), so it was not moved. Rotate your credential key (`agent-platform credentials rotate`) and run the "
+        "command again, or store the organization's login anew with `agent-platform credentials set-kas --login "
+        "<login> --org <org_id>`."
+    ),
+    ("hub_refused", "kas_resign_first"): (
+        "Your own KAS login was written by an agent of yours that was replaced, so it opens only once it is signed "
+        "again and was not moved. First run `agent-platform credentials rotate --force`, which signs it again under "
+        "your name, then `agent-platform credentials move-kas --org <org_id>`."
     ),
     ("invalid_argument", "cloudflare_pages"): (
         "The Cloudflare Pages token comes on stdin (1 to 4096 printable characters, no space), `--account` is the "
@@ -468,6 +699,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched off on this hub, or the hub does not have it yet; nothing was changed. It is switched per "
         "environment by the platform, not by a setting of yours: run the command without `--handling` (every task is "
         "then handled by one session), and again once it is switched on."
+    ),
+    ("hub_refused", "task_todos_off"): (
+        "The to-do list of a task is switched off on this hub, or the hub does not have it yet; nothing was sent. "
+        "It is switched per environment by the platform, not by a setting of yours: run `task create` or `task "
+        "capture` without `--todo` meanwhile, and run the command again once it is switched on."
+    ),
+    ("invalid_argument", "todos_limit"): (
+        "A new task takes at most 20 to-dos (`--todo`, `limit`; `given` names how many were given); nothing was sent. "
+        "Give at most 20 with the task and add the others afterwards with `agent-platform todo add --task <task_id>`."
+    ),
+    ("invalid_argument", "todo_text"): (
+        "The text of a to-do holds 1 to 300 characters (`position` names the `--todo` from 1); nothing was sent. "
+        "Shorten it, or split it into several to-dos."
     ),
     ("invalid_argument", "handling_invalid"): (
         "A task's handling is todo, session or orchestrator (`allowed` names the ones this command takes): "
@@ -575,6 +819,20 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "request still merges as before (`agent-platform pr show <pull>` shows its auto-merge), and run the command "
         "again once they are switched on."
     ),
+    ("hub_refused", "ci_start_action_off"): (
+        "Starting heavy checks as a platform action is switched off on this hub, or the hub does not have it yet; "
+        "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
+        "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
+        "run the command again once it is switched on."
+    ),
+    ("hub_refused", "ci_start_not_kept"): (
+        "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "
+        "Check the reference (`agent-platform pr show <pull>`), or name the workgroup with `--wg`."
+    ),
+    ("hub_refused", "ci_start_no_task"): (
+        "The hub links the pull request to no task, so it cannot tell the workgroup; nothing was sent. Name the "
+        "workgroup with `--wg`."
+    ),
     ("hub_refused", "auto_fix_conflicts_off"): (
         "The auto-fix of merge conflicts is switched off on this hub, or the hub does not have it yet; nothing was "
         "changed. It is switched per environment by the platform, not by a setting of yours: send the fix by hand with "
@@ -633,8 +891,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "moves_pending"): (
         "Tasks still wait to be moved by an earlier change of this workflow or of the topic's workflow, and this "
-        "change would leave them where they no longer belong; nothing was changed. The hub moves them within seconds "
-        "(up to a minute for many thousands): run the command again shortly."
+        "change would leave them where they no longer belong; nothing was changed. The hub moves them in steps of 5 "
+        "tasks: measured on one core, 5,000 tasks took 26 to 47 seconds and 100,000 took 9 to 18 minutes. "
+        "`agent-platform topic move --org <org_id> --topic <topic_id> --wait 600` shows when the move is done; then "
+        "run the command again."
     ),
     ("hub_refused", "workflow_in_use"): (
         "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
@@ -667,6 +927,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "follow_wait"): (
         "`task subtasks-follow --wait` and `task subtasks-follow-retry --wait` take 0 to 600 seconds; nothing was "
         "asked. Run it again with a wait in that range."
+    ),
+    ("invalid_argument", "move_wait"): (
+        "`topic move --wait` and `topic move-retry --wait` take 0 to 600 seconds; nothing was asked. Run it again with "
+        "a wait in that range."
+    ),
+    ("hub_refused", "move_not_failed"): (
+        "The move of the topic's tasks did not end failed: a running one is being worked by the hub, a done one needs "
+        "nothing; nothing was changed. See its state with `agent-platform topic move --org <org_id> --topic "
+        "<topic_id>`."
     ),
     ("hub_refused", "follow_not_failed"): (
         "The follow of the task's sub-tasks did not end failed: a running one is being worked by the hub, a done one "
@@ -843,8 +1112,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "of the request's message: shorten one of them."
     ),
     ("hub_refused", "mode_needs_instruction"): (
-        "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
-        "with a quote of the instruction."
+        "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
+        "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
+        "person switches it on in the task page."
     ),
     ("hub_refused", "mode_needs"): (
         "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "
@@ -989,11 +1259,31 @@ class PlatformError(Exception):
         super().__init__(code)
 
     def to_json(self) -> dict[str, object]:
-        step = NEXT_FOR_REASON.get((self.code, str(self.fields.get("reason"))), NEXT[self.code])
+        org = self.fields.get("org_id")
+        step = NEXT_FOR_REASON.get((self.code, str(self.fields.get("reason"))))
+        if step is None:
+            step = NEXT_FOR_ORG[self.code] if isinstance(org, str) and self.code in NEXT_FOR_ORG else NEXT[self.code]
         if self.code == "not_in_session":
             # the commands a session allows, read from the relay's tables (no copy here to drift from them); imported
             # here because the relay imports this module
             from agent_platform import relay  # noqa: PLC0415
 
             step = relay.not_in_session_next()
+        if isinstance(org, str):
+            # a failure of one organization's command names that organization in every command of its `next`, so a
+            # follow-up never resolves to another organization of the caller (ADR-418 as amended, `for_org`)
+            step = step.replace("<org_id>", org)
         return {"ok": False, "error": self.code, "next": step, **self.fields}
+
+
+@contextmanager
+def for_org(org: str) -> Iterator[None]:
+    """Every failure of a command of `org` names it (`org_id`), so the `next` of the failure names `--org <org>` in its
+    commands (`PlatformError.to_json`, `NEXT_FOR_ORG`) and never resolves to another organization of the caller
+    (ADR-418 as amended: the KAS login's commands and `subscriptions mailbox --from-kas` of an organization;
+    `subscriptions org-rotate` names it only in the failures this change adds, `orgsubs.NAMED_FAILURES`)."""
+    try:
+        yield
+    except PlatformError as error:
+        error.fields.setdefault("org_id", org)
+        raise

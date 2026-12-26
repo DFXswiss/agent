@@ -56,7 +56,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention.read import readable_workgroups
-from agent_hub.audit.chain import AuditRow, append_audit, append_audits
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7
@@ -466,7 +466,9 @@ class _Member:
 
 
 def _members(connection: Connection, sprint: UUID) -> list[_Member]:
-    """The tasks of a sprint, held `FOR NO KEY UPDATE` in the order of their IDs (as `taskstate.lock_tasks`)."""
+    """The tasks of a sprint, held `FOR NO KEY UPDATE` in the order of their IDs after the global audit lock (as
+    `taskstate.lock_tasks`, the one order of its module docstring: the act's audit rows follow, `_audit_moves`)."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     return [
         _Member(*row)
         for row in connection.execute(
@@ -495,7 +497,8 @@ def _move(
     target: UUID | None,
 ) -> dict[UUID, UUID | None]:
     """Move tasks to `target` (None: the backlog), the parents first, then the sub-tasks (the trigger
-    `task_tree_sprint` gives a sub-task its parent's sprint); the sprint each moved task holds after it."""
+    `task_tree_sprint` gives a sub-task its parent's sprint); the sprint each moved task holds after it. The rows are
+    held already, after the audit lock (`_members`)."""
     if not moved:
         return {}
     parents = [m.id for m in moved if m.level != "subtask"]

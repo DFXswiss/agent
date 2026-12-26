@@ -157,7 +157,10 @@ The chart
 
 Work VM start waits (owner, 2026-12-03): a work VM request that waited longer than 60 s in the device's capacity queue
 logs `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` (what held it back last: `turn`,
-`cpu`, `memory`, `disk` or `slot`; `started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
+`cpu`, `memory`, `disk` or `slot`, or, for a start the hub admits, the reason the hub named last in `held_back` of its
+answer `waiting` (`turn`, `busy`, `disk`; its `refused` keeps the reason of the device's own check; ML-16,
+contracts/changes/ML-16-WORK-START-HELD-BACK.md), as in `runner.workvm start_phases` (13-work-vm.md);
+`started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
 with target the work VM; `agent-runner doctor` fails `workvm_queue` while a request has waited longer than 60 s, with
 `granted_s`, the time since the queue's last grant: the runner release's preflight lets a queue that granted within
 900 s pass as normal load (ADR-953).
@@ -381,6 +384,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a walk that is no sweep counts nothing, since its floor lies only 60 seconds back); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
   - Type: counter
   - Labels: `hook`, `outcome` / `hook`, `reason`
+- Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked`, `gone`, `refused`, the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer`, `unrecorded`, and without a request `not_sent` and `error`; Grafana rules `agent-hub-github-redelivery-refused` and `agent-hub-github-redelivery-failing`);
+  kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
+  - Type: counter
+  - Labels: `hook`, `outcome`
+- Metric: `agent_hub_github_redelivery_seconds_sum` / `_count` (counters) / `_max` (gauge): the seconds from the hub's listing of a missing delivery it asked for to its stored redelivery, summed, counted and the longest - the measurement of the plan's section 8, S1 (ADR-2032 S1c); kept in the hub process since its start, from 0 on for a compared hook
+  - Labels: `hook`
 - Metric: `agent_hub_github_echo_writes_total` (the hub's own writes at GitHub by the outcome of the webhook delivery that echoes them: `echoed` within 60 s, `late` within 300 s, `missing`, `unhooked` when the owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, `none` for a write that expects no echo) /
   `agent_hub_github_echo_seconds` (seconds from a write to its echo) / `agent_hub_github_echo_overdue` (open writes whose echo is overdue by more than 60 s at the relay's last pass, signal 4 of ADR-2032) / `agent_hub_github_echo_open` /
   `agent_hub_github_echo_dropped_total` (writes not matched beyond 10 000 open ones) / `agent_hub_github_echo_failures_total` (failures of the echo, none of which reached a request or the relay);
@@ -395,6 +404,33 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   counted from the memory of the hub process, no statement; hub textfile, `agent_hub.health.restarts`, §3.1; Grafana rule `agent-hub-restarts-unclean`)
   - Type: gauge / gauge / counter
   - Labels: `window` (`1h`, `24h`) / `window` (`24h`) / `event` (`max`, `oom`, `oom_kill`)
+- Metric: `agent_hub_github_mirror_position` / `agent_hub_github_mirror_behind` / `agent_hub_github_mirror_lag_seconds` (the mirror of ADR-2032 S3a: the `seq` of the last stored delivery the projector applied, the stored deliveries it has not applied yet, and the age of the oldest of them, 0 without one - the projector's lag;
+  hub textfile, `agent_hub.ghmirror.figures`, only while the switch `github_mirror` is on)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_hub_github_mirror_deliveries_total` (the stored deliveries the projector took, by outcome - `projected`, `skipped` for an event or action this version does not project, `failed`, `unreadable` - and by the event or `<event>.<action>`; `hub.gh_count`;
+  a failed or unreadable delivery whose object cannot be read is counted here only, its reason of kind `delivery` being a recorded event) / `agent_hub_github_mirror_ties_total` (ties of the order rule, by table, each tie of an object once while its reason is open)
+  - Type: counter
+  - Labels: `outcome`, `name` / `table`
+- Metric: `agent_hub_github_mirror_reasons_open` (open reasons of the mirror's objects in `hub.gh_sync_reason`, by the kind of object and the cause - `tie`, `field_missing`, `failed`, `future`; reasons of kind `delivery` are recorded closed and are no part of it)
+  / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause, `tie` among them)
+  - Type: gauge
+  - Labels: `kind`, `cause` / `subject`, `cause`
+  - Since ADR-2032 S3b the open reasons also take the cause `moved`: another owner's hook named the repository with a newer fact, or more owners hold the repository ID than one step decides.
+- Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences: each change of a row's cause to a difference, counted on the UTC day of the change in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
+  - Type: counter
+  - Labels: `subject`, `cause`
+- Metric: `agent_hub_github_mirror_rebuild` (the state of a rebuild of the mirror by its projector, `agent_hub.ghmirror.rebuild`: 1 for the state, 0 for the three others; `agent_hub.ghmirror.figures.REBUILD_STATES`)
+  - Type: gauge
+  - Labels: `state` (`none`, `requested`, `clearing`, `replaying`)
+  - Reading during a rebuild: the position goes back to 0 when the clearing ends, so `agent_hub_github_mirror_behind` jumps to every stored delivery and falls again as the replay walks; the comparison pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
+    `agent_hub_github_mirror_lag_seconds` (and the route's `lag_seconds`) jumps at the same moment to the age of the oldest stored delivery and falls as the replay walks, back to the age of the newest delivery not projected yet - 0 without one - when the replay ended.
+    No alert rule reads the mirror's gauges (amended on 2026-12-23, #2110); a rule on its lag or its `behind` that comes later is held while `agent_hub_github_mirror_rebuild` names a state other than `none`, with its promtool case.
+  - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
+    An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
+    `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
+    Since ADR-2032 S4 the ties also name S4's three tables and the open reasons its three kinds (`check_run`, `status`, `workflow_run`).
+    Since the reviews of ADR-2032 S3b (#2258) the ties also name `gh_review` and the open reasons the kinds `pull_review` and `review_thread`.
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -410,6 +446,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a line per reason of `agent_hub.webhooks.store.SKIP_REASONS`, a closed set, 0 without a skip; `hub.github_delivery_count` outcome `handoff_skipped`, hub migration `20261222181539_github_hook_kind`; hub textfile; no alert, it is the expected count of the stored `app` deliveries)
   - Type: counter
   - Labels: `reason`
+- Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
+  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
+  - Type: gauge / gauge / histogram / counter
+  - Labels: –
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports),
@@ -608,6 +648,11 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
   - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
+- **The connections prepared at the start** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
+  - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
+  - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
+  - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
+  - A connection the pool opens later is not prepared and not counted.
 - **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
   - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
   - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
@@ -695,6 +740,10 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
 - A work VM that does not run (`stopping`, `stopped`, `deleting`) is sampled for its sizes (`13-work-vm.md` §10); its
   samples stay raw samples and never reach a rollup, so they add no runtime, CPU or memory to a task
   (`rollup.WORKVM_RAN`).
+- Every statement of the pass stays within the 100 ms of [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (#2752): the pass reads the buckets of the received samples once (`rollup.read_touched`) and gives them to each recompute as keys, a chunk, an hour, a two-hour bucket or a day per statement; the fold, the back-fills and the prunes go in such steps as well.
+  Limit: this is not proven for the passes that fold a history not folded yet, where one statement took over 100 ms in three of five runs on a test VM ([F-PR2752](../hub-call-inventory/F-PR2752.md)); production has folded its history.
+  Nor is it proven for the pass after hours of standstill, where `rollup.PRUNE_SAMPLES` took 136.4 ms once on a test VM with 2 cores.
+  The pass stays one transaction; it folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), and the next pass goes on from there.
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
   (`usage_counter`, `usage_model_counter` per model, `quota_snapshot`).
@@ -876,6 +925,9 @@ The rules:
 - Rule: `agent-hub-pulls-read-failing` (warning, ADR-1316 P5)
   - Expression (sketch): `sum by (server) (increase(agent_hub_pulls_read_failures_total[15m])) > 5` - the failed reads of the hub's pull reader by code, in `agent_hub.prom`; the repository's `hub.core_repo.read_failure*` names GitHub's words
   - For: 15m
+- Rule: `agent-hub-pull-facts-late` (warning, the follow-up of #2576)
+  - Expression (sketch): `max by (server) (agent_hub_pull_facts_wait_seconds) > 120` - how long the oldest change of an open head waits for its facts of auto-merge, as the pull reader measures it at the start of a pass, at most every 30 seconds (the gauge stands still while it runs no pass), in `agent_hub.prom`; the log line `pulls.facts late` names the heads
+  - For: 0m
 - Rule: `agent-hub-database-growth` (warning, task 01a2699c)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
   - For: 60m
@@ -893,6 +945,13 @@ The rules:
   - For: 5m
 - Rule: `agent-hub-github-deliveries-lost` (warning, ADR-2032 S1)
   - Expression (sketch): `sum by (server, hook, closed_by) (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h])) > 0` - a listed delivery could not be had again, or an import of the owner's state was asked for instead
+  - For: 0m
+- Rule: `agent-hub-github-redelivery-refused` (warning, ADR-2032 S1c)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"refused|unauthorized|forbidden|rate_limited|server_error"}[1h])) > 0` - GitHub refused a redelivery of the hub; a refused gap is asked again only after its wait and at most 5 times, the other four hold the webhook's asks (runbook `hub-operation.md` section 2.5)
+  - For: 0m
+- Rule: `agent-hub-github-redelivery-failing` (warning, ADR-2032 S1c)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h])) > 0` - a redelivery of the hub got no answer of GitHub: none came, a pass ended before its record, nothing was sent, or the step failed in the hub (runbook `hub-operation.md` section 2.5)
+  - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, while another thread holds the provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the provider, such as a kept token's lookup -, after the pass's deadline and once the reading of the webhook's address ended.
   - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
@@ -1188,7 +1247,13 @@ read in the audit, `read.platform.fleet`):
 
 The values of a device in this overview are those of its physical host only (§1.2); a VM's guest values and lifecycle events stay with the VM.
 
-Operational data only: no name, no task, no title, no text.
+Assignments (contracts/changes/FLEET-ASSIGNMENT.md): per work, CI and test VM the ID of its session's task and what it carries and does now (role, work image, `starting`, `executing`, `idle` or `unknown`, the check of a CI VM, the core cap where it holds).
+Its runner reports that in its work VM samples while the device state carries `report_vm_assignment` (`hub.workvm_assignment`).
+Per device the overview names the starts waiting on it for a VM with their reasons (its VM start queue, §4.2), and over the listed rows the queued, waiting and executing work, a test VM never counted as work.
+A report, sample or queue older than 60 s is shown as not known, never as idle or zero.
+The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
+
+Operational data only: no name, no title, no text, and a task only by its ID.
 Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the
@@ -1278,7 +1343,7 @@ The ranges are those of §6.3; the bars are the UTC hours the range's window tou
 The figures are those of the runner capacity per person (§6.3): the core-seconds of the 5-minute rollups of the sessions and work VMs, each with the person and workgroup of `runner_usage_entity`, only of the workgroups the caller reads.
 The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind`,
 per workgroup, hour and person in `runner_usage_person_hour` (migration `20261222135242_runner_usage_person_hour`) and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
-It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
+It recomputes every hour a received sample or a newly recorded CI VM touches (`rollup.read_touched`, `NAMED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
 The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
 A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.

@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
+import { type AddressOutcome, type OpenedRecord, reloadAfter } from '../../core/subscriptions/addresses';
 import {
   listedRows,
   listSubscriptions,
@@ -19,8 +20,15 @@ import {
   operatorOrgs,
   type SubscriptionList,
   type SubscriptionRow,
+  syncOwnAddresses,
 } from '../../core/subscriptions/subscriptions';
-import { historyRange, loadSummary, type Summary, type VariantName } from '../../core/subscriptions/summary';
+import {
+  courseIncomplete,
+  historyRange,
+  loadSummary,
+  type Summary,
+  type VariantName,
+} from '../../core/subscriptions/summary';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 
@@ -32,6 +40,8 @@ export interface SubscriptionsState {
   readonly rows: readonly SubscriptionRow[] | null;
   readonly error: string | null;
   readonly reload: () => void;
+  /** What became of the members' addresses the newest load wrote (`syncOwnAddresses`), shown with `AddressOutcomes`. */
+  readonly addresses: readonly AddressOutcome[];
 }
 
 /** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
@@ -40,6 +50,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   const { app } = useAppEnv();
   const [rows, setRows] = useState<readonly SubscriptionRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [addresses, setAddresses] = useState<readonly AddressOutcome[]>([]);
   const [round, setRound] = useState(0);
   // the newest list read (a new object with every read): its records are opened while `hold` is off
   const [list, setList] = useState<SubscriptionList | null>(null);
@@ -67,9 +78,24 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
-    openSubscriptions(app.tasks, list).then(
+    // the version in the verified header and the signature of every record this load opened whose body passes its
+    // contract: the record its address writes name
+    const versions = new Map<string, OpenedRecord>();
+    openSubscriptions(app.tasks, list, versions).then(
       (found) => {
         if (!live) return;
+        // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
+        // section 6c): written in the background, only while this load is still the newest of the page; a write the
+        // hub refused as stale (a login stored a newer version meanwhile) loads the page again, every other record that
+        // was not stored is shown with why and its step (`AddressOutcomes`)
+        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then(
+          (outcomes) => {
+            if (!live) return;
+            setAddresses(outcomes);
+            if (reloadAfter(outcomes)) reload();
+          },
+          () => undefined,
+        );
         setRows(found);
         setError(null);
       },
@@ -78,8 +104,8 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     return () => {
       live = false;
     };
-  }, [app, list, hold]);
-  return { rows, error, reload };
+  }, [app, list, hold, reload]);
+  return { rows, error, reload, addresses };
 }
 
 /** Whether the figures are read with the keys of the names (`summaryTarget`): only for the holder of the role
@@ -107,6 +133,7 @@ const merged = (shown: Summary, other: Summary): Summary => ({
   general: shown.general ?? other.general,
   fable: shown.fable ?? other.fable,
   urgencyHolds: shown.urgencyHolds ?? other.urgencyHolds,
+  coursePage: shown.coursePage,
 });
 
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the
@@ -147,13 +174,26 @@ export function useSummary(
     // (the switch then reads it), never an answer of an earlier cycle
     const read = () => {
       const cycle = {};
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
+      // the pages of the course one after the other (SUB-COURSE-PAGED): each shown at once and named incomplete
+      // (`courseIncomplete`) until the last one is there - unless a complete course of the same range is shown, which
+      // stays until the new one is complete
+      const onPage = (partial: Summary) => {
+        if (!live) return;
+        setFound((known) =>
+          known !== null && known.range === rangeId && !courseIncomplete(known.summary)
+            ? known
+            : { summary: partial, range: rangeId, cycle },
+        );
+        setError(null);
+      };
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId, cycle });
           setError(null);
           if (only === null) return;
-          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only === 'fable' ? 'general' : 'fable').then(
+          const rest = only === 'fable' ? 'general' : 'fable';
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live).then(
             (other) =>
               live &&
               setFound((known) =>

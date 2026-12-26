@@ -3,7 +3,8 @@
 exists; a heavy check never starts by itself - not after a Review 1
 comment, not on the head of a release rule other than `staging` -> `main`, not when the draft becomes ready - only on a
 person's manual command `/agent-ci run <head sha> [<check> ...]`, for exactly that head, or once per head of the
-release pull request `staging` -> `main` (ADR-1929); a newer head cancels the checks of the older one at once."""
+release pull request `staging` -> `main` of a repository whose controller entry holds that release rule
+(ADR-1929), which DFXswiss/agent never gets (ADR-2559); a newer head cancels the checks of the older one at once."""
 
 from __future__ import annotations
 
@@ -16,12 +17,14 @@ import httpx
 import pytest
 
 from agent_runner.ci.area import TIME
-from agent_runner.ci.controller import HELD, PAUSED, TICK_S, Controller, Orphan, light_allowed
-from agent_runner.ci.definition import parse
+from agent_runner.ci.controller import HELD, PAUSED, TICK_S, WAIT_HEAVY, Controller, Head, Orphan, Run, light_allowed
+from agent_runner.ci.definition import Check, parse
 from agent_runner.ci.github import COMMAND, AppGitHub, Commands, GitHubUnavailable, Order, Pull, order_of
+from agent_runner.ci.link import LinkDown, LinkRefused
 
 from .kit import FIXED, PR_OWNER, REPO, SHA, config, config_data
-from .test_controller import NEW, FakeLink, _controller, _statuses, _tick, tick_order  # noqa: F401 - fixture
+from .test_again import _room_wait
+from .test_controller import NEW, ROOM_4, FakeLink, _controller, _statuses, _tick, tick_order  # noqa: F401 - fixture
 
 MIXED = json.dumps(
     {
@@ -215,7 +218,132 @@ def test_the_manual_command_starts_a_heavy_check_for_exactly_that_head(tmp_path:
     orders.append(Order(2, 8, SHA, (), WALL + 6))  # without names: every heavy check of pull request 8
     _tick(control)
     _tick(control)
-    assert sorted(name for number, _sha, name in _started(link) if number == 8) == ["e2e", "lint", "suite"]
+    # pull request 7 still runs its own; of pull request 8 one heavy check runs at a time
+    assert [name for number, _sha, name in _started(link) if number == 8] == ["lint", "suite"]
+    link.finish("ck-000000000004", "failed", exit_code=1)
+    _tick(control)
+    _tick(control)
+    assert [name for number, _sha, name in _started(link) if number == 8] == ["lint", "suite", "e2e"]
+
+
+def test_a_pull_request_has_one_heavy_check_running_at_a_time(tmp_path: Path) -> None:
+    """Harness rules, "What a pull request tests and measures": several heavy checks ordered at once run one after the
+    other, the waiting one says why and holds no room, and a light check starts beside a heavy one."""
+    control, link, github, clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, (), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite"), (8, SHA, "lint")]
+    [waiting] = [run for run in control.heads[(REPO, 7)].runs if run.check.name == "e2e"]
+    assert waiting.waiting is not None
+    assert waiting.waiting[0] == WAIT_HEAVY
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="heavy"} 1' in text
+    assert _statuses(github, "agent/e2e")[-1][1].startswith("queued: another heavy check of this pull request runs")
+    link.finish(next(run.check_id for run in control.heads[(REPO, 7)].runs if run.check.name == "suite"))
+    _tick(control)
+    _tick(control)
+    assert _started(link)[-1] == (7, SHA, "e2e")
+
+
+def test_a_heavy_check_waiting_for_its_turn_does_not_wait_for_room(tmp_path: Path) -> None:
+    """`agent_ci_oldest_room_wait_seconds` (the 900 s alert of `deploy/monitoring/alerting/ci-queue.yaml`) leaves out
+    the time a heavy check waits for another one of its pull request, however long that runs, and counts from its turn
+    on; its status then names the room at once, with the "since" of that wait."""
+    control, link, github, clock, _logs, orders = _mixed(tmp_path)
+    wall = [WALL]
+    control.wall = lambda: wall[0]
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, (), WALL + 1))
+    _tick(control)
+    _tick(control)
+    turn = "queued: another heavy check of this pull request runs since 13:46 UTC"
+    assert _statuses(github, "agent/e2e")[-1] == ("pending", turn)
+    clock[0] += 3_600.0
+    wall[0] += 3_600.0
+    _tick(control, poll=False)
+    assert _room_wait(control, clock[0]) == 0.0
+    assert _statuses(github, "agent/e2e")[-1] == ("pending", turn)
+    link.finish(_ids(link, 7, SHA)["suite"])
+    link.fits[4] = False  # its turn comes, but there is no room for it
+    clock[0] += TICK_S
+    _tick(control, poll=False)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]
+    assert _statuses(github, "agent/e2e")[-1] == ("pending", f"queued: {ROOM_4} since 14:46 UTC")
+    clock[0] += 1_000.0
+    _tick(control, poll=False)
+    assert _room_wait(control, clock[0]) == pytest.approx(1_000.0 + TICK_S)  # a real wait for room still counts
+
+
+def test_a_heavy_check_whose_start_has_an_unknown_outcome_keeps_the_next_one_waiting(tmp_path: Path) -> None:
+    """The runner did not answer the start of `suite`: it may run it already, so `e2e` does not start beside it until
+    the runner answered the same start, made again under the same key."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    orders.append(Order(1, 7, SHA, (), WALL + 1))
+    link.fail["check"] = [LinkDown("x"), LinkDown("x")]
+    _tick(control)
+    _tick(control)
+    runs = {run.check.name: run for run in control.heads[(REPO, 7)].runs}
+    assert (runs["suite"].state, runs["suite"].unsure) == ("queued", True)
+    assert runs["e2e"].waiting is not None
+    assert runs["e2e"].waiting[0] == WAIT_HEAVY
+    assert "e2e" not in [name for _number, _sha, name in _started(link)]
+    for _ in range(3):
+        _tick(control)
+    assert (runs["suite"].state, runs["suite"].unsure) == ("running", False)
+    assert runs["e2e"].state == "queued"
+    assert len({body["key"] for body in link.ops("check") if body["check"]["name"] == "suite"}) == 1
+    link.finish(str(runs["suite"].check_id))
+    _tick(control)
+    assert runs["e2e"].state == "running"
+
+
+def test_two_heavy_checks_with_an_unknown_start_never_wait_for_each_other(tmp_path: Path) -> None:
+    """Both starts had no answer (the first was paused while the second was tried): each is asked again, so neither
+    waits for ever; a third heavy check waits for both."""
+    control, _link, _github, _clock, _logs, _orders = _mixed(tmp_path)
+    checks = [Check(name, "pytest", 4, 600) for name in ("suite", "e2e", "more")]
+    runs = [Run(check, 1.0, ordered=True, unsure=check.name != "more") for check in checks]
+    head = Head(control.config.repositories[0], 7, SHA, None, runs)
+    assert [head.waits_turn(run) for run in runs] == [False, False, True]
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_heavy_checks_already_side_by_side_at_a_restart_are_followed_and_a_third_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier version of the controller ran two heavy checks of a pull request at once: the restarted one follows
+    both to their end and starts the third only when none of them runs."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    checks = [{"name": name, "command": "pytest", "cpus": cpus} for name, cpus in (("a", 4), ("b", 4), ("c", 8))]
+    github.files["develop"] = json.dumps({"checks": checks}).encode()
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, (), WALL + 1))
+    link.fits[8] = False
+    with monkeypatch.context() as earlier:
+        earlier.setattr(Head, "waits_turn", lambda _head, _run: False)
+        _tick(control)
+        _tick(control)
+    assert _started(link) == [(7, SHA, "a"), (7, SHA, "b")]
+    link.fits = {}
+    restarted = _restart(control)
+    for _ in range(2):
+        _tick(restarted)
+    states = {run.check.name: run.state for run in restarted.heads[(REPO, 7)].runs}
+    assert states == {"a": "running", "b": "running", "c": "queued"}
+    link.finish("ck-000000000001")
+    _tick(restarted)
+    assert len(_started(link)) == 2  # `b` still runs
+    link.finish("ck-000000000002")
+    _tick(restarted)
+    assert _started(link) == [(7, SHA, "a"), (7, SHA, "b"), (7, SHA, "c")]
+    assert _statuses(github, "agent/a")[-1][0] == "success"
+    assert _statuses(github, "agent/b")[-1][0] == "success"
 
 
 def test_a_heavy_check_ordered_by_hand_still_waits_for_review_1(tmp_path: Path) -> None:
@@ -247,6 +375,195 @@ def test_a_command_for_another_head_starts_nothing(tmp_path: Path) -> None:
     assert _started(link) == [(7, NEW, "lint")]
     assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1
     assert "ci.order_dropped number=9 reason=not_the_head" in logs
+
+
+@pytest.mark.parametrize("action", [False, None])
+def test_the_command_works_while_the_hub_offers_no_start_action(tmp_path: Path, action: bool | None) -> None:
+    """The switch `ci_start_action` off (`action` false), or a runner that relays no `action`: the comment command
+    starts its heavy check as before (docs/platform/pull-request-records.md: it works until the one activation)."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = action
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite")]
+    assert "ci.order number=7 checks=1" in logs
+
+
+def test_the_command_ends_while_the_hub_offers_the_start_action(tmp_path: Path) -> None:
+    """The one activation turns `ci_start_action` on: a new command is handled and starts nothing, also not after the
+    switch is off again; the light check starts as without a command, and a later command applies again."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = True
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    assert control.pending == {}
+    link.action = False  # the way back
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]  # the ended command never applies
+    orders.append(Order(2, 7, SHA, ("suite",), WALL + 2))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]
+
+
+def test_a_command_waits_while_the_start_action_cannot_be_read(tmp_path: Path) -> None:
+    """The runner cannot read the hub's starts: whether the action is on is unknown, so a new command waits unseen and
+    applies on the first poll whose read says the action is off."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = False
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    link.fail["starts"] = [LinkDown("x"), LinkRefused("hub_unavailable")]
+    for _ in range(2):
+        _tick(control)
+    assert [name for _number, _sha, name in _started(link)] == ["lint"]
+    assert not any(line.startswith("ci.order ") for line in logs)
+    _tick(control)
+    _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite")]
+    assert logs.count("ci.order number=7 checks=1") == 1
+
+
+class RestingLink(FakeLink):
+    """The runner's read of the hub's starts rests after a `404` (`agent_runner.ci.starts.OFF_S`): the plain read
+    relays `action` false although the hub offers the action already (`on`); only a read with `fresh` asks the hub."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.on = True
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op != "starts":
+            return await super().call(op, **body)
+        self.calls.append((op, body))
+        failing = self.fail.get("fresh") if body.get("fresh") is True else None
+        if failing:
+            raise failing.pop(0)
+        return {"starts": [], "action": self.on and body.get("fresh") is True}
+
+
+def _fresh_reads(link: Any) -> int:
+    return sum(1 for body in link.ops("starts") if body.get("fresh") is True)
+
+
+def test_a_command_reads_the_start_action_afresh_before_it_starts(tmp_path: Path) -> None:
+    """The activation while the runner's read rests: before a new command would start checks, the controller reads
+    the action afresh, once per poll and only then, and the command ends instead of starting beside the action."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    for _ in range(2):
+        _tick(control)
+    assert _fresh_reads(link) == 0  # no command, no extra read
+    orders.extend([Order(1, 7, SHA, ("suite",), WALL + 1), Order(2, 7, SHA, ("e2e",), WALL + 1)])
+    _tick(control)
+    assert _fresh_reads(link) == 1  # one read for both commands of the poll
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 2
+    _tick(control)
+    _tick(control)
+    assert _fresh_reads(link) == 1
+    assert [name for _number, _sha, name in _started(link)] == ["lint"]
+
+
+def test_a_command_of_another_head_read_while_the_action_is_on_never_applies(tmp_path: Path) -> None:
+    """While the action is on, a command of a head that is not the current one is handled at once: when the head is
+    pushed back after the way back, it starts nothing."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = True
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(2):
+        _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    assert "ci.order_dropped number=7 reason=not_the_head" not in logs
+    link.action = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_of_another_head_read_while_the_read_rests_never_applies(tmp_path: Path) -> None:
+    """The two cases together: the activation while the runner's read rests, and a command of another head. Read the
+    first time, the command gets a fresh read, is handled while the action is on, and starts nothing after the way
+    back when its head is pushed back."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    control.link = link
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert _fresh_reads(link) == 1
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    link.on = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_waits_while_the_fresh_read_fails(tmp_path: Path) -> None:
+    """The plain read answers the action off from its rest, the fresh read fails: whether the action is on is
+    unknown, so the command stays unseen and starts nothing; the next poll reads afresh again and decides it."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    link.on = False
+    link.fail["fresh"] = [LinkDown("x")]
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert not any(line.startswith(("ci.order ", "ci.order_dropped")) for line in logs)
+    assert 1 not in control.seen
+    for _ in range(3):
+        _tick(control)
+    assert _fresh_reads(link) == 2
+    assert logs.count("ci.order number=7 checks=1") == 1
+    assert (7, SHA, "suite") in _started(link)
+
+
+def test_a_command_of_another_head_gets_a_fresh_read_again_after_a_failed_one(tmp_path: Path) -> None:
+    """The fresh read for a command of another head fails: the command stays unseen and out of the dropped ones, so
+    the next poll reads afresh again, finds the action on and handles it; after the way back it starts nothing."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    link.fail["fresh"] = [LinkDown("x")]
+    control.link = link
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert 1 not in control.seen
+    assert 1 not in control.dropped
+    _tick(control)
+    assert _fresh_reads(link) == 2
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    link.on = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_of_another_head_applies_later_while_the_action_is_off(tmp_path: Path) -> None:
+    """While the action is off, a command of a head not yet listed stays unseen as before and applies once its head is
+    the current one."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = False
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, NEW, ("suite",), WALL + 1))
+    _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1
+    github.open = [Pull(7, NEW, "develop")]
+    for _ in range(3):
+        _tick(control)
+    assert (7, NEW, "suite") in _started(link)
 
 
 class JoiningLink(FakeLink):
@@ -1082,17 +1399,18 @@ def test_a_newer_head_cancels_the_checks_of_the_older_one_at_once(tmp_path: Path
     orders.append(Order(1, 7, SHA, (), WALL + 1))
     _tick(control)
     _tick(control)
-    assert len(link.ops("check")) == 3
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]  # `e2e` waits for the end of `suite`
     github.open = [Pull(7, NEW, "develop")]
     asyncio.run(control.poll())  # the same poll that sees the new head ends every check of the old one
     cancelled = link.ops("cancel")
-    assert sorted(body["reason"] for body in cancelled) == ["superseded"] * 3
+    assert sorted(body["reason"] for body in cancelled) == ["superseded"] * 2  # both running ones
     old = [(context, state) for sha, context, state, _description, _url in github.statuses if sha == SHA]
     assert ("agent/lint", "error") in old
     assert ("agent/suite", "error") in old
+    assert ("agent/e2e", "error") in old  # the waiting one ends as well
     assert control.heads[(REPO, 7)].sha == NEW
     _tick(control, poll=False)
-    assert [(number, sha, name) for number, sha, name in _started(link)][3:] == [(7, NEW, "lint")]
+    assert [(number, sha, name) for number, sha, name in _started(link)][2:] == [(7, NEW, "lint")]
 
 
 def test_a_head_with_heavy_checks_only_is_followed_without_a_run(tmp_path: Path) -> None:
@@ -1395,6 +1713,7 @@ def test_a_comment_that_cannot_be_judged_stops_no_other_command_and_forgets_noth
     _tick(control)
     _tick(control)
     assert list(control.handled) == [1]
+    link.finish(_ids(link, 7, SHA)["suite"])  # one heavy check of a pull request at a time: `e2e` may start next
     read = [Commands((Order(3, 7, SHA, ("e2e",), WALL + 3),), unjudged=(2, None))]
     _reading(control, read)
     for _ in range(3):
@@ -1453,6 +1772,20 @@ def test_a_seeding_repository_applies_nothing_from_an_incomplete_read_and_keeps_
 RELEASES = [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
 
 
+def test_the_documented_entry_of_this_repository_starts_no_heavy_check() -> None:
+    """ADR-2559: a heavy suite of DFXswiss/agent starts only on a person's order, so no document gives its controller
+    entry the release rule `staging>main`, which starts every heavy check by itself (ADR-1929)."""
+    root = Path(__file__).resolve().parents[4]
+    entries = [
+        line
+        for path in [*(root / "docs").rglob("*.md"), root / "CONTRIBUTING.md"]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "repo=DFXswiss/agent," in line
+    ]
+    assert entries
+    assert [line for line in entries if "release=staging>main" in line] == []
+
+
 def _released(tmp_path: Path, **changes: Any) -> tuple[Controller, Any, Any, list[float], list[str], list[Order]]:
     """The controller with both release rules of a repository that releases `develop` -> `staging` -> `main`."""
     repository = {**config_data()["repositories"][0], "releases": RELEASES, **changes}
@@ -1473,9 +1806,10 @@ def _ids(link: Any, number: int, sha: str) -> dict[str, str]:
 @pytest.mark.parametrize("statuses", ["aggregate", "both"])
 def test_the_staging_to_main_release_head_starts_every_heavy_check_once(tmp_path: Path, statuses: str) -> None:
     """ADR-1929: the head of the release pull request `staging` -> `main` starts its light check and every heavy check
-    of the base's definition, without a Review 1 comment and without a command, once per head; each heavy check posts
-    its own `agent/<name>` and `agent/ci` counts them all. The release pull request `develop` -> `staging`, a pull
-    request of a feature branch and one from a fork's `staging` into `main` start only the light check."""
+    of the base's definition, without a Review 1 comment and without a command, the heavy ones one after the other and
+    once per head; each heavy check posts its own `agent/<name>` and `agent/ci` counts them all. The release pull
+    request `develop` -> `staging`, a pull request of a feature branch and one from a fork's `staging` into `main` start
+    only the light check."""
     control, link, github, _clock, logs, _orders = _released(tmp_path, statuses=statuses)
     link.first = {SHA: False, NEW: False}  # no Review 1 comment exists anywhere
     github.open = [
@@ -1486,6 +1820,9 @@ def test_the_staging_to_main_release_head_starts_every_heavy_check_once(tmp_path
     ]
     for _ in range(4):
         _tick(control)
+    assert sorted(_started(link)) == [(8, NEW, "lint"), (9, SHA, "lint"), (9, SHA, "suite")]
+    link.finish(_ids(link, 9, SHA)["suite"])
+    _tick(control)
     started = sorted(_started(link))
     assert started == [(8, NEW, "lint"), (9, SHA, "e2e"), (9, SHA, "lint"), (9, SHA, "suite")]
     assert "ci.release_heavy number=9 sha=" + SHA + " checks=2" in logs
@@ -1493,7 +1830,7 @@ def test_the_staging_to_main_release_head_starts_every_heavy_check_once(tmp_path
     owners = {body["head"]["number"]: body["owner"] for body in link.ops("check")}
     assert owners[9] == FIXED.body()
     ids = _ids(link, 9, SHA)
-    for name in ("lint", "suite", "e2e"):
+    for name in ("lint", "e2e"):
         link.finish(ids[name])
     for _ in range(3):
         _tick(control)
@@ -1508,23 +1845,29 @@ def test_the_staging_to_main_release_head_starts_every_heavy_check_once(tmp_path
 
 
 def test_a_newer_staging_head_ends_the_heavy_checks_of_the_older_and_starts_them_anew(tmp_path: Path) -> None:
-    """ADR-1929 with ADR-889 rule 5: a new head of `staging` (a further release merge) ends the running heavy checks of
-    the older head at once (`superseded`) and starts every heavy check on the new head, once."""
+    """ADR-1929 with ADR-889 rule 5: a new head of `staging` (a further release merge) ends the heavy checks of the
+    older head at once (`superseded`), the running and the waiting one, and starts every heavy check on the new head,
+    one after the other and once."""
     control, link, github, _clock, _logs, _orders = _released(tmp_path)
     github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
     _tick(control)
     _tick(control)
     old = _ids(link, 9, SHA)
-    assert sorted(old) == ["e2e", "lint", "suite"]
+    assert sorted(old) == ["lint", "suite"]  # `e2e` waits for the end of `suite`
     github.open = [Pull(9, NEW, "main", head_ref="staging", same_repository=True)]
     for _ in range(3):
         _tick(control)
     cancelled = {body["check_id"] for body in link.ops("cancel")}
-    assert {old["suite"], old["e2e"]} <= cancelled
+    assert set(old.values()) == cancelled
+    assert sorted(name for _number, sha, name in _started(link) if sha == NEW) == ["lint", "suite"]
+    link.finish(_ids(link, 9, NEW)["suite"])
+    for _ in range(3):
+        _tick(control)
     assert sorted(name for _number, sha, name in _started(link) if sha == NEW) == ["e2e", "lint", "suite"]
-    assert [name for _number, sha, name in _started(link) if sha == SHA].count("suite") == 1
-    gone = [state for sha, context, state, _text, _url in github.statuses if (sha, context) == (SHA, "agent/suite")]
-    assert gone[-1] == "error"
+    assert sorted(name for _number, sha, name in _started(link) if sha == SHA) == ["lint", "suite"]
+    for context in ("agent/suite", "agent/e2e"):
+        gone = [state for sha, found, state, _text, _url in github.statuses if (sha, found) == (SHA, context)]
+        assert gone[-1] == "error"
 
 
 @pytest.mark.usefixtures("tick_order")
@@ -1539,7 +1882,8 @@ def test_a_restart_never_runs_a_release_heavy_check_that_ended_again(tmp_path: P
     ids = _ids(link, 9, SHA)
     link.finish(ids["lint"])
     link.finish(ids["suite"], "failed")
-    link.finish(ids["e2e"], "cancelled")
+    _tick(control, poll=False)  # `suite` ended: `e2e` starts
+    link.finish(_ids(link, 9, SHA)["e2e"], "cancelled")
     _tick(control, poll=False)
     restarted = _restart(control)
     for _ in range(3):
@@ -1573,6 +1917,10 @@ def test_a_draft_release_head_starts_only_what_a_command_names(tmp_path: Path) -
     github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
     for _ in range(3):
         _tick(control)
+    assert sorted(_started(link)) == [(9, SHA, "lint"), (9, SHA, "suite")]  # `e2e` is queued behind `suite`
+    link.finish(_ids(link, 9, SHA)["suite"])
+    for _ in range(3):
+        _tick(control)
     assert sorted(_started(link)) == [(9, SHA, "e2e"), (9, SHA, "lint"), (9, SHA, "suite")]
     # Review 2 of #1929: the log line comes once, when the release rule queues the heavy checks after the draft
     assert [line for line in logs if line.startswith("ci.release_heavy")] == [
@@ -1585,7 +1933,7 @@ def test_a_release_head_that_becomes_a_draft_stops_its_unordered_heavy_checks(tm
     release rule waits, a running one is stopped; a check a person ordered goes on. Leaving draft starts them again
     under a new key."""
     control, link, github, _clock, _logs, orders = _released(tmp_path)
-    link.fits = {4: False}  # `e2e` (4 cores) and `lint` stay queued; `suite` (8 cores) starts
+    link.fits = {4: False}  # `lint` (4 cores) finds no room; `suite` (8 cores) starts, and `e2e` waits behind it
     github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
     _tick(control)
     _tick(control)
@@ -1602,12 +1950,16 @@ def test_a_release_head_that_becomes_a_draft_stops_its_unordered_heavy_checks(tm
     for _ in range(2):
         _tick(control)
     keys = sorted(body["key"].rsplit("/", 1)[1] for body in link.ops("check"))
+    assert keys == ["lint", "suite", "suite#1"]
+    link.finish(_ids(link, 9, SHA)["suite"])
+    _tick(control)
+    keys = sorted(body["key"].rsplit("/", 1)[1] for body in link.ops("check"))
     assert keys == ["e2e", "lint", "suite", "suite#1"]
     assert orders == []
 
 
 def test_the_manual_command_still_names_the_checks_of_a_release_head(tmp_path: Path) -> None:
-    """ADR-1929 leaves the manual start as it is: a command for a staging -> main head whose heavy checks already run
+    """ADR-1929 leaves the manual start as it is: a command for a staging -> main head whose heavy checks run or wait
     starts nothing twice (it marks them ordered), and a command for the develop -> staging head starts its heavy
     check as before."""
     control, link, github, _clock, _logs, orders = _released(tmp_path)
@@ -1618,6 +1970,12 @@ def test_the_manual_command_still_names_the_checks_of_a_release_head(tmp_path: P
     _tick(control)
     _tick(control)
     orders.extend([Order(1, 9, SHA, (), WALL + 1), Order(2, 8, NEW, ("suite",), WALL + 1)])
+    for _ in range(3):
+        _tick(control)
+    # each pull request runs one heavy check at a time: `e2e` of 9 waits behind its `suite`, `suite` of 8 for nothing
+    assert sorted(_started(link)) == [(8, NEW, "lint"), (8, NEW, "suite"), (9, SHA, "lint"), (9, SHA, "suite")]
+    assert all(run.ordered for run in control.heads[(REPO, 9)].runs if run.check.heavy)
+    link.finish(_ids(link, 9, SHA)["suite"])
     for _ in range(3):
         _tick(control)
     assert sorted(_started(link)) == [

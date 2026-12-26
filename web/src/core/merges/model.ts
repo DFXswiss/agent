@@ -10,8 +10,10 @@ export const ENDED_STATES = ['merged', 'refused', 'failed', 'cancelled'] as cons
 export const REQUEST_STATES = [...LIVE_STATES, ...ENDED_STATES] as const;
 export type RequestState = (typeof REQUEST_STATES)[number];
 export const ACTORS = ['user', 'hub'] as const;
-/** `release`: the merge request the second release approval of DFXswiss/agent created (ADR-1821 section 5). */
-export const ORIGINS = ['api', 'auto_merge', 'merge_order', 'coordinator', 'release'] as const;
+/** `release`: the merge request the release approval of DFXswiss/agent created (ADR-1821 section 5).
+ * `records_outside`: the hub asked it for a pull request outside the core repositories (switch
+ * `pull_records_outside_hub`, `agent_hub.records.outside_merge`). */
+export const ORIGINS = ['api', 'auto_merge', 'merge_order', 'coordinator', 'release', 'records_outside'] as const;
 /** The release bases of ADR-1660 section 1: a request into one and a grant for one are confirmed as a release. */
 export const RELEASE_BASES: readonly string[] = ['staging', 'main'];
 
@@ -40,11 +42,22 @@ export const REASONS = [
   'pull_unknown',
   'lease_expired',
   'facts_pending',
+  // the GitHub approval of a release (ADR-1821 section 7)
+  'github_approval_pending',
+  'review_not_connected',
+  'review_no_access',
+  'review_refused',
+  'review_stale',
+  'review_invalid',
+  'review_unreachable',
+  'review_facts_missing',
+  'review_unanswered',
   'enqueued',
   'writer_unavailable',
   'read_failed',
   'unclear',
   'github_refused',
+  'not_found',
   'attempts_exhausted',
   'cancelled',
   // ADR-1821: the release of DFXswiss/agent into main
@@ -248,10 +261,55 @@ export function isMergeManager(value: unknown): value is MergeManager {
 export const isLive = (request: Pick<MergeRequest, 'state'>): boolean =>
   (LIVE_STATES as readonly string[]).includes(request.state);
 
+/** The rules of the hub's assessment (`agent_hub.mergepolicy.assess`): the blockers of the stored decision, and the
+ *  reasons of a request the assessment refused; each has words as the reasons above. */
+export const RULES = [
+  'closed',
+  'waits_for',
+  'earlier_open',
+  'draft',
+  'fork',
+  'release_base',
+  'base_not_allowed',
+  'draft_hold',
+  'guard',
+  'review1',
+  'review2',
+  'merge_blockers',
+  'checks',
+  'checks_without_ci',
+  'migrations',
+  'not_mergeable',
+  'changes_requested',
+  'pr_text',
+  'merge_criteria',
+  'protected_path',
+  'merge_method',
+  'approvals',
+  'named_checks',
+  'quiet_time',
+  'release_head',
+  'release_reviews',
+  'release_gate',
+  'stage',
+  'facts',
+  'decision_contradictory',
+] as const;
+
+/** The prefix of a reason that names a protection rule the hub does not know (`agent_hub.automerge.release_hold`). */
+const RULE = 'rule_';
+
 /** The words key of a reason: its own, or "another reason" for a code the client has no words for. */
 export const reasonKey = (code: string): string =>
-  (REASONS as readonly string[]).includes(code) ? `merge.reason.${code}` : 'merge.reason.other';
+  (REASONS as readonly string[]).includes(code) || (RULES as readonly string[]).includes(code)
+    ? `merge.reason.${code}`
+    : code.startsWith(RULE)
+      ? 'merge.reason.unknown_rule'
+      : 'merge.reason.other';
 
-/** Whether `base` is a release base (ADR-1660 section 1): only a confirmation of the person, never a decision. */
+/** The values of those words: the type of the unknown protection rule. */
+export const reasonValues = (code: string): Record<string, string> =>
+  code.startsWith(RULE) ? { rule: code.slice(RULE.length) } : {};
+
 /** A release base, compared in lower case as the hub compares it (`agent_hub.merging.is_release`). */
 export const isReleaseBase = (base: string): boolean => RELEASE_BASES.includes(base.toLowerCase());

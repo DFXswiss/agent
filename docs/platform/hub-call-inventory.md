@@ -91,6 +91,7 @@ The findings are the files `F<n>.md` of [hub-call-inventory/](hub-call-inventory
 
 Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.
 They are suspected, not measured: verified in the code of `develop` a1345c1, none with a figure - except [A1](hub-call-inventory/A1.md) and [A4](hub-call-inventory/A4.md), which #1851 measured and repaired with the partial index `audit_task_rare` (their entries name the figures); A10 reads hub.notification.
+[A3](hub-call-inventory/A3.md) is repaired by #2329 with the existing index `audit_org_target_newest`; its entry names the test that holds it to the bound.
 The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier reviews use `audit_session_action` and `audit_task_action` since migration `20261214164819_routing_indexes` and are no longer listed.
 
 The statements are the files `A<n>.md` of [hub-call-inventory/](hub-call-inventory/README.md).
@@ -109,5 +110,26 @@ Every route of the hub, one row per route and method (`HEAD` of a `GET` left out
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
 `POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
 Its figures with that change are [V19](hub-call-inventory/V19.md) (until #1507 the held entry M30).
+`PUT /v1/subscriptions/{id}/addresses` is new and `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed`, `GET /v1/sessions/{id}` and `PUT /v1/device/subscriptions/{id}` (a login with `request_id`) are changed by #2312 (ADR-1892 section 6c).
+They read the addresses of their rows in three statements on the index `subscription_address_current` and two primary keys (`agent_hub.subscriptions.addresses`); the write is one insert, a login one insert of cleared rows.
+`PUT /v1/device/credentials/{owner}/{kind}` (a login with `request_id` of a subscription kind) is changed by #2312 the same way: a login one insert of cleared rows.
+`tests/platform/hub/subscriptions/test_subscription_address.py` asserts 100 ms per single request at the client and at the hub for both lists and the write, and per single call for the statements the session's answer (200 served entries) and the login add.
+#2312 ran no measurement of its own: `test.run` refuses this public repository, and the person running the task does not allow test runs in a work VM.
+So the figures come from the timing job of `platform-runner`, which a person starts, and the new route stays `not measured` until then.
+#2355 changes `PUT /v1/subscriptions/{id}/addresses`, `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/me/credentials/{kind}` (ADR-1892 section 6c, findings 1 and 3 of the second review of #2312).
+The write adds the share locks of the named organizations' rows and of the record's row on their primary keys before its one insert, and the record's version is read with the row; the lists read the version with the record rows they already read.
+The owner's upload of the primary record with another account adds the clear of a login: one insert of cleared rows.
+The owner's upload of every new version of the second program's record (`openai_subscription`) adds the same insert.
+After Review 2 of #2355 the write also compares the record's signature, read with its version in the same locked row read, and `DELETE /v1/subscriptions/{id}` and `DELETE /v1/me/credentials/{kind}` end the record's addresses in their transaction: one insert of cleared rows for the ID the deletion returns, after the deletion holds its row.
+After the second Review 2 of #2355, `PUT /v1/subscriptions/{id}` and `PUT /v1/me/credentials/{kind}` that create a record of a subscription kind add the same insert in the transaction of the creation, so a record created under a retired ID never inherits its addresses; a write to an existing record adds nothing.
+Two of these calls are open violations of this inventory, [V10](hub-call-inventory/V10.md) (`GET /v1/me/subscriptions`) and [V48](hub-call-inventory/V48.md) (`PUT /v1/me/credentials/{kind}`); #2355 adds work to both and repairs neither.
+#2372 (findings 2 and 4-12 of the same review) changes `PUT /v1/subscriptions/{id}/addresses`, `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed`, `GET /v1/sessions/{id}`, `PUT /v1/device/subscriptions/{id}` and `PUT /v1/device/credentials/{owner}/{kind}`.
+With #2372 the current addresses come from `hub.subscription_address_head` on its primary key (`record_id`, `org_id`), one row per pair kept by an insert trigger, never from the history.
+The write reads that head of the named organizations under its locks and leaves the unchanged items out of its one insert.
+An item is unchanged only with the same sealed text; the comparison runs on the rows the write already read, no further statement.
+The clear of a deletion, a creation under a retired ID or a login also takes the heads ended as `absent`: the same one insert from the head on its primary key.
+A login clears only when it stored a new version: one insert from the head on its primary key.
+These calls are `not measured` with #2355: the timing job is not started (the owner's decision of 2026-12-23), and #2355 ran no measurement or test of its own.
+These calls are `not measured` with #2372 as well: the timing job is not started, and #2372 ran no measurement of its own.
 
 The rows are the files of [hub-call-inventory/routes/](hub-call-inventory/README.md#routes), one per route and method, each the header `| Method | Path | Auth | Kind | State |`, the separator and the route's row.

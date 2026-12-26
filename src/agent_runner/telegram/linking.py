@@ -1,10 +1,10 @@
 """The device request `telegram.link` (ADR-706 section 3): a Telegram account is linked to the owner's bot by
 `/start <code>`.
 
-The browser addresses the request to the device of the owner's hosted orchestrator's newest main session; its sealed
-body is `{code_hash}` with `code_hash = b64u(SHA-256("telegram-link\\0" || code))` and `code` 8 characters of the
-Crockford alphabet (the agent-pairing helpers of the runner's crypto copy, `crypto.agent.parse_code`). The device never
-learns the code itself.
+The browser addresses the request to the device of the owner's hosted orchestrator's newest main session with a device;
+its sealed body is `{code_hash}` with `code_hash = b64u(SHA-256("telegram-link\\0" || code))` and `code` 8
+characters of the Crockford alphabet (the agent-pairing helpers of the runner's crypto copy,
+`crypto.agent.parse_code`). The device never learns the code itself.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the

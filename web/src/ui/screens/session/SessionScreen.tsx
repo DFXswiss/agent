@@ -147,12 +147,12 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
 const NO_BLOCKS: readonly (SessionSubscriptions | null)[] = [];
 
 /** The Claude subscriptions that served the session (ADR-103 section 5), from the session's detail answer. */
-function SessionServed({ org, session }: { readonly org: string; readonly session: string }) {
+function SessionServed({ session }: { readonly session: string }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const found = useStore((state) => state.sessions.details[session]?.subscriptions ?? null, app.store);
   const blocks = useMemo(() => (found === null ? NO_BLOCKS : [found]), [found]);
-  const name = useServedName(org, blocks);
+  const name = useServedName(blocks);
   // the times of the uses read relative to now ("12:10"), refreshed each minute
   const now = useNow(true, 60_000);
   return (
@@ -163,13 +163,13 @@ function SessionServed({ org, session }: { readonly org: string; readonly sessio
 }
 
 /** The card "Subscriptions": which Claude subscriptions served the session and why it runs on its access. */
-function SubscriptionsCard({ org, session }: { readonly org: string; readonly session: string }) {
+function SubscriptionsCard({ session }: { readonly session: string }) {
   const { t } = useI18n();
   const id = useId();
   return (
     <Card title={t('session.subscriptions.title')} titleId={id} headBelow={16} testId="session.subscriptions.card">
       <div className={CARD_BODY}>
-        <SessionServed org={org} session={session} />
+        <SessionServed session={session} />
         <SessionAccess session={session} />
       </div>
     </Card>
@@ -215,7 +215,7 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
       <SessionOverview entry={entry} />
       {/* the subscriptions that served the session beside its work VM, one below the other where they do not fit */}
       <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,27rem),1fr))] items-stretch gap-6">
-        <SubscriptionsCard org={org} session={session} />
+        <SubscriptionsCard session={session} />
         <WorkvmPanel wg={wg} task={task} session={session} />
       </div>
       {/* the conversation card: the session's views as the card's tabs, the open view below them */}

@@ -338,12 +338,14 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.rebase": (
         *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
     ),
+    "github.push": ("sha",),  # `contexts.involvement.head_of`, `contexts.store.head_of_branch`
     "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork"),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
     "github.checkout": ("commit_sha", "repo"),
     "github.comment": ("a38",),
-    "github.get_pull_request": ("head",),
+    "github.get_pull_request": ("head", "state"),  # `contexts.store.OPEN_NOW`: `open` or `closed`
+    "github.get_issue": ("state", "pull_request"),  # the same, of an issue that is a pull request
     "github.merge_base": ("branch", "up_to_date"),  # `contexts.involvement.UNMOVED`
     "test.run": ("run_id",),
     "review.verdict": ("profile",),
@@ -351,7 +353,8 @@ REFERENCES: dict[str, tuple[str, ...]] = {
 """The keys of a result kept in plaintext in `result` because rows are found by them in SQL (`reviews.store`,
 `workvm.full_suite`, `contexts.store`, `github.watch` with `MOVED`, `ci.area`, ...) or read from the
 plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
-flags such as `up_to_date`, the A38 check's `{run, head}` - references, never content. Of `head` only `ref` and `sha`
+flags such as `up_to_date`, a pull request's state `open` or `closed` (#2439), the A38 check's `{run, head}` -
+references, never content. Of `head` only `ref` and `sha`
 (`references`). Every other type keeps `{}`. A key read in SQL that is not listed here fails
 `test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
 `test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
@@ -368,7 +371,10 @@ RESULT_KEYS = {
         frozenset({"written"}),
     ),
     "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
-    "review.verdict": (frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}), frozenset()),
+    "review.verdict": (
+        frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),
+        frozenset({"review_record"}),
+    ),
 }
 """The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request` and
 of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,
@@ -421,6 +427,18 @@ async def task_commits(conn: AsyncConnection[Any], task_id: str) -> set[str]:
     )
     found = {created_commit(str(row[0]), row[1]) for row in await cur.fetchall()}
     return {sha for sha in found if sha is not None}
+
+
+async def commit_result(conn: AsyncConnection[Any], task_id: str, sha: str) -> dict[str, Any] | None:
+    """The result of the task's succeeded `github.commit` that created `sha` **on this device**, the newest first; the
+    one of another device is `results.commit_result`."""
+    cur = await conn.execute(
+        "SELECT result FROM runner.operation WHERE task_id = %s AND type = 'github.commit' AND state = 'succeeded'"
+        " AND result->>'commit_sha' = %s ORDER BY id DESC LIMIT 1",
+        (task_id, sha),
+    )
+    row = await cur.fetchone()
+    return None if row is None else dict(row[0])
 
 
 async def lock_session(conn: AsyncConnection[Any], session_id: str) -> None:

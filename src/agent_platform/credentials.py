@@ -255,11 +255,33 @@ KAS_LOGIN_RE = re.compile(r"[a-z0-9]{1,32}")
 """A KAS login (`contracts/credentials/kas.json`), the name of the account at the mail provider (`w0…`)."""
 
 
+KAS_FIELDS = frozenset({"login", "password"})
+TAKEOVER_FIELDS = frozenset({"by", "run", "until"})
+"""The reservation of `subscriptions mailbox --from-kas` in the organization's `kas` record (`kas_mailbox`): who holds
+it (`by`, a principal ID), the run (`run`, a UUIDv7 of that run) and when it ends (`until`, a time of the record's
+form); no secret."""
+
+
+def valid_takeover(value: object) -> bool:
+    """The optional field `takeover` of `contracts/credentials/kas.json` (`TAKEOVER_FIELDS`)."""
+    if not isinstance(value, dict) or set(value) != TAKEOVER_FIELDS:
+        return False
+    if not all(isinstance(value[key], str) and is_uuid7(value[key]) for key in ("by", "run")):
+        return False
+    try:
+        parse_time(value["until"])
+    except (CryptoError, TypeError, ValueError):
+        return False
+    return True
+
+
 def valid_kas(body: dict[str, Any]) -> bool:
-    """A body of `contracts/credentials/kas.json`: the login of a KAS account and its password."""
+    """A body of `contracts/credentials/kas.json`: the login of a KAS account and its password, and optionally the
+    reservation of a running takeover (`takeover`, `valid_takeover`)."""
     password = body.get("password")
+    fields = set(body)
     return (
-        set(body) == {"login", "password"}
+        (fields == KAS_FIELDS or (fields == KAS_FIELDS | {"takeover"} and valid_takeover(body["takeover"])))
         and _text(body["login"], KAS_LOGIN_RE)
         and isinstance(password, str)
         and 1 <= len(password) <= 1024
@@ -359,7 +381,10 @@ def _personal_rules(body: dict[str, Any]) -> bool:
     return set(body) == {"text"} and valid_rules(body["text"])
 
 
-PROGRAM_SUBSCRIPTION_FIELDS = frozenset({"token", "refresh_token", "account_id", "expires_at", "kind", "relogin"})
+PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
+    {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email"}
+)
+PROGRAM_RELOGIN = ("renewal_refused", "logged_out")
 LONG_TOKEN_RE = re.compile(r"[!-~]{1,16384}")
 ACCOUNT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
@@ -367,10 +392,14 @@ ACCOUNT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 def valid_program_subscription(body: dict[str, Any]) -> bool:
     """A body of `contracts/credentials/openai_subscription.json`: the second agent program's login - a pasted token
     with its expiry when the login names one, or the program's device-code login (`kind` `oauth_login` with the
-    refresh token and the account), and `relogin` once a renewal was refused (no token then)."""
+    refresh token and the account), and `relogin` once a renewal was refused or an admin logged it out (no token then);
+    `name`, `note` and `email` are its owner's own words for it (ADR-1882, amendment of 2026-12-24)."""
 
     def fits(name: str, check: Callable[[object], bool]) -> bool:
         return name not in body or check(body[name])
+
+    def words(value: object, most: int) -> bool:
+        return isinstance(value, str) and 1 <= len(value) <= most and all(char >= " " for char in value)
 
     return (
         set(body) <= PROGRAM_SUBSCRIPTION_FIELDS
@@ -380,7 +409,10 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
         and fits("account_id", lambda value: _text(value, ACCOUNT_ID_RE))
         and fits("expires_at", _time)
         and fits("kind", lambda value: value == "oauth_login")
-        and fits("relogin", lambda value: value == "renewal_refused")
+        and fits("relogin", lambda value: isinstance(value, str) and value in PROGRAM_RELOGIN)
+        and fits("name", lambda value: words(value, 64))
+        and fits("note", lambda value: words(value, 500))
+        and fits("email", is_email)
     )
 
 

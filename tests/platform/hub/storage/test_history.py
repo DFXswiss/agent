@@ -16,6 +16,7 @@ import hashlib
 import re
 import secrets
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,21 @@ def _events(kept: Kept) -> int:
     return 1 | before | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
 
 
+CONDITION_LEAVES_OUT: dict[str, tuple[str, ...]] = {
+    # 20261223113814_guest_link (#2235) fires on `enrolled_at` or `ended_at` alone and keeps `end_reason` as a watched
+    # column: both writers (guestlink/store.py `_SUPERSEDE`, `_END`) set it only with `ended_at` from NULL, and the
+    # check `(ended_at IS NULL) = (end_reason IS NULL)` ties the two, so no change of it passes the condition unseen
+    "guest_link_history": ("end_reason",),
+}
+"""Watched columns a trigger's condition leaves out because a change of another watched column always comes with
+theirs; the catalog keeps them watched, as the trigger's arguments do."""
+
+
+def _changed_condition(name: str, kept: Kept) -> str:
+    left_out = CONDITION_LEAVES_OUT.get(name, ())
+    return replace(kept, watched=tuple(c for c in kept.watched if c not in left_out)).changed_condition()
+
+
 def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
     found = _triggers(owner, "keep_row")
     expected = {(table, f"{table}_{kept.suffix}"): kept for table, triggers in HISTORY.items() for kept in triggers}
@@ -102,7 +118,7 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             # an update that changed a watched column, only for a trigger of updates alone (NEW is no delete's)
             assert kept.events == "UPDATE", name
             assert kept.watched, name
-            assert f" FOR EACH ROW {kept.changed_condition()} EXECUTE " in definition, definition
+            assert f" FOR EACH ROW {_changed_condition(name, kept)} EXECUTE " in definition, definition
         else:
             assert " WHEN " not in definition, definition
             assert kept.changed_condition() == "", name
@@ -110,9 +126,15 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
         for sel_kind, _ in kept.sel:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
             assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
-    # `hub` only where a table names it: the hub-wide tables
+    # `hub` only where a table names it: the hub-wide tables (the community, ADR-069; the images of the VMs, ML-05)
     hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
-    assert hub_wide == {"community_member", "community_moderator", "community_request"}
+    assert hub_wide == {
+        "community_member",
+        "community_moderator",
+        "community_request",
+        "vm_image_build",
+        "vm_image",
+    }
     assert history.trigger_names()["credential"] == ("credential_history_rules", "credential_history")
     # only the credential records run before the change (their cascade children name their owner through them)
     assert {table for table, found in HISTORY.items() for kept in found if kept.timing != "AFTER"} == {"credential"}
@@ -181,6 +203,9 @@ NEVER_REMOVED = frozenset({"kept", "additive"})
 DYNAMIC = {
     # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
     "backup/restore.py": "seeded tables only",
+    # `agent-hub reports-reset` deletes the six projection tables of the reports by name, each `projection` in
+    # `EXEMPT` (ADR-906 section 7, migration 20261219174310_reports; the open E-66 deviation of KONZEPT part D)
+    "reports/projection.py": "the six report projection tables only",
 }
 MANUAL_CLEANUP = {
     # the owner's manual cleanup (E-67: "Manuelles Löschen zum Aufräumen ist erlaubt"): `agent-hub storage-cleanup
@@ -987,6 +1012,21 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",
+        # ADR-1821 section 12: a read of the overview that changes nothing but its times (20261224111936_release_page)
+        "release_overview",
+        # ADR-1821 section 13: a re-read of the canary branch that changes nothing but its time
+        # (20261224114757_release_canary)
+        "release_canary",
+        # ADR-1316 D-2: a read of a linked pull request that changes nothing but its times
+        # (20261222193000_pr_link_pull)
+        "pr_link_pull",
+        # ADR-1316 D-2: an answer or failed ask of the installation's repositories that changes only its times
+        # (20261222193000_pr_link_pull)
+        "installation_reach",
+        # the pull requests outside the core repositories: overwritten by the next registration and by a stored review
+        # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull), nor one
+        # that changes nothing but the time of the hub's read (`read_at`, 20261224101011_pull_record_pull_hub)
+        "pull_record_pull",
     }
 
 

@@ -88,6 +88,12 @@ describe('helpers', () => {
     expect(needsUnlock('/monitors')).toBe(true);
     expect(needsUnlock('/monitors/all')).toBe(true);
     expect(needsUnlock('/monitorsx')).toBe(false);
+    // the approval page of a deploy request and its sub-page, in every spelling the router opens
+    expect(needsUnlock(`/deploy/t/${'a'.repeat(64)}`)).toBe(true);
+    expect(needsUnlock(`/deploy/t/${'a'.repeat(64)}/keys`)).toBe(true);
+    expect(needsUnlock(`/Deploy/t/${'a'.repeat(64)}`)).toBe(true);
+    expect(needsUnlock(`/DEPLOY/t/${'a'.repeat(64)}/keys`)).toBe(true);
+    expect(needsUnlock('/deployx')).toBe(false);
     expect(loginTarget('/o/x', '?a=1')).toBe('/login?next=%2Fo%2Fx%3Fa%3D1');
     expect(safeNext('/o/x')).toBe('/o/x');
     expect(safeNext('//evil.example')).toBeNull();

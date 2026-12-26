@@ -180,6 +180,13 @@ export interface WorkFields extends HubFields {
   /** The start and the due date, calendar days `YYYY-MM-DD`, null for none (ADR-906 section 5; WM-09, the page WM-22). */
   readonly start_date?: string | null;
   readonly due_date?: string | null;
+  /** The write-only move of the task before or after another task (ADR-906 section 3; WM-05): a drop on a board's
+   *  column sends it with the status in one request (WM-20). */
+  readonly rank?: { readonly before_task_id: string } | { readonly after_task_id: string };
+  /** The sprint of the task, null for the backlog, and its story points, null for none (ADR-906 section 4; WM-07, the
+   *  pages WM-21). */
+  readonly sprint_id?: string | null;
+  readonly points?: number | null;
 }
 
 /** A captured task ready to send; keep it to retry with the same IDs. */
@@ -196,6 +203,9 @@ export interface PreparedCapture {
     readonly topic_id?: string;
     /** `todo` while the hub has the task handling on (ADR-1012); absent otherwise. */
     readonly handling?: 'todo';
+    /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
+     *  has `task_todos` on); absent without a list. */
+    readonly todos?: readonly unknown[];
   };
 }
 
@@ -267,7 +277,20 @@ export async function sendCapture(context: TasksContext, prepared: PreparedCaptu
   // an answer after a sign-out writes nothing into the next person's store
   if (context.store.generation !== generation) return answer.task;
   putTasks(context.store, [answer.task]);
-  await readOwn(context, prepared.org, prepared.wg, prepared.body.events, answer.events);
+  // the task's own events and the texts of the order's to-dos (`orderTodos.ts`) with the positions of the answer's
+  // `events` and `todos`, in one ingestion under the generation checked above: a sign-out while it runs adds no event
+  // of this session to the next one's store
+  const events = prepared.body.events;
+  const todos = prepared.body.todos ?? [];
+  const results = (list: unknown, count: number): unknown[] =>
+    Array.from({ length: count }, (_, index) => (Array.isArray(list) ? list[index] : undefined));
+  await readOwn(
+    context,
+    prepared.org,
+    prepared.wg,
+    [...events, ...todos],
+    [...results(answer.events, events.length), ...results(answer.todos, todos.length)],
+  );
   return answer.task;
 }
 
@@ -430,17 +453,21 @@ export function editMeta(
 /**
  * "Start agent": `text` as the task's first prompt – after the execution device step of the send sequence (a workgroup
  * without a device gets one where the user may assign it, `ensureDevice`) – returns the new main session's ID and
- * reloads the row. `onAssigning` is called when an assignment starts.
+ * reloads the row. `onAssigning` is called when an assignment starts, `onPosting` right before the prompt goes to the
+ * hub (`POST /v1/tasks/{task}/prompts`), after the device step, and awaited: what it throws ends the start with nothing
+ * sent. A failure before it sent nothing, one after it may have started the agent (`answerInDoubt` of `send.ts`).
  */
 export async function startAgent(
   context: TasksContext,
   task: TaskRow,
   text: string,
   onAssigning?: () => void,
+  onPosting?: () => void | Promise<void>,
 ): Promise<string> {
   writerState(context, task.org_id, task.wg_id);
   const event = await prepareFollowUp(context, task, text);
   await ensureDevice(context, task.org_id, task.wg_id, onAssigning);
+  await onPosting?.();
   const session = await sendFollowUp(context, task, event);
   await loadTask(context, task.task_id).catch(() => null);
   return session;

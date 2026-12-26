@@ -78,6 +78,7 @@ FORBIDDEN_GROUPS = {
     "subagents": ["subagent.request", "subagent.instruct", "subagent.stop"],
     "questions and agreements as operations": ["human.question", "human.approval", "person.request"],
     "the task itself": ["task.set_title", "task.complete", "task.mode"],
+    "tasks captured as an operation": ["task.capture"],
     "acting in the browser": ["browser.input"],
 }
 

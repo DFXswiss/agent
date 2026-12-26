@@ -6,17 +6,58 @@
     ["to_owner", "uuid"],
     ["state", "text"],
     ["reason", "text"],
-    ["updated_at", "timestamp with time zone"]
+    ["updated_at", "timestamp with time zone"],
+    ["further", "boolean"],
+    ["done_seq", "integer"],
+    ["further_kind", "text"]
   ],
   "primary_key": ["transfer_id", "credential_id"],
+  "unique": [
+    "credential_id, done_seq) WHERE (state = 'done'::text"
+  ],
   "indexes": [
     "(credential_id)",
-    "(to_owner) WHERE (state = 'pending'::text)"
+    "(to_owner) WHERE (state = 'pending'::text)",
+    "(to_owner, further_kind) WHERE ((state = 'pending'::text) AND further)",
+    "(credential_id) WHERE (state = 'pending'::text)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["subscription_transfer_item_done_seq", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_done_seq"],
+    ["subscription_transfer_item_further", "A", ["row", "before", "insert"], "subscription_transfer_item_further"],
+    ["subscription_transfer_item_login_open", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_login_open"]
+  ],
   "notes": {
+    "columns": [
+      "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the mark of an item of a",
+      "further subscription; migration 20261223200001_transfer_login_replay_order: the completion order of a record's",
+      "done moves; ADR-1882 amendment, migration 20261224204425_transfer_item_program: the agent program of a further",
+      "subscription"
+    ],
     "primary_key": [
       "one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)"
+    ],
+    "unique": [
+      "ADR-1882 amendment, migration 20261223200001_transfer_login_replay_order: a record's done moves numbered once",
+      "each, its last one read as one entry"
+    ],
+    "indexes": [
+      "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the pending items of further",
+      "subscriptions towards an owner, the bound of a start, per agent program since",
+      "20261224204425_transfer_item_program; and, migration",
+      "20261223194021_subscription_transfer_item_one_pending, unique: at most one pending item per record (the second",
+      "review of #2311), which bounds the work of a deletion"
+    ],
+    "triggers": [
+      "the completion order of an item that becomes done, for every writer (ADR-1882 amendment, migration",
+      "20261223200001_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state); the mark of",
+      "a further subscription on insert, for every writer (ADR-1882 amendment, migration",
+      "20261223172212_subscription_transfer_item_further, for either program since",
+      "20261224093007_org_program_subscriptions and with its program since 20261224204425_transfer_item_program;",
+      "1 = row, 2 = before, 4 = insert); no move of a login while",
+      "its former owner has an active login request, for every writer (Review 2 of #2325, the same migration",
+      "20261223200001_transfer_login_replay_order, bound or not since 20261223233051_transfer_login_open_any; 1 = row,",
+      "2 = before, 4 = insert, 16 = update of state)"
     ],
     "writer": [
       "never deleted (E-66, ADR-1892)"

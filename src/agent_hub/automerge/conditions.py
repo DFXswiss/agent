@@ -10,6 +10,10 @@ It fails closed: a value it does not know never passes. Every flag must be exact
 state exactly one of the passing words; anything else - an unknown word, a missing fact, a count of the wrong type - is
 the condition's reason.
 
+- `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request carries a label `waits-for:<login>`, or
+  its line `Merge order` names an earlier pull request that is still open. They come before `draft`, so a held draft
+  shows what it waits for, and hold Ready as well as the merge, whoever asked for it (`ready_wanted`,
+  `agent_hub.operations.readying.refusal_of`).
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
@@ -27,7 +31,8 @@ the condition's reason.
 - `review2`: only `clean` passes - a counted second run whose block names exactly this head with the integer defects 0
   (a second run of an older head the guard lets cover it is `missing`, owner decision of 2026-12-15, DFXswiss/app#1983);
   `defects`, `missing` and `waived` (the word of an older runner for an opener of `one_review_authors` without a second
-  run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153).
+  run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153). Where Review 2 follows the merge
+  (`Conditions.review2_after`, ADR-1153 amendment of 2026-12-24) it holds nothing, whatever it says.
 - `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
   and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
   documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
@@ -62,6 +67,12 @@ class - in the owner's words of 2026-12-16, "der hub hat keine inteligenz, der k
 erkennen" - and merges once every mechanical condition after `not_eligible` holds: both reviews clean at the head, the
 checks green, no conflict, no protected path, no release, no draft, not set off.
 
+With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
+hub merges every finished pull request into an allowed base once every condition after `not_eligible` holds, as under a
+merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER` Review 2 then
+follows the merge (`Conditions.review2_after`): Review 1 and the checks decide, and a draft leaves draft only once its
+checks passed (`ready_wanted`), since nothing but them is left to wait for.
+
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
 failed but the verdicts on A38 (`red_checks` exactly `False`: the gate's `agent/approval` and the guard's status, which
@@ -86,6 +97,8 @@ REASONS = (
     "unread",
     "not_eligible",
     "closed",
+    "waits_for",
+    "earlier_open",
     "draft",
     "fork",
     "release_base",
@@ -195,6 +208,18 @@ class Facts:
     head_sha: str | None = None
     """The head in the clear, of the hub's own facts of a core repository (ADR-1316 P5, `hubfacts.facts_of`): the
     orders name it, so the device checks the head without a key of its own."""
+    class_owed: str | None = None
+    """The declared class whose mechanical checks hold in a build of the switch `records_decide`, owed the confirmation
+    of both counted review records (`review_columns.CLASS_OWED`): until they name it, `change_class` stays `none` with
+    `class_unconfirmed`; None in every other build. Read only by `review_columns.reviews_of`."""
+    draft_held_at: str | None = None
+    """The time a person set the pull request to draft, for a hold that holds (`draft_hold` `held`) in a build of the
+    switch `records_decide` (`review_columns.HELD_AT`): no review comment releases it there, the Review 1 record of
+    exactly the head newer than it does (`review_columns.released`); None in every other build."""
+    waits_for: bool = False
+    """A label `waits-for:<login>` as the deciding statement read it (`agent_hub.automerge.holds.FACTS`)."""
+    earlier_open: bool = False
+    """An earlier pull request the line `Merge order` names is open, read by the same statement."""
 
 
 def classed(facts: Facts) -> bool:
@@ -246,11 +271,19 @@ class Conditions:
     """A person's merge order covers the link (ADR-1433, `agent_hub.automerge.orders`): the head needs no class - the
     hub never judges the kind of a pull request - and every other condition holds as for any link. Never stored with
     the link's conditions (`store.conditions_json`); the hub sets it from the orders when it reads the link."""
+    self_merge: bool = False
+    """The hub merges every finished pull request by itself (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`):
+    the head needs no class, every other condition holds. Never stored with the link's conditions; the hub sets it from
+    the switch when it reads the link or the request."""
+    review2_after: bool = False
+    """Review 2 follows the merge of this pull request and does not hold it (`selfmerge.review2_after`, ADR-1153
+    amendment of 2026-12-24). Never stored with the link's conditions, as `self_merge`."""
 
 
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:
-    """`not_eligible` (module docstring): the head is in no class and no merge order covers the link."""
-    return conditions.merge_order is not True and not classed(facts)
+    """`not_eligible` (module docstring): the head is in no class, no merge order covers the link and the hub does not
+    merge every finished pull request by itself."""
+    return conditions.merge_order is not True and conditions.self_merge is not True and not classed(facts)
 
 
 def _release(facts: Facts) -> bool:
@@ -280,6 +313,8 @@ Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
     ("not_eligible", lambda facts, conditions, _now: _unclassed(facts, conditions)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
+    ("waits_for", lambda facts, _conditions, _now: facts.waits_for is not False),
+    ("earlier_open", lambda facts, _conditions, _now: facts.earlier_open is not False),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
     ("release_base", lambda facts, _conditions, _now: _release(facts)),
@@ -287,7 +322,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("draft_hold", lambda facts, _conditions, _now: facts.draft_hold != "none"),
     ("guard", lambda facts, _conditions, _now: _guard(facts)),
     ("review1", lambda facts, _conditions, _now: facts.review1 != "clean"),
-    ("review2", lambda facts, _conditions, _now: facts.review2 != "clean"),
+    ("review2", lambda facts, conditions, _now: facts.review2 != "clean" and conditions.review2_after is not True),
     ("checks", lambda facts, _conditions, _now: facts.checks != "success"),
     ("migrations", lambda facts, _conditions, _now: _migrations(facts)),
     ("not_mergeable", lambda facts, _conditions, _now: facts.mergeable is not True),
@@ -302,6 +337,13 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
 )
 """The conditions on the facts, in the order of `REASONS` after the reasons without facts (module docstring): each
 predicate is true while its condition is missing."""
+
+
+def waits(facts: Facts) -> str | None:
+    """What the pull request waits for: `waits_for` or `earlier_open` (module docstring), None without either."""
+    if facts.waits_for is not False:
+        return "waits_for"
+    return "earlier_open" if facts.earlier_open is not False else None
 
 
 def first_missing(
@@ -321,7 +363,8 @@ def first_missing(
 
 DISPATCH_AFTER = ("guard", "review2", "checks")
 """The first missing conditions under which the light checks may be started (`dispatch_wanted`): every condition
-before them holds - the pull request is open, no draft, no fork, into an allowed base and not held as a draft. The
+before them holds - the pull request is open, waits for nobody and for no earlier one (`waits`), is no draft, no fork,
+into an allowed base and not held as a draft. The
 gate's verdict (`guard`) stays red while a check the ruleset requires is missing, so it does not stop the start."""
 
 
@@ -347,8 +390,11 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     """The draft of the head should be marked ready for review (`store`, "Ready"): it is the first missing condition,
     no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed but the verdicts on A38
     (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
-    allowed base, no change requested, the text, no protected path, a merge method."""
+    allowed base, no change requested, the text, no protected path, a merge method. Where Review 2 follows the merge
+    (`Conditions.review2_after`) the checks passed as well."""
     if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
+        return False
+    if conditions.review2_after is True and facts.checks != "success":
         return False
     return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
 

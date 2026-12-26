@@ -421,8 +421,8 @@ Who may read the task reads the page; nobody else.
   `agent-platform task ci --task <task> --log` prints it, `--job <check_id|job_id>` prints one check, and a session of
   the task reads it with `get_task` and `ci` (or `ci_check`).
   The `ended` row of `ci.job` in the audit names the check (`check_id`) and its job (`job_id`).
-  To see more than the tail, run the command of the check again in a work VM of the task (`workvm_exec`) or as a
-  `test.run`, whose tail the result keeps.
+  To see more than the tail, run the command of the check again as a `test.run`, whose tail the
+  result keeps.
 - **Every check in the audit:** each check that ended has an `ended` row of `ci.job` (`result` its state, `check_id`,
   `job_id`, duration, cores), also one a person's `/agent-ci run` ordered again or the hub's retry schedule repeated;
   each accepted head an `accepted` row and each refused one a `refused` row.
@@ -555,6 +555,7 @@ Who may read the task reads the page; nobody else.
 A check whose Review 1 comment is there but that does not start says why in its status and in the aggregate `agent/ci`, with the time since when it waits (UTC); nothing waits silently as a plain "queued".
 `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by the same closed codes.
 
+- `queued: another heavy check of this pull request runs since HH:MM UTC` (`heavy`): a pull request has at most one heavy check running at a time; the next one starts when it ended.
 - `queued: no room for a <n>-core CI VM on this device (<reason>) since HH:MM UTC` (`room`): the device's admission keeps the VM; `<reason>` is `cpu`, `memory`, `disk`, `macos` or `turn` of the admission, `slot` (every slot taken) or `image` (no ready image and boundary); without `(<reason>)` the runner is older and answers only whether it fits.
   The check starts on the first tick (10 s) on which the device has room; a check is never moved to another device (ADR-631), so free room elsewhere does not help.
   Look at the device's VMs and its admission in the runner's log.
@@ -593,8 +594,7 @@ check), `failure`/`error` as soon as one check ended other than `passed` (the de
 once every check that ran passed and every light check of the definition has a run that passed, `error` "superseded by
 a newer head" when the head is superseded while a check was open or while its checks had ended but a light check never
 ran.
-The checks keep running separately and in parallel; their detail stays
-on the platform.
+The checks keep running separately, the light ones in parallel and the heavy ones of a pull request one after the other; their detail stays on the platform.
 Per repository of the configuration, `statuses` decides what GitHub gets:
 
 | `statuses` | GitHub gets |
@@ -654,9 +654,8 @@ Its GitHub workflows no longer hand anything over: since ADR-863 their heavy sui
 no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
-On the newest staging head a person starts them as the called workflows of `release suites`
-([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 9 and 11); no push, no gate and no pull request
-event starts them.
+No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+No push, no gate and no pull request event starts them.
 The platform CI of the repository is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
 leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
 section 6).
@@ -664,13 +663,13 @@ After that decision:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
    `checks`) and the release rules of the repository:
-   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,statuses=aggregate,release=develop>staging,release=staging>main`.
+   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,statuses=aggregate,release=develop>staging`.
+   Never add `release=staging>main` to this repository's entry: that rule starts every heavy check by itself (§11, ADR-1929), and here a heavy suite starts only on a person's order ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+   The release gate reads the light workflows of GitHub and needs no platform check of that pull request.
 2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
    `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
    Review 1 comment, and the page of the head shows their logs.
-   The one exception is the head of the release pull request `staging` -> `main`: with `release=staging>main` in the
-   entry its heavy checks start by themselves, once per head (§11, ADR-1929); leave that rule out of the entry to keep
-   the manual start there as well.
+   That holds for the head of the release pull request `staging` -> `main` as well, since the entry has no rule for it.
    A commit status that is not `success` keeps the pull
    request from becoming ready.
 
@@ -685,13 +684,14 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   (everything else; a check without `kind` is heavy).
   A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
-- The narrow exception of [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) concerns only the GitHub Actions light workflows a task in the working mode `coordinator` dispatches on push; this controller's checks stay held as the next point says.
+- A task in the working mode `coordinator` is no exception to the next point ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 - **No CI before Review 1** (ADR-902): no check of a pull request head, light or heavy,
   starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
   checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
   `source=github`).
-  Until then its status reads "waiting for the defect-free Review 1 comment of this head" and the head's
-  page shows `held`; no VM is asked for.
+  Until then its status reads "waiting for the defect-free Review 1 comment of this head" - where the review records
+  decide (docs/platform/pull-request-records.md) "waiting for a clean Review 1 record of this head", and only that
+  record starts it - and the head's page shows `held`; no VM is asked for.
   The label `ci` does not lift that hold, and a new head needs its own Review 1
   comment.
   Only a release rule's pull request is not held (`rule=release_rule`).
@@ -724,6 +724,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   A restart of the controller restores the end of such a heavy check and does not run it again; a person's new command does.
   The release pull request `develop` -> `staging`, every other release rule and every other pull request keep the manual start.
   A repository needs the rule `release=staging>main` in its `--repository` entry (section 2, "Release rule"); nothing else is configured.
+  The entry of `DFXswiss/agent` never gets it (section 10, [ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 - A newer head ends every check of the older head in the same poll (`superseded`).
 
 **Start a heavy check by hand.**

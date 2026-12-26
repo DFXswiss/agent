@@ -56,6 +56,20 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
 
+**One identity per prepared merge** (#2596): `github.merge_base` reads the head of the pull request where it is, while
+the merge commit and its push go where the acting identity writes, so all three act with one identity that writes the
+branch of the head. (a) The pre-check of `github.merge_base` raises `WriterNeeded` when the head is in the repository
+itself and the identity may only read it (its writes go to its fork, `fork.route`): `resolved` then takes the record of
+step 6 that writes the repository itself (`_writer`, `keyed_writer`) and checks again; an identity chosen explicitly or
+by a default is never replaced, and without such a record nothing can write the branch - both are `repo_read_only`
+with the next step, before the workspace changes. (b) `github.commit` with `merge: true` and the `github.push` of that
+commit act, after their own parameter and before every other step, with the identity the session's preparation was made
+with (`_prepared`, `merge_prep.acted`) while H may still use it and it opens; else the order goes on as above. (c) The
+merge commit of a head in the repository itself and its push never go to a fork: where the preparation's identity does
+not act (it was taken back, another one is named, or for the push the session has no preparation of the commit: it
+moved to another device, checked out again, or another session of the task made it) and the order gives an identity
+that may only read the repository, the pre-checks of both raise `WriterNeeded` as in (a).
+
 Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
 to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified
 logs make it a `cred` reader of H, or it is a certified platform device while the platform key can bring H's `CK` - a
@@ -105,7 +119,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -115,7 +129,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
 from agent_runner.crypto.log.platform import CERTIFIED
 from agent_runner.crypto.log.wraps import cred_readers
-from agent_runner.github import app, fork, ops, people, selection
+from agent_runner.github import app, fork, merge_prep, ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError, settings_for
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for, user_member
@@ -128,7 +142,8 @@ from agent_runner.sync.runtime import runtime
 FORBIDDEN = (
     "The GitHub identity may not be used for this task (another person's account than the task owner's, or a company"
     " account not enabled for this workgroup). Next step: choose another GitHub account or Automatic for the task on"
-    " its page, or ask an admin of the organization to enable the company account for this workgroup."
+    " its page, or ask an admin of the organization (human.question, reason missing_access) to enable the company"
+    " account for this workgroup."
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
@@ -154,6 +169,13 @@ NOT_READER = (
     ' `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app under Settings > Connected'
     " agents > Organizations to confirm; the catch-up then gives this device the owner's credentials). Until then a"
     " company account enabled for this workgroup can act (`github.list_identities`)."
+)
+USE_WRITER = (
+    " Next step: request the operation again with github_identity {identity} ({login}), which may write the repository."
+)
+NO_WRITER = (
+    " Next step: ask with human.question (reason missing_access) for write access of that account to the repository, or"
+    " for a company account of the organization that may write it, enabled for this workgroup."
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
@@ -181,6 +203,8 @@ class Resolved:
     """The GitHub account ID the primary record names (`user_id`; `primary` only)."""
     keyed: bool = False
     """The primary record holds a signing key itself (`primary` only, FIX-03)."""
+    chosen: bool = field(default=False, compare=False)
+    """An explicit choice or a default named the identity: the resolution never replaces it (`_writer`)."""
 
     def data(self) -> dict[str, Any]:
         return {
@@ -207,6 +231,15 @@ KEY_MISSING = (
 
 class Held(Exception):
     """A default that H may use but whose record cannot be read: the operation waits (module docstring)."""
+
+
+class WriterNeeded(Exception):
+    """A pre-check needs an identity that writes the repository itself, and the resolved one may only read it (module
+    docstring, "One identity per prepared merge"); `cause` is the sentence of the refusal without its next step."""
+
+    def __init__(self, cause: str) -> None:
+        super().__init__(cause)
+        self.cause = cause
 
 
 def not_connected() -> CheckFailed:
@@ -711,11 +744,58 @@ async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | No
     if own is not None and await own_signs(context, operation, session, book, own):
         return None
     found = await keyed_writer(context, operation, session, book, repo)
-    if found is None:
-        return None
-    item = found.found
-    user = str(acting.identity_user(operation))
+    return None if found is None else _acting_as(operation, found)
+
+
+def _acting_as(operation: Any, found: Keyed) -> Resolved:
+    """The resolution's answer for a record of `keyed_writer`."""
+    item, user = found.found, str(acting.identity_user(operation))
     return Resolved(item.id, item.owner, item.owner_kind, False, str(found.source), user, item.version)
+
+
+async def _writer(request: PrecheckRequest, found: Resolved, needed: WriterNeeded) -> Resolved:
+    """The identity that writes the repository itself in place of `found`, which may only read it (`WriterNeeded`,
+    module docstring): the record of `keyed_writer`; `repo_read_only` with the next step when there is none, or when
+    `found` was chosen - the refusal then names that record."""
+    context, operation, session = request.context, request.operation, request.session
+    repo = str(request.params["repo"])
+    book = await loaded(context)
+    writer = await keyed_writer(context, operation, session, book, repo, skip=found.identity_id)
+    if writer is None:
+        raise CheckFailed("repo_read_only", message=needed.cause + NO_WRITER)
+    if found.chosen:
+        step = USE_WRITER.format(identity=writer.found.id, login=writer.login)
+        raise CheckFailed("repo_read_only", message=needed.cause + step)
+    return _acting_as(operation, writer)
+
+
+async def _prepared(request: PrecheckRequest, book: OrgBook, user: str) -> Resolved | None:
+    """The identity the session's preparation was made with, for its merge commit and the push of that commit (module
+    docstring, "One identity per prepared merge"); None for every other operation, without such a preparation, or when
+    H may no longer use the record or it does not open (the order goes on: the merge commit of a head in the
+    repository and its push never go to a fork, `commit._merge_here`, `push._merge_here`)."""
+    context, operation, params = request.context, request.operation, request.params
+    merging = operation.type == "github.commit" and params.get("merge") is True
+    if not merging and operation.type != "github.push":
+        return None
+    commit = None if merging else str(params.get("commit_sha"))
+    async with store_session(context.pool) as conn:
+        kept = await merge_prep.acted(
+            conn, request.session.id, str(params.get("repo")), branch=str(params.get("branch")), commit_sha=commit
+        )
+    if kept is None:
+        return None
+    own = await primary(context, operation)
+    if own is not None and own.identity_id == kept:
+        return own
+    try:
+        found = await identities.meta(context, kept)
+        source = None if found is None else await usable_in(context, book, found, user=user, session=request.session)
+        if found is None or source is None or not await opens(context, operation, found):
+            return None
+    except (CheckFailed, HubRefusal, RecordRefused):
+        return None
+    return Resolved(found.id, found.owner, found.owner_kind, False, source, user, found.version)
 
 
 async def resolve(request: PrecheckRequest) -> Resolved:
@@ -729,14 +809,18 @@ async def resolve(request: PrecheckRequest) -> Resolved:
         raise not_connected()  # a subagent session whose identity is not known yet: wait for it
     book = await loaded(context)
     chosen = (("param", request.params.get("github_identity")), ("session", picked.session), ("task", picked.task))
+    prepared = None if chosen[0][1] is not None else await _prepared(request, book, user)
+    if prepared is not None:
+        return prepared
     for chosen_by, explicit in chosen:
         if explicit is not None:
-            return await _explicit(context, book, request, user, str(explicit), chosen_by=chosen_by)
+            named = await _explicit(context, book, request, user, str(explicit), chosen_by=chosen_by)
+            return replace(named, chosen=True)
     try:
         for default in (wg_default, org_default):
             found = None if default is None else await _default(context, book, request, user, default)
             if found is not None:
-                return found
+                return replace(found, chosen=True)
     except Held:
         raise not_connected() from None
     KEY_ABSENT.set(False)
@@ -798,27 +882,43 @@ def current() -> Resolved:
     return CURRENT.get()
 
 
+async def _hub_answered(resolution: Awaitable[Resolved]) -> Resolved:
+    """The resolution's answer; a hub that cannot be reached meanwhile is `upstream_error`."""
+    try:
+        return await resolution
+    except HubTransportError:
+        raise CheckFailed("upstream_error", message=HUB_FAILED) from None
+
+
 def resolved(check: Check) -> Check:
     """`check` after the resolution and the account check; its data gains `Resolved.data()` (`__wrapped__` is
-    `check`)."""
+    `check`). A check that needs an identity that writes the repository itself (`WriterNeeded`) runs once more with
+    that one (`_writer`)."""
+
+    async def checked(request: PrecheckRequest, found: Resolved) -> PrecheckResult:
+        await check_account(request.context, request.operation, found.data(), found.version)
+        token = CURRENT.set(found)
+        try:
+            result = await check(request)
+        finally:
+            CURRENT.reset(token)
+        return PrecheckResult(dedupe=result.dedupe, data={**result.data, **found.data()})
 
     @functools.wraps(check)
     async def run(request: PrecheckRequest) -> PrecheckResult:
         scans = SCANS.set({})  # one scan for keyed writers per pre-check (FIX-03)
         try:
+            found = await _hub_answered(resolve(request))
             try:
-                found = await resolve(request)
-            except HubTransportError:
-                raise CheckFailed("upstream_error", message=HUB_FAILED) from None
-            await check_account(request.context, request.operation, found.data(), found.version)
-            token = CURRENT.set(found)
+                return await checked(request, found)
+            except WriterNeeded as needed:
+                found = await _hub_answered(_writer(request, found, needed))
             try:
-                result = await check(request)
-            finally:
-                CURRENT.reset(token)
+                return await checked(request, found)
+            except WriterNeeded as needed:  # its right to write ended since `may_write` read it
+                raise CheckFailed("repo_read_only", message=needed.cause + NO_WRITER) from None
         finally:
             SCANS.reset(scans)
-        return PrecheckResult(dedupe=result.dedupe, data={**result.data, **found.data()})
 
     return run
 

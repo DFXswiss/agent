@@ -269,6 +269,9 @@ sentence names devices of an organization itself, that sentence holds.
     Built as an opt-in setting by pull request #1860: `LOGIN_SANDBOX=container`, the only setting that admits the runner on a Linux aarch64 host (`agent_runner.login.container`, central-executor.md §2).
     The container's network boundary as built: the browser reaches only HTTPS to a fixed list of the provider's sign-in hosts (`login.container.SIGNIN_HOSTS`), through a proxy of the executor that refuses every other name before it is resolved and every address that is not a public internet address.
     The login's mailbox is not on the list: the executor reads it over IMAP, never in the browser.
+    Amended 2026-12-24: the list also holds the hosts the sign-in pages embed (`login.container.EMBEDDED_HOSTS` and `EMBEDDED_HOST_RE`: the pages' scripts at `assets-proxy.anthropic.com` and `s-cdn.anthropic.com`, and the hCaptcha that attests the request for the sign-in mail).
+    They were read from the provider's sign-in page in the image's browser; refused, the page had no scripts and could request no sign-in mail.
+    They are destinations of the proxy only, never of a login's authorize URL.
     The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
     Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stays in force until a person has approved the activation of the container mode on the hub host.
 
@@ -537,6 +540,7 @@ changes.
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`, and `vnc.open` of `kind` `login`, ADR-106) to a central executor - for sessions on platform devices; devices of an organization are the
   recorded exception of section 6 until D-538-1.
+  The device request `github.release_review` of [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7 (2026-12-24) goes to a central executor only, as `model.check` does: no runner device ever takes it, neither of the platform nor of an organization.
   Registration, rights and dedupe at the hub do not change.
 - The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*` - whose
   MDM call goes to the central executor (section 2) -, task operations).
@@ -635,7 +639,7 @@ changes.
     - The runner also **checks** this content today, and the same step of P7 moves each check into the session's
       guest, which reads the parameters and the workspace anyway; from then they are made only there: the size of the VM from the `agent-resources` declaration of the script in the workspace
       ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the two refusals for a public repository
-      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`: a `test.run`
+      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), a `test.run`
       that concerns only public repositories, `repo_not_allowed`, and a `workvm_exec` of `agent a38 run` for one,
       `params_invalid`), the join of duplicate `test.run` requests by `kind`, `command`, `cwd`, `size`,
       `timeout_seconds` and the workspace digest (`workvm/testrun.py`; the guest hands a digest over these fields),
@@ -643,6 +647,7 @@ changes.
       makes them against the same contracts) and the
       hold of `agent a38 run` and `agent a38 job` before the Review 1 comment
       ([ADR-655](655-full-suite-after-review-1.md), `workvm/full_suite.py`).
+      The two refusals for a public repository were withdrawn on 2026-12-23 (addendum of ADR-552).
       The guest hands the runner the outcome as
       metadata next to the sealed parameters - the declared size with its reason, or the refusal code - and the runner
       acts on that; it no longer reads the script or the command.
@@ -1312,7 +1317,7 @@ The rule:
    The device asks for the events of the state kinds (`BEGIN_KINDS`: `settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) together with the scope's present position (`GET /v1/device/pull?heads=true`, both read in one snapshot).
    It hands them to their consumers through the unchanged checks (E1-E5, L10, the keys) and sets its cursor to the position, kept in `runner.inbox_start`.
    Those kinds are the latest state per object - a workgroup's settings, which may restrict rights; a task's title and agent name; the live whiteboard entries -, never the event stream of the scope.
-   A begin that fails moves nothing and is tried again; the device then has no cursor for the scope and takes none of its events.
+   A begin that fails or is cut off goes on with the next pull behind the last event it handled (`runner.inbox_begin`, since pull request #2750; before, it started again from the first event); until it ends the device has no cursor for the scope and takes no other event of it.
    A workgroup scope the device gets while a pull runs is left out of that pull and begun by the next one.
    The position is the hub's (rule E-76): an answer without it (an older hub) is such a failure and never a path of the device's own; at position 0 the device pulls the scope from its start.
 2. **The org scope** holds only state (profiles, the org whiteboard, the skill sources of every epoch, ADR-433 section 1) and is pulled from its start as before.

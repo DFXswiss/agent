@@ -173,10 +173,17 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
     found = {"head": {"ref": "fix", "sha": "a" * 40, "label": "o:fix", "repo": {"name": "r"}}, "body": "text"}
     assert records.references("github.get_pull_request", found) == {"head": {"ref": "fix", "sha": "a" * 40}}
     assert records.references("github.get_pull_request", {"head": "x"}) == {"head": "x"}
+    # #2439: the state of a pull request read, as `contexts.store.OPEN_NOW` finds it
+    assert records.references("github.get_pull_request", {"state": "closed", "title": "t"}) == {"state": "closed"}
+    issue = {"state": "open", "pull_request": True, "title": "t", "body": "text"}
+    assert records.references("github.get_issue", issue) == {"state": "open", "pull_request": True}
     assert records.references("loki.query", {"entries": [{"line": "x"}]}) == {}
     assert records.references("dfx.debug", {"rows": [{"id": 1}]}) == {}
     branch = {"branch": "work", "sha": "b" * 40, "fork": "me/r"}
     assert records.references("github.create_branch", branch) == branch
+    # of a push only the commit SHA (`contexts.involvement.head_of`); the rest of its result stays sealed
+    push = {"branch": "work", "sha": "c" * 40, "url": "https://github.com/o/r", "commits": [{"sha": "c" * 40}]}
+    assert records.references("github.push", push) == {"sha": "c" * 40}
 
 
 # `result->>'key'`, `result->'key'`, `result ? 'key'` (also with a table alias) in the runner's SQL
@@ -205,6 +212,8 @@ def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
         ("github.create_pull_request", "number"),
         ("github.create_pull_request", "existing"),
         ("github.rebase", "upstream"),
+        ("github.push", "sha"),  # `involvement.head_of`
+        ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),
     }
     source = Path(involvement.__file__).read_text(encoding="utf-8")

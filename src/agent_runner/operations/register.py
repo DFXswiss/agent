@@ -31,6 +31,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `person_request` (ADR-351): for a `person.request` that passed the local checks, the task the hub captures for the
   person when it accepts (`person_request`): a new task ID, the person, the urgency and the task's `task.meta`
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`);
+- `task_capture` (ADR-2778): for a `task.capture` that passed the local checks, the ignored entry - repository, list and
+  name - in plaintext, and who repairs it (`task_capture`): the task or pull request the request names, else a new task
+  ID and the task's `task.meta` sealed by this device. The hub's answer names the entry's target (`capture`,
+  `Decision.capture`), another one with `existing` when one was open already;
 - `label_ci` (ADR-983): for a type that sets labels (`github.label_ci.LABEL_TYPES`) that passed the local checks, the
   facts its pre-check read - whether the labels it leaves contain `ci`, whether the target carries `ci` now and
   whether a defect-free Review 1 names the pull request's current head -, and for a `web.request` whether it would put
@@ -75,6 +79,46 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `ready_target.hub_takes`). The hub decides Ready from its own facts and writes it itself; it answers
   `{accepted: true}` (`Decision.ready_target`, kept with the checks: the executor writes nothing) or the reason of its
   refusal (`Decision.ready_refused`).
+- `review_record` (pull request records): for a `review.verdict` that passed the local checks and names the parameter
+  `record`, the review's clear facts (`review_record.field`), only towards a hub with `limits.api` 12 or more
+  (`review_record.hub_takes`). The hub checks and stores the record itself (check H3f); it answers
+  `{accepted: true}` (`Decision.review_record`) or the reason it stored none (`Decision.record_refused`): with a
+  rejection the reason of its refusal, with an accepted verdict `not_core` or `not_kept`. The auto-merge class the
+  record names (`automerge_class`) goes with the facts only towards a hub with `limits.api` 14 or more
+  (`review_record.hub_takes_class`).
+- `local_ci_record` (pull request records): for a `github.comment` that passed the local checks and posts a local CI
+  report of schema `dfx-local-ci/v2`, the clear facts of its run (`local_ci_record.field`), only towards a hub with
+  `limits.api` 13 or more that publishes `limits.local_ci_record` true, which it does exactly while its switches
+  `pull_records` and `pull_records_local_ci` are on (`local_ci_record.hub_takes`). The hub checks and
+  stores the record itself (check H3g); an accepted answer names `{accepted: true}` (`Decision.ci_record`),
+  `{accepted: true, post: false}` while the record alone counts (`Decision.ci_alone`: no comment is posted) or the
+  reason it stored none (`Decision.ci_refused`), which a rejection names as well while the record alone counts.
+- `notice_record` (pull request records): for a `github.update_issue` or `github.update_pull_request` that passed the
+  local checks and names the parameter `notice`, the notice's clear facts (`notice_record.field`), only towards a hub
+  with `limits.api` 13 or more (`notice_record.hub_takes`). The hub checks and stores the session's
+  notice record itself (check H3h); it answers `{accepted: true}` or the reason it stored none
+  (`Decision.notice_refused`): with a rejection the reason of its refusal, with an accepted update `not_core` or
+  `not_kept`.
+- `release_record` (pull request records, kind `release`): for a `github.comment` that passed the local checks and names
+  the parameter `release_record`, its clear facts (`release_record.field`), only towards a hub that publishes
+  `limits.release_record` true (`release_record.hub_takes`). The hub checks and stores the record
+  itself (check H3f); it answers `{accepted: true, post}` or the reason it stored none (`Decision.release_record`),
+  which the pipeline keeps with the checks: with `post` false the executor posts no comment.
+- `visual_record` and `visual_comment` (the visual review as a record): for a `review.verdict` with the parameter
+  `visual`, the visual review's clear facts, and for a `github.comment` of a visual review comment its pull request
+  (`review_record.visual_field`), only towards a hub with `limits.api` 13 or more (`review_record.hub_takes_visual`).
+  The answer is `review_record` as above, `{accepted: true, decides: true}` when the record alone counts
+  (`Decision.record_decides`), and a comment the record replaces is refused (`visual_recorded`).
+  Every record field goes through one table (`operations.record_fields.KINDS`): whether the hub takes the kind now
+  (`record_fields.taken`), its facts (`record_fields.fields`), what the pipeline keeps of the answer and the sentence
+  of a refusal (`record_fields.kept`, `record_fields.refusal`).
+- `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
+  that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
+  hub with `limits.api` 11 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
+  `page_facts`, `pull_page.hub_takes`): with the switch off the registration names nothing more. The hub answers the
+  address of the pull request's page without its number while its switch is on and it coordinates the repository
+  (`Decision.pull_page`), which the pipeline keeps with the checks; the executor puts that line first in the text it
+  writes.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -106,10 +150,19 @@ from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import dispatch_facts as dispatch_pull
-from agent_runner.github import identity, label_ci, merge_release, ready_target, review_once
+from agent_runner.github import identity, label_ci, merge_release, pull_page, ready_target, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
-from agent_runner.operations import contentfree, records
+from agent_runner.operations import (
+    contentfree,
+    failures,
+    local_ci_record,
+    notice_record,
+    record_fields,
+    records,
+    release_record,
+    review_record,
+)
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import CheckFailed, known_code
 from agent_runner.operations.records import Operation
@@ -137,6 +190,12 @@ ORIGINAL_STATES = frozenset(
 )
 REFUSED = "refused"
 PERSON_REQUEST = "person.request"
+TASK_CAPTURE = "task.capture"
+REQUEST_TASK = "request_task_id"
+"""The key of the task the hub captured for a `person.request` in the registration answer."""
+CAPTURE_ANSWER = "capture"
+"""The key of the hub's answer to an accepted `task.capture` in the registration answer and in the operation's `checked`
+(the pipeline stores it, the executor returns it)."""
 MAC_REQUEST = "mac.request"
 MAC_TYPES = frozenset({MAC_REQUEST, "mac.release"})
 MAC_BOOKING = "mac_booking"
@@ -177,6 +236,8 @@ class Decision:
     """HTTP status of a `refused` request."""
     request_task_id: str | None = None
     """`person.request` (ADR-351): the task the hub captured for the person."""
+    capture: dict[str, Any] | None = None
+    """`task.capture` (ADR-2778): the target of the entry, `{target, existing?}`."""
     child_access: Order | None = None
     """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
     decision (`child_access_named` tells the two apart)."""
@@ -192,6 +253,9 @@ class Decision:
     names none (a hub before the field, or a runner that did not announce `vm.cpus`)."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
+    todo: dict[str, Any] | None = None
+    """`task.todo_*` (pull-request-records.md): the hub's answer, the result the executor returns (or its error); for
+    `task.complete` the hub's refusal while a to-do of the task is open, None otherwise."""
     merge_request: dict[str, Any] | None = None
     """`github.merge` (ADR-1905): the hub's answer - its merge request, or the refusal - which the executor returns."""
     mac_booking: dict[str, Any] | None = None
@@ -208,14 +272,58 @@ class Decision:
     ready_refused: str | None = None
     """A refusal of the Ready by check H3e: the hub's reason (`ready_target: {refused}`), whose sentence the session
     reads (`github.ready_target.message`)."""
+    review_record: bool = False
+    """`review.verdict` with `record`: the hub stored the review record its registration named (check H3f)."""
+    record_decides: bool = False
+    """`review.verdict` with `visual`: the hub stored the visual review record and it alone counts (`{accepted: true,
+    decides: true}`, switches `records_decide` and `pull_records_visual_review`), so the session posts no visual review
+    comment."""
+    record_refused: str | None = None
+    """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
+    refusal, with an accepted verdict `not_core` (the review stays a comment) or `not_kept` (the session rules say what
+    follows); the session reads its
+    sentence (`operations.review_record.message`)."""
+    ci_record: bool = False
+    """`github.comment` of a local CI report: the hub stored the local CI record its registration named (check H3g)."""
+    ci_refused: str | None = None
+    """The reason check H3g stored no local CI record (`local_ci_record: {refused}`): of an accepted comment, or of
+    the rejection while the record alone counts; the session reads its sentence (`operations.local_ci_record`)."""
+    ci_alone: bool = False
+    """The hub stored the local CI record and the record alone counts (`local_ci_record: {accepted: true, post:
+    false}`): the executor posts no comment (`github.comments`)."""
+    notice_refused: str | None = None
+    """The reason the hub kept no notice record of an update with `notice` (`notice_record: {refused}`): with a
+    rejection the reason of the refusal, with an accepted update `not_core` or `not_kept`; the session reads its
+    sentence (`operations.notice_record.message`)."""
+    release_record: dict[str, Any] | None = None
+    """`github.comment` with `release_record`: the hub's answer (`operations.release_record.parse`) - `{accepted, post}`
+    or `{refused}` with an accepted comment, `{refused}` with a rejection; None when it names none."""
+    review_ended: bool = False
+    """A refusal `params_invalid` of a `github.comment` or `web.request` by check H3b because the switch
+    `records_decide` is on and the review record decides (`review_ended: true`,
+    contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the session reads the sentence that names `review.verdict`
+    (`failures.REVIEW_ENDED`); without it the neutral reason."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
+    pull_page: str | None = None
+    """`github.create_pull_request` / `github.update_pull_request` (PR-2279): the address of the pull request's page
+    without its number, which the executor puts first in the text it writes; None when the hub answers none."""
+    mac_refused: str | None = None
+    """A refusal `workvm_unavailable` of a `mac.request` by the hub's step 5c (`mac_booking_refused`,
+    contracts/changes/MAC-BOOKING-REFUSED.md): `pending` or `elsewhere`, whose sentence the session reads
+    (`failures.MAC_REFUSALS`); None without it, the neutral reason."""
 
 
 OUTDATED = "runner_outdated"
 """The field of a refusal with the code `runner_outdated` (`{needs}`), answered only to a runner that announced
 `code.runner_outdated` (`agent_runner.sync.ws.FEATURES`)."""
+REVIEW_ENDED = "review_ended"
+"""The flag of a refusal by check H3b of a review comment the review record replaces (`Decision.review_ended`),
+answered only to a runner that announced `review.ended` (`agent_runner.sync.ws.FEATURES`)."""
+MAC_REFUSED = "mac_booking_refused"
+"""The reason of a refusal `workvm_unavailable` of a `mac.request` (`Decision.mac_refused`), answered only to a runner
+that announced `mac.refusal` (`agent_runner.sync.ws.FEATURES`)."""
 NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -305,6 +413,9 @@ async def build(
     dispatch_facts: bool = False,
     merge_targets: bool = False,
     ready_targets: bool = False,
+    taken: frozenset[str] = frozenset(),
+    todo_facts: bool = False,
+    page_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
@@ -315,7 +426,10 @@ async def build(
     the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
     `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`); `merge_targets`: the hub takes `merge_target` and asks
     its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905); `ready_targets`:
-    the hub takes `ready_target` (`github.ready_target.hub_takes`)."""
+    the hub takes `ready_target` (`github.ready_target.hub_takes`); `todo_facts`: the hub takes `task_todo` in a
+    `task.complete` (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch
+    `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279); `taken`: the kinds of record whose facts the hub
+    takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -391,13 +505,15 @@ async def build(
             models=review_models,
         )
         body.update(reviews if review_facts else {})
-        if op.type == PERSON_REQUEST:
-            body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
+        body.update(await capture_field(conn, sealer, op, at=at, params=params))
         body.update(mac_field(op.type, params) if mac_facts else {})
         body.update(
             milestone_fields(op.type, params, workgroup_key=key, epoch=epoch)
             | dispatch_fields(op.type, params, noted, workgroup_key=key, epoch=epoch, enabled=dispatch_facts)
             | ready_field(op.type, noted, workgroup_key=key, epoch=epoch, enabled=ready_targets)
+            | record_fields.fields(op.type, params, taken)
+            | todo_fields(op.type, params, complete=todo_facts)
+            | page_field(op.type, params, enabled=page_facts)
         )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
@@ -479,12 +595,46 @@ def mac_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
     return {MAC_BOOKING: {"duration_minutes": minutes} if isinstance(minutes, int) else {}}
 
 
+REASON_LINE = "\n\nWhy only a person can settle it (ADR-2194): {reason}"
+"""The line that carries the `reason` of a `person.request` to the person it asks: the end of the captured task's
+description, so the recipient sees why only a person can answer (ADR-2194, "Question gate"). The reason's name as the
+session gave it; which names count is the hub's rule, the device names none of its own (rule E-76)."""
+
+
+def described(params: Mapping[str, Any]) -> str:
+    """The description of the task captured for the person: the request's text, then its reason when it names one."""
+    text, reason = str(params["text"]), params.get("reason")
+    return text if not isinstance(reason, str) else text + REASON_LINE.format(reason=reason)
+
+
+async def capture_field(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The task an accepted registration captures, as the field of its type; empty for every other type."""
+    if op.type == PERSON_REQUEST:
+        return {"person_request": await person_request(conn, sealer, op, at=at, params=params)}
+    if op.type == TASK_CAPTURE:
+        return {"task_capture": await task_capture(conn, sealer, op, at=at, params=params)}
+    return {}
+
+
 async def person_request(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """The `person_request` of a checked `person.request` (ADR-351): a new task ID, the person, the urgency and the
-    task's `task.meta` `{title, description}` sealed and signed by this device, written once with the registration so
-    that every retry names the same task."""
+    """The `person_request` of a checked `person.request` (ADR-351): a new task (`new_task`; the description with the
+    request's reason, `described`), the person and the urgency."""
+    found = await new_task(conn, sealer, op, at=at, title=params["title"], description=described(params))
+    found["assignee_id"] = params["person"]
+    if "urgency" in params:
+        found["urgency"] = params["urgency"]
+    return found
+
+
+async def new_task(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, title: object, description: str
+) -> dict[str, Any]:
+    """The task a registration asks the hub to capture: a new task ID and the task's `task.meta` `{title, description}`
+    sealed and signed by this device, written once with the registration so that every retry names the same task."""
     task_id = uuid7()
     draft = event_draft(
         id=uuid7(),
@@ -495,14 +645,27 @@ async def person_request(
         task=task_id,
         kind="task.meta",
         ts=at,
-        body={"title": params["title"], "description": params["text"]},
+        body={"title": title, "description": description},
     )
     meta = await sealer.seal(conn, draft)
     if meta is None:
         raise NoKey(op.wg_id)
-    found: dict[str, Any] = {"task_id": task_id, "assignee_id": params["person"], "meta_event": meta}
-    if "urgency" in params:
-        found["urgency"] = params["urgency"]
+    return {"task_id": task_id, "meta_event": meta}
+
+
+ENTRY_LINE = "\n\nIgnored entry: `{entry}` in the {list} list of {repo}."
+"""The end of the description of a task that repairs an ignored entry: whoever works on it reads what it is about."""
+
+
+async def task_capture(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The `task_capture` of a checked `task.capture` (module docstring, ADR-2778): the entry and the target the request
+    names, else a new task (`new_task`; the description ends with the entry, `ENTRY_LINE`)."""
+    found = {name: params[name] for name in ("repo", "list", "entry", "task_id", "number") if name in params}
+    if "title" in params:
+        described_entry = str(params["text"]) + ENTRY_LINE.format_map(params)
+        found["new"] = await new_task(conn, sealer, op, at=at, title=params["title"], description=described_entry)
     return found
 
 
@@ -526,6 +689,39 @@ def milestone_fields(op_type: str, params: Mapping[str, Any], *, workgroup_key: 
     if op_type == "milestone.link_pr":
         tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), params["repo"], params["number"])
         return {"milestone_link": {"milestone_id": params["milestone_id"], "epoch": epoch, "tag": tag}}
+    return {}
+
+
+TODO_ANSWER = "todo"
+"""The key of the hub's answer to an accepted `task.todo_*`, and of its refusal of a `task.complete` while a to-do is
+open, in the operation's `checked` (the pipeline stores it, the executor returns it or fails with it)."""
+TODO_HUB_API = 10
+"""The `limits.api` of a hub that takes `task_todo` in a registration of `task.complete` (`hub_takes_todos`)."""
+TODO_FIELDS = {
+    "task.todo_list": ("after",),
+    "task.todo_add": (),
+    "task.todo_done": ("todo_id", "repo", "number", "head_sha"),
+    "task.todo_drop": ("todo_id",),
+}
+"""The to-do types (pull-request-records.md, switch `task_todos` of the hub) with the parameters they carry in clear;
+the text of `task.todo_add` stays sealed, and the to-do's ID is the operation's ID."""
+
+
+def hub_takes_todos(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `task_todo` in a registration of `task.complete` (`limits.api` `TODO_HUB_API` or more)."""
+    found = None if desired is None else desired.get("limits")
+    value = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(value, int) and not isinstance(value, bool) and value >= TODO_HUB_API
+
+
+def todo_fields(op_type: str, params: Mapping[str, Any], *, complete: bool) -> dict[str, Any]:
+    """The clear field `task_todo` of a checked to-do type, and of a `task.complete` towards a hub that takes it
+    (`complete`, `hub_takes_todos`): the hub answers a to-do type from it and refuses the completion while a to-do of
+    the task is open; empty for every other type."""
+    if op_type in TODO_FIELDS:
+        return {"task_todo": {name: params[name] for name in TODO_FIELDS[op_type] if name in params}}
+    if op_type == "task.complete" and complete:
+        return {"task_todo": {}}
     return {}
 
 
@@ -568,6 +764,14 @@ def ready_field(
     return {} if found is None else {ready_target.DATA: found}
 
 
+def page_field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:
+    """`pull_page` of a checked pull request write towards a hub that takes it with its switch on (`enabled`,
+    `github.pull_page.hub_takes`; PR-2279; empty otherwise and
+    for every other operation): the repository as the session named it (`github.pull_page.facts_of`)."""
+    found = pull_page.facts_of(op_type, params) if enabled else None
+    return {} if found is None else {pull_page.DATA: found}
+
+
 def _uuid(value: object) -> str:
     if not isinstance(value, str) or not UUID_RE.fullmatch(value):
         raise ValueError("uuid")
@@ -585,19 +789,47 @@ DECISION_FIELDS = frozenset(
         "child_profile",
         "child_access",
         "child_model",
-        "request_task_id",
+        REQUEST_TASK,
         "child_elsewhere",
         "child_vm_cpus",
         "milestone",
+        TODO_ANSWER,
+        CAPTURE_ANSWER,
         merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
         ready_target.DATA,
+        review_record.DATA,
+        local_ci_record.DATA,
+        notice_record.DATA,
+        release_record.DATA,
+        pull_page.DATA,
         OUTDATED,
+        REVIEW_ENDED,
+        MAC_REFUSED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED, MAC_REFUSED}
 """The fields of an accepted decision."""
+REFUSED_FIELDS = frozenset(
+    {
+        "state",
+        "replayed",
+        "error_code",
+        dispatch_pull.DATA,
+        ready_target.DATA,
+        review_record.DATA,
+        local_ci_record.DATA,
+        notice_record.DATA,
+        release_record.DATA,
+        OUTDATED,
+        REVIEW_ENDED,
+        MAC_REFUSED,
+    }
+)
+"""The fields of a rejected or denied decision; `local_ci_record` names the refusal of H3g while the record alone
+counts, `notice_record` the refusal of H3h, `release_record` the refusal of H3f (release), `review_ended` the end of a
+review comment by H3b."""
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
 form that this runner does not know yet (a newer hub's) is still the hub's decision: the operation ends at once with
@@ -626,6 +858,14 @@ def parse_booking(value: object) -> dict[str, Any] | None:
     return {"booking_id": value["booking_id"], "ends_at": ends, "minimum_hours": hours, "holder_seq": seq}
 
 
+def _mapping(value: object) -> Mapping[str, Any] | None:
+    """An answer object of the decision (`milestone`, `todo`, `merge_request`, `capture`), None when absent; ValueError
+    for one that is no object."""
+    if value is not None and not isinstance(value, Mapping):
+        raise ValueError("decision")
+    return value
+
+
 def parse_decision(data: Mapping[str, object]) -> Decision:
     """The hub's decision (`api/device-operations.response.json`); ValueError for anything else."""
     state = data.get("state")
@@ -637,18 +877,17 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             raise ValueError("decision")
         child = data.get("child_session_id")
         named = "child_profile" in data
-        captured = data.get("request_task_id")
+        captured = data.get(REQUEST_TASK)
         ordered = data.get("child_access")
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
-        milestone = data.get("milestone")
-        if milestone is not None and not isinstance(milestone, Mapping):
-            raise ValueError("decision")
-        merged = data.get(merge_release.ANSWER)
-        if merged is not None and not isinstance(merged, Mapping):
-            raise ValueError("decision")
+        milestone, todo, merged, assigned = (
+            _mapping(data.get(name)) for name in ("milestone", TODO_ANSWER, merge_release.ANSWER, CAPTURE_ANSWER)
+        )
         booked = parse_booking(data.get(MAC_BOOKING))
+        recorded, unrecorded = review_record.parse(data.get(review_record.DATA))
+        ci_stored, ci_unstored = local_ci_record.parse(data.get(local_ci_record.DATA))
         cpus = data.get("child_vm_cpus")
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
             raise ValueError("decision")  # a size of some class table, only with the child
@@ -664,10 +903,21 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_elsewhere=elsewhere is not None,
             child_vm_cpus=cpus,
             milestone=None if milestone is None else dict(milestone),
+            todo=None if todo is None else dict(todo),
             merge_request=None if merged is None else dict(merged),
+            capture=None if assigned is None else dict(assigned),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),
+            review_record=recorded,
+            record_decides=review_record.decides(data.get(review_record.DATA)),
+            record_refused=unrecorded,
+            ci_record=ci_stored,
+            ci_refused=ci_unstored,
+            ci_alone=data.get(local_ci_record.DATA) == local_ci_record.ALONE,
+            notice_refused=notice_record.parse_refused(data.get(notice_record.DATA)),
+            release_record=release_record.parse(data.get(release_record.DATA)),
+            pull_page=pull_page.parse(data.get(pull_page.DATA)),
         )
     if state == "duplicate":
         original = data.get("original")
@@ -683,20 +933,38 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, ready_target.DATA, OUTDATED}
-    if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
+    if set(data) - REFUSED_FIELDS or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
     needs = parse_outdated(data.get(OUTDATED))
     if needs is not None and code != OUTDATED:
         raise ValueError("decision")  # the contract: the field only with the code
+    ended = data.get(REVIEW_ENDED)
+    if REVIEW_ENDED in data and (ended is not True or (state, code) != ("rejected", "params_invalid")):
+        raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
+    mac_refused = data.get(MAC_REFUSED)
+    if MAC_REFUSED in data and (
+        mac_refused not in failures.MAC_REFUSALS or (state, code) != ("rejected", "workvm_unavailable")
+    ):
+        raise ValueError("decision")  # the contract: pending or elsewhere, only on a rejection workvm_unavailable
     return Decision(
         str(state),
         error_code=known_code(code),
         dispatch_refused=refused,
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
+        record_refused=review_record.parse_refused(data.get(review_record.DATA)),
+        ci_refused=local_ci_record.parse_refused(data.get(local_ci_record.DATA)),
+        notice_refused=notice_record.parse_refused(data.get(notice_record.DATA)),
+        release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),
+        review_ended=ended is True,
+        mac_refused=None if mac_refused is None else str(mac_refused),
     )
+
+
+def _refusal(reason: str | None) -> dict[str, Any] | None:
+    """The kept form of a rejection's `release_record` (`{refused}`), None without one."""
+    return None if reason is None else {"refused": reason}
 
 
 class Registrar:

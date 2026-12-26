@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -16,10 +17,16 @@ from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, concat_sequences, disco
 from agent_hub.scheduler import jobs, load, reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import NoPlacement, Placement
-from agent_hub.sessions import transitions
+from agent_hub.sessions import model_retry, transitions
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.failover.test_keyless import EPOCH, _check, _wrap
+from tests.platform.hub.failover.test_outdated import _monitor_on
+from tests.platform.hub.failover.test_sweep import two
+from tests.platform.hub.orgs.support import World, new_id
+from tests.platform.hub.starts.support import agent
 from tests.platform.hub.tasks.support import CAPACITY, Desk, hints
+
+__all__ = ["two"]
 
 
 def test_candidates_come_from_assignments_presence_capacity_and_vms(desk: Desk) -> None:
@@ -177,7 +184,9 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
     desk.online(desk.scene.device)
     scheduler_signals._context.clear()  # the tasks route bound it
     signals.emit("device.presence", device_id=UUID(desk.scene.device.id), online=1)
-    assert scheduler_signals._pending == []
+    # ADR-2431: the attempts a credential write left for the worker wait for the job's `catch_up` as well
+    signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
+    assert not scheduler_signals._pending
 
     class Closed:
         closed = True
@@ -187,6 +196,7 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
 
     scheduler_signals.bind(Context())
     signals.emit("device.capacity", device_id=UUID(desk.scene.device.id))
+    signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
     scheduler_signals.wait()
     assert desk.session(session)["device_id"] is None
 
@@ -206,6 +216,63 @@ def test_a_failing_reschedule_is_logged(
     assert "could not be re-scheduled" in caplog.text
 
 
+def test_a_failing_model_retry_is_logged(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-2431: the attempts a credential write left for the worker (`model_retry.continue_later`) that cannot be
+    created are logged; the job's `catch_up` creates them later."""
+
+    def broken(*_args: Any) -> int:
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(model_retry, "continue_later", broken)
+    scheduler_signals.bind(desk.hub.app.state.hub)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
+        scheduler_signals.wait()
+    assert "the attempts after a model credential could not be created" in caplog.text
+
+
+def test_a_failing_catch_up_is_logged_and_the_sweep_still_places(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: Any) -> int:
+        raise RuntimeError("database gone")
+
+    _, session = waiting(desk)
+    desk.online(desk.scene.device)
+    monkeypatch.setattr(model_retry, "catch_up", broken)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        assert jobs.sweep(desk.hub.app.state.hub) == 1
+    assert "could not be caught up" in caplog.text
+    assert desk.session(session)["device_id"] == desk.scene.device.id
+
+
+def test_a_failing_signal_entry_is_logged_and_the_drain_goes_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2046 at 47552016, finding 1: an entry whose work raises is logged as `scheduler.signal_failed`,
+    the drain runs the next entry, and it ends with nothing pending and no drain left."""
+    ran: list[tuple[str, tuple[Any, ...]]] = []
+
+    def run(where: str, params: tuple[Any, ...]) -> None:
+        if where == reschedule.BY_DEVICE:
+            raise RuntimeError("signal work broken")
+        ran.append((where, params))
+
+    device, wg = UUID(int=1), UUID(int=2)
+    monkeypatch.setitem(scheduler_signals._context, "hub", object())
+    monkeypatch.setattr(scheduler_signals, "run", run)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        scheduler_signals.on_device("device.presence", {"device_id": device})
+        scheduler_signals.on_workgroup(wg)
+        scheduler_signals.wait()
+    assert "scheduler.signal_failed work=run" in caplog.text
+    assert ran == [(reschedule.BY_WG, (wg,))]
+    assert not scheduler_signals._pending
+    assert not scheduler_signals._drain
+
+
 def test_registrations_are_discovered() -> None:
     subscribers = dict(discover(SIGNAL_SUBSCRIBERS))["scheduler"]
     assert set(subscribers) == {
@@ -216,10 +283,104 @@ def test_registrations_are_discovered() -> None:
         "device.retired",
         "log.appended",
         "credit.changed",
+        "sessions.waiting",  # ADR-2431: a request that left waiting sessions of its workgroup for the worker
+        "sessions.model_retry",  # ADR-2431: a credential write that left attempts of the owner's tasks for the worker
     }
     names = [job.name for job in check_jobs(concat_sequences(JOBS))]
     assert "scheduler.reschedule" in names
     assert jobs.JOBS[0].interval_seconds == 15.0
+
+
+def _waiting_monitor(desk: Desk, epoch: int) -> tuple[str, str]:
+    """A monitor task whose main session waits for a device, with a published check sealed under `epoch`; both devices
+    online afterwards, the scene's device with the lower score."""
+    desk.offline(desk.scene.device)
+    desk.offline(desk.scene.other_device)
+    task, session = desk.started()
+    assert desk.session(session)["device_id"] is None
+    _monitor_on(desk, task, check_version=1)
+    _check(desk, task, session, epoch)
+    desk.online(desk.scene.device, load=(10, 20))
+    desk.online(desk.scene.other_device, load=(60, 20))
+    return task, session
+
+
+def _decided(desk: Desk, task: str) -> str:
+    """The device `load.decide` gives a new session of the task now."""
+    online = desk.hub.app.state.hub.config.device_online_seconds
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        decision = load.decide(
+            connection,
+            desk.wg,
+            desk.hub.clock(),
+            online,
+            owner=desk.scene.writer.id,
+            task=task,
+            model=load.task_model(connection, task),
+        )
+    assert isinstance(decision, Placement)
+    return decision.device_id
+
+
+def test_the_worker_places_a_monitor_only_where_its_check_s_epochs_are_held(two: Desk) -> None:
+    """Finding 2 of Review 1 at 30a48f7 (ADR-940 section 5, ADR-2431): the worker's placement of a waiting monitor
+    session (`reschedule._one`, `load.with_monitor_keys`) passes over the device without the wrap of its check's
+    epoch, although that device has the lower score and is `load.decide`'s choice without the rule, and places it on
+    the device that holds the epoch. While no device holds it, the worker places it where `load.decide` places a new
+    session of the task (the monitor never waits for a device that may never come)."""
+    low, high = two.scene.device, two.scene.other_device
+    context = two.hub.app.state.hub
+    scheduler_signals.bind(context)
+    task, session = _waiting_monitor(two, EPOCH)
+    assert _decided(two, task) == low.id  # nobody holds the epoch: the lower score
+    _wrap(two, high)
+    assert _decided(two, task) == high.id
+    scheduler_signals.on_workgroup(UUID(two.wg))
+    scheduler_signals.wait()
+    assert two.session(session)["device_id"] == high.id
+    # a monitor whose check's epoch no device holds: where `load.decide` places a new session of it
+    other_task, other = _waiting_monitor(two, EPOCH + 1)
+    expected = _decided(two, other_task)
+    scheduler_signals.on_workgroup(UUID(two.wg))
+    scheduler_signals.wait()
+    assert two.session(other)["device_id"] == expected
+    assert two.task(other_task)["state"] == "starting"
+
+
+def test_a_waiting_session_goes_to_the_device_that_keeps_the_parked_orchestrator(desk: Desk) -> None:
+    """ADR-940 section 7: the main session of a hosted orchestrator waited for a device while the state of its parked
+    predecessor lies on the busier one: the worker (`reschedule._one`) prefers that device to the lower score."""
+    keeper, cool = desk.scene.device, desk.scene.other_device
+    task, session = waiting(desk)
+    now, owner, ended = desk.hub.clock(), desk.scene.writer.id, new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, state_reason,"
+        " created_at, ended_at) SELECT %s, task_id, org_id, wg_id, owner_id, %s, 0, 'failed', 'device_failed', %s, %s"
+        " FROM hub.session WHERE id = %s",
+        ended,
+        keeper.id,
+        now - timedelta(hours=2),
+        now - timedelta(hours=1),
+        session,
+    )
+    desk.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+        task,
+        owner,
+        now,
+    )
+    desk.online(keeper, load=(60, 20))
+    desk.online(cool, load=(10, 20))
+    assert _decided(desk, task) == cool.id  # nothing parked yet: the lower score
+    parked = agent(cast(Any, SimpleNamespace(desk=desk, hub=desk.hub, scene=desk.scene)), owner, ended)
+    desk.execute(
+        "UPDATE hub.agent SET vm_claim = 'missing', vm_claim_at = %s, vm_claim_missing_since = %s WHERE id = %s",
+        now,
+        now,
+        parked,
+    )
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 1
+    assert desk.session(session)["device_id"] == keeper.id
 
 
 def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:

@@ -1,13 +1,15 @@
 """U-HUB-release (ADR-1821 section 5): the merge executor writes a merge into `main` of `dfxswiss/agent` only for a
-request of origin `release` with two stored approvals of distinct fingerprints that verify again over its text, not
-expired, whose head, base and merge tree are still the hub's facts; any other request is refused right before the write
-(`release_unapproved`, `release_expired`, `release_stale`) and never written.
+request of origin `release` with as many stored approvals of distinct fingerprints as `gate.REQUIRED` that verify
+again over its text, not expired, whose head, base and merge tree are still the hub's facts; any other request is
+refused right before the write (`release_unapproved`, `release_expired`, `release_stale`) and never written.
 
 Red on the old state: a person's request into `main` under a release grant was written once its facts held."""
 
 from __future__ import annotations
 
 from typing import Any
+
+import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor
@@ -21,9 +23,16 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     facts,
+    github_facts,
     release_text,
     scene_release,
 )
+
+
+@pytest.fixture(autouse=True, params=[1, 2], ids=["one_key", "two_keys"])
+def threshold(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every case at the live threshold of one key and at two."""
+    monkeypatch.setattr(gate, "REQUIRED", request.param)
 
 
 def _state(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
@@ -31,18 +40,19 @@ def _state(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
 
 
 def _ordered(checkpoints: Checkpoints, *, hours: int = 12) -> None:
-    """Two approvals of distinct keys: the release request is ordered, its merge request queued."""
+    """As many approvals of distinct keys as needed: the release request is ordered, its merge request queued."""
     scene_release(checkpoints)
     writer = checkpoints.scene.writer
     assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
     _mailbox, device = configure_mailbox(checkpoints)
     release = release_text(checkpoints.outbox.hub.clock(), hours=hours)
     seq, signed = device.propose(release)
-    for key in (enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)):
+    for key in [enroll(checkpoints, writer.id) for _ in range(gate.REQUIRED)]:
         status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed)
         assert status == 200, body
     assert body["state"] == "ordered"
     checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
+    github_facts(checkpoints)  # somebody approved the head at GitHub: the request does not wait (section 7)
 
 
 def _run(checkpoints: Checkpoints) -> Writer:
@@ -51,7 +61,7 @@ def _run(checkpoints: Checkpoints) -> Writer:
     return writer
 
 
-def test_two_verified_approvals_are_written_at_exactly_the_head(checkpoints: Checkpoints) -> None:
+def test_the_verified_approvals_are_written_at_exactly_the_head(checkpoints: Checkpoints) -> None:
     _ordered(checkpoints)
     gate.relying(checkpoints.outbox.hub.config)
     writer = _run(checkpoints)
@@ -91,8 +101,8 @@ def test_a_request_into_main_that_no_release_ordered_is_never_written(checkpoint
     assert _state(checkpoints) == [("refused", "release_unapproved")]
 
 
-def test_a_single_stored_proof_is_never_written(checkpoints: Checkpoints) -> None:
-    """One of the two keys retired after the order: only one approval verifies again."""
+def test_one_proof_too_few_is_never_written(checkpoints: Checkpoints) -> None:
+    """One key retired after the order: one approval fewer than needed verifies again."""
     _ordered(checkpoints)
     gate.relying(checkpoints.outbox.hub.config)
     checkpoints.outbox.desk.execute(

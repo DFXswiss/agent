@@ -323,6 +323,8 @@
 - names: `agent_runner.github.pulls:read_pull`, `agent_runner.github.pulls:REREAD_DELAYS`
 - kind: retry-policy, threshold
 - decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on.
+- since ADR-2032: `github.get_pull_request` reads once and passes a null `mergeable` on; only the conflict watch reads again.
+- since ADR-2032 (#2326): a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
 - inputs: GitHub's answer.
 - hub knows today: nothing.
 - two devices differ: negligible (three counted requests instead of one).
@@ -358,11 +360,11 @@
 - risk: low
 
 ### GB-26  Widening an App token by `workflows: write`
-- where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `app_widens`, `app_widens_new_ref`, `execute` (56-111, 256-262)
-- names: `agent_runner.github.push:workflows_between`, `agent_runner.github.push:_workflows`, `agent_runner.github.push:app_widens`, `agent_runner.github.push:app_widens_new_ref`, `agent_runner.github.push:execute`, `agent_runner.github.push:MAX_COMPARE_FILES`
+- where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `_beyond_default`, `_workflow_files`, `app_widens`, `app_widens_new_ref`, `execute` (61-179, 355-361)
+- names: `agent_runner.github.push:workflows_between`, `agent_runner.github.push:_workflows`, `agent_runner.github.push:app_widens`, `agent_runner.github.push:app_widens_new_ref`, `agent_runner.github.push:execute`, `agent_runner.github.push:MAX_COMPARE_FILES`, `agent_runner.github.push:_beyond_default`, `agent_runner.github.push:_workflow_files`, `agent_runner.github.push:MAX_DIRECTORY_FILES`
 - kind: choose, fallback, threshold
-- decides: whether a ref move by a company App asks for `workflows: write`; no base, an unanswerable compare or 300 listed files count as "yes".
-- inputs: GitHub's compare of base and target.
+- decides: whether a ref move by a company App asks for `workflows: write` (a changed workflow, or one that differs from the default branch's); no base, an unanswerable compare or 300 listed files count as "yes".
+- inputs: GitHub's compare of base and target, and its lists of `.github/workflows` at the target and at the default branch.
 - hub knows today: nothing.
 - two devices differ: versions grant a wider token for the same push (rights difference), or a push fails for a missing permission on one version.
 - verdict: moves
@@ -402,6 +404,8 @@
 - names: `agent_runner.github.quota:fresh_for`, `agent_runner.github.quota:keeps`, `agent_runner.github.quota:ResponseCache.fresh`, `agent_runner.github.quota:ResponseCache.written`, `agent_runner.github.quota:FRESH_REPO_S`, `agent_runner.github.quota:FRESH_CHECKS_S`, `agent_runner.github.quota:UNFRESH_KINDS`
 - kind: threshold, local-state, measure-decide
 - decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
+  Since 2026-12-23 (#2272) a write of content (`quota.CONTENT_WRITES`) by this daemon does not end the reuse of the repository's answer.
+  Since 2026-12-23 (#2272) the answer of an empty repository (`size` no int above 0) is never reused, for an App's answer too.
 - inputs: the daemon's cache and write generations, the device's clock.
 - hub knows today: nothing.
 - two devices differ: a write from another device does not end the freshness here: a pre-check sees the repository and a session sees checks up to 300 s / 60 s old.

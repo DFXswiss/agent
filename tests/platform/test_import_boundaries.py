@@ -50,6 +50,10 @@ HUB_LEGACY = frozenset(
 # `agent_cli.local_ci`: the parser of the local CI report block behind the comment gate (ADR-382).
 # `agent_cli.a38_guard`, `agent_cli.pr_guard_config` and `agent_cli.readme_only`: the A38 guard's own judgment of a
 # pull request, which the approval gate takes over (`agent_runner.github.approval_gate`, ADR-871 section 7).
+# `agent_cli.a38_visual`: the visual review's facts behind `review.verdict` `visual` (`agent_runner.operations.
+# review_record`, ADR-1525); `agent_cli.local_ci_gate`: writes the hub's local CI records as the report comments the
+# guard's own report gate judges (`agent_runner.github.a38_local_ci`, `agent_runner.github.approval_gate`;
+# docs/platform/pull-request-records.md).
 RUNNER_LEGACY = frozenset(
     {
         "agent_cli.pg",
@@ -62,6 +66,8 @@ RUNNER_LEGACY = frozenset(
         "agent_cli.a38_guard",
         "agent_cli.pr_guard_config",
         "agent_cli.readme_only",
+        "agent_cli.a38_visual",
+        "agent_cli.local_ci_gate",
     }
 )
 # Packages of the hub image (copied into it); everything the hub reaches must lie inside.
@@ -71,7 +77,7 @@ HUB_IMAGE_PACKAGES = ("agent_hub", "agent_core")
 NATIVE = {"agent_opaque": "native/opaque"}
 # Third-party import names that are not the distribution name, and imports that come with another requirement.
 DISTRIBUTION_OF = {"yaml": "pyyaml", "psycopg_pool": "psycopg-pool"}
-PROVIDED_BY = {"starlette": "fastapi", "pydantic": "fastapi"}
+PROVIDED_BY = {"starlette": "fastapi", "pydantic": "fastapi", "anyio": "fastapi"}
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 # The one module of the guest that imports a third-party library (key-model.md KM-37, ADR-538 section 3, step P3): the
 # boot key needs X25519 and HPKE, which the standard library lacks. The golden installs the pinned wheel for the

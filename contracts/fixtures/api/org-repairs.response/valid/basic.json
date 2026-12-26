@@ -1,0 +1,33 @@
+{
+  "repairs": [
+    {
+      "list": "test-results",
+      "entry": "hub/tasks",
+      "target": {
+        "kind": "task",
+        "task_id": "01930040-0000-7000-8000-000000000040"
+      },
+      "assigned_at": "2026-12-25T10:00:00.000Z"
+    },
+    {
+      "list": "test-results",
+      "entry": "web core",
+      "target": {
+        "kind": "pull",
+        "repo": "example-org/example-repo",
+        "number": 42
+      },
+      "assigned_at": "2026-12-25T10:00:00.000Z"
+    },
+    {
+      "list": "test-results",
+      "entry": "web log",
+      "target": {
+        "kind": "task",
+        "task_id": null
+      },
+      "assigned_at": "2026-12-25T10:00:00.000Z"
+    }
+  ],
+  "next": null
+}

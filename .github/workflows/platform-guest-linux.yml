@@ -4,11 +4,16 @@
 name: platform-guest-linux
 
 # A heavy suite (ADR-863): it runs only on an explicit manual start, through the manual run of platform-runner.yml
-# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment. On the
-# newest staging head a person starts the release suites (platform-release-suites.yml, ADR-1065 section 11), which call
-# platform-runner.yml, which calls this one.
+# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment. An ordered
+# run of all heavy suites (heavy-results.yml, ADR-2559) calls platform-runner.yml, which calls this one.
 on:
   workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
   workflow_dispatch:
 
 permissions:
@@ -17,6 +22,9 @@ permissions:
 jobs:
   guest-linux:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -30,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-guest-linux / guest-linux (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -58,6 +66,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -89,6 +98,13 @@ jobs:
           else
             echo "No Linux-only guest tests yet (SBX-02 adds them)."
           fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-guest-linux
+          path: guest-linux.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-guest-linux
@@ -102,7 +118,143 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-guest-linux / guest-linux (workflow_dispatch)
           RESULT: ${{ job.status }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
+
+  linux-root:
+    # The tests marked `linux` outside of tests/platform/guest_linux, which no other job runs: the person's terminal over
+    # a real sshd and tmux, and the installation block of the guide for a new user. A job of its own, because they need
+    # the hub (PostgreSQL, the OPAQUE binding) and the job above takes up to 6.4 of its 7 minutes. They measure time, so
+    # they run one after the other and without coverage.
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
+    permissions:
+      contents: read
+      statuses: write
+    timeout-minutes: 7
+    services:
+      # throwaway, the password is a constant of this container only
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+    steps:
+      # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
+      - name: Report the dispatched run as a commit status
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-guest-linux / linux-root (workflow_dispatch)
+          RESULT: pending
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[platform,platform-test]"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .opaque-wheel
+          key: opaque-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/opaque/**') }}
+      - name: OPAQUE binding
+        run: |
+          if ! ls .opaque-wheel/agent_opaque-*.whl > /dev/null 2>&1; then
+            python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
+          fi
+          pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
+      - name: Drop the image's packages.microsoft.com apt sources
+        run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends openssh-server tmux
+      - name: The terminal and the installation block (root)
+        run: |
+          status=0
+          sudo -E env "PATH=$PATH" python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform \
+            --import-mode=importlib -m linux --junitxml=linux-root.xml \
+            tests/platform/hub/stream/test_terminal_e2e.py tests/platform/test_install_block.py || status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 scripts/junit_summary.py linux-root.xml >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-linux-root
+          path: linux-root.xml
+          if-no-files-found: warn
+      # the suite's result as its commit status (ADR-2111); a failed post fails the job
+      - name: Report the result of the dispatched run as a commit status
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-guest-linux / linux-root (workflow_dispatch)
+          RESULT: ${{ job.status }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in

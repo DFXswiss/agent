@@ -1,6 +1,7 @@
 # ADR-552: Tests of public repositories run on GitHub Actions
 
 Status: Accepted (2026-12-03)
+Amended by the addendum of 2026-12-23: sections 1 and 2 are withdrawn, `test.run` serves public repositories too.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a).
 Until then this decision holds as written.
 Extended by [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): this repository's suites can be delegated to the platform CI (CI VMs of the CI controller, not work VMs); built switched off, switching on is the owner's decision.
@@ -134,8 +135,11 @@ removed it until the pin moved); its pull requests need no author report, and th
   legacy shards, the platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate and
   the quick web checks.
   A shard takes whole test files, dealt out by their measured seconds (the committed
-  table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
+  table, the directory `tests/platform/shard_seconds/` with one file `<test file without .py>.json` per test file,
+  the longest file first to the shard with the fewest seconds; a hash of the
   path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time).
+  Since the shards run two workers, a platform test file above `SHARD_SECONDS` goes in pieces of its tests to several
+  shards instead (`PYTEST_SHARD_SPLIT`, below).
   Even
   balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 390 s the 9-minute
   job leaves after its setup.
@@ -144,19 +148,28 @@ removed it until the pin moved); its pull requests need no author report, and th
   On 14 December they took about 0.87 to 1.0 s, and thirty-three of thirty-nine shards of 484 worker-seconds ran out
   (run 49291998056), most of them past 95 % of their tests, after 87 to 144 s of setup.
   The platform suite
-  therefore runs in the fewest shards that keep each within 360 measured worker-seconds, about 360 s on the slowest
-  runner seen, 504 s with the longest setup seen and 7 % below the 9 minutes (`SHARD_SECONDS` of
+  therefore runs in the fewest shards that keep each within 360 measured worker-seconds of four workers, about 360 s
+  on the slowest runner seen, 504 s with the longest setup seen and 7 % below the 9 minutes (`SHARD_SECONDS` of
   `scripts/affected_tests.py`).
+  Since the release suites of staging 43e2a805 (run 51277376431), where four workers beside the PostgreSQL service
+  pushed hub statements past their 100 ms budget, a shard runs two workers (`SHARD_WORKERS`) and holds 180
+  worker-seconds, the same 90 per worker, so it takes no longer.
   The job `plan` computes that count from the committed table on every run, for the whole suite as for a pull request's
   selection, a file the table lacks at the shard plugin's default of 12 s, so a new test file raises the count instead
   of crowding the shards (`whole_suite_shards`).
   A count pinned in the code goes stale as test files are added: on 14 December twenty-eight shards no longer held the
   suite, and all of them ran out of time.
-  The count is capped at `MAX_SHARDS` (128, half of the 256 jobs GitHub allows in one matrix); a suite that needs more
-  runs in 128 shards, and the log of `plan` says so.
-  A test file that alone holds more than `SHARD_SECONDS` runs in a shard of its own, because no shard count can split
-  a file and the limit keeps about 7 % to the 9 minutes on the slowest runner seen, so a file a little above it still
-  passes; the log of `plan` names the file, which is split before it runs out of time.
+  The count is capped at `MAX_SHARDS` (192, three quarters of the 256 jobs GitHub allows in one matrix; 128 while a
+  shard ran four workers); a suite that needs more runs in 192 shards, and the log of `plan` says so.
+  A test file that alone holds more than `SHARD_SECONDS` runs in pieces of its tests: `ceil(seconds / SHARD_SECONDS)`
+  pieces of equal seconds, placed like files, each shard of a piece keeping every n-th test of the file in collection
+  order (`PYTEST_SHARD_SPLIT` of the job `runner`, `deal` of `scripts/pytest_shard.py`), so no shard holds more than
+  `SHARD_SECONDS`, 90 per worker; the log of `plan` names the file, since each piece pays its module fixtures.
+  So that the plan counts with every accepted value, the table and the reports hold at most 86,400 seconds per file
+  (`MAX_SECONDS`), `PYTEST_SHARD_SPLIT` is at least 1 second and a file has at most 999 pieces, the most shards
+  `PYTEST_SHARD` names.
+  Until the shards ran two workers such a file ran whole in a shard of its own; with two workers it would have given
+  each worker up to 151 worker-seconds (`hub/backup/test_restore.py`, 302.3).
   Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes.
@@ -235,3 +248,19 @@ Log excerpts hold source lines.
 The `operation.result` event of `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log`,
 `cut` and `excerpt_count` - never the excerpts, which the session gets with its answer from the device that ran the
 operation.
+
+## Addendum 2026-12-23: test.run serves public repositories too
+
+A session's own tests, lint and formatting checks of a public repository run in a test VM of `test.run`, never in the work VM.
+
+The ban left a session no place for its own checks of a public repository but its work VM or a run on GitHub that starts only after Review 1.
+A formatting error in this repository therefore showed late, and its correction needed another round.
+
+- Section 1 is withdrawn: the runner refuses neither `test.run` nor `agent a38 run` because a repository is public, and the pre-checks of `github.checkout`, `github.bundle` and `github.merge_base` no longer record `public`.
+- The exception of [ADR-1594](1594-agent-tests-run-in-test-vms.md) for public repositories is withdrawn with it: a `workvm_exec` of a test program is refused and names `test.run`, whatever the repository's visibility.
+- `agent a38 run` belongs in a test VM of `test.run` like every other test run.
+- Section 2 is replaced: the harness rules send every test, lint and formatting check of a session to `test.run`.
+- Unchanged: the required checks of a public repository's pull request run on GitHub Actions and stay the evidence, section 3 (the waiver of the local CI report), and the hold of the full suite before Review 1 ([ADR-655](655-full-suite-after-review-1.md)).
+- A test run of a public repository may execute code of a pull request from a fork.
+  It runs in the same fresh VM as every other test run: the VM is deleted after it and holds no platform credential, except the vault items a run names.
+- An older runner keeps the old behaviour until its device is updated (`runner_raises/PR-2265.json`).

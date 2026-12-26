@@ -13,8 +13,8 @@
 - `src/agent_runner/github/archives.py` | GA-06
 - `src/agent_runner/github/artefacts.py` | GA-07
 - `src/agent_runner/github/branches.py` | GA-08
-- `src/agent_runner/github/bundle.py` | GA-09, GA-10
-- `src/agent_runner/github/checkout.py` | GA-09, GA-10, GA-11
+- `src/agent_runner/github/bundle.py` | GA-09
+- `src/agent_runner/github/checkout.py` | GA-09, GA-11
 - `src/agent_runner/github/client.py` | DW-02, GA-12, GA-13, GA-14, GA-15
 - `src/agent_runner/github/comments.py` | GA-01
 - `src/agent_runner/github/commit.py` | CT-24, GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22
@@ -161,15 +161,15 @@
 - risk: low
 
 ### GA-10  The `public` flag of a repository, kept on the device for the test-run refusals
-- where: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
-- names: `agent_runner.github.checkout:check`, `agent_runner.github.bundle:check`, `agent_runner.github.merge_base:check`
+- where: removed on 2026-12-23 by #2265 (ADR-552, addendum) with the refusal of test runs for public repositories; was: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
+- names: none since #2265
 - kind: measure-decide, local-state
 - decides: records in the operation's pre-check data whether a repository is public; `workvm/public_ci.py` (other group) later refuses `test.run` and `agent a38 run` from this local record.
 - inputs: `private` of `GET /repos/{r}` at the time of the checkout.
 - hub knows today: nothing (pre-check data is device-local).
 - two devices differ: a session that moved to another device, or a repository whose visibility changed, is judged from a stale or missing local fact: tests run in a work VM on one device and are refused on another (cost and policy difference).
-- verdict: moves
-- why: ADR-538 §4a already says the fact comes from the central executor; the hub should hold it per task and repository and send the hold decision.
+- verdict: removed
+- why: the rule it served is withdrawn (ADR-552, addendum of 2026-12-23).
 - adr538: P7 (the check), P4 (the read)
 - risk: high
 
@@ -296,7 +296,7 @@
 
 ### GA-20  Refusing a commit while a prepared merge is open
 - where: `src/agent_runner/github/commit.py` `_prepared` (643), `_check` (718-793), `_marked` (658)
-- names: `agent_runner.github.commit:_prepared`, `agent_runner.github.commit:_marked`, `agent_runner.github.commit:MERGE_PENDING`, `agent_runner.github.commit:MERGE_OUTDATED`
+- names: `agent_runner.github.commit:_prepared`, `agent_runner.github.commit:_marked`, `agent_runner.github.commit:MERGE_PENDING`, `agent_runner.github.commit:MERGE_NOT_PREPARED`, `agent_runner.github.commit:MERGE_MOVED`
 - kind: admit, local-state, policy-check
 - decides: `merge_pending` for a normal commit while a merge preparation exists, `merge_outdated` when the preparation does not match the head, and the conflict-marker check of a merge commit.
 - inputs: `runner.merge_prep` rows on this device, the branch head, the snapshot.
@@ -426,9 +426,11 @@
 
 ### GA-30  The order in which a GitHub identity is resolved for an operation
 - where: `src/agent_runner/github/identity.py` `resolve` (685), `_explicit` (418), `_default` (439), `primary` (460), `resolved` (761)
-- names: `agent_runner.github.identity:resolve`, `agent_runner.github.identity:_explicit`, `agent_runner.github.identity:_default`, `agent_runner.github.identity:primary`, `agent_runner.github.identity:resolved`, `agent_runner.github.identity:Held`
+- names: `agent_runner.github.identity:resolve`, `agent_runner.github.identity:_explicit`, `agent_runner.github.identity:_default`, `agent_runner.github.identity:primary`, `agent_runner.github.identity:resolved`, `agent_runner.github.identity:Held`, `agent_runner.github.identity:_prepared`, `agent_runner.github.identity:_writer`
 - kind: choose, rank, fallback, local-state
-- decides: which identity acts: parameter, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
+- decides: which identity acts: parameter, for a merge commit and its push the identity of the prepared merge, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
+  For a `github.merge_base` whose head is in the repository itself, an own or operator's identity that may only read the repository is replaced by the signing one that writes it.
+  The same holds for the merge commit of such a head and for its `github.push`.
 - inputs: `runner.github_selection` and `runner.github_default` (copies of hub state from the desired state), the device's identity and credential cache, the membership book, whether records open with the keys this device holds.
 - hub knows today: the choices, defaults and enablement (it is their source: `agent_hub/github/device_state.py`, `agent_hub/github/identities.py`), and the outcome (`github_identity` in the registration, `agent_hub/operations/register.py`); it cannot see whether a record opens.
 - two devices differ: with different caches, key epochs or a stale desired state the same operation acts with different GitHub accounts: commits, pull requests and comments of one task under different accounts; a security and attribution difference.
@@ -792,7 +794,7 @@
 - **Hub versus central executor.**
   Almost every item is "P4" in ADR-538, but P4 moves the *execution* to the central executor; it does not say that the *hub* decides.
   The hub is blind (ADR-003), so I split the targets:
-  - the hub decides from its own data: GA-02, GA-10, GA-16, GA-26, GA-30 (steps 1-5), GA-31, GA-33, GA-38, GA-47, GA-48, GA-49;
+  - the hub decides from its own data: GA-02, GA-16, GA-26, GA-30 (steps 1-5), GA-31, GA-33, GA-38, GA-47, GA-48, GA-49;
   - the central executor decides because it needs an opened credential or content: GA-01, GA-04, GA-05, GA-12, GA-13, GA-14, GA-17, GA-18, GA-32, GA-51.
   - GA-39 to GA-45 are removed: the branch keeper left the runner with ADR-1316 work package P9a (pull request #1965, decision D-4).
 - **ADR-538 leaves two decisions on the runner on purpose** (a work package must change the ADR, not only the code):
@@ -800,7 +802,7 @@
   - the conflict watch runs on "the device of the task's newest main session" (ADR-608, `agent_hub/contexts/watch.py`).
 - **Device-local tables that carry decisions and are lost when a session changes device.**
   They should move together:
-  - `runner.operation` as fact store (GA-10, GA-11, GA-19);
+  - `runner.operation` as fact store (GA-11, GA-19);
   - `runner.merge_prep` and the remembered digests (GA-20, GA-52, GA-54);
   - `runner.branch_keeper`, since ADR-1316 P9a only the conflict watch's rows (GB-46);
   - the review store of verdicts and committers (GA-47);
@@ -815,7 +817,7 @@
   - GA-38 is WP-28 with the conflict watch; GA-39 to GA-45 left with the keeper (ADR-1316 P9a);
   - GA-47, GA-48, GA-49, GA-50 are one package (merge rules);
   - GA-12 and GA-13 need `quota.py` (group B: lanes, `fresh_for`, `Budget.hold`), which holds the actual thresholds (30 %, 5 %, 50 %);
-  - GA-10 feeds `workvm/public_ci.py`; GA-01 feeds `workvm/full_suite.py` (ADR-655 hold).
+  - GA-01 feeds `workvm/full_suite.py` (ADR-655 hold).
 - **Device settings that decide** (all refused on a stripped runner by ADR-538 §6, so "removed" there): `GITHUB_API_URL`, `GITHUB_WEB_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`.
   Not covered by a setting and therefore easy to miss: the per-device CI gate file read by `ci.tasks.gated` (GA-48).
 - **Not verified:** whether the hub can read the workgroup settings (protected branches, merge criteria, `unsigned_commits`) or only stores them sealed; the runner loads them with `workgroup_settings.load(conn, storage_key, …)`.

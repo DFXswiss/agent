@@ -6,92 +6,56 @@
 // attention first (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to
 // the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by use and state). The
 // list is the one of `loadSubscriptions`, read again after every change; the rows stay while it is read, so an open
-// dialog and its outcome stay visible.
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { loadSubscriptions, type Subscription } from '../../core/credentials/subscriptions';
+// dialog and its outcome stay visible. ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its
+// subscriptions of both agent programs below the own ones (`OrgManager`), with the same rows; their full list is the
+// same sub-page with the organization in its address (`?org=`). The page keeps the height of a calm page with both
+// lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own ones first.
+import { useCallback, useMemo, useState } from 'react';
+import { loadSubscriptions, PROGRAMS, type Subscription } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
-import { requestErrorCode } from '../../core/requests/client';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
-import { type Figure, Overview, OverviewList } from '../calm/Overview';
+import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
+import { useQueryParam } from '../calm/useQuery';
 import { useI18n } from '../i18n';
-import type { RowProps } from '../lists/WindowedList';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { AddSeveral } from './AddSeveral';
 import { AddSubscription } from './AddSubscription';
 import { useParallel } from './fields';
-import { STATUS_TONE, SubscriptionCard } from './SubscriptionCard';
+import {
+  compactRow,
+  foundOf,
+  type Loaded,
+  LoadState,
+  type Managed,
+  managedKey,
+  ManagedRow,
+  managedText,
+  sameManaged,
+  useLoaded,
+} from './managed';
+import { useAdminOrgs } from './orgNames';
+import { OrgManager, useOrgManaged } from './OrgManager';
+import { STATUS_TONE } from './SubscriptionCard';
+import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
-type State =
-  | { readonly kind: 'loading'; readonly items: readonly Subscription[] | null }
-  | { readonly kind: 'ready'; readonly items: readonly Subscription[] }
-  | { readonly kind: 'error'; readonly code: string };
-
-/** The user's subscriptions, read when shown and again on `reload`; the list stays while it is read again. */
-function useManaged(): { readonly state: State; readonly reload: () => void } {
+/** The user's own subscriptions. */
+function useManaged(): { readonly state: Loaded<readonly Subscription[]>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const [state, setState] = useState<State>({ kind: 'loading', items: null });
-  const reload = useCallback(
-    () => setState((current) => ({ kind: 'loading', items: current.kind === 'ready' ? current.items : null })),
-    [],
-  );
-  useEffect(() => {
-    if (state.kind !== 'loading') return;
-    // a list that arrives after the manager is gone (or after a newer reload) sets nothing
-    let current = true;
-    loadSubscriptions(app.tasks).then(
-      (items) => current && setState({ kind: 'ready', items }),
-      (error: unknown) => current && setState({ kind: 'error', code: requestErrorCode(error) }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [app, state]);
-  return { state, reload };
+  const load = useCallback(() => loadSubscriptions(app.tasks), [app]);
+  return useLoaded<readonly Subscription[]>(load);
 }
 
-/** One subscription of a list with what its row needs to read the list again. */
-interface Managed {
-  readonly item: Subscription;
-  readonly onChanged: () => void;
-}
+/** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */
+const allOfOrg = (org: string): string => `/subscriptions/manage/all?org=${org}`;
 
-const managedKey = (entry: Managed): string => entry.item.id;
-const sameManaged = (a: Managed, b: Managed): boolean => a.item === b.item && a.onChanged === b.onChanged;
-
-function ManagedRow({ item }: RowProps<Managed>) {
-  return <SubscriptionCard item={item.item} onChanged={item.onChanged} />;
-}
-
-/** While the list is not there: "Loading", or the failure with "Try again". */
-function LoadState({ state, reload }: { readonly state: State; readonly reload: () => void }) {
-  const { t } = useI18n();
-  const reason = useReason();
-  if (state.kind === 'error')
-    return (
-      <>
-        <p role="alert" data-testid="submanage.failed" data-code={state.code}>
-          {t('subscription-login.load-failed', { reason: reason(state.code) })}
-        </p>
-        <button type="button" className={`${BUTTON} self-start`} onClick={reload} data-testid="submanage.retry">
-          {t('subscription-login.retry')}
-        </button>
-      </>
-    );
-  if (state.kind === 'loading' && state.items === null)
-    return (
-      <p aria-live="polite" data-testid="submanage.loading">
-        {t('subscription-login.loading')}
-      </p>
-    );
-  return null;
-}
-
-const itemsOf = (state: State): readonly Subscription[] | null => (state.kind === 'error' ? null : state.items);
+/** The most rows the own list and an organization's show together: with the section of the organization below the own
+ *  list, more would take the page beyond the height of a calm page (ADR-796 C2). */
+const ROWS_TOGETHER = 7;
 
 export function SubscriptionManager() {
   const { t, locale } = useI18n();
@@ -102,12 +66,21 @@ export function SubscriptionManager() {
     setAdding('none');
     reload();
   }, [reload]);
-  const items = itemsOf(state);
+  const [round, setRound] = useState(0);
+  // a move changes the own list and the organization's
+  const moved = useCallback(() => {
+    reload();
+    setRound((value) => value + 1);
+  }, [reload]);
+  const items = foundOf(state);
   // the ones that need attention first
   const rows = useMemo(
-    () => [...(items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged: reload })),
-    [items, reload],
+    () => [...(items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged: reload, onMoved: moved })),
+    [items, reload, moved],
   );
+  const limit = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
+  // what the own list leaves; none while it is not known yet, so no row goes away again
+  const left = state.kind === 'loading' && items === null ? 0 : Math.max(0, limit - rows.length);
   const counts = manageCounts(items ?? []);
   const count = (value: number) => formatNumber(value, locale);
   const figures: Figure[] = [
@@ -143,13 +116,20 @@ export function SubscriptionManager() {
         </div>
       )}
       <LoadState state={state} reload={reload} />
-      {state.kind === 'ready' && state.items.length === 0 && (
+      {state.kind === 'ready' && state.found.length === 0 && (
         <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
       )}
       {rows.length > 0 && (
-        <Overview figures={figures} total={rows.length} allTo="/subscriptions/manage/all" testId="submanage.overview">
+        <Overview
+          figures={figures}
+          total={rows.length}
+          limit={limit}
+          allTo="/subscriptions/manage/all"
+          testId="submanage.overview"
+        >
           <OverviewList
             items={rows}
+            limit={limit}
             getKey={managedKey}
             Row={ManagedRow}
             label={t('subscription-login.list')}
@@ -158,17 +138,10 @@ export function SubscriptionManager() {
           />
         </Overview>
       )}
+      <OrgManager allTo={allOfOrg} rows={left} round={round} onMoved={moved} />
     </section>
   );
 }
-
-/** A row of the landing page: from `md` its controls (full touch targets) give it its height, so it needs little
- *  space of its own above and below them and ten rows fit the height of a calm page. */
-const COMPACT = { className: 'md:py-1' } as const;
-const compactRow = () => COMPACT;
-
-const managedText = (entry: Managed): string =>
-  [entry.item.name, entry.item.email, entry.item.note, entry.item.mailbox].filter((part) => part !== null).join(' ');
 
 const matchesManaged = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
   (values.use === '' || kindOfUse(entry.item) === values.use) &&
@@ -176,12 +149,20 @@ const matchesManaged = (entry: Managed, values: Readonly<Record<string, string>>
 
 /** The full list of "Manage subscriptions" (`/subscriptions/manage/all`): every subscription as the row of the
  *  landing page, the ones that need attention first, with search (name, address, note, mailbox), order and the
- *  filters use and state. */
+ *  filters use and state; with `?org=` those of that organization (`OrgAll`). */
 export function SubscriptionManagerAll() {
+  const [org] = useQueryParam('org');
+  return org === '' ? <OwnAll /> : <OrgAll key={org} org={org} />;
+}
+
+function OwnAll() {
   const { t, locale } = useI18n();
   const { state, reload } = useManaged();
-  const items = itemsOf(state);
-  const rows = useMemo(() => (items ?? []).map((item): Managed => ({ item, onChanged: reload })), [items, reload]);
+  const items = foundOf(state);
+  const rows = useMemo(
+    () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
+    [items, reload],
+  );
   const sorts = useMemo<readonly SortDef<Managed>[]>(
     () => [
       { id: 'attention', label: t('subscription-login.sort.attention'), compare: (a, b) => attention(a.item, b.item) },
@@ -221,6 +202,7 @@ export function SubscriptionManagerAll() {
       same={sameManaged}
       text={managedText}
       searchLabel={t('subscription-login.all.search')}
+      localSearch
       sorts={sorts}
       filters={filters}
       matches={matchesManaged}
@@ -233,6 +215,95 @@ export function SubscriptionManagerAll() {
         )
       }
       testId="submanage.all"
+    />
+  );
+}
+
+const matchesOrg = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
+  (values.program === '' || entry.item.owned?.program === values.program) &&
+  (values.state === '' || entry.item.status === values.state);
+
+/** The full list of an organization's subscriptions of both programs, for its active admin. */
+function OrgAll({ org }: { readonly org: string }) {
+  const { t } = useI18n();
+  const admin = useAdminOrgs().includes(org);
+  return admin ? (
+    <OrgAllList org={org} />
+  ) : (
+    <FullListPage<Managed>
+      title={t('subscription-login.org.all.title')}
+      back={{ to: '/subscriptions/manage', label: t('shell.page.manage') }}
+      listId="subscriptions.manage.org"
+      items={[]}
+      getKey={managedKey}
+      Row={ManagedRow}
+      ready={false}
+      empty={<p data-testid="orgmanage.not-admin">{t('subscription-login.org.not-admin')}</p>}
+      testId="orgmanage.all"
+    />
+  );
+}
+
+function OrgAllList({ org }: { readonly org: string }) {
+  const { t, locale } = useI18n();
+  const { state, reload } = useOrgManaged(org);
+  const found = foundOf(state);
+  const rows = useMemo(
+    () => (found?.items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
+    [found, reload],
+  );
+  const sorts = useMemo<readonly SortDef<Managed>[]>(
+    () => [
+      { id: 'attention', label: t('subscription-login.sort.attention'), compare: (a, b) => attention(a.item, b.item) },
+      {
+        id: 'name',
+        label: t('subscription-login.sort.name'),
+        // titled by the address, as the rows are
+        compare: (a, b) => (a.item.email ?? a.item.name ?? '').localeCompare(b.item.email ?? b.item.name ?? '', locale),
+      },
+    ],
+    [t, locale],
+  );
+  const filters = useMemo<readonly FilterDef[]>(
+    () => [
+      {
+        key: 'program',
+        label: t('subscription-login.org.program'),
+        options: PROGRAMS.map((value) => ({ value, label: providerName(value) })),
+      },
+      {
+        key: 'state',
+        label: t('subscription-login.filter.state'),
+        options: MANAGE_STATUSES.map((value) => ({ value, label: t(`subscription-login.state.${value}`) })),
+      },
+    ],
+    [t],
+  );
+  return (
+    <FullListPage<Managed>
+      title={t('subscription-login.org.all.title')}
+      back={{ to: '/subscriptions/manage', label: t('shell.page.manage') }}
+      listId="subscriptions.manage.org"
+      items={rows}
+      getKey={managedKey}
+      Row={ManagedRow}
+      same={sameManaged}
+      text={managedText}
+      searchLabel={t('subscription-login.all.search')}
+      localSearch
+      sorts={sorts}
+      filters={filters}
+      matches={matchesOrg}
+      intro={<OrgName org={org} />}
+      ready={found !== null}
+      empty={
+        found === null ? (
+          <LoadState state={state} reload={reload} testId="orgmanage" />
+        ) : (
+          <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
+        )
+      }
+      testId="orgmanage.all"
     />
   );
 }

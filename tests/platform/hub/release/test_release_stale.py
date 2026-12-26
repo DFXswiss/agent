@@ -50,6 +50,8 @@ from tests.platform.hub.release.support import (
 from tests.platform.hub.release.test_release_facts import Tokens, answer, reader
 from tests.platform.hub.tasks.support import audit_rows
 
+pytestmark = pytest.mark.usefixtures("two_keys")
+
 OTHER = "1" * 40
 
 

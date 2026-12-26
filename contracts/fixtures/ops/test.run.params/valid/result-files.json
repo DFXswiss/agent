@@ -1,0 +1,6 @@
+{
+  "kind": "unit",
+  "command": "coverage combine --keep .test-runs/*/parts/.coverage.*",
+  "files": ["htmlcov", "coverage.xml"],
+  "files_from": ["tr-0123456789ab", "tr-0123456789ac"]
+}

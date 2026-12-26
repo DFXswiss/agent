@@ -10,8 +10,9 @@ test('route:/o/:org/tasks', async ({ volume }, info) => {
     id: 'route:/o/:org/tasks',
     path: orgPath(volume.data, '/tasks'),
     ready: (page) => page.getByTestId('tasks.row').first(),
-    // the one quiet control of the landing page: the situation
-    primary: (page) => page.getByTestId('tasks.bar.select'),
+    // the quiet control of the page (the redesign of #1608): "More filters and counts", which holds the situation; the
+    // former bar with its situation select is gone
+    primary: (page) => page.getByTestId('tasks.filters.more.toggle'),
   });
 });
 
@@ -20,7 +21,9 @@ test('route:/o/:org/tasks/all', async ({ volume }, info) => {
     id: 'route:/o/:org/tasks/all',
     path: orgPath(volume.data, '/tasks/all'),
     ready: (page) => page.getByTestId('tasks.row').first(),
-    primary: (page) => page.getByTestId('calm.filter.search'),
+    // the same page as the landing (`tasks/routes.tsx`); its title search moves into the table's header, so the control
+    // that is always there is "More filters and counts"
+    primary: (page) => page.getByTestId('tasks.filters.more.toggle'),
     also: ['list:tasks.overview'],
   });
 });

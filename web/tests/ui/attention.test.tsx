@@ -35,6 +35,7 @@ import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, putTasks, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
+import { COUNTING_RETRY_MS } from '../../src/core/tasks/counts';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionItem } from '../../src/ui/screens/home/AttentionItem';
@@ -861,6 +862,8 @@ describe('situation view', () => {
     const question = await screen.findByTestId('attention.question');
     expect(question).toHaveAttribute('data-status', 'verified');
     expect(question).toHaveTextContent('Which branch?');
+    // a question of a session before ADR-2194 names no reason: shown as before
+    expect(within(question).queryByTestId('attention.question.reason')).toBeNull();
     const send = screen.getByTestId('attention.answer.send');
     expect(send).toBeDisabled();
     fireEvent.change(screen.getByTestId('attention.answer'), { target: { value: 'main' } });
@@ -873,6 +876,51 @@ describe('situation view', () => {
     // an empty field sends nothing
     fireEvent.submit(send.closest('form')!);
     expect(await sent(t, Q)).toEqual(['main', 'main']);
+  });
+
+  it('shows with the question why only a person can answer it (ADR-2194)', async () => {
+    const t = await world((w) => ({ needs_decision: [item(w, Q, { reason: 'question', ref_id: OP })] }));
+    t.client.on(`GET /v1/operations/${OP}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const asked = (params: Record<string, unknown>) =>
+      verified(
+        t,
+        2,
+        { kind: 'operation.params', ref: OP, author: DEVICE, task: Q },
+        { operation_id: OP, type: 'human.question', params },
+      );
+    putEvents(t.store, t.wg, [asked({ question: 'Which branch?', reason: 'missing_access' })]);
+    putOperations(t.store, [
+      {
+        operation_id: OP,
+        org_id: t.org,
+        wg_id: t.wg,
+        task_id: Q,
+        session_id: 's1',
+        device_id: DEVICE,
+        actor_id: DEVICE,
+        type: 'human.question',
+        state: 'succeeded',
+        error_code: null,
+        retryable: false,
+        duplicate_of: null,
+        attempt: 1,
+        params_event_id: null,
+        result_event_id: null,
+        created_at: '2026-11-21T12:00:00.000Z',
+        decided_at: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ]);
+    mount(t);
+    fireEvent.click(await screen.findByTestId('attention.item.detail.toggle'));
+    const question = await screen.findByTestId('attention.question');
+    expect(question).toHaveTextContent('Which branch?');
+    expect(within(question).getByTestId('attention.question.reason')).toHaveTextContent(
+      'Why a person: a missing right, connection or secret.',
+    );
   });
 
   it('shows a question that is not read yet or cannot be verified', async () => {
@@ -1998,6 +2046,39 @@ describe('badge and notifications', () => {
     }
   });
 
+  it('shows a quiet mark while the hub counts the tasks, never an earlier figure, and the new one when it has it', async () => {
+    // KEPT-COUNTS: `counting` is neither a failure nor a count of zero, which shows no badge; the earlier figure is no
+    // longer current. The badge holds no sentence: a grey dash, the dash of every figure not known yet (the tiles, the
+    // counters), never red, with the counters' note as its phrase for screen readers and as its title
+    const t = await taskWorld();
+    let answer: unknown = waitingCounts(3);
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => answer);
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      render(wrap(t, <AttentionBadge org={t.org} />));
+      await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '3'));
+      answer = { counting: { reason: 'marked' } };
+      act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+      const mark = await screen.findByTestId('shell.badge.attention.counting');
+      expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+      const note = 'The tasks are being counted. The figures appear shortly.';
+      expect(mark).toHaveAttribute('title', note);
+      expect(mark).toHaveTextContent(new RegExp(`^–${note.replace(/\./g, '\\.')}$`));
+      expect(mark).not.toHaveClass('bg-red-700');
+      // asked again after `COUNTING_RETRY_MS`, not after the badge's own retry of a failure
+      const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
+      answer = waitingCounts(4);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COUNTING_RETRY_MS);
+      });
+      await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '4'));
+      expect(screen.queryByTestId('shell.badge.attention.counting')).toBeNull();
+      expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reads the counters of the badge again after a reconnect', async () => {
     const t = await taskWorld();
     let mine = 1;
@@ -2115,5 +2196,29 @@ describe('badge and notifications', () => {
     expect(durationLabel('en', 3 * 60_000)).toBe('3 min');
     expect(durationLabel('en', 2 * 3_600_000 + 1)).toBe('2 hr');
     expect(durationLabel('en', 3 * 86_400_000)).toBe('3 days');
+  });
+});
+
+const deployItem = (wg: string) => ({
+  target: '0190f000-0000-7000-8000-0000000000d1',
+  request: 'ab'.repeat(32),
+  wg,
+  category: 'needs_decision',
+  reason: 'approval',
+  ref: `deploy:0190f000-0000-7000-8000-0000000000d1:${'ab'.repeat(32)}`,
+  link: `/deploy/0190f000-0000-7000-8000-0000000000d1/${'ab'.repeat(32)}`,
+  since: '2026-12-21T09:00:00.000Z',
+  not_after: '2099-12-22T09:00:00.000Z',
+});
+
+describe('the open deploy requests at the head of "Needs a decision" (ADR-849 section 7)', () => {
+  it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [deployItem(t.wg)], next_before: null }));
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const group = screen.getByTestId('attention.group.situation:decision');
+    const row = await within(group).findByTestId('home.situation.deploys.list.item');
+    expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);
+    await waitFor(() => expect(within(group).queryByTestId('attention.empty')).toBeNull());
   });
 });

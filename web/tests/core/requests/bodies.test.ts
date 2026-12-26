@@ -261,6 +261,23 @@ describe('program.login (the owner decision of 2026-12-14)', () => {
     expect(validRequestBody('program.login', { kind: 'google_subscription' }, false)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'openai_api_key' }, false)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'openai_subscription', mode: 'manual' }, false)).toBe(false);
+    // an organization's one (ADR-1882): its owner, the record only with it, the label and the note only with the record
+    const [owner, subscription_id] = ['0190f000-0000-7000-8000-0000000000d1', '0190f000-0000-7000-8000-0000000000e1'];
+    const valid = (more: object) => validRequestBody('program.login', { kind: 'openai_subscription', ...more }, false);
+    const byId = { owner, subscription_id };
+    for (const body of [{ owner }, byId, { ...byId, name: 'Second' }, { ...byId, note: 'for reviews' }])
+      expect(valid(body)).toBe(true);
+    for (const body of [
+      { owner: 'x' },
+      { owner, subscription_id: 'x' },
+      { subscription_id },
+      { owner, name: 'Second' },
+      { owner, note: 'for reviews' },
+      { ...byId, name: '' },
+      { ...byId, name: 'x'.repeat(65) },
+      { ...byId, note: 'x'.repeat(501) },
+    ])
+      expect(valid(body)).toBe(false);
     const authorize = { step: 'authorize', url: 'https://auth.example/device', user_code: 'ABCD-1234' };
     expect(checkResponseBody('program.login', authorize)).toEqual(authorize);
     expect(checkResponseBody('program.login', { step: 'authorize', url: 'https://auth.example/d' })).not.toBeNull();

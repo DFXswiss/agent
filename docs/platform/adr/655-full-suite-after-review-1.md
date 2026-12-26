@@ -5,6 +5,7 @@ only the heavy checks of a head for its Review 1 comment (they start only on a p
 checks start without it, on a pull request that is no draft or carries the label `ci`; amended by
 [ADR-902](902-no-ci-before-review-1.md) (2026-12-10): the CI controller holds the light checks of a head for its Review 1
 comment again, like the heavy ones, and only a release rule's head is not held.
+Amended on 2026-12-24: what a pull request runs says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone; the holds and the guard's order check below stay.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes the hold of §3 for `workvm_exec` and `test.run` and hands the runner the refusal code; the runner no longer reads the command, and for the CI controller's hold of §4 the central executor gives the `review` answer (§4a).
 Until then this decision holds as written.
 
@@ -87,7 +88,7 @@ its head cannot be reused.
 `agent_runner.workvm.full_suite`:
 
 1. **What it holds** (`is_full_suite`): a command of the shell line that runs `agent a38 run` or `agent a38 job`, in
-   every form `public_ci.is_a38_run` recognises (now with the subcommands as a parameter).
+   every form `a38_command.is_a38_run` recognises (now with the subcommands as a parameter).
    These two produce or
    reproduce the A38 evidence and are recognised by what they run, not by a file name.
 2. **The head** (`bundle_heads`, `targets`): the A38 run of a platform session runs in a clone of the bundle the task
@@ -103,8 +104,8 @@ its head cannot be reused.
    changed after it, which is no Review 1 of the new head), in any task of the runner.
    `github.comment` runs the
    check for `a38_review` true and for every body with the review marker, so both count.
-4. **Where**: the pre-check of `test.run` (`op_prechecks.py`) and `WorkVms.call` for `workvm_exec`, after the public
-   repository rule of ADR-552, before any VM is used.
+4. **Where**: the pre-check of `test.run` (`op_prechecks.py`) and `WorkVms.call` for `workvm_exec`,
+   before any VM is used.
    Both refuse `params_invalid` with a message that names the
    repository, the short head and what to do; no contract changes, both already carry a message.
 
@@ -151,7 +152,7 @@ another pair of branches, or a fork with the same branch names - is held as abov
 
 ### 5. The session rules and the guide
 
-`images/harness/RULES.md` gets the section "The full test suite runs only after Review 1"; the guide
+`images/harness/RULES.md` got a section for it, today "What a pull request tests and measures"; the guide
 (`src/agent_platform/guide.md`) names it next to ADR-552.
 
 ## Consequences

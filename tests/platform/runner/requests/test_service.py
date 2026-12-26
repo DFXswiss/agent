@@ -354,6 +354,7 @@ def test_logins_of_different_subscriptions_run_side_by_side_up_to_the_slot_limit
 ) -> None:
     """KOR-73, ADR-100 section 2: the slot is the decrypted `subscription_id`; a root of the same slot replaces the
     running flow, a root of a new slot while `MAX_SLOTS` flows run is `busy`."""
+    assert service_module.SLOTS["program.login"] == "subscription_id"  # the second program's alike (ADR-1882)
     monkeypatch.setattr(service_module, "MAX_SLOTS", 3)
     hold = asyncio.Event()
 
@@ -716,6 +717,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "vnc.open",
             "terminal.attach",
             "telegram.link",
+            "github.release_review",  # the GitHub approval of a release (ADR-1821 section 7)
         }
         env.context.stopping.set()
         await task.run(env.context)
@@ -941,14 +943,14 @@ def test_an_admins_program_login_for_its_organization_acts_for_the_organization(
     run(store_dsn, body)
 
 
-def test_a_device_that_is_no_central_executor_refuses_the_organizations_program_login(
+def test_a_device_that_is_no_central_executor_serves_the_organizations_program_login_like_its_claude_login(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """KONZEPT E-95: only a central executor reads an organization's credential key for the second program's record,
-    so any other device refuses an admin's `program.login` naming the organization `forbidden` before its handler
-    starts (`CENTRAL_ORG_KINDS`), although it keeps the organization's log and reads its key; the admin's own login and
-    the organization's `claude.login` on the same device stay as before."""
-    assert service_module.CENTRAL_ORG_KINDS <= service_module.ORG_KINDS
+    """ADR-1882 amendment of 2026-12-23: the login of the organization's subscription of the second program takes the
+    rule of its first-program subscriptions - a device that keeps the organization's log and reads its key serves an
+    admin's `program.login` naming the organization as it serves the organization's `claude.login`, without a relay and
+    without being a central executor (`CENTRAL_ORG_KINDS` is empty); the admin's own login stays as before."""
+    assert not service_module.CENTRAL_ORG_KINDS
     monkeypatch.setattr(central_records, "central", lambda _context: False)
     seen: list[tuple[str, str, dict[str, Any]]] = []
     org = pid("a/org")
@@ -959,20 +961,18 @@ def test_a_device_that_is_no_central_executor_refuses_the_organizations_program_
 
     async def body(env: Env) -> None:
         service = make_service(env, {"program.login": handler, "claude.login": handler})
-        refused = env.hub.add_request(seal_request("program.login", {"kind": "openai_subscription", "owner": org}))
+        served = env.hub.add_request(seal_request("program.login", {"kind": "openai_subscription", "owner": org}))
         own = env.hub.add_request(seal_request("program.login", {"kind": "openai_subscription"}))
         login = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": org}))
-        for request_id in (refused, own, login):
+        for request_id in (served, own, login):
             await service.process(request_id)
         await settle(service)
         assert seen == [
+            ("program.login", org, {"kind": "openai_subscription"}),
             ("program.login", pid("alice"), {"kind": "openai_subscription"}),
             ("claude.login", org, {"mode": "automatic"}),
         ]
-        audits = await env.audits()
-        assert [(a["target_id"], a["detail"]["code"]) for a in audits] == [(refused, "forbidden")]
-        assert env.hub.responses(refused) == []
-        assert await state(env, refused) == ("rejected", 0)
+        assert await env.audits() == []
 
     run(store_dsn, body)
 

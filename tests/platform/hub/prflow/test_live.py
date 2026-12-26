@@ -79,6 +79,8 @@ def _posts(fake: Fake) -> list[str]:
         ("not_a_route_of_the_chain", "failure"),
         ("conflict", "failure"),
         ("review1_missing", "pending"),
+        ("waits_for", "pending"),
+        ("earlier_open", "pending"),
         ("assessment_pending", "pending"),
     ],
 )
@@ -131,7 +133,29 @@ def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
         writer.write(dataclasses.replace(_write(kind), repo=repo))
     assert not fake.calls
     writer.write(dataclasses.replace(_write("ci_dispatch"), repo=repo))
-    assert _posts(fake) == [f"/repos/{repo}/actions/workflows/platform-pr-check.yml/dispatches"]
+    path = f"/repos/{repo}/actions/workflows/platform-pr-check.yml/dispatches"
+    assert _posts(fake) == [path]
+    # the one retry that is the hub's: the second start of a run that only its time limit ended (`plan.TIME_LIMIT`)
+    limited = dataclasses.replace(_write(kind, reason="time_limit"), repo=repo)
+    if kind == "ci_recover":
+        writer.write(limited)
+        assert _posts(fake) == [path, path]
+    else:
+        with pytest.raises(WriteRefused, match="manual_retry"):
+            writer.write(limited)
+
+
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
+def test_no_workflow_of_a_repository_whose_light_checks_the_platform_runs_is_started(kind: str) -> None:
+    """DFXswiss/backend (`light.PLATFORM`): its light checks are the CI controller's own, and no runner takes its
+    GitHub jobs, so the writer starts or re-runs none of its workflows, also with a list of them and for an intent
+    recorded before; it sends nothing."""
+    fake = Fake()
+    repo = "DFXswiss/Backend"
+    writer = GitHubWriter(fake, {repo: ["api-pr.yaml"]})
+    with pytest.raises(WriteRefused, match=f"^{live.PLATFORM_CI}$"):
+        writer.write(dataclasses.replace(_write(kind), repo=repo))
+    assert not fake.calls
 
 
 def test_cancel_and_rerun_touch_only_the_runs_they_mean() -> None:
@@ -588,12 +612,14 @@ def _intent(
     head: str = HEAD,
     mode: str = "live",
     org: UUID = ORG,
+    reason: str | None = None,
 ) -> str:
     key = UUID(str(uuid7())).hex * 2
+    detail = {"description": "review1_missing", **({} if reason is None else {"reason": reason})}
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
         " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
-        (uuid7(), org, repo, head, kind, key, mode, json.dumps({"description": "review1_missing"}), at),
+        (uuid7(), org, repo, head, kind, key, mode, json.dumps(detail), at),
     )
     return key
 
@@ -747,6 +773,29 @@ def test_a_recovery_the_assessment_still_allows_is_written(
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_recover"])
+
+
+LIMITED = dataclasses.replace(ALLOWING, light="failed", light_timed_out=True)
+
+
+@pytest.mark.parametrize(("assessment", "sent"), [(LIMITED, "time_limit"), (ALLOWING, None)], ids=["limited", "lost"])
+def test_the_second_start_after_a_time_limit_and_the_recovery_of_a_lost_start_never_both_go_out(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, assessment: Assessment, sent: str | None
+) -> None:
+    """Both wait for one head: each is written only for its own reason, so the head gets exactly one start."""
+    repo = _seed(owner)
+    keys = {reason: _intent(owner, repo, "ci_recover", clock(), reason=reason) for reason in (None, "time_limit")}
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(assessment)) == {"done": 1, "stale": 1}
+    assert [write.detail.get("reason") for write in writer.writes] == [sent]
+    assert _runs(owner) == {key: "done" if reason == sent else "stale" for reason, key in keys.items()}
+
+
+def test_only_a_light_run_its_time_limit_ended_after_a_clean_review_1_is_started_once_more() -> None:
+    assert live._time_limited(LIMITED)
+    assert not live._time_limited(dataclasses.replace(LIMITED, light_timed_out=False))
+    assert not live._time_limited(dataclasses.replace(LIMITED, review1="defects"))
+    assert not live._time_limited(dataclasses.replace(LIMITED, light="pending"))
 
 
 @pytest.mark.parametrize(

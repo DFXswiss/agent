@@ -1,31 +1,36 @@
 """The fast consistency tests of the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
-    python3 -I scripts/light_consistency.py platform|web|ui
+    python3 -I scripts/light_consistency.py platform|web|ui|launcher
 
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
 browser, Docker or internet, so it runs in seconds. The heavy suites
-(`platform-runner`, `platform-web`) start by hand only (also on the newest staging head, where a person starts them
-through the release suites, ADR-1065 section 11); the job `check` of
-`platform-pr-check.yml`, the required check
-of every pull request, runs every test of `tests/platform/light-consistency.json` with this script before a merge into
-develop.
+(`platform-runner`, `platform-web`) start only on a person's order (ADR-2559); the parts of
+`platform-pr-check.yml`, whose job `check` is the required check
+of every pull request, run every test of `tests/platform/light-consistency.json` with this script before a merge into
+develop, each part on a runner of its own (ADR-1998, amendment on runners of their own).
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
-  (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
-  `web/` and skips `node_modules` only after reading its tree.
+  (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
+  scan walks `web/` and skips `node_modules` only after reading its tree (the part `platform` runs no `npm ci`; the
+  part `web` runs it in its own checkout).
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
-  against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
-  `ui` on a dispatch and in the merge queue; a push runs neither (ADR-1998), and the release head gets both in the job
-  `vitest` of platform-web.yml, which runs every Vitest file.
+  against develop or the comparison fails, every other run runs both (`ui_tests`). The part `web` runs `web` and
+  `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
+  neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and the release into main needs
+  its fresh result (ADR-2559).
+- `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
+  The job `e2e static` of platform-web.yml, a heavy suite started by hand, runs it right after `make launcher-check`
+  wrote that build; no light job builds the launcher (ADR-1998, amendment on runners of their own), so the part
+  `platform` skips that guard in its tests (`LAUNCHER_CHECK=skipped`) and waits for no build.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
 keeps the list, this script and the workflow in step.
 
 The job runs `platform` in a git checkout, after `pip install -e ".[platform,platform-test]"` of that checkout into the
-Python whose `bin` is first in `PATH` (actions/setup-python). A run elsewhere - an agent's Work VM, a laptop - needs the
+Python whose `bin` is first in `PATH` (actions/setup-python). A run elsewhere - an agent's test VM, a laptop - needs the
 same, or some tests fail for the setup alone (`unfit`): `test_hygiene` and `release/test_components` read
 `git ls-files`, `release/test_components` resolves the platform modules inside this checkout's `src`, and
 `test_skeleton` runs the console scripts through `PATH`. So `platform` first checks these three and, when one differs,
@@ -35,6 +40,10 @@ Before its tests `platform` runs the guard of the runner raises, `scripts/runner
 amendment of 2026-12-22): only in GitHub Actions (`GITHUB_ACTIONS` "true") with `--fetch`, which fetches develop's
 history without file contents into the job's shallow checkout, so every pull request and release head is checked;
 elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
+
+After that guard `platform` runs `scripts/response_times_touched.py` and `scripts/due_tests.py check` (`touched_guard`)
+against the same history: an endpoint the change touches and did not measure again fails the run, and so does a heavy
+test run it touches that is not renewed or did not pass. Neither starts a test or a hub.
 """
 
 from __future__ import annotations
@@ -62,6 +71,18 @@ UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 RAISE_GUARD = ("scripts/runner_raises.py",)
 """The guard of the runner raises that `platform` runs before its tests (`raise_guard`); in GitHub Actions with
 `--fetch`, never on a laptop or in a work VM, whose clone it would turn into a partial one."""
+TOUCHED_GUARDS = {
+    "endpoints": ("scripts/response_times_touched.py",),
+    "heavy test runs": ("scripts/due_tests.py", "check"),
+}
+"""The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
+LAUNCHER_GUARD = (
+    "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
+)
+"""The one guard that reads the launcher's build. `launcher` runs it alone, right after `make launcher-check` wrote
+the build (the job `e2e static` of platform-web.yml); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
+LAUNCHER_SKIP = "LAUNCHER_CHECK"
+"""The variable by which the job tells its platform tests to skip that guard; `launcher` runs the guard without it."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
 """The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
 
@@ -109,8 +130,8 @@ def unfit(root: Path) -> list[str]:
         (root / ".git").stat()
     except FileNotFoundError:
         problems.append(
-            f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head; in an agent"
-            " Work VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
+            f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head; in a test"
+            " VM of `test.run` a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
         )
     src = (root / "src").resolve()
     for package in sorted(path.parent.name for path in (root / "src").glob("*/__init__.py")):
@@ -221,11 +242,34 @@ def run_ui() -> int:
     return subprocess.run(run, cwd=WEB, check=False).returncode
 
 
+def run_launcher() -> int:
+    """Runs the guard of the launcher's build (`LAUNCHER_GUARD`) in this checkout, in one process and without the
+    variable that skips it; a guard that does not exist any more fails the run (pytest finds no such test)."""
+    run = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-c",
+        "tests/platform/pytest.ini",
+        "--confcutdir=tests/platform",
+        "--import-mode=importlib",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        LAUNCHER_GUARD,
+    ]
+    env = {name: value for name, value in os.environ.items() if name != LAUNCHER_SKIP}
+    print("+ " + " ".join(run), flush=True)
+    return subprocess.run(run, cwd=ROOT, env=env, check=False).returncode
+
+
 def main(argv: list[str]) -> int:
     if argv == ["ui"]:
         return run_ui()
+    if argv == ["launcher"]:
+        return run_launcher()
     if len(argv) != 1 or argv[0] not in SUITES:
-        print(f"usage: light_consistency.py {'|'.join(SUITES)}|ui", file=sys.stderr)
+        print(f"usage: light_consistency.py {'|'.join(SUITES)}|ui|launcher", file=sys.stderr)
         return 2
     suite = argv[0]
     tests = listed()[suite]
@@ -240,10 +284,10 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
         return 2
-    guarded = raise_guard() if suite == "platform" else 0
+    guarded = (raise_guard(), *map(touched_guard, TOUCHED_GUARDS)) if suite == "platform" else ()
     run = command(suite, tests)
     print("+ " + " ".join(run), flush=True)
-    return subprocess.run(run, cwd=base(suite), check=False).returncode or guarded
+    return subprocess.run(run, cwd=base(suite), check=False).returncode or next((code for code in guarded if code), 0)
 
 
 def raise_guard() -> int:
@@ -258,6 +302,21 @@ def raise_guard() -> int:
     )
     if done.returncode == 2 and not actions:
         print("runner raises not checked: no git history of origin/develop here", file=sys.stderr)
+        return 0
+    return done.returncode
+
+
+def touched_guard(what: str) -> int:
+    """What this change touches, each measured or run again (`TOUCHED_GUARDS`). It reads the history `raise_guard`
+    fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there. A merge queue tests one
+    squashed commit, which no longer shows the rows the branch entered, so the heavy test runs are judged on the head of
+    the pull request only."""
+    if what == "heavy test runs" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+        print(f"touched {what}: judged on the head of the pull request")
+        return 0
+    done = subprocess.run([sys.executable, *TOUCHED_GUARDS[what]], cwd=ROOT, check=False)
+    if done.returncode == 2 and os.environ.get("GITHUB_ACTIONS") != "true":
+        print(f"touched {what} not checked: no git history of origin/develop here", file=sys.stderr)
         return 0
     return done.returncode
 

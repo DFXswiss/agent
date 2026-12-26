@@ -104,4 +104,31 @@ describe('the frontend shows what the database holds', () => {
     const subscriptions = readFileSync(join(ROOT, 'core/subscriptions/subscriptions.ts'), 'utf8');
     expect(subscriptions).not.toMatch(/keptAnswers|listedVersions/);
   });
+
+  it('keeps no subscription address across loads: each load reads them with the rows (ADR-1892 section 6c)', () => {
+    // the address book of pull request 2260 kept the read addresses in a module-level WeakMap of `src/ui` for the whole
+    // sign-in, outside the scan of `src/core` above; the addresses now come with the hub's rows of each load
+    for (const name of [
+      'core/subscriptions/addresses.ts',
+      'core/subscriptions/subscriptions.ts',
+      'core/subscriptions/orgs.ts',
+      'core/subscriptions/orgmanage.ts',
+      'core/subscriptions/transfer.ts',
+      'core/crypto/subaddress.ts',
+      'ui/subscriptions/texts.ts',
+      'ui/subscriptions/useSubscriptions.ts',
+      'ui/subscriptions/OrgSubscriptions.tsx',
+      'ui/subscriptions/OrgManager.tsx',
+      'ui/subscriptions/managed.tsx',
+    ]) {
+      const text = readFileSync(join(ROOT, name), 'utf8');
+      expect(
+        [...text.matchAll(MAP_RE)].map((match) => match[1]),
+        name,
+      ).toEqual([]);
+    }
+    expect(files(join(ROOT, 'ui/subscriptions')).map((path) => relative(ROOT, path))).not.toContain(
+      'ui/subscriptions/addressBook.ts',
+    );
+  });
 });

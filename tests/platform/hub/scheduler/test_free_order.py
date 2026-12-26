@@ -22,7 +22,7 @@ import pytest
 from agent_hub import vm_size
 from agent_hub.capacity import disk
 from agent_hub.operations import placement
-from agent_hub.scheduler import diskroom, load
+from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.scheduler.core import (
     RUNNING,
     STOPPED,
@@ -289,17 +289,21 @@ def test_a_work_start_orders_by_the_figure_without_counting_an_expected_work_vm(
     assert [item.device_id for _value, item, _fit in judge([short], NOW, strain=True).eligible] == ["c"]
 
 
-def test_a_child_goes_to_the_freer_device_through_device_for(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("anywhere", [False, True], ids=["beside-parent", "child-anywhere"])
+def test_a_child_goes_to_the_freer_device_through_device_for(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> None:
     """`placement.device_for` with `by_free` (`core.free_ordered` over the eligible devices): at equal occupancy the
-    child leaves its parent for a freer device, and stays with it while one device has no figure."""
+    child leaves its parent for a freer device. With the switch `child_anywhere` off it stays with its parent while one
+    device has no figure and when both are equally free; on (ML-17), the one order decides, so the freer device takes
+    it wherever the parent runs, and without figures or at equal ones the lower score and then the round do."""
     parent, other = device(PARENT, free=200), device(OTHER, free=700)
     found: list[Candidate] = []
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     monkeypatch.setattr(placement, "outdated_parent", lambda *args: False)
     monkeypatch.setattr(placement, "below_minimum", lambda *args: False)
     monkeypatch.setattr(placement, "_bound", lambda *args: False)
     monkeypatch.setattr(placement, "announced", lambda *args: True)
     monkeypatch.setattr(placement, "outdated_devices", lambda *args: [])
-    monkeypatch.setattr(placement, "room", lambda *args: True)
+    monkeypatch.setattr(placement, "with_room", lambda connection, items, now: list(items))
     monkeypatch.setattr(load, "inputs", lambda *args, **kwargs: None)
     monkeypatch.setattr(load, "task_model", lambda *args: False)
     monkeypatch.setattr(load, "for_model", lambda *args: SimpleNamespace(candidates=list(found)))
@@ -307,11 +311,15 @@ def test_a_child_goes_to_the_freer_device_through_device_for(monkeypatch: pytest
     monkeypatch.setattr(load, "refreshed", lambda connection, candidates, **kwargs: candidates)
     task = cast(TaskRow, SimpleNamespace(id="task", wg_id="wg", owner_id="owner"))
 
-    def child() -> UUID | None:
+    def child() -> UUID | placement.Waits | None:
         return placement.device_for(cast(Any, None), task, UUID(PARENT), NOW, 30)
 
     found[:] = [parent, other]
     assert child() == UUID(OTHER)
+    if anywhere:
+        found[:] = [replace(parent, free_milli=900), other]  # the parent's device is the freer one: it takes it
+        assert child() == UUID(PARENT)
+        return
     found[:] = [replace(parent, free_milli=None), other]  # the switch off, or one device without a figure
     assert child() == UUID(PARENT)
     found[:] = [parent, replace(other, free_milli=parent.free_milli)]  # equally free: the parent keeps it
@@ -322,9 +330,11 @@ PARENT = "0190f000-0000-7000-8000-0000000000a1"
 OTHER = "0190f000-0000-7000-8000-0000000000a2"
 
 
-def test_the_switch_off_reads_the_statements_of_before() -> None:
+def test_the_switch_off_reads_the_statements_of_before(monkeypatch: pytest.MonkeyPatch) -> None:
     """Off, the candidates' statement is the one before ML-22 byte for byte (no `d.free_milli`), on it appends that one
-    column; the reservations' statement is the same either way and builds `Reserved.sessions` only on."""
+    column; the reservations' statement is the same either way and builds `Reserved.sessions` only on. The switch
+    `central_images` is off here: on, it adds a statement of its own (`diskroom.IMAGE_RESERVED_SQL`)."""
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
     off, on = load.candidates_sql(by_free=False), load.candidates_sql(by_free=True)
     assert "free_milli" not in off
     assert on == off.replace(" FROM hub.wg_device a ", ", d.free_milli FROM hub.wg_device a ", 1)
@@ -345,9 +355,11 @@ def test_the_switch_off_reads_the_statements_of_before() -> None:
     assert replace(counted, sessions=()) == plain
 
 
-def test_a_device_without_a_class_reserves_no_placed_sessions() -> None:
+def test_a_device_without_a_class_reserves_no_placed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
     """`diskroom.reservations` with `sessions` (the switch on): a device without a class takes no placement, so its
-    `wg:cores:sessions` give no `Reserved.sessions` (`diskroom._sessions`, as `_pending`)."""
+    `wg:cores:sessions` give no `Reserved.sessions` (`diskroom._sessions`, as `_pending`). `central_images` is off: the
+    stand-in answers the one statement of the reservations."""
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
 
     class Connection:
         def execute(self, statement: str, params: object) -> Any:

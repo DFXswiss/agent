@@ -36,7 +36,9 @@ NOTES = {
         " of asking again."
     ),
 }
-ASK = frozenset({"human.question", "human.approval", "person.request", "task.complete"})
+ASK = frozenset(
+    {"human.question", "human.approval", "person.request", "task.capture", "task.complete", "task.todo_add"}
+)
 """The operation types of the class `ask` (`contracts/ops/classes.json`): no wake and no sentence for them."""
 
 

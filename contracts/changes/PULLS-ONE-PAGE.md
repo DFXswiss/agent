@@ -15,6 +15,7 @@ While the switch is off the hub answers exactly as before and the web client sho
 - On the first page of a workgroup's open list it also holds for every figure of `counts` (`open`, `conflict`, `untold`, `waiting`, `stale`) and for `stale_people`, which then names that person alone or nobody.
 - A malformed value is `400 request_invalid` at `/person`.
 - The first page of a workgroup's open list with `stale_people` adds `open_people` `[{person_id, count}]` (`api/workgroup-pr-links.response.json`): per responsible person the number of open links, the most first, then by `person_id`, counted from the same rows as `counts`, so the numbers add up to `counts.open`; with `person` it names that person alone or nobody.
+  Since PR-LINK-SAME.md it counts the counted link of each pull request only.
 - The schema refuses `open_people` without `stale_people` and `counts` (fixtures `valid/open-people.json`, `invalid/open-people-without-stale-people.json`).
 - While the switch is off `person` is no parameter of the route: the pipeline refuses it like any unknown query (`400 request_invalid`), before the route runs (`query_features`).
 - `GET /v1/config`: `features.pulls_one_page` (`api/config.response.json`).
@@ -23,8 +24,9 @@ While the switch is off the hub answers exactly as before and the web client sho
 ## Hub
 
 - The person is a condition per row of the links the other conditions found (`person_filter`): for the open list the open links of one workgroup from the partial index `pr_link_open`, then one lookup of the task's primary key and of an agent's per row, the lookups the column `person_id` makes already.
-- The aggregate of `conflict` and `waiting` (`_OPEN_COUNTS`) takes the same condition inside its subquery of the open links, and `untold` (`untold_count_of` in `agent_hub.contexts.store`) the aggregate of `watch.untold_count`, unchanged, with the same rule over the link and its task that statement joins already.
-- Without `person` the hub calls `watch.untold_count` as before; `src/agent_hub/contexts/watch.py`, a protected path of auto-merge, is not changed.
+- The aggregate of `conflict` and `waiting` (`_open_counts`) takes the same condition inside its subquery of the open links, and `untold` (`untold_count_of` in `agent_hub.contexts.store`) the statement `watch._UNTOLD_COUNT`, unchanged, with the same rule over the link and its task that statement joins already.
+- `untold_count_of` takes `watch._UNTOLD_COUNT` with the counted-link condition (PR-LINK-SAME.md), with or without `person`.
+- PR-LINK-SAME.md removes `watch.untold_count`, which then had no caller, and with it changes `src/agent_hub/contexts/watch.py`, a protected path of auto-merge.
 - `open_people` is counted in the hub from the rows the first page reads anyway (`open_people` of `agent_hub.contexts.store`), so it adds no statement.
 - No new index and no migration.
 - `tests/platform/hub/contexts/test_pr_person_filter.py` checks the rows, the cursor, every figure and `stale_people` of each person against the whole list, a person without links, the list of open obligations, the refusal with a task's list and with the list of every link, a malformed value and the switch off.
@@ -35,6 +37,6 @@ While the switch is off the hub answers exactly as before and the web client sho
 - The web client reads the switch from `GET /v1/config` (`featureOn(config, 'pulls_one_page')`).
 - On, `/o/:org/pulls` is the one page of every view of the pull requests (`web/src/ui/screens/open-pulls/OnePullsPage.tsx`, `docs/platform/spec/06-web.md` section 5.6).
 - The page's one filter "Responsible person" stands at the very top, above the chart (the owner's second order of 2026-12-21, ADR-1516 section 9), and sends `person` with the workgroup's lists, so the figures and the lists show that person's figures and rows as the hub counts them; the list of one person is a list of its own in the store (`personListKey`).
-- Its choices show each person's open and old pull requests from `open_people` and `stale_people` of one row of the whole open list, read for every person whoever is chosen (`loadFigures`, `figuresKey`).
+- Its choices show each person's open and old pull requests from `open_people` and `stale_people` of one row of the whole open list (`loadFigures`, `figuresKey`); they are shown and loaded only while no person is chosen (the owner's order of 2026-12-24, ADR-1516 section 9).
 - The workgroup pages and their sub-pages lead to the one page with their query and a fragment to the section.
 - Off, nothing of this is sent or shown.

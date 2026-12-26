@@ -1,22 +1,44 @@
 """Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
 of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
-monitoring's rollup pass; `subscriptions.warm_signatures` makes the signature checks of the stored subscription records
-right after the hub's start and every hour after (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision
-finds them made). It is no job `at_start`: it only fills the kept checks, which every verdict makes itself when they
-are missing, so it never holds the start up or stops it (`agent_hub.jobs.runner.JobRunner.prepare`)."""
+monitoring's rollup pass; `subscriptions.prune_steps` removes, every 5 minutes as well, the steps of the course that
+their length no longer keeps, for the next bounded batch of records and devices (`agent_hub.subscriptions.steps.prune`;
+a subscription that is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
+steps of the samples kept before the write path existed, `FILL_STEPS` steps of `agent_hub.subscriptions.steps.fill`
+per pass, each in its own transaction with a pause after it (the job runs in the hub's process beside its requests),
+until its cursor is done - after that a pass reads only the cursor's row; `subscriptions.fill_usage_hours` sums the
+hours of the token use stored before its trigger existed (`agent_hub.subscriptions.usagehours`), one hour per
+transaction, at the first start of this release before the hub serves a request (`at_start`, as
+`orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) - after that a pass reads only its row;
+`subscriptions.warm_signatures` makes the
+signature checks of the stored subscription records before the hub serves its first request (`at_start`,
+`agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
+(`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
+programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
+start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
+key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
+`at_start`: no reader needs the steps yet."""
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.subscriptions import verdict
+from agent_hub.subscriptions import orgowned, steps, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 WARM_SECONDS = 3600.0
 """How often the signature checks are made again after the start: a changed writer key or a check the full cache let go
 (`verdict.SIGNED_KEPT`) is made again in the background, not in a request."""
+FILL_SECONDS = 10.0
+"""The time between two passes of the backfill."""
+FILL_STEPS = 20
+"""The steps of one pass of the backfill."""
+FILL_PAUSE_SECONDS = 0.05
+"""The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
 
 
 def prune_history(context: Any) -> int:
@@ -25,12 +47,83 @@ def prune_history(context: Any) -> int:
         return prune(connection, context.clock())
 
 
+class StepSweep:
+    """The job `subscriptions.prune_steps`: one pass of `steps.prune` from where the last pass ended (the last record
+    and device of its batch; from the first again once a batch reached the end). The place lives in the hub's process:
+    after a start the sweep begins at the first record again, which removes nothing twice."""
+
+    def __init__(self) -> None:
+        self.credential: UUID | None = None
+        self.device: UUID | None = None
+
+    def __call__(self, context: Any) -> int:
+        """One pass on the hub clock; the number of steps removed."""
+        with transaction(context.pool) as connection:
+            found = steps.prune(connection, context.clock(), self.credential, self.device)
+        self.credential, self.device = found.credential, found.device
+        return found.removed
+
+
+def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of the backfill (module docstring): its cursor, which the migration seeds (entered again here only if
+    the row is missing), then steps until nothing is left or `FILL_STEPS`, each followed by `sleep` of the pause; the
+    number of rows written. Reading `done` takes no lock, so a finished backfill never holds up the deletion that locks
+    the cursor (`auth.jobs.USER_ROWS`)."""
+    with transaction(context.pool) as connection:
+        state = connection.execute("SELECT done FROM hub.subscription_step_fill WHERE id = 1").fetchone()
+        if state is None:
+            connection.execute("INSERT INTO hub.subscription_step_fill (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+    if state is not None and state[0]:
+        return 0
+    written = 0
+    for _ in range(FILL_STEPS):
+        with transaction(context.pool) as connection:
+            found = steps.fill(connection, context.clock())
+        if found is None:
+            break
+        written += found
+        sleep(FILL_PAUSE_SECONDS)
+    return written
+
+
+def fill_usage_hours(context: Any) -> int:
+    """One pass of the back-fill of the token use per hour (module docstring): its row when it is missing, then one hour
+    after the other, each in its own transaction, until none is left (at most the hours of `usagehours.SPAN`) or one
+    could not be taken now - its reader takes that hour from the five-minute rows until the next pass -; the number of
+    hours summed."""
+    with transaction(context.pool) as connection:
+        left = usagehours.enter(connection, context.clock())
+    summed = 0
+    while left:
+        with transaction(context.pool) as connection:
+            left = usagehours.fill(connection)
+        if left:
+            summed += 1
+    return summed
+
+
 def warm_signatures(context: Any) -> int:
     """One pass of `verdict.warm`; the number of records judged."""
     return verdict.warm(lambda: transaction(context.pool), context.config.platform_root_key)
 
 
+def prune_rotations(context: Any) -> int:
+    """Remove the uploaded records of ended rotations (`orgowned.prune_uploads`), one bounded statement per
+    transaction until none is left but those of an organization a request holds; the number removed."""
+    removed = 0
+    while True:
+        with transaction(context.pool) as connection:
+            found = orgowned.prune_uploads(connection, context.clock())
+        removed += found
+        if found < orgowned.PRUNE_ROWS:
+            return removed
+
+
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
-    Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0),
+    Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
+    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=120.0),
+    Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
+    Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
+    Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
 )

@@ -11,6 +11,7 @@ import { expectNoPlaintext, runnerStore } from '../fixtures/guest.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import {
   allowRepositories,
+  allowUnsignedCommits,
   connectGitHub,
   expectGitHubOk,
   GITHUB_SITE,
@@ -23,6 +24,14 @@ import {
   seedGitHub,
   worldOf,
 } from '../fixtures/github.ts';
+import {
+  expectedRoutes,
+  FRESH_REPO_MS,
+  MAYBE_REPO_READ,
+  REPO_READ,
+  RULE_READS,
+  WRITE_REACH,
+} from '../fixtures/routes.ts';
 import {
   expectAnswerInChat,
   home,
@@ -61,42 +70,54 @@ const TYPES = [
   'github.comment',
   'github.get_pull_request',
 ];
-/** The REST calls of the chain at the double (pre-checks and executors of 05-runner.md section 12.1), in order. */
+/** The REST calls of the chain at the double (pre-checks and executors of 05-runner.md section 12.1), in order. The
+ * connection is new, so the first pre-check checks its account and nothing of the repository is kept: the checkout
+ * reads it (`REPO_READ`). A later pre-check reads it again only when that answer is no longer fresh (ADR-798): not at
+ * all while the chain stays within the fresh window, else once or not at all at its start (`MAYBE_REPO_READ`). The
+ * device flow's token is a GitHub App user token, so each write's pre-check also checks the installations' reach of the
+ * repository (`WRITE_REACH`). */
 const REST_SEQUENCE = [
-  // list_repositories
+  // list_repositories: pre-check (the account of the new connection's token), executor
+  'GET /user',
   'GET /user/installations',
   'GET /user/installations/{installation_id}/repositories',
   // checkout: pre-check (access, default branch, ref), executor (tarball, codeload)
-  'GET /repos/{owner}/{repo}',
+  REPO_READ,
   'GET /repos/{owner}/{repo}/commits/{ref}',
   'GET /repos/{owner}/{repo}/tarball/{ref}',
   'GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}',
-  // create_branch
-  'GET /repos/{owner}/{repo}',
+  // create_branch: pre-check (access, reach), executor
+  MAYBE_REPO_READ,
+  ...WRITE_REACH,
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'POST /repos/{owner}/{repo}/git/refs',
-  // commit: pre-check (access, parent, parent tree), executor (blob, tree, commit)
-  'GET /repos/{owner}/{repo}',
+  // commit: pre-check (access, reach, parent, the parent commit's tree in one listing, ADR-2032), executor (tree,
+  // commit); the one changed file is a short UTF-8 text, which goes inline into the tree with no blob of its own
+  // (ADR-798); the commit is unsigned on request, which the workgroup allows (`allowUnsignedCommits`)
+  MAYBE_REPO_READ,
+  ...WRITE_REACH,
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
-  'GET /repos/{owner}/{repo}/git/commits/{sha}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
-  'POST /repos/{owner}/{repo}/git/blobs',
   'POST /repos/{owner}/{repo}/git/trees',
   'POST /repos/{owner}/{repo}/git/commits',
-  // push: pre-check (access), executor (head, compare, fast-forward update)
-  'GET /repos/{owner}/{repo}',
+  // push: pre-check (access, reach), executor (head, compare, fast-forward update)
+  MAYBE_REPO_READ,
+  ...WRITE_REACH,
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/compare/{basehead}',
   'PATCH /repos/{owner}/{repo}/git/refs/{ref}',
-  // create_pull_request: pre-check (access), executor (open pull requests of head/base, create)
-  'GET /repos/{owner}/{repo}',
+  // create_pull_request: pre-check (access; the rule of the text at the base: the listing of `.github`, which the
+  // seeded repository lacks, then `CONTRIBUTING.md` and `docs/CONTRIBUTING.md`, `pull_text.contributing`), executor
+  // (open pull requests of head/base, create)
+  MAYBE_REPO_READ,
+  ...RULE_READS,
   'GET /repos/{owner}/{repo}/pulls',
   'POST /repos/{owner}/{repo}/pulls',
   // comment
-  'GET /repos/{owner}/{repo}',
+  MAYBE_REPO_READ,
   'POST /repos/{owner}/{repo}/issues/{number}/comments',
   // get_pull_request
-  'GET /repos/{owner}/{repo}',
+  MAYBE_REPO_READ,
   'GET /repos/{owner}/{repo}/pulls/{number}',
   'GET /repos/{owner}/{repo}/pulls/{number}/files',
   'GET /repos/{owner}/{repo}/issues/{number}/comments',
@@ -144,16 +165,22 @@ test('@E2E-21 @R-6.3 @R-9.2 @R-9.3 @R-9.5 @R-10.11 @R-11.1 @R-11.8 @R-11.9 @R-14
     `SELECT default_wg FROM hub.org WHERE id = '${uuid(onboarded.org)}'`,
   );
   await allowRepositories(page, onboarded.org, org!.default_wg, [REPO]);
+  await allowUnsignedCommits(page, onboarded.recoveryCode, onboarded.org, org!.default_wg, [REPO]);
   const connectCalls = (await githubRoutes(orchestrator)).length;
 
   await home(page);
+  const started = Date.now();
   const task = await sendPrompt(page, PROMPT);
   await expectAnswerInChat(page, `Draft pull request #1 is open: ${PR_URL} kz21-answer-z1f5k9m3.`);
+  const fresh = Date.now() - started < FRESH_REPO_MS;
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
   const [session] = await mainSessions(orchestrator, task);
 
-  // The double received exactly the chain's REST calls; the repository holds branch, commit, draft PR and comment.
-  expect(await githubRoutes(orchestrator, connectCalls)).toEqual(REST_SEQUENCE);
+  // The double received exactly the chain's REST calls: the repository's own read at the checkout, and later only when
+  // the chain took longer than the fresh window, at most once at the start of a pre-check; the repository holds branch,
+  // commit, draft PR and comment.
+  const routes = await githubRoutes(orchestrator, connectCalls);
+  expect(routes).toEqual(expectedRoutes(routes, REST_SEQUENCE, fresh));
   const repo = await githubRepo(orchestrator, REPO);
   const pulls = repo.pulls.map((pull) => [pull.number, pull.state, pull.draft, pull.head, pull.base]);
   expect(pulls).toEqual([[1, 'open', true, 'e2e21/notes', 'main']]);

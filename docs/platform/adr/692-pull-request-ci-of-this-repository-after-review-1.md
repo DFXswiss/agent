@@ -61,6 +61,7 @@ included: pull request #690 had six commits and got six full runs, each supersed
 2. **(b) This repository adopts the platform CI (`.agent/ci.json`) and drops the Actions suites** - rejected.
    ADR-552:
    the tests of a public repository run on GitHub's runners, never in work VMs of the platform.
+   Since the addendum of ADR-552 of 2026-12-23 an agent's own tests of it run in a test VM of `test.run`; the required checks stay on GitHub's runners.
    It would also move
    every required check of the guard's lifecycle (`test` / `pytest`) to statuses of another app at once.
 3. **(c) Only static checks on every push, the rest after Review 1** - rejected as the default.
@@ -223,7 +224,7 @@ guard.
   A
   `workflow_run` trigger, as the guard has, would add one check run there for every suite run of the repository (about
   a thousand a day) and is therefore left out.
-- Sessions of the platform read in `images/harness/RULES.md` ("The full test suite runs only after Review 1") that a
+- Sessions of the platform read in `images/harness/RULES.md` ("No CI before Review 1") that a
   failed `review 1` in this repository means a held run, not a defect of the change.
 - Two open pull requests with the same head share their runs; the release re-runs the newest run of that head, so the
   other pull request may need a push.

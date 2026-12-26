@@ -16,7 +16,18 @@ Measured (the slowest of `TRIES` calls each): the start failures of every candid
 devices), of every device (the textfile, `health.failures` without), the owners each candidate opens
 (`eligibility.owners_by_device`), the subscriptions a session may run on (`reach.subscriptions`), whether it needs one
 (`reach.needs`), the devices that open none (`reach.lacking`), the whole check (`load.with_reach`), and the two HTTP
-calls `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` at the hub (`HubTime`)."""
+calls `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` at the hub (`HubTime`).
+
+#2397 adds a session of the writer's private organization over the same candidates (`_admin_private`): the writer an
+active admin of `ADMIN_ORGS` organizations that release `ADMIN_RELEASED` subscriptions each - the volume bound
+`shared.ADMIN_PRIVATE_LIMIT` - and every candidate acting in each of them, so the one rule serves every candidate.
+Measured as well: the rule per device (`shared.admin_orgs_by_device`, one statement over every candidate with the
+count of the volume bound), what such a session may run on by device (`reach.admin_subscriptions`), the devices that
+open none of it (`reach.lacking`) and the whole check with the switch on (`load.with_reach`). Its rows are seeded after
+the figures above are taken, so those keep timing the estate they always timed. Each admin organization also holds one
+further record of the second program's subscription and every candidate opens such records (`model.program_records`),
+so a task pinned to it reads them as well (`reach._further_admin`, Review 2 of #2397 at 008f614); the releases and
+those records are the volume bound together."""
 
 from __future__ import annotations
 
@@ -26,11 +37,14 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.agents import combinations
 from agent_hub.credentials.eligibility import owners_by_device
-from agent_hub.scheduler import health, load, reach
+from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
+from agent_hub.scheduler import health, load, reach, settings
+from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import (
@@ -170,7 +184,70 @@ SELECT %(head)s + i,
 FROM d, generate_series(1, %(count)s) i
 """
 """The refusals of the writer's own records by the refusing devices at the incident's rate over the last two hours."""
+ADMIN_ORGS = 3
+"""#2397: the organizations the writer is an active admin of beside its private organization (`_admin_private`)."""
+ADMIN_RELEASED = (shared.ADMIN_PRIVATE_LIMIT - ADMIN_ORGS) // ADMIN_ORGS
+"""Further subscriptions of the writer released for each of them: with the one further record of the second program
+each of them holds (`_ADMIN_PROGRAM`) together the volume bound (`shared.ADMIN_PRIVATE_LIMIT`), the most a private
+organization that is not withheld reaches."""
+PROGRAM = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
+"""The second program's subscription: the pin of the further walk measured (`_admin_figures`)."""
+PROGRAM_KIND = "openai_subscription"
+"""Its credential kind (`combinations.Combination.credential_kind`)."""
+_ADMIN_ORGS = """
+INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)
+SELECT x.o, x.o = %(private)s, x.w, %(writer)s, %(now)s, 0, 'h' FROM unnest(%(orgs)s::uuid[], %(wgs)s::uuid[]) x(o, w)
+"""
+_ADMIN_WGS = """
+INSERT INTO hub.wg (id, org_id, is_default, created_seq)
+SELECT x.w, x.o, true, 0 FROM unnest(%(orgs)s::uuid[], %(wgs)s::uuid[]) x(o, w)
+"""
+_ADMIN_MEMBERS = """
+INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
+SELECT o, %(writer)s, 'user', 'admin', 0 FROM unnest(%(orgs)s::uuid[]) o
+UNION ALL SELECT o, w.device_id, 'device', 'device', 0 FROM unnest(%(admin)s::uuid[]) o
+  CROSS JOIN hub.wg_device w WHERE w.wg_id = %(wg)s AND w.unassigned_seq IS NULL
+"""
+_ADMIN_ASSIGNED = """
+INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq)
+SELECT a, w.device_id, 0 FROM unnest(%(admin_wgs)s::uuid[]) a
+  CROSS JOIN hub.wg_device w WHERE w.wg_id = %(wg)s AND w.unassigned_seq IS NULL
+"""
+_ADMIN_FEATURE = """
+UPDATE hub.device SET features = features || %(features)s::text[]
+WHERE id IN (SELECT device_id FROM hub.wg_device WHERE wg_id = %(wg)s AND unassigned_seq IS NULL)
+"""
+_ADMIN_RELEASES = f"""
+WITH n AS MATERIALIZED (
+    SELECT {V7} AS id, o FROM unnest(%(admin)s::text[]) o, generate_series(1, %(count)s)),
+  c AS (
+    INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
+      is_primary)
+    SELECT n.id, %(writer)s, 'claude_subscription', 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'),
+      %(now)s - interval '1 day', %(now)s - interval '1 day', false FROM n RETURNING id)
+INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)
+SELECT c.id, %(writer)s, false, jsonb_build_array(n.o), %(now)s FROM c JOIN n ON n.id = c.id
+"""
+"""`ADMIN_RELEASED` further subscriptions of the writer per admin organization, each released for that one."""
+_ADMIN_PROGRAM = f"""
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,
+  created_at, is_primary)
+SELECT {V7}, o, %(program)s, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'), %(now)s - interval '1 day', 'org',
+  %(now)s - interval '1 day', false FROM unnest(%(admin)s::uuid[]) o
+"""
+"""One further record of the second program's subscription per admin organization (ADR-1882): what the placement
+counts on a device whose runner opens such records (`reach._further_admin`, Review 2 of #2397 at 008f614)."""
 SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
+ADMIN_SEEDED = (
+    "hub.org",
+    "hub.org_member",
+    "hub.device",
+    "hub.wg",
+    "hub.wg_device",
+    "hub.credential",
+    "hub.subscription_use",
+)
+"""The tables `_admin_private` writes to, analysed before its figures are taken."""
 
 
 def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -> None:
@@ -207,6 +284,100 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         own = {"head": int(tail[0]), "hash": str(tail[1]), "at": head["at"], "count": BURST, "span": 7200}
         owner.execute(_OWN_AUDIT, {**values, **own, "devices": REFUSING})
         owner.execute("ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit, hub.access_limit")
+
+
+def _admin_private(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[str, str]:
+    """#2397: the writer's private organization (private, the writer its only user member) with a workgroup, and
+    `ADMIN_ORGS` organizations the writer is an active admin of, each releasing `ADMIN_RELEASED` further subscriptions
+    of the writer; every device of the scene's workgroup acts in each of them with an assigned workgroup and admits such
+    orders (`model.admin_private`), so the one rule serves every candidate (`shared.admin_orgs_by_device`). Through the
+    test's own owner connection. `(private organization, its workgroup)`."""
+    private, private_wg = new_id(), new_id()
+    admin = [new_id() for _ in range(ADMIN_ORGS)]
+    admin_wgs = [new_id() for _ in admin]
+    values: dict[str, Any] = {
+        "private": private,
+        "writer": desk.scene.writer.id,
+        "now": desk.hub.clock(),
+        "orgs": [private, *admin],
+        "wgs": [private_wg, *admin_wgs],
+        "admin": admin,
+        "admin_wgs": admin_wgs,
+        "wg": desk.wg,
+        "features": [ADMIN_PRIVATE, PROGRAM_RECORDS],
+        "count": ADMIN_RELEASED,
+        "program": PROGRAM_KIND,
+    }
+    seeds = (_ADMIN_ORGS, _ADMIN_WGS, _ADMIN_MEMBERS, _ADMIN_ASSIGNED, _ADMIN_FEATURE, _ADMIN_RELEASES, _ADMIN_PROGRAM)
+    with owner.transaction():
+        for statement in seeds:
+            owner.execute(statement, values)
+    return private, private_wg
+
+
+def _admin_figures(
+    desk: Desk, connection: psycopg.Connection[Any], candidates: list[Any], private: str, private_wg: str
+) -> dict[str, list[float]]:
+    """#2397: the reach of a new session of the writer's private organization over `candidates`, each serving the
+    admin organizations at the volume bound (`_admin_private`), judged by the one rule per device; each figure the
+    `TRIES` calls of `_slowest`. The whole check runs with the hub's configuration bound (the switch
+    `admin_private_accesses` on, as the routes bind it)."""
+    writer, now, walk = desk.scene.writer.id, desk.hub.clock(), reach.Walk(reach.AUTO)
+    devices = [item.device_id for item in candidates]
+    served = shared.admin_orgs_by_device(connection, private, writer, devices, on=True)
+    assert len(served) == len(devices)  # every candidate serves them, none is withheld
+    found = reach.admin_subscriptions(connection, private, writer, devices, walk)
+    assert found is not None
+    assert len(found.released) == ADMIN_ORGS * ADMIN_RELEASED
+    assert len(reach.lacking(connection, devices, found, now)) < len(devices)
+    assert reach.preference(connection, None, writer) is not None  # `load.with_reach` below judges the session
+    assert PROGRAM is not None
+    further = reach.Walk(PROGRAM.kind, PROGRAM)
+    pinned = reach.admin_subscriptions(connection, private, writer, devices, further)
+    assert pinned is not None
+    assert len(pinned.released) == ADMIN_ORGS  # each admin organization's further record, none withheld
+    assert all(pinned.counts(device, record) for device in devices for record, _org in pinned.released)
+    union = sorted({org for orgs in served.values() for org in orgs})
+    figures = {
+        "shared.withheld_sets": _slowest(lambda: shared.withheld_sets(connection, private, [tuple(union)])),
+        "shared.released_in (private and its admin organizations)": _slowest(
+            lambda: shared.released_in(connection, [private, *union], None, private=private)
+        ),
+        "shared.admin_orgs_by_device": _slowest(
+            lambda: shared.admin_orgs_by_device(connection, private, writer, devices, on=True)
+        ),
+        "reach.admin_subscriptions": _slowest(
+            lambda: reach.admin_subscriptions(connection, private, writer, devices, walk)
+        ),
+        "reach.lacking (admin's private organization)": _slowest(
+            lambda: reach.lacking(connection, devices, found, now)
+        ),
+        "reach.admin_subscriptions (second program, further records)": _slowest(
+            lambda: reach.admin_subscriptions(connection, private, writer, devices, further)
+        ),
+        "reach.lacking (second program, further records)": _slowest(
+            lambda: reach.lacking(connection, devices, pinned, now)
+        ),
+    }
+    settings.bind(desk.hub.config)
+    try:
+        figures["load.with_reach (admin's private organization)"] = _slowest(
+            lambda: load.with_reach(connection, candidates, private_wg, writer, task=None, now=now)
+        )
+    finally:
+        settings.unbind()
+    return figures
+
+
+def _admin_measured(
+    desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase, candidates: list[Any]
+) -> dict[str, list[float]]:
+    """#2397: seeds `_admin_private` once the other figures are taken (its rows would change the plans of the statements
+    those figures time), quiets its tables and takes `_admin_figures` on a fresh connection of the hub's pool."""
+    private, private_wg = _admin_private(desk, owner)
+    quiet(database, *ADMIN_SEEDED)
+    with desk.hub.pool.connection() as connection:
+        return _admin_figures(desk, connection, candidates, private, private_wg)
 
 
 @pytest.mark.timing
@@ -287,6 +458,8 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         hub_time, lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices"))
     )
     figures["GET /v1/platform/fleet"], _client = _at_hub(hub_time, lambda: _ok(browser.get("/v1/platform/fleet")))
+    # #2397, seeded after the figures above so their statements read the estate they always read
+    figures.update(_admin_measured(desk, owner, migrated_db, candidates))
     print(
         "\n".join(
             f"E-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"

@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["filled_from", "timestamp with time zone"],
+    ["filled_to", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the mark of the one-time back-fill of subscription_usage_hour (migration 20261225031248_subscription_usage_hour)"
+    ]
+  }
+}

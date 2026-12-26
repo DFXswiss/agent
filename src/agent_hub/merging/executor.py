@@ -10,7 +10,8 @@
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
 - **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
-  freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
+  freeze puts it back to `queued` without an attempt, also one only the assessment saw (`policy.FROZEN`, `_failed`,
+  ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
   `requests.PULL_OFF`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
   `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
@@ -19,19 +20,23 @@
   once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
   write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
   `dfxswiss/agent` takes the release gate's check instead of the pull request's facts (ADR-1821 section 5,
-  `agent_hub.release.gate.check_merge`): origin `release`, two stored approvals of distinct fingerprints that verify
-  again over its text, each with its sealed signature entry delivered to the device's mailbox by its approving person,
+  `agent_hub.release.gate.check_merge`): origin `release`, a stored approval of an allowlisted key that verifies
+  again over its text, with its sealed signature entry delivered to the device's mailbox by its approving person,
   else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
   and no closure, merge or other head the reader recorded since the request was created, also when reverted since
-  (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
+  (`agent_hub.release.facts.moved_since`), else `release_stale` - never written. Facts of the release the hub does
+  not have right now (none, too old, or no merge GitHub computed) are no such change: the request waits for them
+  as for the facts of its head (`release_gate.FACTS_MISSING`, below), unless the assessment refuses it anyway.
 - **Facts pending** (incident of 2026-12-22): an assessment that cannot judge the head because the hub has no fresh
   facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
   `queued` without an attempt, with the reason `facts_pending`, and is looked at in the executor's passes, at least
-  `FACTS_RECHECK_SECONDS` apart (`_wait_for_facts`), without holding back a younger request of its base (`_claim`,
+  `FACTS_RECHECK_SECONDS` apart (`_wait_queued`), without holding back a younger request of its base (`_claim`,
   `PENDING_PER_BASE`): it is claimed and assessed again once the kept facts of its head are fresh (`hubfacts.fresh`),
   or at once when its head, base, state or authority changed, so `revalidate` ends it (`_still_pending`); the reader
   builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`). Only a request
-  older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with the blocker `facts_pending`.
+  older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with the blocker `facts_pending`; a release request waits
+  as long as for its GitHub approval (`_review_limit`) and ends `review_facts_missing`, after which the same release
+  may be approved again (ADR-1821 section 7).
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -48,8 +53,14 @@
   freeze (whose organization's enqueued requests are still looked at, and claimed only to take them out), lost
   authority, a moved head, a
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
-  there and has not merged it; while that is not known it stays enqueued.
+  there and has not merged it; while that is not known it stays enqueued. Missing facts of a release
+  (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
+  before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
+- **Outside the core repositories** (switch `pull_records_outside_hub`): a request of the origin `requests.OUTSIDE`
+  takes the same claim, checks, assessment and write; only its pull request's facts are the row of
+  `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
+  that row (`agent_hub.records.outside_merge`).
 
 What stays open between the second check and the write (a cancel, a revoke or a freeze in that moment) is not honoured;
 GitHub's expected head still refuses a moved head. Nothing here runs inside a request; every statement is keyed by an
@@ -68,12 +79,16 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.automerge import release_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, Writer, Written
 from agent_hub.orgs import rights
+from agent_hub.release import exception as release_exception
 from agent_hub.release import gate as release_gate
+from agent_hub.release import merge_word
+from agent_hub.release import review as release_review
 from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
@@ -88,7 +103,7 @@ C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
 ACTOR, ORIGIN, GRANT, ORDER, VERSION, STATE, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 14, 16, 17, 18, 23
 ENQUEUED_AT = 24
-REASON, CREATED = 15, 20
+REASON, CREATED, UPDATED = 15, 20, 21
 FACTS_RECHECK_SECONDS = 5
 """The least time before a request that waits for the hub's facts of its head (`policy.FACTS_PENDING`) is looked at
 again; it is looked at in the executor's next pass after that (`merging.jobs.INTERVAL_SECONDS`, 10 seconds). The reader
@@ -99,6 +114,23 @@ PENDING_PER_BASE = 5
 FACTS_WAIT_SECONDS = 1800
 """How long a request waits for the hub's facts of its head at most, from its creation; then it ends
 `assessment_failed` with the blocker `facts_pending` (`_facts_pending`)."""
+REVIEW_WAIT_SECONDS = 1800
+"""How long a release request waits for the GitHub approval of its head at most, from its creation (ADR-1821 section 7,
+`_review_wait`): the lifetime of the device request (15 minutes) and time to approve at GitHub by hand."""
+REVIEW_GRACE_SECONDS = 120
+"""How much longer it waits once the approval is given: the reader builds the facts that count it (`_review_limit`)."""
+REVIEW_OVERLAP_SECONDS = 10
+"""How long before a release request went back its review may have been answered unseen: the answer was on its way while
+the request was judged (`_review_moved`)."""
+WAITS = frozenset({policy.FACTS_PENDING, policy.REVIEW_PENDING})
+"""The reasons a queued request is only looked at for (`_still_pending`), each with a limit of its own."""
+GITHUB_HOLDS = frozenset({policy.NOT_MERGEABLE, merge_word.REVIEW, merge_word.UNCLEAR, merge_word.BLOCKED})
+"""How a failed assessment says that GitHub does not merge the head: the assessment's own rule, or its true reason as
+`release.exception` names it; whether the review alone is meant, the kept facts say (`release_hold`)."""
+REVIEW_FAILS = GITHUB_HOLDS | {policy.APPROVALS_MISSING}
+"""What fails while only the GitHub approval of a release is missing (`_review_wait`)."""
+UNSETTLED = frozenset({policy.REVIEW_PENDING, release_review.UNANSWERED, policy.APPROVALS_MISSING})
+"""What `_review_wait` says while no definite answer about the review is known (`_release_held`)."""
 ENQUEUED = "enqueued"
 """The reason of a request the writer put into its base's merge queue (ADR-1471, `enqueued_at`): it waits `queued`
 without an attempt (module docstring, "In the merge queue")."""
@@ -252,7 +284,8 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
 
 def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
     """The first difference between the pinned pull request and the hub reader's facts of it, None when they agree."""
-    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
+    outside = row[ORIGIN] == requests.OUTSIDE  # a pull request outside the core repositories: its own row
+    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside)
     if found is None or not found.linked:
         return "pull_unknown"
     for reason, differs in (
@@ -275,14 +308,14 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
     reason = _authority(connection, row, now) or (
         release_gate.check_merge(connection, row, now) if released else _facts(connection, row)
     )
-    if reason is not None:
+    if reason not in (None, release_gate.FACTS_MISSING):
         return reason
     current = assessor.version(connection, row[REPO], row[BASE])
     if current is None:
         return "assessment_unavailable"
     if row[VERSION] != current:
         return "policy_changed"
-    return None
+    return reason  # missing facts of a release come last: only they are waited for (`_cleared`)
 
 
 def _settle(
@@ -364,12 +397,17 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     build begun before the request went back is kept with that earlier time): it is not claimed again, so a wait of many
     passes writes one `claimed` and one `requeued` row. Anything else claims it at once, so it is assessed on the fresh
     facts, or `revalidate` ends a request whose head moved, whose pull request ended or whose authority went (Review 1
-    of #2043: it would hold the pull request's one live request)."""
-    from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the merging area
+    of #2043: it would hold the pull request's one live request). While the switch `records_decide` is on, the facts
+    are judged as the assessment judges them (`hubfacts.fresh` with `records`): facts of a build without the switch that
+    may carry what a review comment decided keep the request waiting for the next build. A release request that waits
+    for its GitHub approval (`policy.REVIEW_PENDING`) keeps the same rules with its own limit (`_review_limit`) and is
+    claimed once that approval may have changed (`_review_moved`); one that waits for facts also waits for those of
+    the release itself (`release_gate.unseen`)."""
+    from agent_hub.automerge import hubfacts, review_columns  # noqa: PLC0415 - auto-merge imports the merging area
 
-    if row[REASON] != policy.FACTS_PENDING or row[CANCEL]:
+    if row[REASON] not in WAITS or row[CANCEL]:
         return False
-    if cast(datetime, row[CREATED]) <= now - timedelta(seconds=FACTS_WAIT_SECONDS):
+    if cast(datetime, row[CREATED]) <= now - timedelta(seconds=_facts_limit(connection, row)):
         return False
     if _authority(connection, row, now) is not None:
         return False
@@ -379,7 +417,37 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     ).fetchone()
     if found is None or found[0] is not True:
         return False
-    return not hubfacts.fresh(tuple(found[1:11]), now)
+    fresh = hubfacts.fresh(tuple(found[1:11]), now, records=review_columns.records())
+    if row[REASON] == policy.REVIEW_PENDING:
+        review = release_review.of_merge(connection, row[ID])
+        return not _review_moved(row, review, found[5] if fresh else None)
+    return not fresh or (row[ORIGIN] == release_text.ORIGIN and release_gate.unseen(connection, row, now))
+
+
+def _review_limit(review: release_review.Review) -> int:
+    """How long a release request waits for its GitHub approval from its creation: `REVIEW_WAIT_SECONDS`, and a little
+    longer (`REVIEW_GRACE_SECONDS`) once the approval is given, so one given at the very end is still counted."""
+    given = review.approved or review.outcome == release_review.GIVEN
+    return REVIEW_WAIT_SECONDS + (REVIEW_GRACE_SECONDS if given else 0)
+
+
+def _facts_limit(connection: Connection, row: tuple[Any, ...]) -> int:
+    """How long a request waits for the hub's facts of its head from its creation: `FACTS_WAIT_SECONDS`, and a release
+    request as long as for its GitHub approval, whether it waits for that or for the facts that count it: an approval
+    given at the very end makes the reader build the facts anew (`release.review.reread`)."""
+    if row[ORIGIN] != release_text.ORIGIN:
+        return FACTS_WAIT_SECONDS
+    return _review_limit(release_review.of_merge(connection, row[ID]))
+
+
+def _review_moved(row: tuple[Any, ...], review: release_review.Review, built: datetime | None) -> bool:
+    """Whether a release request that waits for its GitHub approval is due again: its review was answered since it
+    went back (or right before, `REVIEW_OVERLAP_SECONDS`), or the reader built the facts of the head anew since
+    (`built`, None while they are not fresh) - then an approval somebody gave at GitHub counts too."""
+    since = cast(datetime, row[UPDATED])
+    if review.at is not None and review.at > since - timedelta(seconds=REVIEW_OVERLAP_SECONDS):
+        return True
+    return built is not None and built > since
 
 
 def _take(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> tuple[Any, ...] | None:
@@ -438,42 +506,115 @@ def _passes(assessment: Assessment, request: Pinned) -> bool:
 def _failed(assessment: Assessment) -> str:
     """The reason of a failed assessment: the workgroup's own criteria's refusal of exactly the head
     (`policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`, `approvals_missing`) as it is, so the request names
-    what the head lacks; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
+    what the head lacks; an assessment that found the organization frozen (`policy.FROZEN`, the stored decision's
+    gate, ADR-2363) the requeue `REQUEUED`, also when the freeze ended before the second check, since nothing of the
+    head failed; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
     first = assessment.reasons[0] if assessment.reasons and not assessment.passes else None
+    if first == policy.FROZEN:
+        return REQUEUED
     return first if first in policy.HEAD_CRITERIA else "assessment_failed"
 
 
-def _facts_pending(assessment: Assessment, row: tuple[Any, ...], now: datetime) -> bool:
-    """The assessment could not judge the head for want of the hub's fresh facts (`policy.FACTS_PENDING`) and the
-    request is younger than `FACTS_WAIT_SECONDS`: it waits for them. An older one ends `assessment_failed` with the
-    blocker `facts_pending`, so a reader that never builds them leaves no request queued for ever."""
-    if assessment.passes or assessment.reasons != (policy.FACTS_PENDING,):
+def _unjudged(assessment: Assessment) -> bool:
+    """The assessment could not judge the head for want of the hub's fresh facts (`policy.FACTS_PENDING`)."""
+    return not assessment.passes and assessment.reasons == (policy.FACTS_PENDING,)
+
+
+def _facts_pending(connection: Connection, assessment: Assessment, row: tuple[Any, ...], now: datetime) -> bool:
+    """The head is not judged yet (`_unjudged`) and the request is younger than its limit (`_facts_limit`): it waits
+    for the facts. An older one ends `assessment_failed` with the blocker `facts_pending` (a release request
+    `review_facts_missing`, `_release_held`), so a reader that never builds them leaves no request queued for ever."""
+    if not _unjudged(assessment):
         return False
-    return cast(datetime, row[CREATED]) > now - timedelta(seconds=FACTS_WAIT_SECONDS)
+    return cast(datetime, row[CREATED]) > now - timedelta(seconds=_facts_limit(connection, row))
 
 
-def _wait_for_facts(connection: Connection, row: tuple[Any, ...], now: datetime) -> None:
+def _release_held(
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime, *, unseen: bool
+) -> str | None:
+    """What holds or ends a release request beside its assessment: `_review_wait`; a head whose facts never came
+    (`_facts_pending`) ends with a definite failure of the review, else `review_facts_missing`, after which the same
+    release may be approved again. With `unseen` the facts of the release itself are missing
+    (`release_gate.FACTS_MISSING`): where the request would be written or go on waiting, it waits for them, within
+    the same limit (`_facts_limit`), and then ends `review_facts_missing` too; what refuses it anyway still does at
+    once. None for every other request."""
+    if row[ORIGIN] != release_text.ORIGIN:
+        return None
+    if _unjudged(assessment):
+        outcome = release_review.of_merge(connection, row[ID]).outcome
+        return outcome if outcome in release_review.FAILURES else release_review.FACTS_MISSING
+    held = _review_wait(connection, row, assessment, now)
+    if not unseen or not (_passes(assessment, pinned(row)) if held is None else held in UNSETTLED):
+        return held
+    waits = cast(datetime, row[CREATED]) > now - timedelta(seconds=_facts_limit(connection, row))
+    return policy.FACTS_PENDING if waits else release_review.FACTS_MISSING
+
+
+def _review_wait(connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime) -> str | None:
+    """What the GitHub approval of a release (ADR-1821 section 7) makes of its request: `policy.REVIEW_PENDING` while it
+    waits, the reason that ends it, None when the assessment alone decides.
+
+    It waits while nothing but the missing approval fails (`REVIEW_FAILS`), at most `_review_limit`. GitHub answers
+    `blocked` for a missing review as for any other protection, so `GITHUB_HOLDS` count only while the kept facts say
+    that the review alone holds the merge, or that GitHub is still computing (`release_hold`); a conflict, a red or
+    missing required check and every other protection leave the assessment to refuse at once. Where nothing fails (the
+    workgroup asks for no approval) it waits until the review is answered or the facts count an approval. A definite
+    failure of the review ends the wait while the approval is known to be missing; when nothing fails, the write follows
+    and GitHub's own rule decides. A rule of the base the hub does not know holds the merge as before, with a reason
+    that names its type (`release_hold.RULE`)."""
+    passes = _passes(assessment, pinned(row))
+    failing = set(assessment.blockers or assessment.reasons)
+    if not passes and (assessment.passes or not failing or not failing <= REVIEW_FAILS):
+        return None
+    found = release_review.of_merge(connection, row[ID])
+    held = bool(GITHUB_HOLDS & failing) and found.hold not in release_hold.OWN  # by something else than the review
+    if held:
+        return found.hold
+    if passes and (found.approved or found.outcome is not None):
+        return None
+    if found.outcome is not None and found.failure is not None:
+        return found.failure
+    if cast(datetime, row[CREATED]) > now - timedelta(seconds=_review_limit(found)):
+        if found.approved and found.hold == release_hold.SETTLING:
+            release_review.reread(connection, row[ORG], int(row[NUMBER]), now)  # GitHub's answer follows no event
+        return policy.REVIEW_PENDING
+    return None if passes else found.failure
+
+
+def _wait_queued(connection: Connection, row: tuple[Any, ...], now: datetime, reason: str) -> None:
     """Back to `queued` without an attempt, due again after `FACTS_RECHECK_SECONDS` (`looked_at` set that far before
-    the recheck of `_DUE`); audited `requeued` only when the request was not waiting for facts already. Until a build
+    the recheck of `_DUE`); audited `requeued` only when the request was not waiting for the same
+    (`reason`, one of `WAITS`) already. Until a build
     of its head is kept it is only looked at, not claimed (`_still_pending`)."""
     looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
     done = _update(
         connection,
         row,
         "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
-        (policy.FACTS_PENDING, now, looked),
+        (reason, now, looked),
     )
-    if done is not None and row[REASON] != policy.FACTS_PENDING:
+    if done is not None and row[REASON] != reason:
         requests.audit(connection, done, "requeued", now=now, actor=None)
 
 
 def _cleared(
-    pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, assessment: Assessment | None
+    pool: Pool,
+    clock: Callable[[], datetime],
+    row: tuple[Any, ...],
+    assessor: Assessor,
+    assessment: Assessment | None,
+    *,
+    assessed: Assessment | None = None,
 ) -> str | None:
     """Revalidate the claimed request in one transaction and settle it when a check fails; None when the write may
     follow. With `assessment` (the second check, right before the write) the lease must still hold, a failed assessment
     ends it after every other check (`assessment_failed` is the last reason, ADR-1660 section 4), and the lease is
-    renewed for the write."""
+    renewed for the write. `assessed` is the assessor's own answer: where it failed and a release's exception let it
+    pass or left only the missing review of it, the exception is judged again here (ADR-1821 section 12); one that
+    turned to passing only now refuses nothing and writes nothing: the request goes back to `queued`, and its next
+    claim judges the head from the start. Missing facts of a release (`release_gate.FACTS_MISSING`) never
+    let the write follow: the first check leaves them to the second, which waits for them once nothing else refuses
+    (`_release_held`)."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
@@ -481,11 +622,29 @@ def _cleared(
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         reasons: tuple[str, ...] = ()
-        if reason is None and assessment is not None and _facts_pending(assessment, fresh, now):
-            _wait_for_facts(connection, fresh, now)
+        late = False  # the exception holds now and did not at the first look
+        if assessment is not None and assessed is not None and not assessed.passes:
+            again = release_exception.excepted(connection, pinned(fresh), assessed, now)
+            late = again.passes and not assessment.passes
+            assessment = again
+        unseen = reason == release_gate.FACTS_MISSING
+        if unseen:
+            reason = None
+        if reason is None and assessment is not None and (late or _facts_pending(connection, assessment, fresh, now)):
+            _wait_queued(connection, fresh, now, policy.FACTS_PENDING)
             return policy.FACTS_PENDING
+        held = None
+        if reason is None and assessment is not None:
+            held = _release_held(connection, fresh, assessment, now, unseen=unseen)
+        if held is not None and held in WAITS:
+            _wait_queued(connection, fresh, now, held)
+            return held
+        named = held is not None and held.startswith(release_hold.RULE)  # the assessment refuses, the rule names why
+        if held is not None and not named:
+            _end(connection, fresh, "refused", held, now)
+            return held
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
-            reason = _failed(assessment)
+            reason = held if named else _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
         if reason is not None:
             _settle(connection, fresh, reason, now, reasons)
@@ -608,7 +767,8 @@ def _taken(
 
 def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, reason: str) -> str:
     """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has
-    not merged it (`_look`)."""
+    not merged it (`_look`). A release whose facts are missing waits for them within `_facts_limit`, as one never
+    enqueued does (`_release_held`), and is assessed and written again once they are kept."""
     request = pinned(row)
     try:
         if not writer.dequeue(request):
@@ -624,8 +784,15 @@ def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        out = _update(connection, fresh, "enqueued_at = NULL", ())
-        _settle(connection, cast(tuple[Any, ...], out), reason, clock())
+        out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
+        now = clock()
+        if reason == release_gate.FACTS_MISSING and cast(datetime, out[CREATED]) > now - timedelta(
+            seconds=_facts_limit(connection, out)
+        ):
+            reason = policy.FACTS_PENDING
+            _wait_queued(connection, out, now, reason)
+        else:
+            _settle(connection, out, reason, now)
     return reason
 
 
@@ -667,6 +834,16 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
     return "lost" if done is None else READ_FAILED
 
 
+def _with_exception(pool: Pool, clock: Callable[[], datetime], request: Pinned, assessment: Assessment) -> Assessment:
+    """The assessment without the checks of a release's head that did not pass and that its admins excepted (ADR-1821
+    section 12, `release.exception.excepted`): it passes, or its missing review alone is left to wait for; every other
+    one unchanged, without a statement for any other base."""
+    if assessment.passes or not release_text.governs(request.repo, request.base):
+        return assessment
+    with pool.connection() as connection:
+        return release_exception.excepted(connection, request, assessment, clock())
+
+
 def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:
     """Carry out one claimed request (or look at one in the merge queue, `_look`); the state it ends in, or why it
     waits or was left."""
@@ -680,8 +857,9 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, None)
     if stopped is not None:
         return stopped
-    assessment = assessor.assess(request)
-    stopped = _cleared(pool, clock, row, assessor, assessment)
+    assessed = assessor.assess(request)
+    assessment = _with_exception(pool, clock, request, assessed)
+    stopped = _cleared(pool, clock, row, assessor, assessment, assessed=assessed)
     if stopped is not None:
         return stopped
     try:
@@ -709,6 +887,11 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
             return "lost"
         if written.outcome == "refused":
             reason = SCOPE_REFUSED if out_of_scope else "github_refused"  # ADR-1778: outside the known scope
+            released = fresh[ORIGIN] == release_text.ORIGIN and not out_of_scope
+            missing = release_review.of_merge(connection, fresh[ID]).failure if released else None
+            if missing is not None:  # the GitHub approval of the release never came
+                _end(connection, fresh, "refused", missing, clock(), reasons=(missing, reason))
+                return missing
             _end(connection, fresh, "refused", reason, clock())
             return reason
         return _back(connection, fresh, written, clock())

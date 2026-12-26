@@ -3,7 +3,8 @@
 // content is built only while it is open. With `urlKey` the open state lives in the address (`?<key>=1`), so a link
 // leads to the opened detail. `inline` is for a row that must stay one line high: the button is one item of the
 // caller's wrapping flex row – beside the name, the state and the actions – and the opened detail takes a line of its
-// own below them.
+// own below them. `DisclosureTrigger` is the toggle alone, controlled by its caller, for a row of a windowed list whose
+// detail rows are its siblings in the flat list (no panel, no `aria-controls`).
 //
 // A monitoring section or card (06-web.md section 12.3c, `core/calm/collapse.ts`) is the same block with more:
 // - `attention`: an existing warning or error of what it shows (the page's, from the hub's data; no threshold here)
@@ -95,6 +96,55 @@ function Chevron({ open }: { readonly open: boolean }) {
   );
 }
 
+/**
+ * The toggle alone, controlled by its caller, for a row of a windowed list whose detail rows are its siblings in the
+ * flat list (the group rows of "Who started whom"): there is no panel, so no `aria-controls`; a closed row renders no
+ * detail row it could name. A button of at least 44 px with the summary at the left edge, the quiet hint and the
+ * chevron after it; without a summary the chevron alone in a 44 × 44 px button named by `label` (a row whose name
+ * stands beside it, as a creator's or a session's row).
+ */
+export function DisclosureTrigger(
+  props: {
+    readonly open: boolean;
+    readonly onToggle: () => void;
+    readonly testId: string;
+    /** Further `data-*` attributes of the caller (its own tests). */
+    readonly data?: Readonly<Record<`data-${string}`, string>>;
+  } & (
+    | { readonly summary: ReactNode; readonly hint?: ReactNode; readonly label?: undefined }
+    | { readonly label: string; readonly summary?: undefined; readonly hint?: undefined }
+  ),
+) {
+  if (props.label !== undefined)
+    return (
+      <button
+        type="button"
+        className={`inline-flex h-11 w-11 shrink-0 items-center justify-center ${FOCUS}`}
+        aria-expanded={props.open}
+        aria-label={props.label}
+        onClick={props.onToggle}
+        data-testid={props.testId}
+        {...props.data}
+      >
+        <Chevron open={props.open} />
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      className={`flex min-h-11 w-full min-w-0 items-center gap-2 ${FOCUS}`}
+      aria-expanded={props.open}
+      onClick={props.onToggle}
+      data-testid={props.testId}
+      {...props.data}
+    >
+      <span className="min-w-0 break-words font-medium">{props.summary}</span>
+      {props.hint !== undefined && <span className="text-sm text-gray-600">{props.hint}</span>}
+      <Chevron open={props.open} />
+    </button>
+  );
+}
+
 /** A padlock, closed while the section is locked. */
 function Padlock({ locked }: { readonly locked: boolean }) {
   return (
@@ -170,8 +220,10 @@ function View({
     <button
       type="button"
       className={
+        // inline: never wider than the caller's row, so a long summary (the preview of a message) breaks into lines
+        // inside it instead of letting the page scroll sideways on a phone (ADR-796 C12)
         inline
-          ? `inline-flex min-h-11 min-w-11 shrink-0 items-center gap-1 text-sm text-gray-700 ${FOCUS}`
+          ? `inline-flex min-h-11 min-w-11 max-w-full shrink-0 items-center gap-1 text-sm text-gray-700 ${FOCUS}`
           : `flex min-h-11 w-full min-w-0 items-center gap-2 ${FOCUS}`
       }
       aria-expanded={open}
@@ -182,7 +234,9 @@ function View({
       data-testid={`${testId}.toggle`}
     >
       <Chevron open={open} />
-      <span className={inline ? 'underline' : 'min-w-0 break-words font-medium'}>{summary}</span>
+      <span className={inline ? 'min-w-0 underline [overflow-wrap:anywhere]' : 'min-w-0 break-words font-medium'}>
+        {summary}
+      </span>
       {hint !== undefined && <span className="text-sm text-gray-600">{hint}</span>}
     </button>
   );

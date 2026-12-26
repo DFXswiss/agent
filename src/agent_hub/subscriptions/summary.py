@@ -37,6 +37,10 @@ the second agent program is a row as well (`program_rows`, source `program`): by
 family, category `workspace`, the newest reading the hub keeps of it and the hub's state and block under the family's
 own key (`own:<family>:<owner>`), its need in `program`. The totals, the preview and the course group the rows by
 category and provider (`groups`, a line per category and provider), so its figure never mixes into the line of Claude.
+The organization's login of that family (ADR-1882 as amended on 2026-12-23: held like the organization's first-program
+subscriptions, also after a person moved the own login there) is a row of the organization's subscriptions for every
+member (`shared.usable_by` names it, `shared_rows` shows it with source `shared` and its family as the provider),
+never a row of the person's own.
 
 **One figure per subscription** (`account_free`): what is left is the product of the shares left of its counted
 windows (the 5 hours and the week; a token file its fullest window; with "Fable" also the week of Fable, of the week and
@@ -67,7 +71,10 @@ milestones keep the 7 days.
 bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
 where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
 in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
-transaction (`read`) and computes afterwards (`compute`).
+transaction (`read`) and computes afterwards (`compute`). Where the step tables hold the span the course comes in pages
+of subscriptions (`agent_hub.subscriptions.stepcourse`, `agent_hub.subscriptions.coursepages`, ADR-2469): each answer's
+course is that of the subscriptions of its page and the ones before, `history_page` names the cursor of the next page
+(`cursor`) and how many subscriptions are counted of how many, and the last page's course is that of all of them.
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -103,16 +110,16 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
+from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import history, orgowned
+from agent_hub.subscriptions import coursepages, history, orgowned, stepcourse
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Shared, released_in, usable_by
+from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
     blocked_since,
     family_records,
@@ -184,6 +191,8 @@ class Query:
     variants: tuple[bool, ...] = (False, True)
     """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
     the other one is null in the answer."""
+    cursor: tuple[str, int] | None = None
+    """The page of the course asked for (`cursor`, only with a span; `coursepages.cursor_of`), None: the first."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -218,7 +227,10 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")))
+    cursor = coursepages.cursor_of(params.get("cursor"))
+    if cursor is not None and span is None:
+        raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")), cursor)
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -614,7 +626,22 @@ def _free(
 ) -> float | None:
     """`variant_free` of `row` with the reading, the state of the variant and the windows for Fable given apart, so a
     record's sample needs no copy of the row (`_Figures.at`)."""
-    if unverifiable(row) or reading is None or reading.unreadable:
+    if unverifiable(row):
+        return None
+    return reading_free(reading, usage, fable_windows=fable_windows, now=now, fable=fable)
+
+
+def reading_free(
+    reading: Reading | None,
+    usage: Usage | None,
+    *,
+    fable_windows: tuple[Window, ...] | None,
+    now: int,
+    fable: bool,
+) -> float | None:
+    """`_free` before the row's verdict: what a reading and the state of the variant give at `now`, whatever row shows
+    them (the steps of the course keep it per sample, `agent_hub.subscriptions.steps`)."""
+    if reading is None or reading.unreadable:
         return None
     state = None if usage is None else usage.state
     if state == "exhausted":
@@ -1049,6 +1076,28 @@ def measured(row: Row, sample: Sample | None, at: int) -> Row:
     )
 
 
+def sample_free(sample: Sample, at: int, fable: bool) -> float | None:
+    """The figure `sample` gives its subscription at `at` with the switch "Fable" off or on, before the verdict of the
+    row that shows it (`unverifiable` leaves a row out at the read): `_Figures.at` of a row that verifies - a record's
+    reading with its state at `at` (`state_at`), a token file's entry at `at` (`entry_at`, `file_row`). The steps of the
+    course keep it per sample and step end (`agent_hub.subscriptions.steps`)."""
+    if isinstance(sample, RecordSample):
+        usage = state_at(sample.fable_usage if fable else sample.usage, at)
+        return reading_free(sample.reading, usage, fable_windows=None, now=at, fable=fable)
+    file = file_row(entry_at(sample, at))
+    usage = file.fable_usage if fable else file.usage
+    return reading_free(file.reading, usage, fable_windows=file.fable_windows, now=at, fable=fable)
+
+
+def file_sample_of(at: int, value: dict[str, Any]) -> FileSample:
+    """One sample of a token file from `history.file_sample` (its entry and the later ones), as the course reads it."""
+    later = sorted(
+        ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
+        key=lambda pair: pair[0],
+    )
+    return FileSample(at, value["entry"], tuple(later))
+
+
 def _measurement(sample: Sample | None) -> Sample | None:
     """A token file's sample of a device that never read it is no measurement."""
     if isinstance(sample, FileSample) and sample.entry["fetched_at"] is None:
@@ -1180,11 +1229,11 @@ def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample
     never formatted and parsed again."""
     found: dict[str, list[RecordSample]] = {}
     for record, at, reading, state, fable in rows:
-        found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
+        found.setdefault(str(record), []).append(record_sample(ms_of(at), reading, state, fable))
     return found
 
 
-def _record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
+def record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
     """One sample of a record: its reading and both states as the hub stores them."""
     return RecordSample(
         at,
@@ -1207,11 +1256,7 @@ def _file_samples(per_org: Iterable[list[dict[str, Any]]], since: int, step: int
         for item in items:
             steps = newest.setdefault(item["label"], {})
             for value in item["samples"]:
-                later = sorted(
-                    ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
-                    key=lambda pair: pair[0],
-                )
-                sample = FileSample(ms_of(parse_time(value["at"])), value["entry"], tuple(later))
+                sample = file_sample_of(ms_of(parse_time(value["at"])), value)
                 index = (sample.at - since) // step
                 known = steps.get(index)
                 if known is None or _read_order(sample) > _read_order(known):
@@ -1230,14 +1275,20 @@ def _granted(connection: Connection, user: UUID, platform: PlatformState | None)
 
 
 def _records(
-    connection: Connection, user: UUID, query: Query, now: datetime, platform: PlatformState | None
+    connection: Connection,
+    user: UUID,
+    query: Query,
+    now: datetime,
+    platform: PlatformState | None,
+    *,
+    stored: list[Identity] | None = None,
 ) -> list[Row]:
     shared = {
         str(row[0])
         for row in connection.execute("SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s", (user,))
     }
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
-    stored = owner_records(connection, user)
+    stored = owner_records(connection, user) if stored is None else stored
     verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
     # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
     # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
@@ -1346,35 +1397,53 @@ def shared_rows(
     state): a record that does not verify is in no figure, here as there. `held` and `readings`: the limits
     (`limits.states` of the records' IDs at `now`) and the newest readings (`readings_of`) of exactly these records when
     the caller read them already in its transaction - the access decision needs them besides the rows
-    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here."""
+    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here. The
+    organization's subscription login of a further program's family (`Shared.family`, ADR-1882 as amended on
+    2026-12-23) is such a row with that family as its provider, verified by the rule of both programs' subscription
+    kinds (`verdict_rule.KINDS`); a further one no device of the organization runs sessions on is not usable
+    (`Shared.opened`, `quotas.unopened`)."""
     if held is None:
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
-    verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
+    pairs = [(shared.id, shared.owner) for shared in usable]
+    if any(shared.family is not None for shared in usable):
+        verdicts = verdict_rule.of_records(connection, pairs, platform, kinds=verdict_rule.KINDS)
+    else:
+        verdicts = verdict_rule.of_records(connection, pairs, platform)
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
-    rows = []
-    for shared in usable:
-        reading = readings.get(shared.id)
-        windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
-        verdict = verdicts[shared.id]
-        known = verdict == VERIFIED
-        rows.append(
-            Row(
-                key=str(shared.id),
-                source="shared",
-                category=WORKSPACE,
-                verdict=verdict,
-                reading=reading_of(reading),
-                usage=usage_of(further_state(windows, now, limit)) if known else None,
-                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
-                fable_windows=None,
-                name=None,
-                entry=None,
-                blocked=_blocked(limit),
-            )
-        )
-    return rows
+    return [
+        shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now)
+        for shared in usable
+    ]
+
+
+def shared_row(
+    shared: Shared, verdict: str, reading: dict[str, Any] | None, limit: limits.Limit | None, now: datetime
+) -> Row:
+    """The row of one subscription of another owner (`shared_rows`): its verdict, newest reading (`readings_of`) and
+    the limit the hub keeps for it (`limits.states`); a further record no device of the organization runs sessions on
+    is not usable (`Shared.opened`, `quotas.unopened`). The access decision makes it only for the log of a candidate it
+    excludes (`agent_hub.models.access._figure`)."""
+    windows = None if reading is None else reading["windows"]
+    known = verdict == VERIFIED
+    state, fable_state = (further_state(windows, now, limit, fable=fable) for fable in (False, True))
+    if not shared.opened:
+        state, fable_state = unopened(state), unopened(fable_state)
+    return Row(
+        key=str(shared.id),
+        source="shared",
+        category=WORKSPACE,
+        verdict=verdict,
+        reading=reading_of(reading),
+        usage=usage_of(state) if known else None,
+        fable_usage=usage_of(fable_state, fable=True) if known else None,
+        fable_windows=None,
+        name=None,
+        entry=None,
+        blocked=_blocked(limit),
+        provider=shared.family or PROVIDER,
+    )
 
 
 def _files(connection: Connection, orgs: Sequence[UUID], now: datetime) -> list[dict[str, Any]]:
@@ -1529,6 +1598,11 @@ class Inputs:
     rows: list[Row]
     own: list[tuple[Any, ...]] | None = None
     files: list[list[tuple[Any, ...]]] | None = None
+    steps: stepcourse.Read | None = None
+    """The course read from the step tables (`agent_hub.subscriptions.stepcourse`) where they hold the span, of the
+    subscriptions of one page (`page`); then `own` and `files` stay None."""
+    page: coursepages.Page | None = None
+    """The page of the course `steps` holds (`agent_hub.subscriptions.coursepages`, ADR-2469)."""
 
 
 def read(
@@ -1555,6 +1629,22 @@ def read(
     if query.span is None:
         return Inputs(rows)
     span = query.span
+    if stepcourse.readable(connection, span, now):
+        # the steps hold the span: their rows and a probe per subscription of one page of the course instead of every
+        # sample (ADR-1191, ADR-2469)
+        countable = [row for row in rows if not unverifiable(row)]
+        page = coursepages.select(
+            user,
+            query.cursor,
+            span=span,
+            variants=query.variants,
+            names=query.names,
+            countable=countable,
+            lines=lines_of(rows, ms_of(now)),
+            now=now,
+        )
+        found = stepcourse.read(connection, user, page.rows, orgs, span=span, now=page.run.now)
+        return Inputs(rows, steps=found, page=page)
     files = [history.operator_rows(connection, org, span) for org in orgs]
     records = history.own_rows(connection, user, span, families=programs)
     if usable:
@@ -1588,17 +1678,24 @@ def owner_requests(
     return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 
-def org_owner_keys(connection: Connection, org: UUID, platform: PlatformState | None, now: datetime) -> list[str]:
+def org_owner_keys(
+    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+) -> list[str]:
     """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
-    organization's records (`_records` with the organization as owner) - the rule of the tile (`org_requests`) and of
+    organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
+    those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
     `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
-    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), []))
+    stored = orgowned.asked_records(connection, org, programs=programs)
+    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored), []))
 
 
-def org_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
+def org_requests(
+    connection: Connection, user: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+) -> int:
     """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
     every admin sees the cases of the organization's subscriptions waiting for a login or check (`org_owner_keys`)."""
-    return sum(len(org_owner_keys(connection, org, platform, now)) for org in orgowned.admin_orgs(connection, user))
+    orgs = orgowned.admin_orgs(connection, user)
+    return sum(len(org_owner_keys(connection, org, platform, now, programs=programs)) for org in orgs)
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:
@@ -1625,6 +1722,8 @@ def org_rows(
     now: datetime,
     platform: PlatformState | None,
     devices: Sequence[UUID | str] | None = None,
+    *,
+    admin: bool = False,
 ) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
@@ -1632,8 +1731,13 @@ def org_rows(
     `devices`: only the further subscriptions whose owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
-    subscriptions the sessions on these devices may actually run on; None: all of them."""
-    releases = released_in(connection, [str(org)], platform)
+    subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
+    organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations
+    its sessions are served for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
+    served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
+    # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
+    private = str(org) if len(served) > 1 else None
+    releases = released_in(connection, [str(found) for found in served], platform, private=private)
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
@@ -1643,7 +1747,7 @@ def org_rows(
     usable = [
         Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases
     ]
-    granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
+    granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
     return [*files, *shared_rows(connection, usable, now, platform)]
 
@@ -1700,17 +1804,26 @@ def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
     course = None if query.span is None else course_of(inputs, query.span)
-    if course is not None and query.span is not None:
+    paged: dict[str, Any] | None = None
+    if inputs.steps is not None and inputs.page is not None:
+        # the page's figures added to the pages before it (`coursepages`, ADR-2469)
+        charts = {**charts, **coursepages.charts(inputs.page, inputs.steps)}
+        paged = coursepages.answer(inputs.page)
+    elif course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
         charts = {
             **charts,
             **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
         }
+        paged = coursepages.whole(countable)
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
-    return {
+    found: dict[str, Any] = {
         "at": when(at),
         "owner_requests": {"count": len(asking), "subscriptions": asking},
         "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
         "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
     }
+    if paged is not None:
+        found["history_page"] = paged
+    return found

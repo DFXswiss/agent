@@ -298,7 +298,10 @@ def test_contents_serve_a_file_or_a_directory_at_a_ref(github: Any) -> None:
     assert base64.b64decode(readme["content"]) == b"hello\nworld\n"
     feature = github.get(f"{REPO}/contents/src/app.py?ref=feature")
     assert (feature["name"], base64.b64decode(feature["content"])) == ("app.py", b"x = 2\n")
-    assert github.get(f"{REPO}/contents/src?ref=main") == [{"type": "file", "name": "app.py", "path": "src/app.py"}]
+    blob = github.get(f"{REPO}/contents/src/app.py?ref=main")["sha"]
+    assert github.get(f"{REPO}/contents/src?ref=main") == [
+        {"type": "file", "name": "app.py", "path": "src/app.py", "sha": blob}
+    ]
     root = github.api("GET", f"{REPO}/contents/src/").json()
     assert [item["name"] for item in root] == ["app.py"]
     for missing in (f"{REPO}/contents/nope", f"{REPO}/contents/README.md?ref=nope", f"{REPO}/contents/READ"):
@@ -445,8 +448,10 @@ def test_trees_with_base_tree_and_deletions(github: Any) -> None:
     assert listing["truncated"] is False
     top = github.get(f"{REPO}/git/trees/{base_tree}")
     assert [e["path"] for e in top["tree"]] == ["README.md", "src"]
-    assert github.get(f"{REPO}/git/trees/main")["sha"] == base_tree
-    assert github.get(f"{REPO}/git/trees/{main['sha']}")["sha"] == base_tree
+    by_name = github.get(f"{REPO}/git/trees/main")
+    assert (by_name["sha"], by_name["tree"]) == (main["sha"], top["tree"])
+    assert github.get(f"{REPO}/git/trees/{main['sha']}")["sha"] == main["sha"]  # the commit asked with
+    assert top["sha"] == base_tree  # only a tree asked with is named
     assert github.api("GET", f"{REPO}/git/trees/{'e' * 40}").status == 404
     assert github.api("GET", f"{REPO}/git/trees/nope").status == 404
     blob = github.api("POST", f"{REPO}/git/blobs", {"content": "#!/bin/sh\n"}).json()["sha"]

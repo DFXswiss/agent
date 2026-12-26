@@ -8,7 +8,7 @@ FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6
 ARG PLAYWRIGHT_VERSION
 RUN test -n "${PLAYWRIGHT_VERSION}" \
     && apt-get update \
-    && apt-get install -y --no-install-recommends socat tini \
+    && apt-get install -y --no-install-recommends socat tini xvfb \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/login
@@ -22,6 +22,8 @@ COPY --chmod=0444 server.js /opt/login/server.js
 RUN groupadd --gid 65532 login && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /tmp login
 
 LABEL agent.login.playwright="${PLAYWRIGHT_VERSION}"
+# the browser runs with a window on the container's own Xvfb (server.js); the runner refuses an image without it
+LABEL agent.login.screen="window"
 ENV HOME=/tmp
 USER 65532:65532
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/login/entrypoint.sh"]

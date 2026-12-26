@@ -10,11 +10,13 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import facts, jobs, store
+from agent_hub.operations import readying
+from agent_hub.prflow import facts, jobs, live, plan, start, store
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -110,6 +112,7 @@ def _kept_facts() -> dict[str, Any]:
     known["head_at"] = format_time(known["head_at"])
     known["merge_methods"] = list(known["merge_methods"])
     known.pop("head_sha")
+    known[review_columns.BUILT] = True  # built as a hub of the switch `records_decide` builds them
     return known
 
 
@@ -301,6 +304,337 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
     assert facts.FactsAssessor().assess(owner, pull) is None
 
 
+def _columns(first: Any = None, first_on: Any = None, second: Any = None, second_on: Any = None) -> Any:
+    """A row of `facts._FACTS_RECORDED` with only the review columns (from `row[13]` on)."""
+    return (None,) * 13 + (first, first_on, second, second_on)
+
+
+def test_with_records_the_review_columns_decide_the_reviews() -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): Review 1 and Review 2 of
+    the assessment are those of the pull request's review columns, which only the review records set then; the
+    review comments the build read decide nothing."""
+    assert (facts.from_records(CLASSED, _columns()).review1, CLASSED.review1) == ("missing", "clean")
+    found = facts.from_records(CLASSED, _columns("no_defect", True, "defects", True))
+    assert (found.review1, found.review2) == ("clean", "defects")
+    # a run of another head, an invalid one or an unknown result is no review of the head
+    found = facts.from_records(CLASSED, _columns("no_defect", False, "invalid", True))
+    assert (found.review1, found.review2) == ("missing", "missing")
+    found = facts.from_records(CLASSED, _columns("defects", None, None, None))
+    assert (found.review1, found.review2) == ("missing", "missing")
+    # `one_review_authors` waives no Review 2 for a merge (ADR-1153): a clean Review 1 alone leaves Review 2 missing,
+    # whoever the author is, so the merge is not allowed
+    found = facts.from_records(CLASSED, _columns("no_defect", True))
+    assert (found.review1, found.review2) == ("clean", "missing")
+    assert facts.assessment_of(found, NOW).merge_allowed is False
+
+
+def test_with_records_the_assessor_reads_the_review_columns(owner: psycopg.Connection[Any]) -> None:
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    built = facts.FactsAssessor().assess(owner, pull)
+    recorded = facts.FactsAssessor(records=True).assess(owner, pull)
+    assert built is not None
+    assert recorded is not None
+    assert (built.review1, built.review2, built.merge_allowed) == ("clean", "clean", True)
+    # the seed's row has no review of the head: without a record nothing is reviewed and nothing is merged
+    assert (recorded.review1, recorded.review2, recorded.merge_allowed) == ("missing", "missing", False)
+
+
+RECORDED = (
+    "UPDATE hub.core_pull SET review1_result = 'no_defect', review1_on_head = true, review2_result = 'no_defect',"
+    " review2_on_head = true WHERE repo_id = %s"
+)
+"""The review columns of a clean Review 1 and Review 2 of the head, as review records set them (`record_reviews` adds
+the records themselves)."""
+UNCOMMENTED = {"review1": "missing", "review2": "missing"}
+"""The kept facts of a head without a review comment: the build parsed no review."""
+
+
+def record_reviews(
+    owner: psycopg.Connection[Any], repo: UUID, *, head: str = HEAD, number: int = 7, results: tuple[str, ...] = ()
+) -> None:
+    """The review records of `head` with their rows of `hub.core_review` as `records.store.decide_review` writes them -
+    one per run, `results` in the order of the runs (default: both clean) - and the kept facts of the head current
+    again: a review row moves the pull request's `changed_at` (trigger `core_review_changed`), and the build that
+    follows it would read the same facts. Only with such a record does a run of the review columns count while the
+    switch `records_decide` is on (`review_columns.COLUMNS`)."""
+    found = owner.execute("SELECT org_id FROM hub.core_repo WHERE id = %s", (repo,)).fetchone()
+    assert found is not None
+    for run, result in enumerate(results or ("no_defect", "no_defect"), start=1):
+        record, blockers = uuid7(), 0 if result == "no_defect" else 1
+        owner.execute(
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, now(), %s,"
+            " 1, %s, %s, 0, 0)",
+            (record, found[0], uuid7(), repo, number, head, uuid7(), uuid7(), run, ["model-one"], blockers),
+        )
+        owner.execute(
+            "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
+            " model, model_read, author, at, read_at, blocks_merge) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " true, 'dev-one', now(), now(), %s)",
+            (
+                uuid7(),
+                found[0],
+                repo,
+                number,
+                record,
+                run,
+                head,
+                result,
+                blockers,
+                "model-one" if run == 2 else None,
+                blockers > 0 if run == 2 else None,
+            ),
+        )
+    owner.execute(
+        "UPDATE hub.core_pull_facts f SET source_read_at = GREATEST(f.source_read_at, p.changed_at)"
+        " FROM hub.core_pull p WHERE p.repo_id = f.repo_id AND p.number = f.number"
+        " AND f.repo_id = %s AND f.number = %s",
+        (repo, number),
+    )
+
+
+def _facts_set(owner: psycopg.Connection[Any], pulls: list[UUID], values: dict[str, Any]) -> None:
+    """Change kept facts of the seeded pull requests as a build would have kept them."""
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE repo_id = ANY(%s)", (json.dumps(values), pulls)
+    )
+
+
+def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull]:
+    """Two seeded pull requests: one reviewed only by comments, one only by records (its review columns and the records
+    of its head)."""
+    comment_only = _seed(owner, built_ago=timedelta(seconds=1))
+    record_only = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute(RECORDED, (record_only.repo_id,))
+    record_reviews(owner, record_only.repo_id)
+    _facts_set(owner, [record_only.repo_id], UNCOMMENTED)
+    return comment_only, record_only
+
+
+def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
+    """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
+    switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
+    columns, rest = facts._FACTS.split(" FROM hub.", 1)
+    assert "review" not in columns
+    scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
+    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub." + rest == facts._FACTS_RECORDED
+    off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
+    assert "review" not in off.split(" FROM ", 1)[0]
+    assert (
+        on.replace(" " + review_columns.NAMED + ",", "").replace(
+            ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"
+            " k.review2_class, k.review1_at",
+            "",
+        )
+        == off
+    )
+
+
+def test_with_records_a_run_the_columns_name_without_a_record_of_the_head_counts_for_nothing(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """Review 2 of #2296, defect 1: the review columns alone authorize nothing while the switch is on. A row whose
+    columns the reader counted from comments before the switch reads as missing until a record of exactly the head
+    carries the run with the same result; a record of another head or of another result does not."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute(RECORDED, (pull.repo_id,))
+
+    def reviews() -> tuple[str, str]:
+        found = facts.FactsAssessor(records=True).assess(owner, pull)
+        assert found is not None
+        return found.review1, found.review2
+
+    assert reviews() == ("missing", "missing")
+    record_reviews(owner, pull.repo_id, head="b" * 40)
+    assert reviews() == ("missing", "missing")
+    record_reviews(owner, pull.repo_id, results=("no_defect", "defects"))
+    assert reviews() == ("clean", "missing")
+
+
+def test_the_default_assessor_follows_the_switch_of_the_process(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 3 of #2296: every caller that builds `FactsAssessor()` - the live re-check, Ready (H3e),
+    auto-merge's Ready and the flow's Ready pass - follows `records_decide` as the hub's start bound it
+    (`review_columns.records`); off, the comments the build parsed decide, as before."""
+    comment_only, record_only = _record_only(owner)
+
+    def reviews(pull: store.Pull) -> tuple[str, str]:
+        found = facts.FactsAssessor().assess(owner, pull)
+        assert found is not None
+        return found.review1, found.review2
+
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert reviews(comment_only) == ("clean", "clean")
+    assert reviews(record_only) == ("missing", "missing")
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    assert reviews(comment_only) == ("missing", "missing")
+    assert reviews(record_only) == ("clean", "clean")
+    # an explicit switch of a caller that reads its own switches wins over the process's
+    found = facts.FactsAssessor(records=False).assess(owner, comment_only)
+    assert found is not None
+    assert found.review1 == "clean"
+
+
+def test_the_live_re_check_of_a_dispatch_follows_the_switch(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 3 of #2296, defect 1: the live job re-checks a planned `ci_dispatch` with the shipped assessor
+    (`jobs.ASSESSOR`, `live._revalidated`). With `records_decide` on, the dispatch a Review 1 record planned for a head
+    without a review comment is carried out, not `stale`, and a head with only a comment is stale; off, the comment
+    decides, as before."""
+    comment_only, record_only = _record_only(owner)
+    # the light checks of the head have not run: the dispatch is wanted while Review 1 is clean
+    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
+
+    def outcome(pull: store.Pull) -> str:
+        row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "ci_dispatch", f"key-{pull.repo_id}", {})
+        found = live._revalidated(owner, row, jobs.ASSESSOR[0])
+        return found if isinstance(found, str) else found.kind
+
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert (outcome(comment_only), outcome(record_only)) == ("ci_dispatch", "stale")
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    assert (outcome(comment_only), outcome(record_only)) == ("stale", "ci_dispatch")
+
+
+def test_with_records_the_passes_plan_the_light_checks_again_by_themselves(owner: psycopg.Connection[Any]) -> None:
+    """The second net with `records_decide` on (the order of #2440: auto-merge and the label `ci` start no gate then).
+    The passes of the shadow job (`jobs.decide` with the assessor `sweep` takes while the switch is on) plan the start
+    of the light checks of a head with a clean Review 1 record and no light run by themselves - also when no record
+    planned it (the record before the switch or before the head's facts) -, and after a start that brought no run
+    within `plan.CI_WAIT_SECONDS` (lost, failed, never carried out) one recovery, then the question to a person
+    (`ask`, `ci_lost`), then nothing more for the head and its cycle. A head reviewed only by a comment gets none."""
+    comment_only, record_only = _record_only(owner)
+    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
+    planned, begin = _planner(owner, (comment_only, record_only))
+    wait = plan.CI_WAIT_SECONDS
+    # the starts are marked and `live` (`plan.hub_starts`), and `prflow.dispatch` claims each when it runs it
+    assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
+    _claim_all(owner, record_only, begin)
+    assert planned(record_only, wait - 1, records=True) == []  # the start is waited for
+    assert planned(record_only, wait, records=True) == [("ci_recover", None, "live", "true")]
+    _claim_all(owner, record_only, begin + timedelta(seconds=wait))
+    assert planned(record_only, 2 * wait, records=True) == [("ask", "ci_lost", "shadow", None)]
+    assert planned(record_only, 3 * wait, records=True) == []  # bounded: once per head and cycle
+    assert planned(comment_only, 0, records=True) == []
+
+
+def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_window(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """Limit 3 of the order of #2441: a marked start `prflow.dispatch` holds (no provider, another organization, the
+    scope unknown) is never claimed; two minutes after it was planned the missing start is an error (`ask`,
+    `light_not_started`, `start.overdue`). Once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
+    planner recovers it once and then asks a person (`ask`, `ci_lost`): held within bounds, never silent."""
+    _comment_only, record_only = _record_only(owner)
+    _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
+    planned, _start = _planner(owner, (record_only,))
+    window = int(store.LIVE_WINDOW.total_seconds())
+    assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, start.START_SECONDS - 1, records=True) == []
+    assert planned(record_only, start.START_SECONDS, records=True) == [("ask", start.NOT_STARTED, "shadow", None)]
+    assert planned(record_only, window - 1, records=True) == []  # held: the job may still run it
+    assert planned(record_only, window + 1, records=True) == [("ci_recover", None, "live", "true")]
+    assert planned(record_only, 2 * window + 2, records=True) == [("ask", "ci_lost", "shadow", None)]
+
+
+def test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """Limit 2 of the order of #2441: a head whose start the passes recorded in the shadow before `records_decide` -
+    a record nothing carried out - gets the marked start after the switch on the next pass, without a new push, since
+    the start before the switch never stands for one after it (`store.read_done` with `records`); off again, the
+    passes plan as before and ignore the marked start."""
+    _comment_only, record_only = _record_only(owner)
+    _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
+    planned, _start = _planner(owner, (record_only,))
+    assert planned(record_only, 0, records=False) == [("ci_dispatch", None, "shadow", None)]
+    assert planned(record_only, 60, records=False) == []  # off: the shadow record stands for the start
+    assert planned(record_only, 120, records=True) == [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, 180, records=True) == []  # once
+    # off again: the shadow start of before is the one that counts, and its recovery follows its time as before
+    assert planned(record_only, plan.CI_WAIT_SECONDS, records=False) == [("ci_recover", None, "shadow", None)]
+
+
+def _planner(owner: psycopg.Connection[Any], pulls: tuple[store.Pull, ...]) -> tuple[Any, Any]:
+    """A pass of the shadow job over one pull request at `waited` seconds after the start, with the switch
+    `records_decide` as given (`jobs.sweep`: the assessor with the review columns and `records`), which answers the
+    starts, recoveries and questions it recorded then, as (kind, reason, mode, mark); and the start."""
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"]) for pull in pulls}
+    begin = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+
+    def planned(pull: store.Pull, waited: int, *, records: bool) -> list[tuple[str, str | None, str, str | None]]:
+        now = begin + timedelta(seconds=waited)
+        assessor = facts.FactsAssessor(records=True)
+        jobs.decide(owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=records)
+        rows = owner.execute(
+            "SELECT kind, detail->>'reason', mode, detail->>'records' FROM hub.core_pull_intent WHERE repo_id = %s"
+            " AND kind IN ('ci_dispatch', 'ci_recover', 'ask') AND recorded_at = %s ORDER BY kind",
+            (pull.repo_id, now),
+        )
+        return [(str(row[0]), row[1], str(row[2]), row[3]) for row in rows]
+
+    return planned, begin
+
+
+def _claim_all(owner: psycopg.Connection[Any], pull: store.Pull, at: Any) -> None:
+    """The claim `prflow.dispatch` records at `at` for every `live` intent of the pull request it has not run
+    (`live._claim`)."""
+    rows = owner.execute(
+        "SELECT org_id, key FROM hub.core_pull_intent i WHERE repo_id = %s AND mode = 'live' AND NOT EXISTS"
+        " (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)",
+        (pull.repo_id,),
+    ).fetchall()
+    for org, key in rows:
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+            " VALUES (%s, %s, %s, 'claimed', %s)",
+            (uuid7(), org, key, at),
+        )
+
+
+def test_ready_follows_the_switch(owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 pass 3 of #2296, defect 2: Ready of a session (H3e, `readying._reason`) and auto-merge's Ready
+    (`readying.ordered`) assess the head with `FactsAssessor()`. With `records_decide` on, a draft whose reviews are
+    only records passes and a draft whose reviews are only comments is refused (`review1_missing`); off, the comments
+    decide, as before."""
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
+    draft = {"draft": True, hubfacts.REVIEW2_MODEL_READ: True, hubfacts.READY_HOLD: {"state": "none"}}
+    comment_only, record_only = _record_only(owner)
+    pulls = [comment_only.repo_id, record_only.repo_id]
+    owner.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = ANY(%s)", (pulls,))
+    _facts_set(owner, pulls, draft)
+
+    def reasons(repo: UUID) -> tuple[str | None, str]:
+        pull = store.read_pull(owner, repo, 7)
+        assert pull is not None
+        kept = readying._reason(owner, pull, HEAD, None)
+        found = readying.ordered(owner, repo, 7, HEAD, head_key=f"head-{repo}", now=NOW)
+        return kept, found
+
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert reasons(comment_only.repo_id) == (None, readying.RECORDED)
+    assert reasons(record_only.repo_id) == ("review1_missing", readying.NOT_NOW)
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    assert reasons(comment_only.repo_id) == ("review1_missing", readying.NOT_NOW)
+    assert reasons(record_only.repo_id) == (None, readying.RECORDED)
+
+
+def test_with_records_a_repository_outside_the_switch_s_scope_keeps_its_comments(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The switch acts only on a listed coordinated repository: one the hub reads only for the overview keeps the
+    reviews of its comments, also with the switch on and also for a caller that names it."""
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", (pull.repo_id,))
+    for assessor in (facts.FactsAssessor(), facts.FactsAssessor(records=True)):
+        found = assessor.assess(owner, pull)
+        assert found is not None
+        assert (found.review1, found.review2) == ("clean", "clean")
+
+
 def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psycopg.Connection[Any]) -> None:
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     gone = replace(pull, repo_id=UUID(int=1))
@@ -320,3 +654,83 @@ def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
     assert facts.assessment_of(CLASSED, NOW).review2_model_read is None
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: True}).review2_model_read is True
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: False}).review2_model_read is False
+
+
+def _red_check(
+    owner: psycopg.Connection[Any], pull: store.Pull, name: str, ident: int, kind: str = "check_run"
+) -> None:
+    status, conclusion = ("completed", "cancelled") if kind == "check_run" else ("failure", "failure")
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())",
+        (uuid7(), ORG, pull.repo_id, HEAD, kind, name, status, conclusion, ident),
+    )
+
+
+def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owner: psycopg.Connection[Any]) -> None:
+    """`facts.time_limited` on the kept fact `check_details`: every red run is one a time limit stopped; a helper job,
+    the hub's own status and a green check do not count, another red check or status does."""
+    pull = _seed(owner, built_ago=timedelta(minutes=1))
+    kept: dict[str, Any] = {
+        "check_details": {"not_started": [], "helpers": ["cancel older runs"], "time_limit": [41, 42]}
+    }
+
+    def limited(found: dict[str, Any] = kept) -> tuple[int, ...]:
+        return facts.time_limited(owner, pull.repo_id, HEAD, "develop", found)
+
+    assert limited() == ()  # nothing is red
+    _deliver(owner, pull, "check_run", "lint")
+    _red_check(owner, pull, "unit 1", 42)
+    _red_check(owner, pull, "unit 2", 41)
+    _red_check(owner, pull, "cancel older runs", 43)
+    _red_check(owner, pull, "agent/hub", 44, kind="status")
+    assert limited() == (41, 42)
+    assert limited({}) == ()  # a build that names none
+    assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it
+    _red_check(owner, pull, "types", 45)
+    assert limited() == ()
+
+
+def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """End to end on `jobs.decide` while the hub leads: one marked `ci_recover` with the reason `time_limit`, live;
+    nothing while it is waited for, no `ci_lost`, and the fix job once it had its time."""
+    _comment_only, record_only = _record_only(owner)
+    details = {"not_started": [], "helpers": [], "time_limit": [41]}
+    _facts_set(owner, [record_only.repo_id], {"checks": "failure", "red_checks": True, "check_details": details})
+    _red_check(owner, record_only, "unit", 41)
+    # the check's row is a change of the pull request: the facts are those of a build after it
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET built_at = now(), source_read_at = now() WHERE repo_id = %s",
+        (record_only.repo_id,),
+    )
+    known = {record_only.full_name.lower(): Chain.of(["develop", "main"])}
+    start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+
+    def planned(waited: int, *, leads: bool = True) -> list[tuple[str, str | None, str]]:
+        now = start + timedelta(seconds=waited)
+        assessor = facts.FactsAssessor(records=True)
+        jobs.decide(
+            owner, record_only.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=True, leads=leads
+        )
+        rows = owner.execute(
+            "SELECT kind, detail->>'reason', mode FROM hub.core_pull_intent WHERE repo_id = %s"
+            " AND kind <> 'status' AND recorded_at = %s ORDER BY kind",
+            (record_only.repo_id, now),
+        )
+        return [(str(row[0]), row[1], str(row[2])) for row in rows]
+
+    assert planned(0) == [("ci_recover", "time_limit", "live")]
+    _claim_all(owner, record_only, start)
+    assert planned(plan.RERUN_WAIT_SECONDS - 1) == []
+    assert [kind for kind, _reason, _mode in planned(plan.RERUN_WAIT_SECONDS)] == ["fix_checks"]
+
+
+def test_a_review_2_that_follows_the_merge_holds_neither_ready_nor_the_merge() -> None:
+    """ADR-1153, amendment of 2026-12-24: without the flag the same head misses its Review 2."""
+    unreviewed = replace(CLASSED, review2="missing")
+    after = facts.assessment_of(unreviewed, NOW, review2_after=True)
+    assert (after.review2, after.review2_after, after.merge_allowed) == ("missing", True, True)
+    assert facts.assessment_of(replace(unreviewed, draft=True), NOW, review2_after=True).ready_allowed
+    assert not facts.assessment_of(unreviewed, NOW).merge_allowed

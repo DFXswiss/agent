@@ -4,11 +4,13 @@ loads no history (ADR-538 section 6a); what lies below the position is fetched o
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from agent_runner.inbox import pull
+from agent_runner.inbox.dispatch import Consumer
 from agent_runner.inbox.pull import BEGIN_KINDS, FetchFailed, Inbox, parse_heads
 from agent_runner.operations import results
 from agent_runner.queries import refetch
@@ -44,6 +46,23 @@ async def begun(env: Env) -> tuple[Inbox, Recorder]:
     inbox = await ready(env, recorder)
     await inbox.pull_all()
     return inbox, recorder
+
+
+def fail_begins(env: Env) -> Callable[[], None]:
+    """The hub answers every begin (`heads=true`) with 503 until the returned function is called."""
+    original = env.hub.route
+
+    def unavailable(method: str, target: str, body: Any) -> Any:
+        if "heads=true" in target:
+            return 503, {"error": "unavailable"}
+        return original(method, target, body)
+
+    env.hub.route = unavailable  # type: ignore[method-assign]
+
+    def restore() -> None:
+        env.hub.route = original  # type: ignore[method-assign]
+
+    return restore
 
 
 async def start_rows(env: Env) -> dict[str, int]:
@@ -137,8 +156,8 @@ def test_a_fetch_that_cannot_be_done_fails_loudly(rig: Rig) -> None:
 
 
 def test_a_begin_that_fails_moves_nothing_and_is_tried_again(rig: Rig) -> None:
-    """A begin the hub does not answer leaves the scope without cursor (it waits like a blocked scope, the other scopes
-    are pulled); the next pull begins it - never from the start of its history."""
+    """A begin whose first request the hub does not answer leaves the scope without cursor (it waits like a blocked
+    scope, the other scopes are pulled); the next pull begins it - never from the start of its history."""
 
     async def body() -> None:
         world, spec, head = history(30)
@@ -252,18 +271,154 @@ def test_a_begin_reads_the_state_kinds_page_by_page(rig: Rig) -> None:
     asyncio.run(body())
 
 
-def test_a_begin_that_does_not_reach_the_position_moves_nothing(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pages beyond `MAX_ROUNDS`: the begin fails and sets no cursor over state events it did not take."""
+def titles(count: int) -> tuple[World, OrgSpec]:
+    """A workgroup scope of `count` state events (task titles) at the positions 1 to `count`, one a page."""
+    world = standard_world("a")
+    world.heads, world.pull_page = True, 1
+    spec = next(iter(world.orgs.values()))
+    for seq in range(1, count + 1):
+        world.add_event(spec.default_wg, seq, title(spec, seq))
+    return world, spec
+
+
+def title(spec: OrgSpec, seq: int) -> dict[str, Any]:
+    return seal(spec, "alice", "task.meta", label=f"t{seq}", task=pid(f"task/t{seq}"), body={"title": f"T{seq}"})
+
+
+async def begin_rows(env: Env) -> dict[str, int]:
+    return {str(s): int(q) for s, q in await env.rows("SELECT scope_id::text, scope_seq FROM runner.inbox_begin")}
+
+
+def asked(env: Env, scope_id: str) -> list[int]:
+    """The positions the begin of the scope asked the hub from."""
+    found = [t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t and f"cursor={scope_id}:" in t]
+    return [int(t.split(f"cursor={scope_id}:")[1].split("&", maxsplit=1)[0]) for t in found]
+
+
+def test_a_begin_longer_than_one_pull_goes_on_with_the_next_one(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scope of more pages than `MAX_ROUNDS`, several times over: each pull goes on behind the last event handled and
+    wakes the next one at once; that is no failure. Until the begin ends the scope has no cursor, is never pulled from 0
+    and is not drained, while the other scopes are pulled. A prompt that comes meanwhile lies below the position the
+    begin ends at, a state event that comes meanwhile is taken; every state event is handed over once."""
 
     async def body() -> None:
-        world, spec, _head = history(10)
-        world.pull_page = 1
+        world, spec = titles(7)
+        wg = spec.default_wg
+        world.add_event(spec.org, 1, seal(spec, "alice", "org.profile", scope="org", label="o1", body={"name": "n"}))
         async with rig.env(world) as env:
-            monkeypatch.setattr(pull, "MAX_ROUNDS", 1)
-            await begun(env)
-            assert await cursors(env) == {spec.org: 1}
-            assert await start_rows(env) == {}
-            assert f"runner.inbox begin_failed scope={spec.default_wg} error=BeginUnfinished" in env.log()
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 3)
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            for handled, position in ((3 + 1, 3), (3, 6)):  # the first pull reads the org scope as well
+                inbox.trigger.clear()
+                assert await inbox.pull_all() == handled
+                assert inbox.trigger.is_set()
+                assert await begin_rows(env) == {wg: position}
+                assert await cursors(env) == {spec.org: 1}
+                assert await start_rows(env) == {}
+                assert wg not in inbox.drained
+                assert (inbox.failing, inbox.next_wait) == (False, pull.PERIOD_S)
+            world.add_event(wg, 8, prompt(spec, label="meanwhile"))
+            world.add_event(wg, 9, title(spec, 9))
+            inbox.trigger.clear()
+            await inbox.pull_all()
+            assert not inbox.trigger.is_set()
+            assert [e.scope_seq for e in recorder.seen if e.scope_id == wg] == [1, 2, 3, 4, 5, 6, 7, 9]
+            assert await cursors(env) == {wg: 9, spec.org: 1}
+            assert await start_rows(env) == {wg: 9}
+            assert await begin_rows(env) == {}
+            assert asked(env, wg) == [0, 1, 2, 3, 4, 5, 6, 7]  # no page twice
+            assert "begin_failed" not in env.log()
+            assert f"runner.inbox begin_goes_on scope={wg} seq=3 head=7 state_events=3" in env.log()
+            world.add_event(wg, 10, prompt(spec, label="after"))
+            assert await inbox.pull_all() == 1  # what follows comes through the pull, once
+            assert recorder.seen[-1].scope_seq == 10
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("cause", ["hub", "consumer", "cancelled"])
+def test_an_interrupted_begin_goes_on_where_it_stopped_also_after_a_restart(rig: Rig, cause: str) -> None:
+    """The hub fails, a consumer fails or a caller's time limit cuts the pull off in the middle of a begin: what was
+    handled is kept with its events, and an inbox that remembers nothing (a restarted daemon) goes on behind it. The
+    event that failed is handed over again, no other one twice, and none is lost."""
+
+    async def body() -> None:
+        world, spec = titles(6)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            original, handle = env.hub.route, recorder.handle
+
+            def route(method: str, target: str, body: Any) -> Any:
+                if f"cursor={wg}:3&" in target:
+                    if cause == "hub":
+                        return 503, {"error": "unavailable"}
+                    pulling.cancel()
+                return original(method, target, body)
+
+            async def failing(context: Any, conn: Any, event: Any) -> None:
+                await handle(context, conn, event)
+                if event.scope_seq == 4:
+                    recorder.seen.pop()
+                    raise RuntimeError("consumer down")
+
+            if cause == "consumer":
+                inbox.consumers = [Consumer("test.failing", KINDS, failing)]
+            else:
+                env.hub.route = route  # type: ignore[method-assign]
+            pulling = asyncio.ensure_future(inbox.pull_all())
+            if cause == "cancelled":
+                with pytest.raises(asyncio.CancelledError):
+                    await pulling
+            else:
+                await pulling
+                assert f"runner.inbox begin_failed scope={wg}" in env.log()
+            assert [e.scope_seq for e in recorder.seen] == [1, 2, 3]
+            assert await begin_rows(env) == {wg: 3}
+            assert wg not in await cursors(env)
+            env.hub.route = original  # type: ignore[method-assign]
+            before = len(asked(env, wg))
+            restarted = Inbox(env.context, [recorder.consumer])
+            await restarted.pull_all()
+            assert asked(env, wg)[before:] == [3, 4, 5]
+            assert [e.scope_seq for e in recorder.seen] == [1, 2, 3, 4, 5, 6]
+            assert (await cursors(env))[wg] == 6
+            assert await begin_rows(env) == {}
+            assert await rejections(env) == []
+
+    asyncio.run(body())
+
+
+def test_a_begin_passes_an_event_it_handled_or_refused_and_keeps_its_position(rig: Rig) -> None:
+    """A state event stored twice, and one whose signature is wrong: the begin passes both, keeps the position behind
+    them and audits the refused one once."""
+
+    async def body() -> None:
+        world, spec = titles(3)
+        wg = spec.default_wg
+        first, second, third = (sealed for _seq, sealed in world.events[wg])
+        world.events[wg] = [(1, first), (2, {**second, "sig": third["sig"]}), (3, first)]
+        world.add_event(wg, 4, third)
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            original = env.hub.route
+
+            def route(method: str, target: str, body: Any) -> Any:
+                if f"cursor={wg}:3&" in target:
+                    return 503, {"error": "unavailable"}
+                return original(method, target, body)
+
+            env.hub.route = route  # type: ignore[method-assign]
+            await inbox.pull_all()
+            assert await begin_rows(env) == {wg: 3}
+            env.hub.route = original  # type: ignore[method-assign]
+            await inbox.pull_all()
+            assert [e.scope_seq for e in recorder.seen] == [1, 4]
+            assert await rejections(env) == [(f"{wg}:2", "signature_invalid")]
+            assert (await cursors(env))[wg] == 4
 
     asyncio.run(body())
 
@@ -344,8 +499,8 @@ def test_a_fetch_follows_its_pages_up_to_the_ceiling(rig: Rig) -> None:
 
 
 def test_a_fetch_that_cannot_finish_or_find_its_scope_fails(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No runtime, a scope the book does not pull, a key that waits and pages beyond `MAX_ROUNDS` each raise
-    `FetchFailed`: never a part or nothing for the named events."""
+    """No runtime, a scope the book does not pull and a key that waits each raise `FetchFailed`: never a part or nothing
+    for the named events. The rounds of a pull (`MAX_ROUNDS`) bound no fetch."""
 
     async def body() -> None:
         world, spec, _head = history(20)
@@ -365,8 +520,7 @@ def test_a_fetch_that_cannot_finish_or_find_its_scope_fails(rig: Rig, monkeypatc
                 await inbox.fetch(pid("a/wg/one"), ("prompt",))
             world.pull_page = 1
             monkeypatch.setattr(pull, "MAX_ROUNDS", 1)
-            with pytest.raises(FetchFailed, match="unfinished rounds=1"):
-                await inbox.fetch(wg, ("prompt",), after=3, upto=8)
+            assert await inbox.fetch(wg, ("prompt",), after=3, upto=8) == 5  # five pages
             monkeypatch.setattr(pull, "runtime", lambda _context: None)
             with pytest.raises(FetchFailed, match="no_runtime"):
                 await inbox.fetch(wg, ("prompt",), after=3, upto=8)
@@ -411,7 +565,8 @@ def test_a_result_or_a_chat_below_the_position_is_asked_for_by_name(rig: Rig) ->
 def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> None:
     """A workgroup scope the device gets while a pull runs (an org event at a newer `lh` makes the pull's log refresh
     verify its `device_assign`) is left out of that pull's rounds and begun by the next pull at its present position:
-    never pulled from 0."""
+    never pulled from 0. That next pull starts at once (ADR-1191: no hint of another kind starts it), and the scope is
+    not counted as covered by the pull that met it (`Inbox.pulled`)."""
 
     async def body() -> None:
         world, spec, _head = history(3)
@@ -428,8 +583,12 @@ def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> 
                 world.add_event(spec.org, seq, profile)
             for seq in range(1, 41):
                 world.add_event(one, seq, prompt(spec, label=f"one{seq}", scope_id=one))
+            inbox.trigger.clear()
             await inbox.pull_all()
             assert one in env.context.org_book.pull_scopes()
+            assert inbox.trigger.is_set()  # the loop starts the next pull at once
+            assert one not in inbox.pulled
+            assert spec.default_wg in inbox.pulled
             assert one not in await cursors(env)
             assert not [e for e in recorder.seen if e.scope_id == one]
             assert one not in inbox.drained
@@ -440,6 +599,122 @@ def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> 
             assert [
                 t for t in env.hub.targets("/v1/device/pull") if f"cursor={one}:0&kinds=" in t and "heads=true" in t
             ]
+
+    asyncio.run(body())
+
+
+def test_a_workgroup_the_verified_logs_add_wakes_the_inbox_and_is_begun(rig: Rig) -> None:
+    """ADR-1191: a reconcile run whose verified logs give the device a workgroup its newest pull did not cover (a new
+    `device_assign`) wakes the inbox (`pull.scopes_added`), and the pull that follows begins it at its present position;
+    a run that adds nothing wakes nothing."""
+
+    async def body() -> None:
+        world, spec, _head = history(3)
+        one = pid("a/wg/one")
+        async with rig.env(world) as env:
+            inbox, _recorder = await begun(env)
+            assert one not in env.context.org_book.pull_scopes()
+            spec.log.add("device_assign", "alice", device=pid(DEVICE), wg=one, platform_seq=CERT_SEQ)
+            # no wrap for it: the begin reads no state event of it, and no stored key may be what wakes the inbox
+            for seq in range(1, 4):
+                world.add_event(one, seq, prompt(spec, label=f"one{seq}", scope_id=one))
+            inbox.trigger.clear()
+            run = await env.context.reconcile_engine.run_once()
+            assert run is not None
+            assert run.halted is None
+            assert one in env.context.org_book.pull_scopes()
+            assert inbox.trigger.is_set()  # the loop starts the pull at once
+            await inbox.pull_all()
+            assert (await cursors(env))[one] == 3
+            assert (await start_rows(env))[one] == 3
+            assert one in inbox.pulled
+            inbox.trigger.clear()
+            await env.context.reconcile_engine.run_once()
+            assert not inbox.trigger.is_set()
+
+    asyncio.run(body())
+
+
+def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_it(rig: Rig) -> None:
+    """ADR-1191: a begin that meets a state event of an epoch whose key the device is entitled to but does not hold
+    waits like a held scope of the pull (`_Held`): no `begin_failed`, no retry series (`Inbox.failing`), the loop's wait
+    stays `PERIOD_S`; a `begin_failed` said before ends with its line; the reconcile run that stores the key wakes the
+    inbox, and the next pull begins the scope."""
+
+    async def body() -> None:
+        world = standard_world("a")
+        world.heads = True
+        spec = next(iter(world.orgs.values()))
+        wg = spec.default_wg
+        spec.log.add("rotate", "alice", scope="wg", scope_id=wg, epoch=2)
+        world.add_event(wg, 1, seal(spec, "alice", "settings.workgroup", label="s2", epoch=2, body=SETTINGS))
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            restore = fail_begins(env)
+            await inbox.pull_all()  # the begin fails first: `begin_failed`, the retry series starts
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1
+            assert inbox.retry.failures == 1
+            restore()
+            await inbox.pull_all()
+            assert wg not in await cursors(env)  # nothing moved
+            assert f"runner.inbox key_waiting scope={wg} seq=1 epoch=2" in env.log()
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1  # held is no failure
+            assert f"runner.inbox begin_failed_ended scope={wg} repeated=0" in env.log()
+            assert not inbox.failing
+            assert (inbox.next_wait, inbox.retry.failures) == (pull.PERIOD_S, 0)
+            world.wraps.append(wrap_for("alice", "wg", wg, 2))
+            inbox.trigger.clear()
+            await env.context.reconcile_engine.run_once()
+            assert inbox.trigger.is_set()  # `pull.keys_stored`
+            await inbox.pull_all()
+            assert (await cursors(env))[wg] == 1
+            assert [e.kind for e in recorder.seen] == ["settings.workgroup"]
+
+    asyncio.run(body())
+
+
+def test_a_begin_that_stops_its_org_starts_no_retry_series_and_the_org_acting_again_wakes_it(rig: Rig) -> None:
+    """ADR-1191: a begin whose state event names a log head the hub rolls back stops the org (`_Stopped`) and waits like
+    a stopped org of the pull: no `begin_failed`, no retry series (`Inbox.failing`), the loop's wait stays `PERIOD_S`;
+    a `begin_failed` said before ends with its line; once the org acts again, a reconcile run's `scopes_added` wakes
+    the inbox and the next pull begins the scope."""
+
+    async def body() -> None:
+        world = standard_world("a")
+        world.heads = True
+        spec = next(iter(world.orgs.values()))
+        wg = spec.default_wg
+        world.add_event(wg, 1, seal(spec, "alice", "settings.workgroup", label="ahead", lh=9, body=SETTINGS))
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            restore = fail_begins(env)
+            await inbox.pull_all()  # the begin fails first: `begin_failed`, the retry series starts
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1
+            assert inbox.retry.failures == 1
+            restore()
+            world.served[spec.org] = spec.log.entries[:2]
+            await inbox.pull_all()
+            book = env.context.org_book
+            assert book.stopped == {spec.org: "log_rollback"}
+            assert wg not in await cursors(env)  # nothing moved
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1  # stopped is no failure
+            assert f"runner.inbox begin_failed_ended scope={wg} repeated=0" in env.log()
+            assert not inbox.failing
+            assert (inbox.next_wait, inbox.retry.failures) == (pull.PERIOD_S, 0)
+            assert wg not in inbox.pulled
+            # the org acts again, its log served whole and its setting at the verified head
+            del world.served[spec.org]
+            world.events[wg] = []
+            world.add_event(wg, 1, seal(spec, "alice", "settings.workgroup", label="s1", body=SETTINGS))
+            book.stopped.clear()
+            inbox.trigger.clear()
+            pull.scopes_added(env.context, book)
+            assert inbox.trigger.is_set()
+            await inbox.pull_all()
+            assert (await cursors(env))[wg] == 1
+            assert [e.kind for e in recorder.seen] == ["settings.workgroup"]
 
     asyncio.run(body())
 

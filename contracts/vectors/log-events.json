@@ -5193,7 +5193,7 @@
           "wg": "scope_id"
         },
         "kind": "task.meta",
-        "note": "only as result of the operation task.set_title or person.request",
+        "note": "only as result of the operation task.set_title, person.request or task.capture",
         "right": "device_assigned_wg",
         "scope": "wg"
       },
@@ -5236,6 +5236,20 @@
           "wg": "scope_id"
         },
         "kind": "task.worklog",
+        "right": "wg_write",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "session": "empty",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "task.todo",
         "right": "wg_write",
         "scope": "wg"
       },

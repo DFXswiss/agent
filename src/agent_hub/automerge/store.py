@@ -35,13 +35,21 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   read with the link, `orders.COVERING`); such a link needs no class (`Conditions.merge_order`): the hub judges no kind
   of change and decides it on every other condition as any candidate. The link shows the order (`view`, `merge_order`)
   and every `pr.auto_merge` row of it names the order in place of the class (`_audit`).
+- **Every finished pull request** (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`): while it is on no link
+  needs a class (`Conditions.self_merge`), the class stays in the audit as information, and a draft is marked ready only
+  once no session of a task that works on it is active (`selfmerge.worked_on`, `_readied`); the hub's own pass keeps
+  that Ready as well (`agent_hub.automerge.hubdecide`). Where Review 2 follows the merge (`selfmerge.review2_after`,
+  `_of_pull`), a clean Review 1 and the green checks are enough.
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the hub's own facts
   (`hubfacts.build`, ADR-1316 P5) carry the facts of the owner's rule besides those of ADR-695 section 10:
   `head_release`, `review1`, `guard_source`, `migration_files`, `wording`, `merge_methods`, `light_missing` and
   `red_checks` (`conditions`); kept facts without one fail closed on it. The hub orders the merge with the method
   `conditions.method_of` chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of
   the light checks of a head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key
-  and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
+  and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account. While the review
+  records decide for the pull request (switch `records_decide`, in its scope) no start is ordered and nothing of the
+  head is spent: the gate reads the Review 1 comment and would start nothing, and the hub's flow starts the light
+  checks on the Review 1 record (`agent_hub.prflow`).
 - **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
   merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
   clean, no red check but the verdicts on A38, and every other condition holds but those only its checks or GitHub's
@@ -194,7 +202,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts, orders, reads
+from agent_hub.automerge import holds, hubfacts, orders, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     Conditions,
@@ -544,7 +552,7 @@ def _link(row: tuple[Any, ...]) -> Link:
         ended=bool(ended),
         # an `off` of any link of the pull request holds for this one too (`PULL_OFF`): the strictest setting wins
         setting=OFF if pull_off else own,
-        conditions=replace(conditions_of(stored), merge_order=merge_order is not None),
+        conditions=replace(conditions_of(stored), merge_order=merge_order is not None, self_merge=selfmerge.on()),
         mode_on=bool(mode_on),
         enabled=bool(enabled),
         identity_id=cast(UUID | None, identity_id),
@@ -663,8 +671,9 @@ setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `L
 (a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
 a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
 nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
-`agent_hub.contexts.store.open_counts` counts the open links of a workgroup by it in one aggregate (ADR-1191 section
-6), so the figure never reads `view` of every open link; a test compares it with `view` link by link."""
+`agent_hub.contexts.store.open_counts` counts the counted open links of a workgroup (one per pull request,
+`agent_hub.contexts.same.counted_link`) by it in one aggregate (ADR-1191 section 6), so the figure never reads `view` of
+every open link; a test compares it with `view` link by link."""
 
 
 def assignment(link: Link) -> dict[str, Any] | None:
@@ -873,9 +882,14 @@ def _facts(
     facts: Facts | None,
     now: datetime,
     unread: tuple[str, dict[str, Any]] | None = None,
+    *,
+    records: bool = False,
 ) -> None:
     """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
-    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch)."""
+    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch). With `records` (the
+    switch `records_decide`, a pull request in its scope) no start of the CI gate is ordered: the gate reads the
+    Review 1 comment and starts nothing then; the hub's flow starts the light checks on the Review 1 record
+    (`agent_hub.prflow.plan.record_dispatch`)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
         reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
@@ -893,7 +907,7 @@ def _facts(
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None  # ADR-1276
-        if dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
+        if not records and dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
             # a head with a clean Review 1 and no run of a required light workflow: its CI gate is started once per
             # head (module docstring, "Finished"); a red check never starts it
             state = replace(state, dispatched=facts.head_key)
@@ -910,7 +924,7 @@ def _facts(
             # a condition the head misses that was not audited yet (a new head, another first condition, or another
             # reason it is in no class): audited on the task with the facts, so nobody waits without knowing why (#1028)
             decision.events.append((WAITING_EVENT, None, missing, None))
-        if _told(missing, facts) and state.told_key != told_key_of(facts.head_key, missing):
+        if _told(missing, facts, link.conditions) and state.told_key != told_key_of(facts.head_key, missing):
             # told once per head and reason, whenever the facts make the reason one to tell - also when the reason
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = missing
@@ -930,20 +944,22 @@ def _facts(
     decision.events.append(("ordered", attempt, None, None))
 
 
-def finished_reviews(facts: Facts | None) -> bool:
+def finished_reviews(facts: Facts | None, given: Conditions | None = None) -> bool:
     """Both reviews of the head are clean (`review1` and `review2` clean; `waived`, the word of an older runner, is no
     clean Review 2, ADR-1153): the pull request is finished as far as the reviews go, so a reason that holds it is told
-    (module docstring, "Told") in words that say both reviews were clean."""
-    return facts is not None and facts.review1 == "clean" and facts.review2 == "clean"
+    (module docstring, "Told") in words that say both reviews were clean. Where Review 2 follows the merge
+    (`Conditions.review2_after` of the link's conditions `given`), a clean Review 1 finishes them."""
+    follows = given is not None and given.review2_after is True
+    return facts is not None and facts.review1 == "clean" and (follows or facts.review2 == "clean")
 
 
-def _told(reason: str | None, facts: Facts | None) -> bool:
+def _told(reason: str | None, facts: Facts | None, given: Conditions | None = None) -> bool:
     """A waiting reason of a finished head the task is told of (`TOLD`); none while a required light workflow has no
     run on the head and no check failed but the verdicts on A38 (`red_checks` false): the hub has the light checks
     started (`dispatch_wanted`) or waits for them, and the gate's verdict or the checks are red only for the missing
     runs, which nobody has to act on. A state that is only waited for is never told: `checks`, `guard` and `migrations`
     only when they are `failure`."""
-    if reason not in TOLD or not finished_reviews(facts):
+    if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
     if found.light_missing is True and found.red_checks is False:
@@ -1170,7 +1186,7 @@ def prefetch(
     statement per report instead of four per link); the executor's requests follow in one more only for a report with
     a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
-    kept = hubfacts.kept_many(connection, wanted, now)
+    kept = hubfacts.kept_many(connection, wanted, now, records=review_columns.records())
     locked = _locked_many(connection, wanted)
     return Prefetched(
         kept,
@@ -1588,8 +1604,9 @@ def _stopped(
 
 SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
-on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order and
-whether the link is decided by its class. Memory only, no statement (ADR-1191); a miss decides the link in full."""
+on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
+whether the link is decided by its class and the two holds of `agent_hub.automerge.holds`. Memory only, no statement
+(ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
@@ -1599,7 +1616,8 @@ their next report (a miss only costs the full decision, never a wrong one)."""
 def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
     """What a wait of `HAND_OVER` rests on besides the state row (`SETTLED`)."""
     head = hubfacts.head_key(found.repo_id, found.number, found.head_sha)
-    return (found.built_at, head, link.merge_order, link.by_class)
+    # the holds change without a new build: a label, or an earlier pull request that is merged, closed or reopened
+    return (found.built_at, head, link.merge_order, link.by_class, *holds.held(found.facts))
 
 
 def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:
@@ -1667,12 +1685,14 @@ def _decided(
         # the link waits for the hand-over on the same build of its facts and the same obstacle holds: the same wait
         # again, without deciding its facts at every report (ADR-1191, the report route)
         return None
-    # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
-    facts = None if found is None else hubfacts.facts_of(found, link.conditions)
+    # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276); with the switch
+    # `records_decide` the reviews are those of the review columns (`review_columns`), in scope only: `found.in_scope`
+    records = found is not None and found.in_scope and review_columns.records()
+    facts = None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
     unread = None
     if facts is None:
         unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
-    _facts(decision, link, facts, now, unread)
+    _facts(decision, link, facts, now, unread, records=records)
     if decision.ordered is not None:
         # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on
         # facts, so `found` is there
@@ -1681,6 +1701,13 @@ def _decided(
         else:
             _not_handed(decision, link.state, decision.ordered, EXECUTOR_UNAVAILABLE)
     return facts
+
+
+def _of_pull(link: Link, kept: hubfacts.Kept | None) -> Link:
+    """The link with what its pull request's repository and base add to the conditions (`selfmerge.review2_after`)."""
+    if kept is None or not selfmerge.review2_after(kept.repo, kept.base):
+        return link
+    return replace(link, conditions=replace(link.conditions, review2_after=True))
 
 
 def decide(
@@ -1698,14 +1725,17 @@ def decide(
     # the state the report locked for the link, taken once: a link the report names twice reads its own write the
     # second time (`_locked`)
     before = prefetched.locked.pop(key) if key in prefetched.locked else _locked(connection, key)
-    link = _current(connection, key, prefetched, before)
+    link = _of_pull(_current(connection, key, prefetched, before), prefetched.kept.get(key))
     decision = Decision(before, [])
     reported = report.attempt
     if link.handed and before is not None and before.attempt is not None:
         # an attempt the hub's executor carries out: its outcome is the executor's, never a device's; it is stopped
         # when its ground went (`_stopped`)
         found = prefetched.kept.get(key)
-        gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
+        records = found is not None and found.in_scope and review_columns.records()
+        gone = _gone(
+            link, before, None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
+        )
         # the workgroup's own constraints are no longer ones the executor can pass (ADR-1316 D-7, `_judged`): a ground
         # that went as well, read once per report with the hand-over's read (`Prefetched.judged`)
         # the merge writer cannot write for the link's organization any more (`_writable`): the executor never claims
@@ -1732,7 +1762,17 @@ def decide(
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
             kept, looks = prefetched.kept.get(key), prefetched.looks
             _reverted(connection, decision, kept, now, looks)
-            _ready_failed(connection, decision, kept, now, device=scope.device, looks=looks, prefetched=prefetched)
+            _ready_failed(
+                connection,
+                decision,
+                kept,
+                now,
+                device=scope.device,
+                facts=facts,
+                conditions=link.conditions,
+                looks=looks,
+                prefetched=prefetched,
+            )
             _readied(connection, decision, before, kept, now, device=scope.device, looks=looks, prefetched=prefetched)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
@@ -1871,17 +1911,23 @@ def _ready_failed(
     now: datetime,
     *,
     device: UUID | None,
+    facts: Facts | None,
+    conditions: Conditions,
     prefetched: Prefetched,
     looks: readying.Looks | None = None,
 ) -> None:
     """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
-    `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
+    `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`), decided on the `facts` and the
+    link's `conditions` of this decision:
 
     - a hub Ready ended without the write (its outcome, `expired`, or a claim without an outcome, `unsettled`): the task
       is told (`NOT_READY`, audited) and the mark is dropped, so the decision wants the Ready again and the hub records
       a new attempt (`readying.ordered`) - after `readying.MAX_ATTEMPTS` of the head it records none any more, and the
       tell of the last one names `READY_STOPPED`, once, because the mark is never set again for that head by
-      auto-merge;
+      auto-merge. The hub's own decision without a device (`hubdecide`) has nobody who tells the task: before the
+      bound it wants the Ready again at once, but only while the facts still want it (`conditions.ready_wanted`;
+      otherwise the mark stays and a later pass looks again), and its audited `READIED` names the code of the attempt
+      before; the last failure it leaves to a device's report;
     - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
       write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
       had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` or its
@@ -1914,9 +1960,15 @@ def _ready_failed(
         return
     attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
     exhausted = attempted >= readying.MAX_ATTEMPTS
+    code = READY_CODES.get(found, "upstream_error")
+    if device is None and not exhausted:
+        if facts is not None and ready_wanted(facts, conditions, now, state.reason):
+            decision.ready = state.head_key
+            decision.events.append((READIED, None, state.reason, code))
+        return
     decision.state = replace(state, readied=None)
     reason = READY_STOPPED if exhausted else None
-    decision.events.append((NOT_READY, None, reason, READY_CODES.get(found, "upstream_error")))
+    decision.events.append((NOT_READY, None, reason, code))
 
 
 def _readied(
@@ -1951,7 +2003,15 @@ def _readied(
     state = cast(State, decision.state)
     head_sha = state.head_sha
     outcome = readying.NOT_NOW
-    if kept is not None and head_sha is not None:
+    # a draft a session still works on is not finished (`selfmerge`): the Ready is forgotten and wanted again later;
+    # where Review 2 follows the merge, the clean Review 1 says it is
+    worked_on = (
+        selfmerge.on()
+        and kept is not None
+        and not selfmerge.review2_after(kept.repo, kept.base)
+        and selfmerge.worked_on(connection, kept.repo_id, kept.number)
+    )
+    if kept is not None and head_sha is not None and not worked_on:
         outcome = readying.ordered(connection, kept.repo_id, kept.number, head_sha, head_key=decision.ready, now=now)
     if outcome == readying.RECORDED:
         if looks is not None:

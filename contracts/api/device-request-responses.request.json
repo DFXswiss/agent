@@ -2,11 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-request-responses.request.json",
   "title": "POST /v1/device/requests/{id}/responses request",
-  "description": "Body of POST /v1/device/requests/{id}/responses (03-api.md section 6.1).",
+  "description": "Body of POST /v1/device/requests/{id}/responses (03-api.md section 6.1). outcome goes only with the final response to a github.release_review (ADR-1821 section 7), whose sealed body the hub cannot open; for any other kind and with a response that is not final it is refused 400 request_invalid (/outcome).",
   "type": "object",
   "properties": {
     "envelope": {
       "$ref": "../common.json#/$defs/device_response_envelope"
+    },
+    "outcome": {
+      "$ref": "../common.json#/$defs/release_review_outcome"
     }
   },
   "required": [

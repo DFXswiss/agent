@@ -43,9 +43,14 @@ def _listed(owner: Actor) -> dict[str, object]:
 
 
 def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
-    # 8: the test hub has the switch multi_agent on (the renewal of the second program's login and the readings of
-    # its quota, `api_of`)
-    assert meter.state(meter.low)["subscriptions"] == {"api": 8, "shared": [], "duplicates": []}
+    # 9: the test hub has the switch multi_agent on (the renewal of the second program's login, the readings of its
+    # quota and an organization's records by ID, `api_of`)
+    assert meter.state(meter.low)["subscriptions"] == {
+        "api": 9,
+        "shared": [],
+        "duplicates": [],
+        "admin_private": True,  # ADR-1907: the switch `admin_private_accesses` is on in the tests' feature file
+    }
 
 
 def test_an_owner_with_only_further_subscriptions_is_polled(meter: Meter) -> None:

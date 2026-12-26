@@ -37,11 +37,14 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     fingerprint_of,
+    github_facts,
     release_text,
     scene_release,
     withdraw,
 )
 from tests.platform.hub.workitems.support import second_wg
+
+pytestmark = pytest.mark.usefixtures("two_keys")
 
 RP = "agent.dfx.swiss"
 ORIGIN = "https://agent.dfx.swiss"
@@ -207,6 +210,37 @@ def test_another_target_with_its_own_device_key_never_authorizes(checkpoints: Ch
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(0,)]
 
 
+def test_the_list_names_the_bound_target_and_never_another(checkpoints: Checkpoints) -> None:
+    """The one target whose rollout steps a client shows (ADR-1821 section 11): never a newer one a member created, and
+    none once the trust is gone, names another target, or the target's key changed or it is retired."""
+    _writer, device, _release = _approver(checkpoints)
+    url = f"/v1/workgroups/{checkpoints.scene.wg}/release-approvals"
+
+    def named() -> str | None:
+        answer = checkpoints.scene.reader.browser.get(url, params={"repo": "DFXswiss/agent", "number": 1830})
+        assert answer.status_code == 200, answer.text
+        target = answer.json()["target"]
+        return None if target is None else str(target)
+
+    bound = trust.current()
+    assert bound is not None
+    rogue = Device(device.desk, device.wg)
+    assert named() == str(device.target)
+    trust.install(None, "unsafe")
+    assert named() is None
+    trust.install(trust.Trust(rogue.target, bound.device_key, bound.fingerprints))  # bound, but with another key
+    assert named() is None
+    trust.install(bound)
+    assert named() == str(device.target)
+    raw = ed25519_public_raw(device.key)
+    device.rekey(ed25519_public_raw(rogue.key))
+    assert named() is None
+    device.rekey(raw)
+    assert named() == str(device.target)
+    device.retire()
+    assert named() is None
+
+
 def test_without_the_trusted_configuration_no_approval_counts(checkpoints: Checkpoints) -> None:
     writer, device, release = _approver(checkpoints)
     key = enroll(checkpoints, writer.id)
@@ -272,6 +306,7 @@ def test_a_change_of_the_trust_after_2_of_2_refuses_right_before_the_write(
 
 def test_the_unchanged_trust_writes_exactly_the_head(checkpoints: Checkpoints) -> None:
     _ordered(checkpoints)
+    github_facts(checkpoints)  # the head is approved at GitHub: the request does not wait (section 7)
     writer, states = _run(checkpoints)
     assert [head for _id, head, _method in writer.calls] == [HEAD]
     assert states == [("merged", None)]

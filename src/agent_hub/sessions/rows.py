@@ -91,6 +91,7 @@ import psycopg
 
 from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
@@ -523,6 +524,24 @@ def session_transitions(connection: Connection, session_id: UUID | str, limit: i
     return [_zip(("seq", "state", "reason", "at", "received_at"), row) for row in rows]
 
 
+TRANSITIONS_OF = (
+    "SELECT w.id, t.seq, t.state, t.reason, t.at, t.received_at FROM unnest(%s::uuid[]) AS w (id) CROSS JOIN LATERAL"
+    " (SELECT * FROM hub.session_transition WHERE session_id = w.id ORDER BY seq DESC LIMIT %s) t ORDER BY w.id, t.seq"
+)
+"""The statement of `session_transitions_of`: one walk of the primary key per named session."""
+
+
+def session_transitions_of(
+    connection: Connection, session_ids: Sequence[UUID], limit: int
+) -> dict[UUID, list[dict[str, Any]]]:
+    """The newest `limit` transitions of each of several sessions by ID, ascending, in one query
+    (`session_transitions` of each; a session without one has an empty list)."""
+    found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in session_ids}
+    for session, *row in connection.execute(TRANSITIONS_OF, (uuid_array(found), limit)).fetchall():
+        found[session].append(_zip(("seq", "state", "reason", "at", "received_at"), tuple(row)))
+    return found
+
+
 def task_transitions(connection: Connection, task_id: UUID | str, limit: int) -> list[dict[str, Any]]:
     """The newest `limit` transitions of a task, ascending."""
     rows = connection.execute(
@@ -539,6 +558,17 @@ def usage_json(connection: Connection, session_id: UUID | str) -> dict[str, Any]
         f"SELECT {', '.join(USAGE_FIELDS)} FROM hub.usage_counter WHERE session_id = %s", (session_id,)
     ).fetchone()
     return None if row is None else _zip(USAGE_FIELDS, row)
+
+
+USAGE_OF = f"SELECT session_id, {', '.join(USAGE_FIELDS)} FROM hub.usage_counter WHERE session_id = ANY(%s::uuid[])"
+"""The statement of `usage_jsons`."""
+
+
+def usage_jsons(connection: Connection, session_ids: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+    """The usage counters of several sessions by ID in one query (`usage_json` of each; a session before its first
+    usage report is missing)."""
+    found = connection.execute(USAGE_OF, (list(session_ids),)).fetchall()
+    return {UUID(str(row[0])): _zip(USAGE_FIELDS, row[1:]) for row in found}
 
 
 def vm_json(connection: Connection, vm_id: str | None) -> dict[str, Any] | None:

@@ -41,6 +41,14 @@ belongs to, `_block`) or HTML (`section_unknown`) - and no `EN:` / `DE:` label (
 after a closed `<details>` belongs to the summary, as before. Before the first section everything is the summary, as
 before; a section before the summary is refused (`summary_missing`). A comment has no sections.
 
+**The page line** (PR-2279, ADR-702 amendment of 2026-12-23; `PAGE_LINE`, `unlinked`): while the hub's switch
+`pull_page_link` is on (`page_line`, which the caller takes from the hub and never decides), the first line of a pull
+request text that is exactly the address of the pull request's page on the platform
+(`https://<host>/github/<owner>/<repo>/pull/<number>`, which the platform puts there) stands before the summary and
+counts for no limit: the summary and the sections are judged on the rest of the text. Only the first line, and only
+the address alone on it; a comment has no such line. With the switch off, or its state unknown, the line is judged as
+any other, as before.
+
 **Required parts** (owner decision of 2026-12-14, ADR-702 as amended; `pull_request`, `title_of`, `required`): a
 repository whose `CONTRIBUTING.md` also states the line `Title: the first eight characters of the session id, then
 ` - `, then the title.` requires that title (`TITLE`: eight lower-case hexadecimal characters, ` - `, the title;
@@ -361,6 +369,21 @@ TITLE = re.compile(r"^[0-9a-f]{8} - \S")
 title. Which session's id is not checked: a subagent may open the pull request of its main session's task."""
 DOCS_ONLY = re.compile(r"^none\s*[-\u2013\u2014]+\s*docs\s+only\.?$", re.IGNORECASE)
 """The production impact of a Markdown-only pull request: `none - docs only` (also with an en or em dash)."""
+PAGE_LINE = re.compile(
+    r"^https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/github/"
+    r"[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$"
+)
+"""The address of a pull request's page on the platform (`https://<host>/github/<owner>/<repo>/pull/<number>`), which
+the platform puts as the first line of a pull request text (PR-2279, ADR-702 amendment of 2026-12-23): as the first
+line of a pull request text it stands before the summary and counts for no limit (`unlinked`)."""
+
+
+def unlinked(body: str) -> str:
+    """A pull request text without its first line when that line is exactly a page address (`PAGE_LINE`, up to a
+    trailing carriage return, space or tab): the rules of the summary and the sections read the rest, so the line
+    counts for no limit; any other text unchanged. Only the first line: an address further down is text as before."""
+    line, _, rest = body.partition("\n")
+    return rest if PAGE_LINE.fullmatch(line.rstrip(" \t\r")) else body
 
 
 _RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review\s+with\b|(?:Erster|Zweiter) Review\s+mit\b)")
@@ -690,10 +713,12 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     return found
 
 
-def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
+def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = False) -> list[Broken]:
     """The broken visible rules of `body` under `rule`, empty when it keeps them; `pull`: a pull request text, which
-    needs the labels of a rule that has them also for one sentence and may show the sections (module docstring)."""
-    shown = visible(body, hidden=_HIDDEN)
+    needs the labels of a rule that has them also for one sentence and may show the sections (module docstring); with
+    `page_line` (the switch `pull_page_link` is on) the first line of a pull request text that is exactly a page
+    address counts for nothing (`unlinked`)."""
+    shown = visible(unlinked(body) if pull and page_line else body, hidden=_HIDDEN)
     if shown is None:
         return [PULL_UNCLOSED if pull else UNCLOSED]
     if pull:
@@ -1060,7 +1085,9 @@ def _docs_only(rule: Rule, *, markdown_only: bool, many: bool = False) -> Broken
     return Broken("docs_only_impact", text)
 
 
-def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) -> list[Broken]:
+def required(
+    body: str, rule: Rule, *, markdown_only: bool, many: bool = False, page_line: bool = False
+) -> list[Broken]:
     """The broken required parts of a pull request text's sections (module docstring, "Required parts"): a pull
     request that changes more than Markdown files shows both sections, each with text, and no `none - docs only`
     impact; a Markdown-only one shows `Production impact: none - docs only` (and may show `Depends on`). `many`: the
@@ -1068,6 +1095,8 @@ def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) 
     impact)."""
     if not rule.sections:
         return []
+    if page_line:
+        body = unlinked(body)  # the first line that is exactly a page address counts for nothing (PR-2279)
     shown = visible(body, hidden=_HIDDEN)
     if shown is None:
         return []  # `details_unclosed` (`summary`)
@@ -1182,14 +1211,17 @@ def _answer_at(lines: list[str], at: int, pattern: re.Pattern[str]) -> str | Non
     return answer if answer else _continuation(lines, at)
 
 
-def _answers(lines: list[str], items: list[str | None], name: str, kept: list[str]) -> tuple[str | None, bool]:
+def _answers(
+    lines: list[str], items: list[str | None], name: str, kept: list[str], *, wrapped: bool = False
+) -> tuple[str | None, bool]:
     """The answer of the shown line `name` in the first list item of a section's `lines` that holds it (`_answer_at`;
     `items`: `_bulleted` of each line), None when no item holds it, and whether a further item holds it too. The name
     may be in bold or in `_..._`. An answer that is only inline code (`without_code` made it the word `code`) is read
     from the same line of `kept`, the section read with its inline code kept, without its backticks. `unanswered`
     judges the first answer alone and refuses a line shown more than once, so only the first item's answer is read and
     its continuation built: a further item is only matched, and many required items with nothing after their colon,
-    nested or not, cost linear time."""
+    nested or not, cost linear time. `wrapped`: an answer behind the colon goes on in the item's continuation, as GitHub
+    shows a wrapped item; without it only its first line is read, which is all `unanswered` needs."""
     pattern = _name_pattern(name)
     found: str | None = None
     for at, text in enumerate(items):
@@ -1198,12 +1230,25 @@ def _answers(lines: list[str], items: list[str | None], name: str, kept: list[st
             continue
         if found is not None:
             return found, True
-        answer = matched.group(1).strip() or _continuation(lines, at)  # as `_answer_at`
+        behind = matched.group(1).strip()
+        answer = behind or _continuation(lines, at)  # as `_answer_at`
         if _CODE_ONLY.match(answer) and len(kept) == len(lines):
             # the raw line holds the same item; a raw line read otherwise (no answer there) keeps `code`
             answer = (_answer_at(kept, at, pattern) or answer).replace("`", "").strip()
-        found = answer
+        found = f"{answer} {_continuation(lines, at)}".strip() if wrapped and behind else answer
     return found, False
+
+
+def answer_of(body: str, section: str, name: str, *, wrapped: bool = False) -> str | None:
+    """The answer of the line `name` in the visible `section` of a pull request text (`_answers` with `wrapped`, its
+    first list item); None without the section or the line, and for a text whose `<details>` do not close
+    (`visible`)."""
+    shown, coded = visible(body, hidden=_HIDDEN), visible(body, hidden=_HIDDEN, inline=False)
+    if shown is None:
+        return None
+    lines = _scan(shown.splitlines(), TEAM)[2].get(section, [])
+    kept = _scan(coded.splitlines(), TEAM)[2].get(section, []) if coded is not None else []
+    return _answers(lines, [_bulleted(line) for line in lines], name, kept, wrapped=wrapped)[0]
 
 
 def _bare_negative(answer: str) -> bool:
@@ -1262,7 +1307,14 @@ _LINE_TEXTS = {
 
 
 def pull_request(
-    title: str, body: str, rule: Rule, *, markdown_only: bool, release: bool, many: bool = False
+    title: str,
+    body: str,
+    rule: Rule,
+    *,
+    markdown_only: bool,
+    release: bool,
+    many: bool = False,
+    page_line: bool = False,
 ) -> list[Broken]:
     """Every broken rule of a pull request's title and text as a whole (CONTRIBUTING.md "Pull request text"): what the
     gate judges part by part on a create or update, the merge, auto-merge and the watch judge at once. A release pull
@@ -1276,7 +1328,11 @@ def pull_request(
     if not body.strip():
         return _once([*found, MISSING])
     return _once(
-        [*found, *summary(body, rule, pull=True), *required(body, rule, markdown_only=markdown_only, many=many)]
+        [
+            *found,
+            *summary(body, rule, pull=True, page_line=page_line),
+            *required(body, rule, markdown_only=markdown_only, many=many, page_line=page_line),
+        ]
     )
 
 

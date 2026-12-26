@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import gc
 import json
 import logging
 import logging.config
@@ -23,9 +24,10 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
+import psycopg
 import pytest
 
 from agent_hub.http import timing
@@ -489,6 +491,70 @@ def test_every_slow_statement_names_the_pressure_of_the_machine(
     assert statement_budget.Origin(None, (), "x").text() == "[hub none; test none; machine x]"
 
 
+def test_every_slow_statement_names_the_collections_that_stopped_its_process(
+    slow_statements: statement_budget.SlowStatements, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line of a slow statement carries the time of the garbage collections inside it, and its end; it decides
+    nothing (the statement fails as before)."""
+    assert statement_budget.collecting in gc.callbacks
+    monkeypatch.setattr(statement_budget, "COLLECTION_SECONDS", 0.0)
+    before = len(statement_budget.COLLECTIONS)
+    gc.collect()  # a real one, timed by the callback, inside the 176 ms the next statement is said to have taken
+    assert len(statement_budget.COLLECTIONS) > before or before == statement_budget.COLLECTIONS.maxlen
+    _slow("SELECT collected")
+    (record,) = slow_statements.records
+    found: statement_budget.Origin = getattr(record, statement_budget.ORIGIN)
+    named = re.fullmatch(r"gc=(\d+\.\d)ms/(\d+) ended=\d\d:\d\d:\d\d\.\d{3}", found.process or "")
+    assert named, found
+    assert int(named[2]) >= 1
+    with pytest.raises(pytest.fail.Exception, match=r"load1=\S+; process gc=\d+\.\dms/\d+ ended="):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is("SELECT collected"))
+
+
+def test_the_line_of_an_executemany_says_so(
+    slow_statements: statement_budget.SlowStatements, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub times the whole batch, the server's log names each row's statement: `scripts/slow_statements.py` must not
+    compare the two."""
+    monkeypatch.setattr(timing, "BUDGET_SECONDS", -1.0)  # every statement is over it
+    cursor = object.__new__(timing.TimedCursor)
+    monkeypatch.setattr(cursor, "_conn", None, raising=False)  # no connection: only the hub's own timing runs
+    with (
+        patch.object(timing, "TIMINGS"),
+        patch.object(psycopg.Cursor, "executemany"),
+        patch.object(psycopg.Cursor, "execute"),
+    ):
+        cursor.executemany("SELECT many", [])
+        cursor.execute("SELECT single")
+    many, single = (getattr(record, statement_budget.ORIGIN).process for record in slow_statements.records)
+    assert re.fullmatch(r"gc=\S+ ended=[\d:.]+ executemany", many), many
+    assert re.fullmatch(r"gc=\S+ ended=[\d:.]+", single), single
+    assert not statement_budget.batched(None)
+    slow_statements.take(_is("SELECT many"))
+    slow_statements.take(_is("SELECT single"))
+
+
+def test_only_the_part_of_a_collection_inside_the_statement_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(statement_budget, "COLLECTION_SECONDS", 60.0)  # no collection of this process joins the list
+    monkeypatch.setattr(
+        statement_budget,
+        "COLLECTIONS",
+        # over before it, reaching 20 ms into it, 50 ms inside it, and after it
+        [(9.0, 9.5), (9.8, 9.92), (9.93, 9.98), (10.0, 10.5)],
+    )
+    record = _record("hub.statement owner=%s ms=%.1f statement=%s sql=%s")
+    record.args, record.created = ('"x"', 100.0, "0", '"COMMIT"'), 0.0625
+    assert statement_budget.collected(record, 10.0) == "gc=70.0ms/2 ended=00:00:00.062"
+    record.args = None  # no duration to read
+    assert statement_budget.collected(record, 10.0) == "gc=n/a ended=00:00:00.062"
+    # an end without its start (the callback was installed during a collection) and one under the bound are not kept
+    statement_budget.collecting("stop", {})
+    statement_budget.collecting("start", {})
+    statement_budget.collecting("stop", {})
+    assert len(statement_budget.COLLECTIONS) == 4
+
+
 def test_the_pressure_of_the_machine_is_n_a_for_what_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -877,6 +943,85 @@ def test_fixture_setup_is_reported_also_without_a_test_item() -> None:
         assert statement_budget.report_setup(collector) == [
             f"fixture seed: {_line('SELECT seed')} [hub none; test none]"
         ]
+
+
+def _timed(sql: str, ms: float, owner: str) -> str:
+    """A line `statement_done` writes for `sql` under `owner` that took `ms`, with an origin as `describe` adds it."""
+    shape = timing.shape_of(sql)
+    written = f"hub.statement owner={json.dumps(owner)} ms={ms:.1f} statement={shape.digest}"
+    written += f" sql={json.dumps(shape.text)}"
+    return f"{written} [hub none; test none; machine load1=4.00; process gc=12.5ms/1 ended=10:00:00.000]"
+
+
+LEASE_SWEEP = "DELETE FROM hub.browser_watch WHERE until <= %s"
+
+
+def test_the_failure_lists_every_slow_statement_the_slowest_first_each_line_bounded() -> None:
+    """Four background statements over the budget (the teardown of tr-d92fd77d7337 named one of four): all four in the
+    failure text, the slowest first, each line cut to `SHOWN_CHARS`; a line without a duration last."""
+    lines = [
+        _timed("SELECT 1", 101.2, "live.leases"),
+        _timed(LEASE_SWEEP, 247.5, "live.leases"),
+        "2 statement(s) the hub counted over the budget wrote no record",
+        _timed("SELECT 2", 130.0, "scheduler") + " " + "y" * 700,
+        _timed("COMMIT", 180.0, "live.leases"),
+    ]
+    text = statement_budget.report(lines)
+    shown = text.splitlines()[1:]
+    assert text.startswith("5 hub statement(s) over the 100 ms budget")
+    assert [statement_budget.duration(line.strip()) for line in shown] == [247.5, 180.0, 130.0, 101.2, -1.0]
+    assert all(len(line) <= statement_budget.SHOWN_CHARS + 2 for line in shown)
+    assert shown[2].endswith("...")
+    assert shown[0] == f"  {lines[1]}"
+
+
+def test_a_brief_line_names_duration_owner_collections_and_statement() -> None:
+    assert statement_budget.brief(_timed(LEASE_SWEEP, 247.5, "live.leases")) == (
+        "247.5 ms live.leases gc=12.5ms/1: DELETE FROM hub.browser_watch WHERE until <= %s"
+    )
+    assert statement_budget.brief(WRITTEN) == "176.0 ms GET /v1/x: COMMIT"  # a line without its origin
+    other = "x" * 500
+    assert statement_budget.brief(other) == "x" * (statement_budget.BRIEF_CHARS - 3) + "..."
+    assert statement_budget.duration(statement_budget.brief(WRITTEN)) == 176.0
+
+
+def test_the_run_lists_every_slow_statement_of_its_failed_tests_the_slowest_first() -> None:
+    """`end` notes one short line per slow statement on the test (`SLOW_PROPERTY`), its teardown report carries them -
+    also from an xdist worker - and the run's summary lists them all, the slowest first, with the test's ID."""
+    item = cast(pytest.Item, SimpleNamespace(stash=pytest.Stash(), path=Path("x.py"), user_properties=[]))
+    collector = statement_budget.SlowStatements()
+    for line in (_timed("SELECT 1", 101.2, "live.leases"), _timed(LEASE_SWEEP, 247.5, "live.leases")):
+        collector.filter(_record(line))
+    item.stash[statement_budget.COLLECTOR] = collector
+    with pytest.raises(pytest.fail.Exception, match=r"2 hub statement\(s\) over the 100 ms budget"):
+        statement_budget.end(item)
+    named = [value for name, value in item.user_properties if name == statement_budget.SLOW_PROPERTY]
+    assert named == [
+        "101.2 ms live.leases gc=12.5ms/1: SELECT ?",
+        "247.5 ms live.leases gc=12.5ms/1: DELETE FROM hub.browser_watch WHERE until <= %s",
+    ]
+    plugin = statement_budget.Plugin()
+    for when in ("call", "teardown"):  # only the teardown report carries them once
+        plugin.pytest_runtest_logreport(
+            cast(pytest.TestReport, SimpleNamespace(when=when, nodeid="t.py::a", user_properties=item.user_properties))
+        )
+    other = [(statement_budget.SLOW_PROPERTY, "180.0 ms x: COMMIT"), ("slow_fixture_statement", "fixture seed: x")]
+    plugin.pytest_runtest_logreport(
+        cast(pytest.TestReport, SimpleNamespace(when="teardown", nodeid="t.py::b", user_properties=other))
+    )
+    written: list[str] = []
+    reporter = SimpleNamespace(
+        config=SimpleNamespace(),
+        section=lambda title, **_: written.append(title),
+        write_line=written.append,
+    )
+    plugin.pytest_terminal_summary(cast(pytest.TerminalReporter, reporter))
+    assert written == [
+        "hub statements over the budget in tests (priority 1), slowest first",
+        f"{named[1]} [t.py::a]",
+        "180.0 ms x: COMMIT [t.py::b]",
+        f"{named[0]} [t.py::a]",
+    ]
 
 
 def test_end_and_taker_of_an_item_outside_the_window() -> None:

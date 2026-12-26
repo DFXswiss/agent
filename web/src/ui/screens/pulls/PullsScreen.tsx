@@ -11,9 +11,9 @@
 // - the card "Pull requests" with the summary as the design's ring tiles (C14): the open pull requests of the
 //   workgroup, those with a conflict the platform keeps, those whose conflict was not told or whose state was not read
 //   past the bound (ADR-608), those whose auto-merge waits (ADR-695) and those older than 24 hours
-//   (PR-AGE-RESPONSIBLE; "should be 0", in the bad tone when any) – the hub's figures over every open link (`counts` of
-//   the first page, read anew after a link or an unlink on the page), each a link to the full list with that filter
-//   set. The client counts nothing itself: from a hub before `counts` the figures are '–'. Below them, while the hub
+//   (PR-AGE-RESPONSIBLE; "should be 0", in the bad tone when any) – the hub's figures over every open pull request of
+//   the workgroup, its counted link only (PR-LINK-SAME; `counts` of the first page, read anew after a link or an
+//   unlink on the page), each a link to the full list with that filter set. The client counts nothing itself: from a hub before `counts` the figures are '–'. Below them, while the hub
 //   sends them (`stale_people`, feature `pulls_stale_by_person`, PR-STALE-BY-PERSON) and any pull request is older
 //   than 24 hours: "By responsible person", closed until asked for (C6, `?people=1` opens it) (`StalePeople`,
 //   `PullsPeopleScreen`);
@@ -28,8 +28,8 @@
 //   request without a link, one read answers who is responsible – the task and the person across every workgroup the
 //   user reads (PR-LIST-OPEN) – and who worked on it;
 // - only for a person with a live release grant of DFXswiss/agent into `main` here, the card "Production release"
-//   (`ReleaseCard`): the first-use entry of the one-step release, whose dialog sets up the person's two approval keys
-//   in two steps, also while no release pull request is open.
+//   (`ReleaseCard`): the first-use entry of the one-step release, whose dialog sets up the person's approval key,
+//   also while no release pull request is open.
 //
 // Only the ten rows on the screen read their state through a device (one request for them, `core/pulls/status.ts`).
 import { type FormEvent, useMemo, useState } from 'react';
@@ -191,8 +191,8 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
       ),
     [items, org, writer],
   );
-  // the hub's figures over every open link of the workgroup (the client counts nothing itself; a hub before them
-  // sends none and the figures stay '–')
+  // the hub's figures over every open pull request of the workgroup, its counted link only (PR-LINK-SAME; the client
+  // counts nothing itself; a hub before them sends none and the figures stay '–')
   const counts = list.counts;
   // the hub has a further page: the loaded rows are not the whole list
   const partial = list.nextCursor !== null;

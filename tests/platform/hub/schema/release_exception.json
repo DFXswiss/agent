@@ -1,0 +1,40 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["approval_id", "uuid"],
+    ["release_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["number", "integer"],
+    ["head", "text"],
+    ["checks", "jsonb"],
+    ["role", "text"],
+    ["rules_read_at", "timestamp with time zone"],
+    ["at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "approval_id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "person_id": {"uuid": "new"},
+    "number": 1,
+    "head": "cccccccccccccccccccccccccccccccccccccccc",
+    "checks": {"jsonb": [{"name": "platform / unit", "state": "failed"}]},
+    "role": "admin",
+    "rules_read_at": {"time": "now"},
+    "at": {"time": "now"}
+  },
+  "notes": {
+    "append_only": [
+      "the checks a person excepted with a verified release approval stay as they were given (ADR-1821, migration",
+      "20261224111936_release_page)"
+    ],
+    "append_only_sample": [
+      "one exception for one red check (ADR-1821, migration 20261224111936_release_page)"
+    ]
+  }
+}

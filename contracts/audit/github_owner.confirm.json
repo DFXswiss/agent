@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/github_owner.confirm.json",
+  "title": "audit detail github_owner.confirm",
+  "description": "detail of audit rows with action github_owner.confirm: a platform operator confirmed the mapping of a GitHub owner to the organization of the row (ADR-2032 S3b, `POST /v1/platform/github-owners/{owner}/confirm`): the owner's login and that the mapping is confirmed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "owner": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+    },
+    "confirmed": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "owner",
+    "confirmed"
+  ],
+  "additionalProperties": false
+}

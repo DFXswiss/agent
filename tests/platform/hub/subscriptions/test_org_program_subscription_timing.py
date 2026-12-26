@@ -1,6 +1,7 @@
-"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6), ADR-1882 as amended on 2026-12-21: the hub
-calls and statements the organization's subscription of the second program adds to or changes answer within 100 ms for
-each single call, at a volume like production's.
+"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6), ADR-1882 as amended on 2026-12-21 and
+2026-12-23: the hub calls and statements the organization's subscription of the second program adds to or changes
+answer within 100 ms for each single call, at a volume like production's - also the move of a person's own login of it
+to the organization and back (`POST /v1/orgs/{org}/subscription-transfers` and its item).
 
 The volume: the organization holds 200 subscriptions of the first program (`test_org_owned_timing._seed`) and its
 record of the second program; `RECORDS` records of other owners (`hub.credential`, half of them other organizations'
@@ -17,20 +18,17 @@ registration of a `subagent.request`: they are measured on their own on the hub'
 whole H4b decision (`review_child.decide`). Every statement over the budget fails the test by itself
 (`tests/platform/hub/statement_budget.py`).
 
-The one central executor is real (`_central_executor`, KONZEPT E-95): a platform device certified in the verified
-platform log, joined to the organization through its log and assigned to its workgroup, holding the organization's key,
-with a root-signed central certificate the operator stored (`POST /v1/platform/central`,
-`tests/platform/hub/central/test_central.py::certificate`). Nothing replaces `central.executors` or
-`central.is_executor`: every route reads them as on the executor (the login, the device routes and the device choice),
-and both are measured on their own as well. The rotation of the organization's key (`POST /v1/orgs/{org}/credentials/
-rotate`) is measured with the organization's record of the second program and its 200 subscriptions sealed again, over
-the key holders of the volume (each rotation a single request). Every route is also taken from the hub's own figures
-(`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest statement of its requests; the bound
-holds for both figures of every route. The release of the
-record (`access.org_relayed`) is measured with the relay simulated as `test_review_child_org._relay` does and with its
-parts on their own: the device's relay form (`relay.runs_relay`), the serving executors
-(`central_relay.executors_to_tell`, on the executor's stored certificate) and whether they hold the organization's key
-(`eligible_owners_of` at the volume)."""
+One central executor is real (`_central_executor`): a platform device certified in the verified platform log, joined
+to the organization through its log and assigned to its workgroup, holding the organization's key, with a root-signed
+central certificate the operator stored (`POST /v1/platform/central`,
+`tests/platform/hub/central/test_central.py::certificate`); since the amendment of 2026-12-23 it is one key holder
+among the others, and nothing of the record's routes asks for it. The rotation of the organization's key
+(`POST /v1/orgs/{org}/credentials/rotate`) is measured with the organization's record of the second program and its 200
+subscriptions sealed again, over the key holders of the volume (each rotation a single request). Every route is also
+taken from the hub's own figures (`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest
+statement of its requests; the bound holds for both figures of every route. The release of the record by the one rule
+of the organization's subscriptions (`access.org_released`, `access.released_owners`: `eligible_owners` at the volume)
+is measured on its own, without any relay."""
 
 from __future__ import annotations
 
@@ -41,12 +39,12 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import relay, review_child
-from agent_hub.central import relay as central_relay
-from agent_hub.central import store as central
-from agent_hub.credentials import eligibility, records
+from agent_hub.agents import review_child
+from agent_hub.crypto.ids import uuid7
+from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS
 from agent_hub.http import timing
 from agent_hub.models import access
+from agent_hub.subscriptions import orgowned
 from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
@@ -64,6 +62,7 @@ from tests.platform.hub.subscriptions.test_org_owned_timing import (
     _seed,
     slowest_once,
 )
+from tests.platform.hub.subscriptions.test_org_program_manage import _without
 from tests.platform.hub.subscriptions.test_org_program_subscription import KIND
 
 RECORDS = 100_000
@@ -85,6 +84,8 @@ FROM generate_series(1, %(count)s) i
 """
 ROTATIONS = 3
 """Rotations of the organization's key, each a single request measured on its own (a rotation is no repeat)."""
+HISTORY = 100_000
+"""Finished transfer items of the moved login itself (`_transfer`): the reservation's lookup reads none of them."""
 
 
 def _central_executor(studio: Studio) -> Actor:
@@ -154,44 +155,27 @@ def _slowest_run(call: Callable[[], object]) -> float:
 
 
 def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
-    """The reads of the central executors behind the routes of the organization's record (`central.executors`:
-    `central.store.EXECUTORS` and the verified platform log; `central.is_executor`), the statements the access decision
-    of a session pinned to the second program adds (`access.org_record` over `ORG_RECORD`, the release
-    `access.org_relayed` and its parts, module docstring) and the whole decision of check H4b for a reviewer of the
-    preferred model (`review_child.decide` with the task's organization: the organization's record first, then the
-    owner's own)."""
+    """The statements the access decision of a session pinned to the second program adds (`access.org_record` over
+    `ORG_RECORD`, the release by the one rule `access.org_released`, module docstring) and the whole decision of check
+    H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the organization's
+    record first, then the owner's own)."""
     _accepted(monkeypatch, accepted=True)
     org, device, owner = UUID(studio.org), UUID(executor.id), UUID(studio.scene.writer.id)
     features = studio.hub.config.features
     root = studio.hub.config.platform_root_key
     found: dict[str, float] = {}
     with studio.hub.pool.connection() as connection:
-        assert central.executors(connection, root) == [device]
-        assert central.is_executor(connection, device, root)
-        assert not central.is_executor(connection, UUID(studio.scene.device.id), root)
-        found["central.executors (EXECUTORS and the verified platform log)"] = _slowest_run(
-            lambda: central.executors(connection, root)
-        )
-        found["central.is_executor of the executor"] = _slowest_run(
-            lambda: central.is_executor(connection, device, root)
-        )
         assert access.org_record(connection, org, KIND) is not None
-        assert org in eligibility.eligible_owners_of(connection, [device], [org])
-        found["GET /v1/orgs/{org}/subscriptions: records.org_program_records"] = _slowest_run(
-            lambda: records.org_program_records(connection, org)
+        found["GET /v1/orgs/{org}/subscriptions: orgowned.org_records"] = _slowest_run(
+            lambda: orgowned.org_records(connection, org)
         )
         found["access decision: ORG_RECORD (access.org_record)"] = _slowest_run(
             lambda: access.org_record(connection, org, KIND)
         )
-        found["access decision: relay.runs_relay of the session's device"] = _slowest_run(
-            lambda: relay.runs_relay(connection, device)
-        )
-        online = access.relay_online(studio.hub.clock())
-        found["access decision: central_relay.executors_to_tell"] = _slowest_run(
-            lambda: central_relay.executors_to_tell(connection, root, online)
-        )
-        found["access decision: eligible_owners_of the executor and the organization"] = _slowest_run(
-            lambda: eligibility.eligible_owners_of(connection, [device], [org])
+        holder = UUID(studio.scene.device.id)
+        assert access.released_owners(connection, holder, [org]) == {org}
+        found["access decision: released_owners of a key holder and the organization"] = _slowest_run(
+            lambda: access.released_owners(connection, holder, [org])
         )
         facts = access.Facts(
             session=UUID(int=2),
@@ -208,11 +192,9 @@ def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch
             now=studio.hub.clock(),
             root_key=root,
         )
-        monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: True)
-        monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [device])
-        assert access.org_relayed(connection, facts)
-        found["access decision: access.org_relayed (the release, E-95)"] = _slowest_run(
-            lambda: access.org_relayed(connection, facts)
+        assert access.org_released(connection, facts)
+        found["access decision: access.org_released (the one rule of the organization's subscriptions)"] = _slowest_run(
+            lambda: access.org_released(connection, facts)
         )
 
         def decide() -> object:
@@ -267,6 +249,184 @@ def _rotations(
     return worst
 
 
+HOLD = 0.02
+"""How long another transaction keeps holding the person's lock once a request is seen waiting on it
+(`_while_held`)."""
+
+
+def _while_held(studio: Studio, person: str, call: Callable[[], Any]) -> tuple[float, float]:
+    """`call` (one request) while another transaction holds the person's row (`records.lock_owner`, the first lock
+    of every transfer write, `orgowned._lock_owners`): that transaction waits until a backend waits behind the row
+    (`pg_locks` of the kind `tuple` on `hub.principal`, `pg_stat_activity` `Lock`), holds it `HOLD` longer and
+    commits. The request's whole time from its start, the lock wait included, and the time the row was held after the
+    request began to wait - both in seconds."""
+    import threading  # noqa: PLC0415
+
+    locked, seen, held = threading.Event(), threading.Event(), []
+
+    def holder() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (person,))
+            mine = connection.info.backend_pid
+            locked.set()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not seen.is_set():
+                with studio.hub.pool.connection() as watch:
+                    row = watch.execute(
+                        "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                        " JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'tuple'"
+                        " AND c.relname = 'principal' AND l.pid <> %s AND a.wait_event_type = 'Lock'",
+                        (mine,),
+                    ).fetchone()
+                if row is not None and int(row[0]) > 0:
+                    seen.set()
+                else:
+                    time.sleep(0.002)
+            began = time.perf_counter()
+            time.sleep(HOLD)
+            held.append(time.perf_counter() - began)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    assert locked.wait(10)
+    total = slowest_once(call)
+    thread.join(10)
+    assert seen.is_set(), "the request never waited on the person's lock"
+    return total, held[0]
+
+
+def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[str, float]:
+    """The move of the admin's own login of the second program (`agent-platform subscriptions transfer --program`) at
+    the volume: first refused while the organization holds its record and the switch `org_program_subscriptions` is off
+    (`409 conflict` `exists`, the probe `orgowned._PRIMARY_HELD`), then - the organization's record removed by the owner
+    connection, outside the measure - the job, its item, the job back and its item, each a single request (a move is no
+    repeat)."""
+    admin = studio.scene.admin
+    own = studio.desk.record(admin, KIND, body=PROGRAM_LOGIN)
+    status(admin.browser.put(f"/v1/me/credentials/{KIND}", json={"record": own, "expected_version": 0}), 200)
+    moved_id = str(own["header"]["id"])
+    base = f"/v1/orgs/{studio.org}/subscription-transfers"
+    found: dict[str, float] = {}
+
+    def job(direction: str, filter_text: str, code: int, label: str = "") -> str:
+        made = str(uuid7())
+        body = {"id": made, "direction": direction, "filter": filter_text, "subscriptions": [moved_id]}
+        found[f"POST /v1/orgs/{{org}}/subscription-transfers ({direction}, {code}{label})"] = slowest_once(
+            lambda: status(admin.browser.post(base, json=body), code)
+        )
+        return made
+
+    with _without(studio.desk, ORG_PROGRAM_SUBSCRIPTIONS):
+        job("to_org", "program", 409, " exists")
+    with owner.transaction():
+        owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
+        # the logins of the scene ended, as each device reports it after its answer: a login moves only once its former
+        # owner has no open one (`orgowned.LOGIN_OPEN`)
+        owner.execute(
+            "UPDATE hub.device_request SET state = 'answered' WHERE kind = 'program.login'"
+            " AND state IN ('pending', 'delivered')"
+        )
+        # a long finished history of the same login (`HISTORY` jobs, each with its one done or failed item), which
+        # the reservation's lookup never reads (`orgowned._PENDING_PROGRAM`, its partial index)
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+            " created_at, updated_at) SELECT gen_random_uuid(), %s, %s, 'to_org', 'history', 1, g %% 2, 1 - g %% 2,"
+            " '2026-01-01'::timestamptz, '2026-01-01'::timestamptz FROM generate_series(1, %s) g",
+            (studio.org, admin.id, HISTORY),
+        )
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) SELECT id, %s, %s, %s, CASE WHEN done = 1 THEN 'done' ELSE 'failed' END, updated_at"
+            " FROM hub.subscription_transfer WHERE filter = 'history'",
+            (moved_id, admin.id, studio.org),
+        )
+        owner.execute("ANALYZE hub.subscription_transfer_item")
+    left = job("to_org", "program", 200)
+    # a second job of the same login while the first one's item is pending: `duplicate` (`orgowned._reserve_program`)
+    job("to_org", "program", 409, " duplicate")
+    # the first job's item an hour old (aged by the owner connection, outside the measure): the next start releases it
+    # (`released`, `orgowned.RESERVATION_S`) and reserves the login for itself
+    with owner.transaction():
+        owner.execute(
+            "UPDATE hub.subscription_transfer_item SET updated_at = updated_at - interval '1 hour'"
+            " WHERE transfer_id = %s",
+            (left,),
+        )
+    forth = job("to_org", "program", 200, " releasing an hour-old reservation")
+    # contended: a start of the login while another transaction holds the person's lock (`_while_held`), the whole
+    # request from its start, the lock wait included; the hub's own figure of the route takes the same request
+    again = {"id": str(uuid7()), "direction": "to_org", "filter": "program", "subscriptions": [moved_id]}
+    total, held = _while_held(studio, admin.id, lambda: status(admin.browser.post(base, json=again), 409))
+    found["POST /v1/orgs/{org}/subscription-transfers (to_org, 409 duplicate, contended)"] = total
+    found["held: the person's lock after that start began to wait"] = held
+    sealed = studio.desk.record(
+        studio.org_actor, KIND, record_id=moved_id, version=2, epoch=epoch, author=admin, key=studio.org_key(epoch),
+        body=PROGRAM_LOGIN,
+    )  # fmt: skip
+    item = {"record": sealed, "expected_version": 1}
+    found["PUT .../items/{id} (the program's login to the organization)"] = slowest_once(
+        lambda: status(admin.browser.put(f"{base}/{forth}/items/{moved_id}", json=item), 200)
+    )
+    back = job("to_user", f"back={forth}", 200)
+    returned = {"record": studio.desk.record(admin, KIND, record_id=moved_id, version=3, body=PROGRAM_LOGIN)}
+    url = f"{base}/{back}/items/{moved_id}"
+    # contended: the item back while another transaction holds the person's lock, the lock wait included
+    total, held = _while_held(
+        studio, admin.id, lambda: status(admin.browser.put(url, json={**returned, "expected_version": 2}), 200)
+    )
+    found["PUT .../items/{id} (the program's login back to the person, contended)"] = total
+    found["held: the person's lock after that item began to wait"] = held
+    return found
+
+
+def _pinned_session(studio: Studio, record_id: str) -> str:
+    """A main session of a task of the scene's workgroup pinned to the second program's subscription, placed on the
+    scene's device (it holds the organization's key and announces the program): its order is the organization's record
+    (`shared` with its ID), so its decision names the record and `GET /v1/sessions/{id}` asks `shared.usable_by`."""
+    from agent_hub.device.features import MODEL_ACCESS_ORDER  # noqa: PLC0415
+    from tests.platform.hub.models.test_pinned import CODEX_LOGIN  # noqa: PLC0415
+    from tests.platform.hub.tasks.support import Desk as TaskDesk  # noqa: PLC0415
+
+    scene = studio.scene
+    studio.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+        scene.device.id,
+    )
+    tasks = TaskDesk(scene)
+    tasks.online(scene.device)  # a presence with the capacity the placement reads
+    pinned = scene.admin.browser.put(f"/v1/workgroups/{scene.wg}/agent-default", json=CODEX_LOGIN)
+    assert pinned.status_code == 200, pinned.text
+    _task, session = tasks.started(scene.admin)
+    assert studio.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [
+        ("shared", record_id)
+    ]
+    return session
+
+
+def _member_routes(studio: Studio, member: Actor, session: str) -> dict[str, float]:
+    """The routes of a member of the organization that ask `shared.usable_by`, which names the organization's record
+    since the amendment of 2026-12-23 (one more statement, `shared.ORG_PROGRAM`, and one more row): every single
+    request measured (`slowest`)."""
+    from datetime import timedelta  # noqa: PLC0415
+
+    from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
+
+    week = {"period": "week"}
+    day = {"since": format_time(studio.hub.clock() - timedelta(hours=24))}
+    return {
+        "GET /v1/me/subscriptions/usage?period=week (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/usage", params=week), 200)
+        ),
+        "GET /v1/me/subscriptions/usage/hours?since=-24h (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/usage/hours", params=day), 200)
+        ),
+        "GET /v1/sessions/{id} (member, the session on the organization's record)": slowest(
+            lambda: status(member.browser.get(f"/v1/sessions/{session}"), 200)
+        ),
+    }
+
+
 def _at_hub(at_hub: timing.Timings) -> dict[str, float]:
     """The slowest single request of every route the test called, as the hub measured it (`agent_hub.http.timing`,
     ADR-1191: the measure of the rule), and the longest single statement of those requests."""
@@ -306,8 +466,14 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     credential = f"/v1/device/credentials/{studio.org}/{KIND}"
     query = {"purpose": "program_login", "org": studio.org}
     listed = admitted.browser.get("/v1/me/devices", params=query).json()
-    # the central executor alone among the HOLDERS + 2 key holders (KONZEPT E-95)
-    assert [row["device_id"] for row in listed["devices"]] == [device.id]
+    # every key holder: the HOLDERS, the scene's two devices and the executor (the rule of the first program's logins)
+    assert {row["device_id"] for row in listed["devices"]} >= {device.id, scene.device.id, scene.other_device.id}
+    assert len(listed["devices"]) == HOLDERS + 3
+    shared = member.browser.get("/v1/me/subscriptions").json()["shared"]
+    assert record_id in {item["id"] for item in shared}
+    session = _pinned_session(studio, record_id)
+    shown = member.browser.get(f"/v1/sessions/{session}").json()["subscriptions"]["decision"]["chosen"]
+    assert shown["subscription_id"] == record_id  # `usable_by` names the record to the member
     # the hub's own figures of every request and statement from here on (`agent_hub.http.timing`, ADR-1191)
     at_hub = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", at_hub)
@@ -318,7 +484,15 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
         "GET /v1/orgs/{org}/models (admin)": slowest(lambda: status(admin.browser.get(f"{base}/models"), 200)),
         "GET /v1/orgs/{org}/models (member)": slowest(lambda: status(member.browser.get(f"{base}/models"), 200)),
         "GET /v1/device/credentials/{org}/openai_subscription": slowest(lambda: status(client.get(credential), 200)),
-        "GET /v1/me/devices?purpose=program_login&org= (admitted admin, the executor among the key holders)": slowest(
+        # `shared.usable_by` names the organization's record beside its 200 subscriptions (amendment of 2026-12-23)
+        "GET /v1/me/subscriptions (member, the organization's record in shared)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions"), 200)
+        ),
+        "GET /v1/me/subscriptions/summary (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/summary"), 200)
+        ),
+        **_member_routes(studio, member, session),
+        "GET /v1/me/devices?purpose=program_login&org= (admitted admin, every key holder)": slowest(
             lambda: status(admitted.browser.get("/v1/me/devices", params=query), 200)
         ),
     }
@@ -336,7 +510,78 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     figures["POST /v1/orgs/{org}/credentials/rotate (the program's record and 200 subscriptions)"] = _rotations(
         studio, recipients, record_id, 1 + TRIES, subscriptions
     )
+    figures.update(_transfer(studio, owner, record_id, 1 + ROTATIONS))
     figures.update(_at_hub(at_hub))
     report(figures)
     assert "at the hub: POST /v1/orgs/{org}/credentials/rotate" in figures, figures
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(300)
+def test_a_write_that_waited_for_an_owners_lock_ends_within_100_ms_after_it(desk: Any) -> None:
+    """ADR-1191 for the contended writes of a transfer (`orgowned._lock_owners`): each write below waits on an owner's
+    row while another one's transaction holds it (`test_org_program_subscription._concurrent` shows the wait in
+    `pg_locks` before the first one commits), and ends within 100 ms after that commit - a second start of the login,
+    an item after a renewal of the login, a rotation of the organization's key after an item, and an item back after
+    an item forth of another record of the same person."""
+    from tests.platform.hub.subscriptions import test_org_program_subscription as moves  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    first_program._first_key(studio)
+    record_id = moves._own(studio, admin)
+    figures: dict[str, float] = {}
+
+    def contended(label: str, first: Any, second: Any) -> Any:
+        measured: list[float] = []
+        result = moves._concurrent(studio, first, second, waits_on=moves.OWNER_RELATIONS, measured=measured)
+        figures[f"contended: {label}, after the first one committed"] = measured[0]
+        return result
+
+    job = UUID(uuid7())
+    contended(
+        "a second start of the login",
+        moves._start(studio, admin, job, record_id),
+        moves._start(studio, admin, UUID(uuid7()), record_id),
+    )
+    _online(studio, studio.scene.device)
+    renewed = studio.desk.record(admin, KIND, author=studio.scene.device, version=2, record_id=record_id)
+    item = moves._put_item(studio, admin, str(job), moves._record(studio, admin, version=2, record_id=record_id), 1)
+    contended("an item after a renewal of the login", moves._renewal(studio, renewed, 1), item)
+    sealed = moves._record(studio, admin, version=3, record_id=record_id)
+    assert moves._item(studio, admin, str(job), sealed, 2).json() == {"state": "done", "version": 3}
+    back = moves._job(studio, admin, "to_user", record_id, f"back={job}")
+    returned = studio.desk.record(admin, KIND, record_id=record_id, version=4, body=PROGRAM_LOGIN)
+    contended(
+        "a rotation of the organization's key after an item",
+        moves._put_item(studio, admin, back, returned, 3),
+        moves._rotation(studio, 2, []),
+    )
+    forth, other = moves._further(studio, admin), moves._further(studio, admin)
+    first = moves._job(studio, admin, "to_org", other, "domain=example.com")
+
+    def org_sealed(rid: str, version: int) -> dict[str, Any]:
+        return studio.desk.record(
+            studio.org_actor,
+            "claude_subscription",
+            version=version,
+            epoch=2,
+            author=admin,
+            key=studio.org_key(2),
+            body={"kind": "oauth_login"},
+            record_id=rid,
+        )
+
+    assert moves._item(studio, admin, first, org_sealed(other, 2), 1).json() == {"state": "done", "version": 2}
+    to_org = moves._job(studio, admin, "to_org", forth, "domain=example.com")
+    to_user = moves._job(studio, admin, "to_user", other, f"back={first}")
+    home = studio.desk.record(admin, "claude_subscription", record_id=other, version=3, body={"kind": "oauth_login"})
+    contended(
+        "an item back after an item forth",
+        moves._put_item(studio, admin, to_org, org_sealed(forth, 2), 1),
+        moves._put_item(studio, admin, to_user, home, 2),
+    )
+    report(figures)
+    assert len(figures) == 4
     assert all(seconds < BOUND for seconds in figures.values()), figures

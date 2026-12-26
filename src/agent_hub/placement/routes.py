@@ -4,10 +4,17 @@
 the workgroup's session VM, which only an admin of its organization changes, `agent_hub.workgroups.session_vm`) and
 `PUT /v1/tasks/{task}/placement` (`task:write`).
 
-A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
-it at once ("Choose automatically" of a task that still waits with a reason given before rule E-78), and sends the
-task's attention record again with a later `updated_at` (`agent_hub.attention.store.announce`; nothing of the record
-depends on the choice any more).
+A changed task choice re-runs the scheduler for the task's workgroup right after the answer, on the scheduler's worker,
+whether the hub switch `child_anywhere` is on or off (ADR-2431; with the switch on also rule E-92, Review 2 of #2046
+at 0420519e, finding 4): the request records the signal `sessions.waiting` of the workgroup
+(`agent_hub.scheduler.core.after_answer`), which goes out after its commit, and its subscriber queues the workgroup on
+the scheduler's one background thread (`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`, the
+path of the presence and capacity signals). So a waiting session follows the choice at once ("Choose automatically" of
+a task that still waits with a reason given before rule E-78) while the answer shows the task as the request committed
+it, read inside its transaction, and the live frames of the placements follow; the request itself runs no pass, which
+would wait for the rows of other tasks and sessions and for the occupancy lock and grow with the workgroup's waiting
+sessions (ADR-1191). It sends the task's attention record again with a later `updated_at`
+(`agent_hub.attention.store.announce`; nothing of the record depends on the choice any more).
 """
 
 from __future__ import annotations
@@ -25,8 +32,9 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.placement import service
-from agent_hub.scheduler import reschedule, settings
+from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.scheduler.core import after_answer
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.routes import VM_ID, body_id
@@ -109,11 +117,13 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
         service.set_task(connection, user, (task.id, task.org_id, task.wg_id), device=device, vm=vm, now=now)
         # the record goes out again with the changed task (`attention.store.announce`)
         attention.announce(connection, task.id, now, effects)
-        wg = task.wg_id
+        # ADR-2431: the waiting sessions of the workgroup are placed by the scheduler's worker right after the answer
+        # (each placement a whole decision: 20 of them took about 270 ms inside the request, #2397 on develop), not
+        # here, whatever the switch `child_anywhere` says (with it on rule E-92 asks the same)
+        after_answer(effects, task.wg_id)
+        answer: dict[str, Any] = {"task": rows.task_json(connection, task_id)}
     effects.flush()
-    reschedule.reschedule(context, [wg])
-    with context.pool.connection() as connection:
-        return {"task": rows.task_json(connection, task_id)}
+    return answer
 
 
 @router.get("/v1/workgroups/{wg}/placement", auth="browser", right="wg:read", read_resource="workgroup.placement")

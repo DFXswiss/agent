@@ -1,0 +1,472 @@
+"""U-RUN-credentials (ADR-1882 as amended on 2026-12-24): an organization's subscriptions of the second agent program by
+record ID. The primary record stays in the cache of one record per owner and kind, every further one is kept by its ID;
+no record evicts another, an ordered record is opened as exactly that record or not at all, a login writes exactly the
+named one, and a purge names the record it deleted. Real store, keys, seals and verified organization logs; the hub's
+endpoints are the kit's (`SubscriptionHub`). Every token is a test double."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_runner.credentials import cache, program_records, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials.hints import HANDLERS as HINTS
+from agent_runner.credentials.reconcile import STEPS
+from agent_runner.crypto.ids import uuid7
+from agent_runner.model import access, gateways, ordered, orders
+from agent_runner.relay.resolver import ExecutorResolver
+from agent_runner.sessions.records import time_text
+
+from .identity_kit import ORG_A
+from .kit import ALICE, WALL, Env, Stored, kit_env
+from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
+
+Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
+DESIRED = {"subscriptions": {"api": program_records.API}}
+
+
+def login(token: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "token": token,
+        "refresh_token": f"{token}-refresh",
+        "account_id": f"account-{token}",
+        "expires_at": time_text(WALL + 86_400),
+        "kind": "oauth_login",
+        **extra,
+    }
+
+
+def run(dsn: str, body: Body) -> None:
+    async def main() -> None:
+        async with kit_env(dsn) as env:
+            await env.add_ck()
+            await env.add_ck(owner=ORG_A)
+            await body(env, SubscriptionHub(env.hub).install())
+
+    asyncio.run(main())
+
+
+def org_request(env: Env) -> str:
+    """An open login request the hub accepts for the organization's records."""
+    request_id = uuid7()
+    env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": ORG_A, "follows": ""}})
+    return request_id
+
+
+def three(hub: SubscriptionHub) -> tuple[str, str, str]:
+    primary = hub.add(login("one"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+    second = hub.add(login("two"), owner=ORG_A, kind=PROGRAM_KIND)
+    third = hub.add(login("three"), owner=ORG_A, kind=PROGRAM_KIND)
+    return primary, second, third
+
+
+async def token_of(env: Env, record_id: str, org: str = ORG_A) -> str:
+    async with program_records.opened(env.context, org, PROGRAM_KIND, record_id) as (header, body):
+        assert (header["id"], header["owner"]) == (record_id, org)
+        return str(body["token"])
+
+
+async def by_id(env: Env, owner: str = ORG_A) -> list[str]:
+    async with env.pool.connection() as conn:
+        return [item.id for item in await subscriptions.cached_of(conn, owner, PROGRAM_KIND)]
+
+
+def gets(env: Env) -> list[str]:
+    return [item.target for item in env.hub.requests if item.method == "GET"]
+
+
+def test_the_records_of_an_organization_are_cached_side_by_side(store_dsn: str) -> None:
+    """No record evicts another: once read, each opens from this device's store without another call of the hub."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        records = three(hub)
+        for _round in range(2):
+            assert [await token_of(env, record_id) for record_id in records] == ["one", "two", "three"]
+        assert await by_id(env) == sorted(records[1:])
+        [(owner, kind, version, record)] = await env.cache_rows()
+        assert (owner, kind, version, record["header"]["id"]) == (ORG_A, PROGRAM_KIND, 1, records[0])
+        before = len(gets(env))
+        assert [await token_of(env, record_id) for record_id in records] == ["one", "two", "three"]
+        assert len(gets(env)) == before
+        async with env.pool.connection() as conn:
+            for record_id in records:
+                assert await program_records.held(conn, ORG_A, PROGRAM_KIND, record_id)
+                assert not await program_records.held(conn, ALICE, PROGRAM_KIND, record_id)
+
+    run(store_dsn, body)
+
+
+def test_a_reader_of_the_first_program_never_meets_a_record_of_the_second(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        first = hub.add(subscription_body(), owner=ORG_A)
+        _primary, second, third = three(hub)
+        assert await subscriptions.sync_owner(env.context, ORG_A)
+        assert await program_records.sync(env.context, ORG_A, DESIRED)
+        async with env.pool.connection() as conn:
+            assert [item.id for item in await subscriptions.cached_of(conn, ORG_A)] == [first]
+            assert await subscriptions.cached(conn, second) is None
+            assert await subscriptions.cached(conn, first, PROGRAM_KIND) is None
+        assert await by_id(env) == sorted([second, third])
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("case", ["unknown", "of_the_person", "no_primary"])
+def test_a_wrong_record_id_opens_nothing(store_dsn: str, case: str) -> None:
+    """Never another record of the organization and never the owner's own: the order is `unreadable` - `absent` when
+    the organization holds no record at all -, after a fixed number of calls of the hub."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        wrong = uuid7()
+        if case != "no_primary":
+            three(hub)
+        if case == "of_the_person":
+            wrong = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+            assert await cache.fetch(env.context, ALICE, PROGRAM_KIND) is not None
+        for _round in range(2):
+            before = len(gets(env))
+            with pytest.raises(ordered.Refused) as refused:
+                await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, wrong)
+            assert refused.value.reason == (orders.ABSENT if case == "no_primary" else orders.UNREADABLE)
+            assert len(gets(env)) - before <= 3
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("case", ["primary_lost", "further_lost", "further_refused"])
+def test_a_record_that_cannot_be_read_from_the_hub_is_unreadable(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """An ordered record this device does not cache while the hub does not answer or refuses the read: the order is
+    `unreadable` on the device's direct path and at the central relay, never another error; once the hub answers, it
+    opens."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, _third = three(hub)
+        wanted = primary if case == "primary_lost" else second
+        relay = ExecutorResolver(env.context, platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
+
+        def lost(_record_id: str) -> tuple[int, dict[str, Any]]:
+            raise httpx.ReadError("connection lost")
+
+        def refused(_record_id: str) -> tuple[int, dict[str, Any]]:
+            return 403, {"error": "forbidden"}
+
+        with monkeypatch.context() as patched:
+            if case != "primary_lost":
+                patched.setattr(hub, "answer", lost if case == "further_lost" else refused)
+            for direct in (True, False):
+                if case == "primary_lost":
+                    env.hub.get_refusals.append((0, {}))  # an answer that does not verify: a transport error
+                if direct:
+                    with pytest.raises(ordered.Refused) as unreadable:
+                        await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, wanted)
+                    assert unreadable.value.reason == orders.UNREADABLE
+                else:
+                    assert await relay._organization(ORG_A, wanted) == orders.UNREADABLE
+        assert await token_of(env, wanted) == ("one" if case == "primary_lost" else "two")
+
+    run(store_dsn, body)
+
+
+def test_an_ordered_record_opens_as_exactly_that_record(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        records = three(hub)
+        found = [await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, record_id) for record_id in records]
+        assert found == [("one", "account-one", 1), ("two", "account-two", 1), ("three", "account-three", 1)]
+
+    run(store_dsn, body)
+
+
+def test_the_primary_record_and_its_holder_survive_the_upgrade(store_dsn: str) -> None:
+    """The state a runner of the release before leaves: the organization's one record in `runner.credential_cache`. This
+    release opens it from there, without a call of the hub, and the holder of the stamp is the one the running
+    session's row already keeps - so nothing is withdrawn and nobody logs in again -, also once further records are
+    cached."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, _second, _third = three(hub)
+        assert await cache.fetch(env.context, ORG_A, PROGRAM_KIND) is not None  # as the release before cached it
+        [before] = await env.cache_rows()
+        calls = len(env.hub.requests)
+        assert await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, primary) == ("one", "account-one", 1)
+        assert len(env.hub.requests) == calls
+        stamp = access.Stamp(access="subscription", owner_id=ORG_A, version=1, record=primary)
+        assert access.holder_of(stamp) == f"owner:{ORG_A}:{primary}"
+        assert await program_records.sync(env.context, ORG_A, DESIRED)
+        assert await env.cache_rows() == [before]
+        async with env.pool.connection() as conn:
+            assert await program_records.held(conn, ORG_A, PROGRAM_KIND, primary)
+
+    run(store_dsn, body)
+
+
+def test_a_change_notice_reads_the_records_again_and_a_gone_one_is_purged_by_its_id(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        purged: list[tuple[str, str, str | None]] = []
+
+        async def listener(owner: str, kind: str, record_id: str | None) -> None:
+            purged.append((owner, kind, record_id))
+
+        primary, second, third = three(hub)
+        cache.subscribe(env.context, listener)
+        assert await program_records.sync(env.context, ORG_A, DESIRED)
+        assert await token_of(env, primary) == "one"
+        assert (await by_id(env), hub.asked) == (sorted([second, third]), sorted([second, third]))
+        hub.add(login("again"), owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=third)
+        del hub.served[second]
+        assert await program_records.sync(env.context, ORG_A, DESIRED)
+        assert purged == [(ORG_A, PROGRAM_KIND, second)]
+        assert [await token_of(env, record_id) for record_id in (primary, third)] == ["one", "again"]
+        assert await by_id(env) == [third]
+
+    run(store_dsn, body)
+
+
+def serve(monkeypatch: pytest.MonkeyPatch, desired: dict[str, Any] | None) -> None:
+    """The session service with this desired state, as the last reconcile left it."""
+    service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+    monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+
+
+def noticed(env: Env) -> None:
+    """The hub's notice of a change of the organization's records of the kind: one for all of them, cleared by the read
+    of the primary one and by the list (`agent_hub.credentials.notices`)."""
+    env.hub.changed = [ORG_A]
+    primary = f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}"
+    clears = {primary, f"/v1/device/subscriptions?owner_id={ORG_A}&kind={PROGRAM_KIND}"}
+    original = env.hub.route
+
+    def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+        status, answer = original(method, target, body)
+        if method == "GET" and target in clears and status in (200, 404):
+            env.hub.changed = []
+        return status, answer
+
+    env.hub.route = route  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("case", ["no_state_yet", "list_refused", "list_lost"])
+def test_a_change_notice_stays_until_the_further_records_were_listed(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A device that renews nothing learns of a changed further record from the notice alone. When it cannot list the
+    records - before its first desired state, or the hub refuses or does not answer -, it leaves the primary one unread
+    as well: that read would clear the notice. The next reconcile reads every record."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, third = three(hub)
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        hub.add(login("one-new"), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=2, record_id=primary)
+        hub.add(login("two-new"), owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
+        noticed(env)
+        serve(monkeypatch, None if case == "no_state_yet" else DESIRED)
+        with monkeypatch.context() as patched:
+            if case == "list_refused":
+                hub.list_refusals[ORG_A] = (503, {"error": "unavailable"})
+            elif case == "list_lost":
+
+                def lost(_query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+                    raise httpx.ReadError("connection lost")
+
+                patched.setattr(hub, "listing", lost)
+            await HINTS["credentials"](env.context, {"owner_id": ORG_A})
+        hub.list_refusals.clear()
+        assert env.hub.changed == [ORG_A]
+        assert [await token_of(env, record_id) for record_id in (primary, second, third)] == ["one", "two", "three"]
+        found = await env.desired()
+        found.desired = {**(found.desired or {}), **DESIRED}
+        assert found.desired["credentials_changed"] == [ORG_A]
+        (step,) = STEPS
+        await step.run(found)
+        assert env.hub.changed == []
+        assert [await token_of(env, record_id) for record_id in (primary, second, third)] == [
+            "one-new",
+            "two-new",
+            "three",
+        ]
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("answer", ["refused", "lost"])
+@pytest.mark.parametrize("failing", ["further", "primary", "first_program"])
+def test_a_record_that_could_not_be_read_after_the_list_is_read_with_the_next_reconcile(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failing: str, answer: str
+) -> None:
+    """The list clears the hub's notice before the listed records and the primary one are read. When one of these reads
+    fails, the device reads the owner's records again with each reconcile until all were read, and then no more."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, _third = three(hub)
+        first = hub.add(subscription_body(), owner=ORG_A)
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        hub.add(login("one-new"), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=2, record_id=primary)
+        hub.add(login("two-new"), owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
+        hub.add(subscription_body(), owner=ORG_A, version=2, record_id=first)
+        noticed(env)
+        serve(monkeypatch, DESIRED)
+        failing_read = {
+            "further": f"/v1/device/subscriptions/{second}",
+            "primary": f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}",
+            "first_program": f"/v1/device/subscriptions/{first}",
+        }[failing]
+        original = env.hub.route
+
+        def failed(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            if target != failing_read:
+                return original(method, target, body)
+            if answer == "lost":
+                raise httpx.ReadError("connection lost")
+            return 503, {"error": "unavailable"}
+
+        async def read() -> tuple[str, str, int]:
+            async with env.pool.connection() as conn:
+                found = await subscriptions.cached(conn, first)
+            assert found is not None
+            return await token_of(env, primary), await token_of(env, second), found.version
+
+        async def reconcile() -> int:
+            found = await env.desired()
+            found.desired = {**(found.desired or {}), **DESIRED}
+            assert found.desired["credentials_changed"] == []  # the hub names the owner no more
+            before = len(gets(env))
+            (step,) = STEPS
+            await step.run(found)
+            return len(gets(env)) - before
+
+        env.hub.route = failed  # type: ignore[method-assign]
+        await HINTS["credentials"](env.context, {"owner_id": ORG_A})
+        behind = {"further": ("one-new", "two", 2), "primary": ("one", "two-new", 2)}
+        assert await read() == behind.get(failing, ("one-new", "two-new", 1))
+        assert await reconcile() > 0  # still failing: asked again, and kept
+        assert await read() == behind.get(failing, ("one-new", "two-new", 1))
+        env.hub.route = original  # type: ignore[method-assign]
+        assert await reconcile() > 0
+        assert await read() == ("one-new", "two-new", 2)
+        assert await reconcile() == 0
+
+    run(store_dsn, body)
+
+
+def test_a_refused_record_is_not_asked_for_again(store_dsn: str) -> None:
+    """A refusal another round would not change - no right to the record - waits for the next notice."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        _primary, second, _third = three(hub)
+        hub.refusals[second] = (403, {"error": "forbidden"})
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        assert cache.unread(env.context) == set()
+        hub.refusals[second] = (429, {"error": "rate_limited"})
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        assert cache.unread(env.context) == {ORG_A}
+        await program_records.reread(env.context, ORG_A, None)  # without a desired state not every record is read
+        assert cache.unread(env.context) == {ORG_A}
+
+    run(store_dsn, body)
+
+
+def test_towards_an_older_hub_the_notice_reads_the_primary_record_alone(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, _second, _third = three(hub)
+        noticed(env)
+        serve(monkeypatch, {"subscriptions": {"api": program_records.API - 1}})
+        await HINTS["credentials"](env.context, {"owner_id": ORG_A})
+        assert [target for target in gets(env) if "kind=" in target] == []
+        assert (env.hub.changed, await by_id(env)) == ([], [])
+        calls = len(gets(env))
+        assert await token_of(env, primary) == "one"
+        assert len(gets(env)) == calls  # read with the notice
+
+    run(store_dsn, body)
+
+
+def test_the_list_is_read_only_for_an_organization_and_from_a_hub_that_knows_it(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        three(hub)
+        older = {"subscriptions": {"api": program_records.API - 1}}
+        broken = {"subscriptions": {"api": True}}
+        for owner, desired in ((ORG_A, older), (ORG_A, None), (ORG_A, broken), (ALICE, DESIRED)):
+            assert await program_records.sync(env.context, owner, desired) is False
+        assert [target for target in gets(env) if "kind=" in target] == []
+
+    run(store_dsn, body)
+
+
+def test_a_login_by_id_writes_exactly_that_record(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, _third = three(hub)
+        before = login("two", name="Team two", note="Kept", email="a@example.com")
+        hub.add(before, owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
+        request = org_request(env)
+        fresh = login("fresh", account_id="account-two")
+        assert await program_records.store_login(env.context, ORG_A, second, fresh, request) == 3
+        assert hub.opened(second) == {**fresh, "name": "Team two", "note": "Kept", "email": "a@example.com"}
+        assert hub.served[primary].record["header"]["version"] == 1
+        # another account: its address goes; a named field wins
+        other = login("other", name="Renamed")
+        assert await program_records.store_login(env.context, ORG_A, second, other, request) == 4
+        assert hub.opened(second) == {**other, "note": "Kept"}
+        # a record that does not exist yet
+        created = uuid7()
+        new = login("new", name="New")
+        assert await program_records.store_login(env.context, ORG_A, created, new, request) == 1
+        assert (hub.opened(created), hub.served[created].primary) == (new, False)
+        assert await token_of(env, created) == "new"
+        assert "fresh" not in env.log()
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_login_of_the_primary_record_keeps_its_endpoint(store_dsn: str, named: bool) -> None:
+    """By its ID or without an ID: written on the endpoint of the primary record, as before."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary = hub.add(login("one", name="First"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+        second = hub.add(login("two"), owner=ORG_A, kind=PROGRAM_KIND)
+        fresh = login("fresh")
+        request = org_request(env)
+        found = await program_records.store_login(env.context, ORG_A, primary if named else None, fresh, request)
+        assert found == 2
+        assert hub.opened(primary) == {**fresh, "name": "First"}
+        assert hub.served[second].record["header"]["version"] == 1
+        assert hub.puts == []  # nothing on the endpoint of the further records
+        assert await token_of(env, primary) == "fresh"
+
+    run(store_dsn, body)
+
+
+def test_the_first_login_of_an_organization_and_a_persons_login_are_as_before(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        assert await program_records.store_login(env.context, ORG_A, None, login("one"), org_request(env)) == 1
+        record_id = str(env.hub.records[(ORG_A, PROGRAM_KIND)]["header"]["id"])
+        assert await token_of(env, record_id) == "one"
+        own = uuid7()
+        env.hub.stored_requests[own] = Stored({"header": {"id": own, "user": ALICE, "follows": ""}})
+        assert await program_records.store_login(env.context, ALICE, None, login("own"), own) == 1
+        assert await by_id(env, ALICE) == []
+        async with cache.opened(env.context, ALICE, PROGRAM_KIND) as opened:
+            assert opened["token"] == "own"
+
+    run(store_dsn, body)
+
+
+def test_a_login_naming_another_owners_record_is_refused(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        three(hub)
+        theirs = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND)
+        with pytest.raises(CredentialUnavailable) as refused:
+            await program_records.store_login(env.context, ORG_A, theirs, login("x"), org_request(env))
+        assert (refused.value.reason, refused.value.code) == ("refused", "owner")
+        assert hub.served[theirs].record["header"]["version"] == 1
+
+    run(store_dsn, body)

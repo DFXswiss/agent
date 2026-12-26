@@ -1,0 +1,14 @@
+{
+  "topic_id": "0193a000-0000-7000-8000-000000000031",
+  "move": {
+    "state": "running",
+    "requested_at": "2026-12-23T09:00:00.000Z",
+    "finished_at": null,
+    "attempts": 0,
+    "reason": null,
+    "moved": null,
+    "pending": null,
+    "pending_more": null,
+    "reconciled": false
+  }
+}

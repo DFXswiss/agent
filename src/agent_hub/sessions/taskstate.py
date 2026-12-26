@@ -8,14 +8,25 @@ back to the derivation (a follow-up prompt after closing).
 
 Lock order of the tasks area (every writer keeps it, so no two writers deadlock): a follow-up prompt first takes the
 per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock only the writers of a task's prompts
-take, each before any other lock: also the withdrawal of a prompt and the conflict watch's report), then events
-(`append_events`: org rows, scope heads), then the task row (`lock_task`), then its session rows, then audit rows.
+take, each before any other lock: also the withdrawal of a prompt and the conflict watch's report); a writer of a
+user's agents takes the user's pairing lock (`agent_hub.agents.store.lock_user`; also the creation of a hosted
+orchestrator, before its events) at the same place, before events and the audit lock; then events
+(`append_events`: org rows, scope heads), then the global audit lock (`AUDIT_LOCK`), then the task rows in the order
+of their IDs (`lock_task`, `lock_tasks`, which take the audit lock themselves right before the rows), then their
+session rows, then audit rows. The audit lock comes before the task rows - the order of every writer of `hub.task`
+that the migration `20261214231556_core_pull_claimed` names, of a registration (`agent_hub.operations.register`) and
+of a work start (`agent_hub.capacity.starts`) -, so no transaction ever waits for the audit lock while it holds a task
+row: until 2026-12-24 a session's transition held the row and waited for the audit lock while a registration held
+the audit lock and waited for the row (`DeadlockDetected`, `503` on `POST /v1/device/pr-watch` and
+`POST /v1/device/work-start`, `tests/platform/hub/contexts/test_row_locks.py`). The one exception is a job that only
+tries the audit lock (`agent_hub.audit.chain.try_audit_lock`, `lock_task(..., audit_tried=True)`): a try never waits,
+so its row closes no cycle.
 Every row lock of a task or a session is `FOR NO KEY UPDATE` (`ROW_LOCK`), never `FOR UPDATE`: no writer changes a
 key of these rows but a write of a task's `rank` - a board move (`agent_hub.boards.ranks`) and
-`PUT /v1/tasks/{task}/fields` with `rank`, which take `KEY_LOCK` (`FOR UPDATE`) first, as their update does anyway -,
-and the weaker lock never blocks the `FOR KEY SHARE` of a foreign key's check. An insert that names
+`PUT /v1/tasks/{task}/fields` with `rank`, which take `KEY_LOCK` (`FOR UPDATE`) without waiting, as their update does
+anyway -, and the weaker lock never blocks the `FOR KEY SHARE` of a foreign key's check. An insert that names
 a task or a session (an event, an operation, an involvement row) holds that share until its commit and takes the audit
-lock after it, so with `FOR UPDATE` a writer that held the audit lock first and then locked the row waited for the
+lock after it, so with `FOR UPDATE` a writer that held the audit lock first and then waited for the row waited for the
 insert while the insert waited for it (`tests/platform/hub/contexts/test_row_locks.py` keeps the rule).
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
@@ -36,7 +47,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store as attention
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, try_audit_lock
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -101,42 +112,75 @@ KEY_LOCK = "FOR UPDATE"
 """The row lock of a writer that changes a key of the task (`rank`, `task_rank_unique`: a move on a board,
 `agent_hub.boards.ranks`, or `PUT /v1/tasks/{task}/fields` with `rank`): its update takes the row `FOR UPDATE` anyway,
 so it takes that lock first (`lock_task(..., key=True)`; a spread's neighbours:
-`agent_hub.boards.ranks.lock_neighbours`), before the audit lock. Upgrading a held `ROW_LOCK` would wait for the key
-share of an insert that names the task while holding a lock a writer under the audit lock waits for - the cycle this
-lock order removes; waiting for the key share before holding anything keeps it open."""
+`agent_hub.boards.ranks.lock_neighbours`), after the audit lock like every task row, and without waiting (`KEY_ROWS`).
+Upgrading a held `ROW_LOCK` would wait for the key share of an insert that names the task while holding a lock a
+writer under the audit lock waits for; waiting for the key share under the audit lock would wait for an insert that
+waits for the audit lock itself."""
+KEY_ROWS = f"{KEY_LOCK} NOWAIT"
+"""`KEY_LOCK` as a key writer takes it, under the audit lock: without waiting. The only holder it can meet there is an
+insert that names the task (its `FOR KEY SHARE`, which waits for the audit lock next) or a job that only tries the
+audit lock: `psycopg.errors.LockNotAvailable`, which a move answers `409 conflict` (`agent_hub.boards.ranks.concurrent`)
+and the client sends again - a wait there would be a deadlock."""
 
 
 def _task(row: tuple[Any, ...]) -> TaskRow:
     return TaskRow(*row)
 
 
-def lock_task(connection: Connection, task_id: UUID | str, *, key: bool = False) -> TaskRow | None:
-    """The task held `FOR NO KEY UPDATE` (`key`: `KEY_LOCK`, for a write of its rank), None for an unknown task
-    (`lock_tasks` of the one task)."""
+def lock_task(
+    connection: Connection, task_id: UUID | str, *, key: bool = False, audit_tried: bool = False
+) -> TaskRow | None:
+    """The task held `FOR NO KEY UPDATE` (`key`: `KEY_ROWS`, for a write of its rank) after the global audit lock, None
+    for an unknown task (`lock_tasks` of the one task)."""
     task = UUID(str(task_id))
-    return lock_tasks(connection, [task], key=key).get(task)
+    return lock_tasks(connection, [task], key=key, audit_tried=audit_tried).get(task)
 
 
-def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = False) -> dict[UUID, TaskRow]:
+def try_lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
+    """`lock_task` without waiting, for a job that waits for no lock another transaction holds (ADR-1191): the global
+    audit lock only tried first (`agent_hub.audit.chain.try_audit_lock`: `AuditHeld` while another transaction holds
+    it), then the row `ROW_LOCK NOWAIT`. None for an unknown task; `psycopg.errors.LockNotAvailable` while another
+    transaction holds the row. Either aborts the caller's step (the caller rolls it back and leaves the task for a later
+    pass); the audit lock first keeps the one lock order (module docstring), also for a step that appends its audit rows
+    later."""
+    try_audit_lock(connection)
+    row = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = %s {ROW_LOCK} NOWAIT", (UUID(str(task_id)),)
+    ).fetchone()
+    return None if row is None else _task(row)
+
+
+def lock_tasks(
+    connection: Connection, task_ids: Sequence[UUID], *, key: bool = False, audit_tried: bool = False
+) -> dict[UUID, TaskRow]:
     """The tasks held `FOR NO KEY UPDATE` in one statement, locked in the order of their IDs (the lock order of a
-    request that changes several tasks, `agent_hub.tasks.completion.report`), by ID; an unknown task is left out.
-    `key`: `FOR UPDATE` (`KEY_LOCK`), only for a writer that changes a key of the tasks.
+    request that changes several tasks, `agent_hub.tasks.completion.report`), by ID, after the global audit lock
+    (`lock_tasks_sent`); an unknown task is left out. `key`: `FOR UPDATE` without waiting (`KEY_ROWS`), only for a
+    writer that changes a key of the tasks.
 
     `FOR NO KEY UPDATE`, never `FOR UPDATE` (`ROW_LOCK`): the writers of a task exclude each other all the same, but the
     lock never conflicts with the `FOR KEY SHARE` a foreign key's check takes on the row - every insert of a row that
     names the task (an event, an involvement row, a link) holds that share and then waits for the audit lock, so a
     writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17)."""
-    return lock_tasks_sent(connection, task_ids, key=key)()
+    return lock_tasks_sent(connection, task_ids, key=key, audit_tried=audit_tried)()
 
 
 def lock_tasks_sent(
-    connection: Connection, task_ids: Sequence[UUID], *, key: bool = False
+    connection: Connection, task_ids: Sequence[UUID], *, key: bool = False, audit_tried: bool = False
 ) -> Callable[[], dict[UUID, TaskRow]]:
-    """`lock_tasks` with its statement sent now and its answer read by the returned function. The server runs the
-    statements of a pipeline in the order they were sent, so a read sent after this one runs with the rows locked: in
-    the pipeline of a report (`agent_hub.tasks.completion.report`) the lock and the reads under it cost one wait."""
+    """`lock_tasks` with its statements sent now and its answer read by the returned function: first the global audit
+    lock (`WAIT_AUDIT_LOCK`), then the rows - the one lock order of the module docstring, so the transaction never waits
+    for the audit lock while it holds a task's row. The server runs the statements of a pipeline in the order they were
+    sent, so a read sent after this one runs with the rows locked: in the pipeline of a report
+    (`agent_hub.tasks.completion.report`) the locks and the reads under them cost one wait.
+
+    `audit_tried`: the caller's transaction never waits for the audit lock - it only tries it, after the rows
+    (`agent_hub.audit.chain.try_audit_lock`, the sweep of `agent_hub.autofix.wake`) - so the rows are locked without it:
+    a try never waits, so it closes no cycle, and the job keeps its short hold of the audit lock (ADR-1191)."""
+    if not audit_tried:
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     sent = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {KEY_LOCK if key else ROW_LOCK}",
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {KEY_ROWS if key else ROW_LOCK}",
         (list(task_ids),),
     )
     return lambda: {row[0]: _task(row) for row in sent.fetchall()}
@@ -375,6 +419,10 @@ def close_tasks(
     from agent_hub.agents.keys import key_id_of  # noqa: PLC0415 - as above
 
     revoked = orchestrator.drop_parked_of_tasks_sent(connection, [task.id for task in tasks], now)
+    # ADR-1106: a closed task's sessions hold no booked Mac any more; the booking goes on without a holder
+    from agent_hub.macbooking import store as mac_store  # noqa: PLC0415 - the booking modules read session rows
+
+    mac_store.end_holds(connection, tasks=[task.id for task in tasks], reason=mac_store.TASK_CLOSED, at=now)
 
     def close_keys() -> None:
         for user, agent in revoked():

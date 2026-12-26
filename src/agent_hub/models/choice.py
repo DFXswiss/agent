@@ -19,7 +19,9 @@
   * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
     subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token files of the
     platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions the one
-    rule of list and placement releases for the organization, ADR-788, `shared_with`):
+    rule of list and placement releases for the organization, ADR-788, `shared_with`; for an admin's private
+    organization also those of the organizations its owner is an active admin of, as the decision places its
+    sessions, ADR-1907):
     `not_offered` when the catalog does not allow the model for `subscription`,
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
@@ -59,7 +61,9 @@
   when the catalog allows it for a Claude access, else `openrouter` -, and the models of the relayed families
   (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's (`_family_access`): for
   `openai` the caller's own `api_key` and `subscription` records under `CK`, for `subscription` also the caller's
-  organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21; one indexed probe, `access.org_record`); for
+  organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21; one indexed probe, `access.org_record`) -
+  for an admin's private organization also that of an organization it is served for (ADR-1907, the reading of
+  `shared.admin_orgs` without a device, as for the pool); for
   the relayed `google` only the access `api_key` (the caller's own record of the family, sealed to the central
   executor). A model is `available` while one of its accesses is usable, else `no_access`; no output limit and no
   price (null). While it is off the answer is as before ADR-1027.
@@ -68,6 +72,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -88,6 +93,7 @@ from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
+from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
@@ -324,16 +330,23 @@ SHARED_WITH = (
 
 
 def shared_with(
-    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime
+    connection: Connection,
+    org: UUID,
+    platform: PlatformState | None,
+    now: datetime,
+    admin: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
-    ADR-788), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading
-    is unreadable, counts as usable: the hub's decision keeps it eligible and ranks it after every one with a figure
-    (`agent_hub.models.access`, ADR-818 section 4). The limit the hub keeps
+    ADR-788) - for an admin's private organization also for the organizations `admin` it is served for (ADR-1907,
+    `shared.admin_orgs`) -, as pool entries with their newest reading (`subscription_quota`). One without a reading, or
+    whose reading is unreadable, counts as usable: the hub's decision keeps it eligible and ranks it after every one
+    with a figure (`agent_hub.models.access`, ADR-818 section 4). The limit the hub keeps
     centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state, as a token file brings its
     state from its device: `blocked`, `exhausted` until its end, or `deferred`."""
-    ids = [release.id for release in released_in(connection, [str(org)], platform)]
+    # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
+    private = str(org) if admin else None
+    ids = [release.id for release in released_in(connection, [str(org), *admin], platform, private=private)]
     rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
     held = limits.states(connection, [record for record, _windows, _unreadable in rows], now)
     # a record whose current version needs a login offers nothing, as the decision excludes it (`access.TOKEN`)
@@ -435,14 +448,23 @@ def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]
 
 
 def _family_access(
-    connection: Connection, user: UUID, family: str, root_key: bytes, org: UUID | None = None
+    connection: Connection,
+    user: UUID,
+    family: str,
+    root_key: bytes,
+    org: UUID | None = None,
+    *,
+    admin: Sequence[str] = (),
 ) -> dict[str, bool]:
     """The caller's accesses of a further program's family, by access kind: for a family that is not relayed
     (`openai`) the own records of both kinds under `CK` (`access.has_record`, the first program's check of an own
     record) and, for the subscription kind, the record the organization `org` holds of it (ADR-1882 as amended on
-    2026-12-21, `access.org_record`: one indexed probe), which every session of the organization runs on; for the
-    relayed family (`google`) only the API key record sealed to a central executor
-    (`agent_hub.agents.relay.has_record`)."""
+    2026-12-21, `access.org_record`: one indexed probe), which every session of the organization runs on - for an
+    admin's private organization also the record of an organization `admin` it is served for (ADR-1907,
+    `shared.admin_orgs` without a device, as the decision places its sessions: `shared.ADMIN_RECORDS`, one statement,
+    only when `org` holds none). A further record of the organization, or of one it is served for, counts while a device
+    of `org` runs sessions on it (`_further_record`, ADR-1882). For the relayed family (`google`) only the API key
+    record sealed to a central executor (`agent_hub.agents.relay.has_record`)."""
     rows = [row for row in combinations.ALLOWED if row.family == family]
     if not any(row.relayed for row in rows):
         return {
@@ -450,7 +472,11 @@ def _family_access(
             or (
                 row.kind == combinations.SUBSCRIPTION
                 and org is not None
-                and access.org_record(connection, org, row.credential_kind) is not None
+                and (
+                    access.org_record(connection, org, row.credential_kind) is not None
+                    or _further_record(connection, org, admin, row.credential_kind)
+                    or _admin_record(connection, org, admin, row.credential_kind)
+                )
             )
             for row in rows
         }
@@ -458,15 +484,34 @@ def _family_access(
     return {combinations.API_KEY: relay.has_record(connection, user, pinned, root_key)}
 
 
+def _further_record(connection: Connection, org: UUID, admin: Sequence[str], kind: str) -> bool:
+    """The organization `org`, or for an admin's private organization one of `admin` it is served for, holds a further
+    record of `kind` that a device of `org` can run a session on (`shared_rule.takes_further`, ADR-1882); asked only
+    when `org` holds no primary one. The devices are read only once a further record was found or `admin` names an
+    organization that may hold one."""
+    if shared_rule.org_further(connection, org, kind):
+        return shared_rule.takes_further(connection, org)
+    return bool(
+        admin and shared_rule.takes_further(connection, org) and shared_rule.admin_further(connection, org, admin, kind)
+    )
+
+
+def _admin_record(connection: Connection, org: UUID, admin: Sequence[str], kind: str) -> bool:
+    """One of the organizations `admin` the admin's private organization `org` is served for holds its primary record
+    of `kind` (ADR-1907, `shared_rule.admin_records`, which judges the volume bound again in the same statement and
+    fails closed); nothing is read without them."""
+    return bool(shared_rule.admin_records(connection, org, admin, kind))
+
+
 def _family_models(
-    connection: Connection, user: UUID, root_key: bytes, org: UUID | None = None
+    connection: Connection, user: UUID, root_key: bytes, org: UUID | None = None, admin: Sequence[str] = ()
 ) -> list[dict[str, Any]]:
     """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each
-    available while the caller holds a usable access of the family, its own or the organization's subscription
-    (`_family_access`)."""
+    available while the caller holds a usable access of the family, its own or the organization's subscription - for
+    an admin's private organization also that of an organization `admin` it is served for (`_family_access`)."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
-        usable = _family_access(connection, user, family, root_key, org)
+        usable = _family_access(connection, user, family, root_key, org, admin=admin)
         listed.extend(_relayed(family, item, usable=usable) for item in items)
     return listed
 
@@ -522,18 +567,27 @@ def org_models(
     catalog: ModelCatalog,
     families: bool = False,
     root_key: bytes = b"",
+    admin_on: bool = False,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`. With `families`
     (the feature `multi_agent` on) every model names its `provider_family` and the relayed families' models follow the
-    catalog's (`_family_models`, their records checked under `root_key`)."""
+    catalog's (`_family_models`, their records checked under `root_key`). `admin_on`: the switch
+    `admin_private_accesses` (ADR-1907) - the pool of an admin's private organization is the one its sessions are
+    placed on."""
     settings = connection.execute(
         "SELECT COALESCE(model_access, 'auto'), model_id, COALESCE(fallback_own_to_dfx, false),"
         " COALESCE(fallback_operator_to_platform, true) FROM hub.user_settings WHERE user_id = %s",
         (user,),
     ).fetchone()
-    granted = platform is not None and platform.operator_subscribed(str(org))
-    shared = shared_with(connection, org, platform, now)
-    pool = (quotas.operator_files(connection, org, now) if granted else []) + shared
+    # an admin's private organization is served for the organizations its owner is an active admin of as well, as the
+    # decision places its sessions (ADR-1907, `shared.admin_orgs`); `admin` holds those organizations, none while the
+    # caller's reading of the switch (`admin_on`) is off
+    admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
+    served = [str(org), *admin]
+    granted_to = [found for found in served if platform is not None and platform.operator_subscribed(found)]
+    granted = bool(granted_to)
+    shared = shared_with(connection, org, platform, now, admin)
+    pool = (quotas.operator_files(connection, UUID(granted_to[0]), now) if granted else []) + shared
     held = access.has_record(connection, user, "claude_subscription") and user not in duplicate_owners(
         connection, [user]
     )
@@ -561,7 +615,7 @@ def org_models(
                 _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
                 for model, info in catalog.models().items()
             ),
-            *(_family_models(connection, user, root_key, org) if families else ()),
+            *(_family_models(connection, user, root_key, org, admin) if families else ()),
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}

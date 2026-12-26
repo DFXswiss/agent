@@ -122,3 +122,9 @@ Why it passed:
   Superseded by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): the authoring session marks it ready once both reviews name its head.
 - A pull request opened as ready by a person on GitHub passes no check of the platform; the merge rules of ADR-1153 still hold for it.
 - The head can still move in the moment between the executor's check and the mutation: GitHub's mutation takes no expected head, so that window of a few milliseconds stays open.
+
+## Amendment (2026-12-24): Review 2 follows the merge
+
+- While the hub's switch `hub_self_merge` is on, Review 2 of a pull request into `develop` of DFXswiss/agent follows the merge ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24; `agent_hub.automerge.selfmerge.REVIEW2_AFTER`).
+- For such a pull request the rule of this decision asks for a valid Review 1 of exactly the current head alone (`agent_hub.operations.readying.refusal_of`, `Assessment.review2_after`); Review 2 of that head still runs, and its findings go into a follow-up pull request.
+- The session rules say so only while the switch is on (`images/harness/RULES.md`, the block of `hub_self_merge`); every other pull request keeps both reviews as above.

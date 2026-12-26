@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["hour_start", "timestamp with time zone"],
+    ["this_hour", "integer"],
+    ["last_hour", "integer"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the redeliveries of the current and the last hour per GitHub identity (ADR-2032 S1c, migration",
+      "20261223202833_github_delivery_redelivery): keys, times and counts"
+    ],
+    "writer": [
+      "the job deliveryledger.compare replaces an identity's row with each redelivery, never deletes it (E-66)"
+    ]
+  }
+}

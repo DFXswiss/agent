@@ -11,9 +11,12 @@ installed by `HubFake.start`:
 - `PUT /v1/deploy-targets/{id}/ask` at the stored version (`409 version_conflict`) and
   `POST /v1/deploy-targets/{id}/retire`;
 - `GET /v1/deploy-targets/{id}/entries?after=&limit=`: the entries of `entries[target]` as `{entries, more, next}`;
-- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]`.
+- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]` and
+  `target`, the ID of the target an operator bound: `bound`, by default the newest target of the workgroup in use;
+- `GET /v1/workgroups/{wg}/release-overview?repo=&number=`: `overviews[(wg, number)]`, `404` without one.
 
-`answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `approvals`)
+`answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `approvals`,
+`overview`)
 with `(status, body)`; every request body is kept in `bodies` and every query in `queries`.
 """
 
@@ -37,6 +40,8 @@ class Deploy:
     targets: dict[str, Json] = field(default_factory=dict)
     entries: dict[str, list[Json]] = field(default_factory=dict)
     approvals: dict[tuple[str, int], list[Json]] = field(default_factory=dict)
+    overviews: dict[tuple[str, int], Json] = field(default_factory=dict)
+    bound: str | None = "newest"
     answers: dict[str, tuple[int, Any]] = field(default_factory=dict)
     bodies: list[tuple[str, Json]] = field(default_factory=list)
     queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
@@ -174,7 +179,18 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return answer
         if not readable(request, wg):
             return 403, {"error": "forbidden"}
-        return 200, {"requests": found.approvals.get((wg, int(request.query["number"])), [])}
+        own = [ident for ident, row in found.targets.items() if (row["wg"], row["retired_at"]) == (wg, None)]
+        bound = found.bound if found.bound != "newest" else next(reversed(own), None)
+        return 200, {"requests": found.approvals.get((wg, int(request.query["number"])), []), "target": bound}
+
+    def overview(request: Request, body: Any, wg: str) -> tuple[int, Any]:
+        found.queries.append(("overview", dict(request.query)))
+        if (answer := answered("overview")) is not None:
+            return answer
+        if not readable(request, wg):
+            return 403, {"error": "forbidden"}
+        kept = found.overviews.get((wg, int(request.query["number"])))
+        return (404, {"error": "not_found"}) if kept is None else (200, kept)
 
     hub.add_route("POST", rf"/v1/workgroups/(?P<wg>{UUID})/deploy-targets", create)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/deploy-targets", listing)
@@ -183,3 +199,4 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/retire", retire)
     hub.add_route("GET", rf"/v1/deploy-targets/(?P<target>{UUID})/entries", entries)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/release-approvals", approvals)
+    hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/release-overview", overview)

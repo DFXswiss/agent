@@ -9,13 +9,14 @@
 //   (`releaseText.ts`), `meta` matching the text, and the gate's time rules at `now` - an expired one is kept and
 //   marked `expired`, so the page shows it invalid instead of hiding it. A newer proposal of the target supersedes the
 //   older ones, so a newest proposal of another kind or another pull request means none for this one.
-// - `listApprovals`, `approvalOf`: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` and its strict form.
+// - `listApprovals`, `approvalOf`: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` and its strict form, with
+//   what the hub says of the canary tasks (`canaryOf`, ADR-1821 section 13; `canary.ts` creates one).
 // - `approve`: one approval, the person's gesture with one approval key that has not signed this request - the
 //   challenge is the SSHSIG signed-data blob of exactly the shown text (`signedData`), `allowCredentials` that one key,
 //   `userVerification: "required"`, no extensions -, wrapped unchanged (`wrapAssertion`), sealed and stored for the
 //   device (`POST /v1/deploy-targets/{id}/signatures`), then given to the hub (`POST
-//   /v1/workgroups/{wg}/release-approvals`), which verifies everything again; the second valid approval with a distinct
-//   key is the merge order. Nothing here signs by itself, and a sign-in is never an approval.
+//   /v1/workgroups/{wg}/release-approvals`), which verifies everything again; the valid approval is the merge
+//   order. Nothing here signs by itself, and a sign-in is never an approval.
 import { getAssertion, type Credentials } from '../account/ceremony';
 import { b64uDecode } from '../encoding/b64u';
 import { bytesOf, equalBytes, utf8 } from '../encoding/bytes';
@@ -28,7 +29,10 @@ import type { RequestsContext } from '../requests/client';
 import { type Entry, type Listed, openEntry, postSignature, readEntries, signatureEntry } from '../deploy/mailbox';
 import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '../deploy/sshsig';
 import type { DeployTarget } from '../deploy/targets';
+import type { Envelope } from '../crypto/request';
 import type { ApprovalKey } from './approvalKeys';
+import type { ExceptedCheck } from './overview';
+import { type GithubApproval, githubApprovalOf } from './releaseReview';
 import {
   checkTime,
   parseRelease,
@@ -180,8 +184,10 @@ export interface ApprovalRequest {
   readonly count: number;
   readonly state: ApprovalState;
   readonly mergeRequest: MergeRequest | null;
+  /** The GitHub approval the ordering approval released (ADR-1821 section 7); null without one. */
+  readonly githubApproval: GithubApproval | null;
   /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
-   *  from the target's allowlist leaves it open at 1/2); null when the hub names none. */
+   *  from the target's allowlist after its approval); null when the hub names none. */
   readonly reason: string | null;
 }
 
@@ -191,6 +197,8 @@ export function approvalOf(value: unknown): ApprovalRequest {
   const { request_id: id, pull, approvals, count, state } = value;
   const merge = value.merge_request ?? null;
   const reason = value.reason ?? null;
+  const github = githubApprovalOf(value.github_approval);
+  if (github === undefined) return invalid();
   if (!(reason === null || (typeof reason === 'string' && /^[a-z_]{1,40}$/.test(reason)))) return invalid();
   if (typeof id !== 'string' || !REQUEST_ID.test(id) || !Number.isSafeInteger(pull) || (pull as number) < 1) {
     return invalid();
@@ -222,18 +230,44 @@ export function approvalOf(value: unknown): ApprovalRequest {
     count: count as number,
     state: state as ApprovalState,
     mergeRequest: merge as MergeRequest | null,
+    githubApproval: github,
     reason: reason as string | null,
   };
 }
 
 const approvalsPath = (wg: string): string => `/v1/workgroups/${enc(wg)}/release-approvals`;
 
+/** What the hub says of the canary tasks of the requests it answered (ADR-1821 section 13). */
+export interface CanaryFacts {
+  /** Whether a canary task the person creates now has a model access to run on. */
+  readonly modelAccess: boolean;
+  /** The IDs of the answered requests that have their canary. */
+  readonly created: readonly string[];
+}
+
+/** The strict form of `canary`; null from an older hub, which takes no canary; `unavailable` for any other form. */
+export function canaryOf(value: unknown): CanaryFacts | null {
+  if (value === undefined) return null;
+  if (!isPlainObject(value) || typeof value.model_access !== 'boolean' || !Array.isArray(value.created))
+    return invalid();
+  const created: readonly unknown[] = value.created;
+  if (!created.every((id): id is string => typeof id === 'string' && REQUEST_ID.test(id))) return invalid();
+  return { modelAccess: value.model_access, created };
+}
+
+/** The approval requests of one pull request, and what the hub says of their canaries. */
+export interface Approvals {
+  readonly requests: readonly ApprovalRequest[];
+  readonly canary: CanaryFacts | null;
+}
+
 /** The approval requests of one pull request of DFXswiss/agent in `wg`. */
-export async function listApprovals(context: Context, wg: string, number: number): Promise<ApprovalRequest[]> {
+export async function listApprovals(context: Context, wg: string, number: number): Promise<Approvals> {
   const query = new URLSearchParams({ repo: RELEASE_REPOSITORY, number: String(number) });
   const answer = await context.client.request('GET', `${approvalsPath(wg)}?${query.toString()}`);
   if (!isPlainObject(answer) || !Array.isArray(answer.requests)) return invalid();
-  return answer.requests.map(approvalOf).filter((item) => item.pull === number);
+  const requests = answer.requests.map(approvalOf).filter((item) => item.pull === number);
+  return { requests, canary: canaryOf(answer.canary) };
 }
 
 /** The approval keys of the person that have not signed `approval` (by fingerprint), in their order. */
@@ -247,6 +281,9 @@ export interface ApproveInput {
   readonly key: ApprovalKey;
   readonly rpId: string;
   readonly origin: string;
+  /** The open checks the person excepted, as the hub names them, each in the state the page showed (`overview.ts`,
+   *  ADR-1821 section 12). */
+  readonly exception?: readonly ExceptedCheck[];
 }
 
 /** The request options of the approval gesture: exactly the shown text's signed-data blob, exactly one key, personal
@@ -275,6 +312,7 @@ export interface Signed {
   readonly signature: string;
   readonly entry: Entry;
   readonly stored: number | null;
+  readonly exception?: readonly ExceptedCheck[];
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
@@ -294,7 +332,8 @@ export async function sign(context: Context, credentials: Credentials, input: Ap
     },
   );
   const entry = await signatureEntry(proposal.target, requestId, key.fingerprint, signature, context.now());
-  return { wg: input.wg, proposal, key, signature, entry, stored: null };
+  const { exception } = input;
+  return { wg: input.wg, proposal, key, signature, entry, stored: null, ...(exception !== undefined && { exception }) };
 }
 
 /** A send of a kept approval that did not finish: `signed` holds what the hub took so far (the entry's `seq`), and
@@ -315,15 +354,57 @@ export class SendFailed extends Error {
  *  ADR-1821): the same approval is sent again, its same entry posted to the mailbox first. */
 export const UNDELIVERED = 'signature_undelivered';
 
+/** The reasons of a refused merge request after which the hub takes a new approval of the same release text
+ *  (`agent_hub.release.review.RENEWABLE`, ADR-1821 section 7): the GitHub approval was missing, or the head did not pass
+ *  the merge assessment - a check, an exception that no longer held, or GitHub's own word on the merge. */
+export const RENEWABLE: readonly string[] = [
+  'review_not_connected',
+  'review_no_access',
+  'review_refused',
+  'review_stale',
+  'review_invalid',
+  'review_unreachable',
+  'review_facts_missing',
+  'review_unanswered',
+  'approvals_missing',
+  'assessment_failed',
+  'checks_not_green',
+];
+
+/** Whether the ordered request may be approved again: its merge request was refused for a reason of `RENEWABLE`. */
+export const renewable = (request: ApprovalRequest | null): boolean => {
+  const merge = request?.mergeRequest ?? null;
+  return merge !== null && merge.state === 'refused' && merge.reason !== null && RENEWABLE.includes(merge.reason);
+};
+
+/** The key that approves again: one that counts for the request already, so its count stays, else one that does not. */
+export const againKey = (keys: readonly ApprovalKey[], request: ApprovalRequest): ApprovalKey | null => {
+  const unused = unusedKeys(keys, request);
+  return keys.find((key) => !unused.includes(key)) ?? unused[0] ?? null;
+};
+
 /** Sends a kept approval: the sealed entry to the device's mailbox (`POST .../signatures`, skipped once stored), then
  *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
  *  `SendFailed` carrying what was stored - after `signature_undelivered` the entry counts as not stored, so the next
- *  send posts the same entry again (the mailbox answers a repeat with its `seq`). */
-export async function send(context: Context, signed: Signed): Promise<ApprovalRequest> {
+ *  send posts the same entry again (the mailbox answers a repeat with its `seq`). `seal` seals the GitHub approval of
+ *  the same act (`releaseReview.sealReview`, null without a central executor), anew on every try: a sealed request is
+ *  valid for minutes only, and the hub releases one for the approval that orders the merge, never a second one. A
+ *  `seal` that fails (the device list does not read, a hub before this purpose) never holds the approval up: it goes
+ *  without the GitHub approval, and `unsealed` tells the page, which says so. */
+export async function send(
+  context: Context,
+  signed: Signed,
+  seal: (signed: Signed) => Promise<Envelope | null> = () => Promise.resolve(null),
+  unsealed: () => void = () => undefined,
+): Promise<ApprovalRequest> {
   let current = signed;
   try {
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
-    const { proposal, key, signature } = current;
+    const review = await seal(current).catch(() => {
+      unsealed();
+      return null;
+    });
+    const { proposal, key, signature, exception } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
         target: proposal.target.id,
@@ -332,6 +413,8 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
         proposal_sig: proposal.sig,
         credential_id: key.credentialId,
         signature,
+        ...(exception !== undefined && { exception }),
+        ...(review && { review }),
       },
     });
     const request = approvalOf(isPlainObject(answer) && 'request' in answer ? answer.request : answer);
@@ -342,8 +425,10 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
   }
 }
 
-/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). */
+/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). A request
+ *  that may be approved again holds the key of its first approval, so there it did not take this one yet. */
 export const counted = (signed: Signed, request: ApprovalRequest | null): boolean =>
   request !== null &&
   request.requestId === signed.proposal.request.requestId &&
+  !renewable(request) &&
   request.approvals.some((item) => item.fingerprint === signed.key.fingerprint);

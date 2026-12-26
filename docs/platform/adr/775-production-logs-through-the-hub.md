@@ -1,4 +1,4 @@
-# ADR-775: Sessions read production logs through the hub - one hub login, released per workgroup, pass-through, Anthropic only
+# ADR-775: Sessions read production logs through the hub - one hub login, released per workgroup, pass-through, the permitted provider families only
 
 Status: Proposed (2026-12-07); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
 (2026-12-10, rule E-73): §3 - the hub decides the model access of every session, so the rule "after a read the logs
@@ -6,10 +6,11 @@ stay with Anthropic" lives in the hub's decision (`agent_hub.models.access`: `wa
 the runner's own check of an ordered start or resume outside Anthropic (`agent_runner.model.ordered.outside`, which
 refuses the order with `access_refused` `logs_read` and makes the claim); the runner's walk named below is gone
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the gate `AGENT_HUB_CAPACITY_MOVE` is removed, so §3's `outside_claims` is sent whenever the hub holds a login at the log store.
+Amended on 2026-12-23 (section "Amendment of 2026-12-23" below): §3 - the second agent program's provider family `openai` is treated exactly like the first program's family `claude`; "Anthropic only" reads "the permitted provider families only" (`LOG_PROVIDERS`), DFX access and every other family stay outside.
 
 - [KONZEPT](../KONZEPT.md): [§5 Punkt 2](../KONZEPT.md#k-5-b2) and [§5 Punkt 4](../KONZEPT.md#k-5-b4) (the one exception, [A24](../KONZEPT.md#a-24): the hub sees the query and relays its result), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
-- Summary: A session queries the production logs (Loki) with the read-only operation `loki.query`; the runner checks the time range and the Anthropic rule and relays the attempt to the hub (`POST /v1/device/loki/query`), and the hub runs the one `GET` of `query_range` with the platform's only log login `agent-hub`, held by the hub alone.
+- Summary: A session queries the production logs (Loki) with the read-only operation `loki.query`; the runner checks the time range and the rule of the permitted provider families and relays the attempt to the hub (`POST /v1/device/loki/query`), and the hub runs the one `GET` of `query_range` with the platform's only log login `agent-hub`, held by the hub alone.
   The result passes through the hub's memory to the session, whose history keeps it sealed under the workgroup key; the hub keeps the query's text and metadata (`hub.log_query`) and the audit `loki.read`, never a line.
   A workgroup's sessions query only after an admin of its organization released it (`PUT /v1/workgroups/{wg}/logs`, off by default).
   Bounds per query and per person, task and hub.
@@ -82,17 +83,31 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   deletes nothing it received (rule E-66).
 - The hub admits an attempt only for a registered `loki.query` of that session on the asking device that is
   `accepted` or `executing`, whose session has not ended and whose task is not closed.
-- **Anthropic only.**
-  Production logs may carry personal data; the exception that admits them to a model covers
-  Anthropic's models only.
-  The runner refuses (`rights_denied`) a session whose recorded model access is not an
-  Anthropic one (`api_key`, `subscription`) and a read while any session of the task that has not ended runs outside
-  Anthropic, on no known access or is resuming (`agent_runner.loki.access`, pre-check and executor); the hub checks
-  the same rule over its own records of the task's sessions before it queries.
-  **After a read the logs stay with
-  Anthropic:** once a `loki.query` of a task is executing or succeeded on a device, no start, resume, fallback or
-  subagent of that task moves to an access outside Anthropic (`agent_runner.loki.reads`; taken from #527; since
-  ADR-818 the hub orders no such access, `agent_hub.models.access` `LOGS_READ`, and the runner's check refuses one,
+- **The permitted provider families only.**
+  Production logs may carry personal data; the exception that admits them to a model covers the permitted provider
+  families only: the first program's family `claude` and the second program's
+  family `openai`, each on its own access kinds (`agent_hub.agents.combinations.LOG_PROVIDERS`, the runner's twin
+  `agent_runner.model.provision.LOG_PROVIDERS`).
+  The runner refuses (`rights_denied`) a session whose recorded model access is not an own access of such a family
+  (`api_key`, `subscription`, of a program whose family is permitted) and a read while any session of the task that
+  has not ended runs outside them, on no known access or is resuming (`agent_runner.loki.access`, pre-check and
+  executor); the hub checks the same rule over its own records of the task's sessions before it queries.
+  The hub learns a session's access from its transition reports, which come through the device's outbox, while the
+  query comes by its own request: a query sent right after a start can be checked before the report that names the
+  access is applied.
+  So when the only sessions against a query are ones whose access the hub does not know yet - none reported, or
+  `resuming`, whose new access is reported only once it runs again - the hub refuses it retryable (`rights_denied`,
+  "not reported yet, the platform tries again"; `agent_hub.loki.service.NOT_KNOWN`) and the runner asks again as its
+  next attempt (`RETRY_DELAYS` of the pipeline); a refused attempt stores no `hub.log_query` row, so the next one is
+  free to run.
+  A session with a known access outside, an open claim or another provider family keeps the refusal final, also next
+  to one whose access is not known.
+  The rule itself is unchanged: no query is admitted, and no result relayed, while any access is unknown, and every
+  refused attempt is audited.
+  **After a read the logs stay with the permitted provider families:** once a `loki.query` of a task is executing or
+  succeeded on a device, no start, resume, fallback or subagent of that task moves to an access outside them - DFX
+  access, a family outside the list (`agent_runner.loki.reads`; taken from #527; since ADR-818 the hub orders no such
+  access, `agent_hub.models.access` `LOGS_READ`, and the runner's check refuses one,
   `agent_runner.model.ordered.outside`).
   That local mark, the query's row in `runner.operation`, holds on the device that ran it from the
   moment the query executes; it goes with the task's local traces when the task is closed, and another device never
@@ -101,8 +116,8 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   `logs_read: true` once `hub.log_query` holds an attempt of that task that answered or has not finished (outcome `ok`
   or none yet; `agent_hub.sessions.device_state`).
   The hub never deletes that record (rule E-66), so a closed task
-  that is prompted again, or that continues on another device, still never starts outside Anthropic
-  (`agent_runner.model.policy.logs_read`, taken by `model.access.logs_read` next to the local mark).
+  that is prompted again, or that continues on another device, still never starts outside the permitted provider
+  families (`agent_runner.model.policy.logs_read`, taken by `model.access.logs_read` next to the local mark).
 - Across devices (a child placed on another device, ADR-631) that device learns `logs_read` only with its next
   desired state, so a session of the task there may resume onto another access after that fetch.
   The hub checks the
@@ -210,6 +225,50 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
 
 `loki.query` is of class `read`: the built-in roles keep it; a profile whose operation list leaves it out forbids it
 (ADR-094 section 3).
+
+## Amendment of 2026-12-23: the second program's family is treated like the first
+
+The first and the second agent program's provider families are treated alike: no rule treats the two
+differently.
+This holds for every session, also for Review 2 after a task read production logs (ADR-1882).
+
+- **One closed list.**
+  The provider families whose sessions may read production logs and may run once their task has
+  read them are `claude` (the first program) and `openai` (the second program), each on its own access kinds
+  `subscription` and `api_key` (an owner's own record or an organization's subscription): `LOG_PROVIDERS` and
+  `logs_permitted` in `agent_hub.agents.combinations`.
+  The import boundaries let hub and runner share no module
+  (`tests/platform/test_import_boundaries.py`), so the runner keeps the same list in
+  `agent_runner.model.provision.LOG_PROVIDERS` (with `LOG_PROGRAMS`, the programs of those families), and
+  `tests/platform/test_log_providers.py` keeps both equal.
+- **Still outside, fail closed:** DFX access (`platform`, family `openrouter`), the relayed family `google` and any
+  family or program the list does not name.
+  The hub's own decision bars them, not only a runner's check: a session
+  pinned to the relayed family gets no access (`model_quota_exhausted`) once its task has read production logs,
+  whatever its record and relay (`agent_hub.models.access._fixed` with `_logs_bar`).
+- **Both directions.**
+  A session of the second program's family reads production logs exactly like a first-program
+  session (`agent_hub.loki.service` step 4, `OTHER_PROVIDER` by `provider_family`; `agent_runner.loki.access`,
+  `loki.reads.task_outside` with `LOG_PROGRAMS`).
+  A task that has read them keeps the second program's access for its
+  main session, its subagents, its reviewer of ADR-1882 and their retries (`agent_hub.models.access._program_order`,
+  `_logs_bar`, `_holds`, `Reader._former_program`; `agent_hub.sessions.child_retry`; `agent_runner.model.ordered`
+  makes no check of production logs for it, as for the first program's own access).
+- **Review 2.**
+  The fallback reason `logs_read` of ADR-1882 is no longer decided; the value stays readable in
+  `hub.review2_fallback`, the device state's contract and the code (`review2_fallback.REASONS`; `DECIDED` names the
+  reasons the hub decides), so old rows and older runners meet no unknown value.
+- **No wire format changes.**
+  `logs_read` of the desired state, `outside_claims`, the claim and the reason `logs_read` of
+  `access_refused` keep their form; the reason is still sent for DFX access.
+- **Rollout and an older side.**
+  The older side keeps the stricter rule, and nothing new makes it admit a third family.
+  The hub goes first: an older runner refuses an order of the second program's family for a task that has read
+  production logs (`access_refused` `logs_read`) and refuses a log read of such a session (`rights_denied`), so such a
+  session fails at its start as before until its runner is updated, and a reviewer that fails before it works falls
+  back with `start_failed`.
+  A newer runner under an older hub starts nothing the older hub does not order and is
+  refused every log read the older hub refuses.
 
 ## Consequences
 

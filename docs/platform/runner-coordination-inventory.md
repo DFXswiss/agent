@@ -77,6 +77,7 @@ The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
 |---|---|---|
 | `telegram.link` | `telegram/requests.py` | P12 |
 | `github.connect` | `github/requests.py` | credential |
+| `github.release_review` | `github/requests.py` | credential |
 | `claude.login` | `login/requests.py` | credential |
 | `program.login` | `login/requests.py` | credential |
 | `credential.check` | `login/requests.py` | credential |
@@ -172,14 +173,20 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - P3, state of 2026-12-21 (pull request #1968): a link of the core organization names its pull request in the report (`pull`, only for a coordinated core repository the assignment lists in `core_repos`), the hub keeps it with the link's watch (`hub.pr_link_watch.repo_id`, `number`)
     and, only while its own records tie that pull request to the link's watching task (`hub.core_pull_task`), the assignment carries the hub's state of the link (`pull`):
     the hub derives `merged`, `closed`, `checking`, `conflict` or `clean` from its reader's row and decides when the title and text are judged again (`text_due`, against the mark `pr_link_watch.text_mark`); the device reports that state as it is (`watch._hub_round`) and decides none of it.
-  - For such a link the round makes no state read at GitHub: no `GET /pulls/{n}` for the state, no base tip read for the conflict key or its merge and no batch query.
+  - For such a link the round makes no state read at GitHub: no `GET /pulls/{n}` for the state, no base tip read for the conflict key or its merge and no batch query for the state.
   - A link of a listed repository without the hub's state (the round before its first report named it, a reader that is not `ok`, a named pull request the hub's records do not tie to its task) is reported `checking` and read nowhere (ADR-1316 section 5, no device fallback).
     Past the bound the hub names its own reason, `reader` or `untied`; it hands no link to the device as `unbound` any more (follow-up of #1968).
   - A `conflict` of a covered link is told with no read at all since P9a (pull request #1965): on exactly the head and base tip the hub names, with a notice that names the pull request, its branch and the base tip and no files, no fork and no migration note (`watch._notice`); `github.merge_base` names the files to the session that fixes them.
     A pull request the task opened from its own fork and moved into the repository is found in this device's journal (`watch.moved`, `Memory.own_forks`), not at GitHub.
   - Still read at GitHub by the watch for a covered link, only where the hub asks: while `text_due` (the hub's head, base, base tip or GitHub's `updated_at` moved since the last judgement), the watch also reads the pull request itself (`GET /pulls/{n}`, for title, text and author), the base tip and, when that tip is new, the rule (`CONTRIBUTING.md`) on it,
   and the changed files when the text key changed (P7).
-  - Still read at GitHub as before: a link of another organization, of a repository the reader does not read (D-2 of ADR-1316 is decided but not built).
+  - Since ADR-2032 (#2442, hardened by #2326) that read of the pull request and its base tip comes from the round's batch query where the query of the identity's key holds it, GitHub had settled the merge state, the answer holds the title, the text and the changed file count, and the author is a user or a bot, else with REST as before (`pullbatch.want`, `pullbatch.pull` with `text`).
+  - The link names its pull request to that query only once its identity is picked and its client exists, for that client's key alone; a link whose identity is ruled out names nothing.
+  - Still read at GitHub as before: a link of another organization or of a repository the reader does not read.
+    D-2 of ADR-1316, state of 2026-12-22 (contracts/changes/PR-LINK-PULLS.md): only its first part is built.
+    The hub keeps the pull request of every link a device's involvement row or a member names (`hub.pr_link_pull`; the device's list of `GET /v1/device/core-repos` names every repository the installation reaches).
+    It reads, with its own installation, whether one of a closed task's links ended (`agent_hub.pulls.linked`, job `pulls.linked`), so such a link leaves the open list.
+    The watch of an open task's link of such a repository, its conflict, text, merge and reviews stay as they are (the device's reads above).
   - So `github/watch.py` keeps both entries of `P3.json` (its GitHub calls and the route): the guard counts a module once, and moving them to `P7.json` or `P9.json` would raise those files' counts (`test_runner_coordination_ceiling.py`); they go once D-2's reader covers every linked repository and P7 and P9 leave the module.
 - **Branch keeper** (P9a, done, pull request #1965): `github/keeper.py` and `github/keeper_migrations.py`, which ran in the task `github_branch_keeper`, are gone with their GitHub reads and writes (the keeper's merges of a base, its conflict and migration notices, its merge round of every candidate).
   - Moved to: the hub, which only detects a conflict and instructs the responsible session (decision D-4, ADR-1088's order "fix merge conflicts"); the session makes every commit itself; the watch tells every watching session of a conflict in every live state (`github/watch.py`, P3).
@@ -190,6 +197,9 @@ Paths are below `src/agent_runner`, except where a path names its package.
 - **Moved target** (P9b, done, pull request #1970): `github/moved_target.py`, which ran in the task `github_pr_watch` after the watch, is gone; the guest applies the hub's text rule (`agent_guest.moved_target`, decision D-5) and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`, P4).
   - What stays on the device for it is delivery, `execution:session`: the runner fetches the hub's rule (`rules/moved_target.py`, `GET /v1/device/moved-target-rule`), hands it to the guests and carries the guest's match as the outbox audit `session.target_moved`.
   - The batch reads `github/pullbatch.py` stay in P9: the watch's reads of uncovered links use them.
+  - Since ADR-2032 (#2442) the watch's read of a covered link's due title and text uses them too (`watch._hub_text`, `pullbatch.want`).
+- **Early stop** (#2194, built on the hub from the start): the guest applies the hub's early-stop rule (`agent_guest.early_stop`) and the hub decides and continues the session (`agent_hub.earlystop`, notices of the kind `early_stop`).
+  - What is on the device for it is delivery, `execution:session`: the runner fetches the hub's rule (`rules/early_stop.py`, `GET /v1/device/early-stop-rule`), hands it to the guests and carries the guest's early stop as the outbox audit `session.stopped_early`.
 - **Repository overview** (P1, done): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
   - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.
 - **Pull request state through a device** (P2, moved): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py` and the web client.
@@ -202,7 +212,11 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - One deliberate difference: only a link a session made (`pr_link.session_id`), because nothing books the outcome of a person's link.
   - It keeps that outcome beside the booked one with the kind of their difference (`agent_hub.tasks.hub_outcomes`, `hub.pr_link_outcome_compare`), compares a link once more when its task closes, and counts each new kind per day (`hub.pr_link_outcome_compare_day`).
   - It books nothing and changes nothing on the device, so `P8.json` keeps its entries.
-  - Still open: booking the outcomes of covered links from the hub's state once the counted differences allow it, the review facts and the instruction of an obligation from the hub (the instruction as a notice of P4), the links of other repositories (D-2), and then the removal of the device's round.
+  - Second slice, booking (pull request #2242): behind its own switch `pr_outcomes_book` the comparison's pass books the hub's outcome of a covered link of an open task whose kind is not `same` (`agent_hub.tasks.hub_booking`, `hub.pr_link_outcome_booking`), never over a booked merge the hub does not show.
+  - The device's report stays the fallback for every link the hub has not booked; its item for a link the hub booked is counted per day as agreeing or differing (`hub.pr_link_outcome_report_day`), not written, until the pass writes that the link left coverage; then the report books it again, except over a merge the hub booked.
+  - Since #2495 the pass books only from a reader's row read or reconciled at most `pulls.device_pull.FRESH_S` ago and not older than the booked outcome (`hub_outcomes.current`): a row behind GitHub books nothing over a booked end the hub saw after the row's read, nor over a reopen reported after its read once the comparison keeps the link.
+  - The device still reports every link and still reads every link whose state the hub does not serve it (switch `rounds_from_hub`, pull request #2262), so `P8.json` keeps its entries.
+  - Still open: the review facts at the merged head and the instruction of an obligation from the hub (the instruction as a notice of P4), the links of other repositories (D-2), and then the removal of the device's round.
 - **Notices to sessions** (P4): the hub's route for its notices is built (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`, hint `notice_now`; pull request #1333).
   - The device's task `notices` (`notices/delivery.py`) hands the hub's text unchanged into a session it runs and reports the outcome: delivery of the hub's order, so `execution:support`, like the delivery of the fix orders.
   - Moved: the notices of monitors to the hosted orchestrator; the hub writes their prompt, and `monitor/notices.py` with `PUT /v1/device/monitor/notices/{}` is gone.

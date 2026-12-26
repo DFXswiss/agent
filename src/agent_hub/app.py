@@ -11,7 +11,8 @@ middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/�
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
 The lifespan opens the writer pool (unless one is given), verifies the stored platform log once
-(`agent_hub.orgs.logs.warm_platform_state`), starts the read-log writer, the live service of the process
+(`agent_hub.orgs.logs.warm_platform_state`), does ahead what the first requests of a process would do
+(`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
 pool it opened. A hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
@@ -27,6 +28,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
+import anyio.lowlevel
 import psycopg
 from fastapi import FastAPI
 from psycopg_pool import ConnectionPool
@@ -34,10 +36,12 @@ from starlette.routing import BaseRoute
 
 from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
+from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
-from agent_hub.db.pool import open_served_pool
+from agent_hub.db.pool import HubPool, open_served_pool
 from agent_hub.device import decisions as device_decisions
+from agent_hub.device import rehearsal
 from agent_hub.device import state as device_state
 from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
@@ -57,7 +61,9 @@ from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
+from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
+from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
     JOBS,
@@ -71,8 +77,10 @@ from agent_hub.registry import (
 )
 from agent_hub.runplace import store as runplace_store
 from agent_hub.scheduler import load as scheduler_load
+from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
 from agent_hub.tasks import fields as task_fields
 from agent_hub.tasks import query as task_query
@@ -126,14 +134,26 @@ def _configure_registries(config: HubConfig) -> None:
     session_rows.bind(config.features)
     # the device of a workgroup's booked Mac is the scheduler's preference only while the switch is on (ADR-1106)
     scheduler_load.bind(config.features)
+    # auto-merge's decision takes the reviews of the review columns only while `records_decide` is on (its report path
+    # has no switches at hand)
+    review_columns.bind(config.features)
+    # the hub merges every finished pull request by itself only while `hub_self_merge` is on (KONZEPT E-60)
+    selfmerge.bind(config.features)
+    # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
+    completion.bind(config.features)
+    # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
+    scheduler_occupancy.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
-    # the sections of `GET /v1/device/state` and the fields of its `decisions` and of its sessions (ADR-820): the first
-    # device state of a process discovered the last two by walking every area, about 3 ms on one core of its cold
-    # first request (V1 of docs/platform/hub-call-inventory/V1.md, ADR-1191)
+    # the sections of `GET /v1/device/state` (30 modules, about 9.4 ms on one CPU), the fields of its `decisions` and of
+    # its sessions (ADR-820, about 3 ms) and the budget check of the operation protocol (about 1.4 ms) are read by the
+    # device calls: discovered here, so that the first device calls of a process discover none of them (V1 of
+    # docs/platform/hub-call-inventory/V1.md, ADR-1191); the outbox chains are discovered with the routers
+    # (`agent_hub.outbox.routes`)
     device_state.configure()
     device_decisions.configure(DECISION_FIELDS)
     device_decisions.configure(SESSION_DECISION_FIELDS)
+    operation_limits.configure()
 
 
 def freeze_start_heap() -> None:
@@ -185,6 +205,9 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
+    # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
+    # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+    ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 
 
@@ -201,6 +224,7 @@ def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
     merging_policy.set_hand_over(False)
+    ready_writer.unregister()
 
 
 def _context_started(app: FastAPI, context: HubContext) -> None:
@@ -209,6 +233,27 @@ def _context_started(app: FastAPI, context: HubContext) -> None:
     (`runplace_store`)."""
     app.state.hub = context
     runplace_store.started()
+
+
+async def _pools(given: Pool | None, config: HubConfig) -> tuple[Pool, HubPool | None]:
+    """The pool the hub works with, and the same pool once more when the hub opened it itself and closes it at its
+    stop: None for a pool of the caller."""
+    if given is not None:
+        return given, None
+    # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
+    own_pool = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
+    return own_pool, own_pool
+
+
+async def _first_requests_prepared(own_pool: HubPool | None, config: HubConfig, clock: Clock) -> None:
+    """What every process does once and the first requests after its start did before (V1 of
+    docs/platform/hub-call-inventory/V1.md, ADR-1191), before the hub listens: the asynchronous library loads its
+    backend (thirteen modules, 5 to 31 ms on one CPU, on the event loop), which it does at its first use; and the
+    connections of the device calls prepare the statements of the device state (`agent_hub.device.rehearsal.prepare`,
+    at most about 5 s), when the hub opened the pool itself."""
+    await anyio.lowlevel.checkpoint()
+    if own_pool is not None:
+        await asyncio.to_thread(rehearsal.prepare, own_pool, config, clock)
 
 
 def create_app(
@@ -236,12 +281,7 @@ def create_app(
 
     @asynccontextmanager
     async def serving(app: FastAPI) -> AsyncIterator[None]:
-        own_pool = pool is None
-        if pool is None:
-            # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-            active = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
-        else:
-            active = pool
+        active, own_pool = await _pools(pool, config)
         read_log = ReadLog(active, window=read_log_window, clock=clock)
         context = HubContext(
             config=config,
@@ -260,9 +300,10 @@ def create_app(
             # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
             await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
             await runner.prepare()
+            await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool
-            if own_pool:
-                await asyncio.to_thread(active.close)
+            if own_pool is not None:
+                await asyncio.to_thread(own_pool.close)
             raise
         stream = StreamService(context)
         app.state.stream = stream
@@ -281,8 +322,8 @@ def create_app(
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
-            if own_pool:
-                await asyncio.to_thread(active.close)
+            if own_pool is not None:
+                await asyncio.to_thread(own_pool.close)
 
     app = FastAPI(
         title="agent-hub",

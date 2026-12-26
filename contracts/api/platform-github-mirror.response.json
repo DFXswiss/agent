@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-mirror.response.json",
   "title": "GET /v1/platform/github-mirror response",
-  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request and an import it asked for; the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery. Nothing of a delivery's body.",
+  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request, an import it asked for and its redelivery state (S1c); the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery; the redelivery budget of each identity (S1c); while the switch github_mirror is on also the figures of the mirror (ADR-2032 S3a, `mirror`). Nothing of a delivery's body.",
   "type": "object",
   "properties": {
     "as_of": {
@@ -116,6 +116,22 @@
               "at"
             ],
             "additionalProperties": false
+          },
+          "redelivery": {
+            "type": "object",
+            "description": "ADR-2032 S1c: where GitHub last named the hook's webhook posting (`ours`: this hub's address; `foreign_address`: elsewhere, nothing is asked), and until when a rate limit, a refusal or GitHub's own failure holds its redeliveries; each absent while unknown (`address` also after the last read of the address failed, which lets nothing be asked).",
+            "properties": {
+              "address": {
+                "enum": [
+                  "ours",
+                  "foreign_address"
+                ]
+              },
+              "held_until": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -168,6 +184,15 @@
           },
           "listed_at": {
             "$ref": "../common.json#/$defs/time"
+          },
+          "asks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADR-2032 S1c: the redeliveries the hub asked for this gap as the gap's own (counted before the request; an answer that is the hook's takes its ask back), at most 5."
+          },
+          "ask_at": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "ADR-2032 S1c: when the next redelivery of this gap is due; absent when none will be asked."
           }
         },
         "required": [
@@ -176,7 +201,8 @@
           "reason",
           "http_status",
           "delivered_at",
-          "listed_at"
+          "listed_at",
+          "asks"
         ],
         "additionalProperties": false
       }
@@ -184,13 +210,250 @@
     "truncated": {
       "type": "boolean",
       "description": "Older open gaps were left out of this answer."
+    },
+    "budgets": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "ADR-2032 S1c: per identity GitHub counts the redeliveries against (`app:<App ID>`, the App's JWT) the hour of the hub's clock of its last ask, the asks of that hour and of the hour before; the estimated rolling hour (this hour plus the hour before's share still inside it) is bounded at 240, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "pattern": "^app:[1-9][0-9]{0,19}$"
+          },
+          "hour": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "this_hour": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_hour": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "identity",
+          "hour",
+          "this_hour",
+          "last_hour"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "mirror": {
+      "type": "object",
+      "description": "ADR-2032 S3a, only while the switch github_mirror is on (absent while it is off): the figures of the mirror's projector and comparison (agent_hub.ghmirror.figures), as the hub's textfile names them, read from their running totals (agent_hub.ghmirror.totals); an outcome names at most 60 events or actions, every further one under the name other.",
+      "properties": {
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The seq of the last stored delivery the projector took."
+        },
+        "behind": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Stored deliveries the projector has not taken yet."
+        },
+        "lag_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Age of the oldest stored delivery the projector has not taken; 0 without one."
+        },
+        "deliveries": {
+          "type": "array",
+          "maxItems": 100,
+          "description": "The stored deliveries the projector took, by outcome in the order failed, unreadable, projected, skipped and then by event or action; at most 100, cut from the end, so the tail of the skipped names goes first and a failure only after every skipped and projected name.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "failed",
+                  "unreadable",
+                  "projected",
+                  "skipped"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.]{0,128}$"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "outcome",
+              "name",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "deliveries_truncated": {
+          "type": "boolean",
+          "description": "More outcomes by name were counted than deliveries shows."
+        },
+        "ties": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "table": {
+                "enum": [
+                  "gh_repo",
+                  "gh_pull",
+                  "gh_label",
+                  "gh_comment",
+                  "gh_check_run",
+                  "gh_status",
+                  "gh_workflow_run",
+                  "gh_review"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "table",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "maxItems": 60,
+          "description": "Open reasons of the mirror's objects by kind and cause; `moved` (ADR-2032 S3b): another owner's hook named the repository with a newer fact, so this owner's row is no longer current until its own newer fact or a read.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "delivery",
+                  "repository",
+                  "pull",
+                  "label",
+                  "comment",
+                  "check_run",
+                  "status",
+                  "workflow_run",
+                  "pull_review",
+                  "review_thread"
+                ]
+              },
+              "cause": {
+                "enum": [
+                  "tie",
+                  "field_missing",
+                  "unreadable",
+                  "failed",
+                  "future",
+                  "moved"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "kind",
+              "cause",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "differences": {
+          "$ref": "#/$defs/differences",
+          "description": "The comparison's current differences to the pull reader by subject and cause."
+        },
+        "differences_found": {
+          "$ref": "#/$defs/differences",
+          "description": "Each change of a row to a difference, counted so far by subject and cause."
+        },
+        "rebuild": {
+          "enum": [
+            "none",
+            "requested",
+            "clearing",
+            "replaying"
+          ]
+        }
+      },
+      "required": [
+        "position",
+        "behind",
+        "lag_seconds",
+        "deliveries",
+        "deliveries_truncated",
+        "ties",
+        "reasons",
+        "differences",
+        "differences_found",
+        "rebuild"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "differences": {
+      "type": "array",
+      "maxItems": 14,
+      "items": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "enum": [
+              "pull",
+              "review"
+            ]
+          },
+          "cause": {
+            "enum": [
+              "repository_unknown",
+              "not_projected",
+              "mirror_behind",
+              "core_behind",
+              "projection",
+              "ended",
+              "tie"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "subject",
+          "cause",
+          "count"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
     "as_of",
     "hooks",
     "gaps",
-    "truncated"
+    "truncated",
+    "budgets"
   ],
   "additionalProperties": false
 }

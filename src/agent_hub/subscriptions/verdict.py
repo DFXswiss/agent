@@ -24,7 +24,8 @@ A record is `verified` when every check below passes, else `unverifiable`:
    another organization is none. Like that rule and the stored wraps of admins (`store_wraps`), this does not read
    the switch `org_subscriptions`: the switch governs who creates and manages such records, not whether a stored one
    verifies;
-3. the stored signature verifies under that key (`agent_hub.crypto.credential.verify_credential`);
+3. the stored signature verifies under that key (`verify_stored`: the checks of
+   `agent_hub.crypto.credential.verify_credential` on the stored raw bytes, with the same answers);
 4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`; for an
    organization the epochs of its credential key).
 
@@ -36,14 +37,12 @@ every other author once. The result of the signature check of step 3 is kept by 
 and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 
 The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
-40 ms of an access decision right after a restart): every write of a subscription record has the check of the bytes it
-stores made at once in a worker thread of its own (`prepare`, called by `agent_hub.credentials.records.verify_record`;
-for the many records of the rotation of an organization's key right after the request's own checks, `held`), and the
-job `subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` right after the hub's start
-and every hour after (`warm`; it never holds the start up, and a failure of one owner leaves the others to it). A
-verdict that meets bytes not checked yet - a check still in the worker, a changed key, a record beyond
-`SIGNED_KEPT`, a decision in the first moments after a start before the job has judged its records - checks them
-itself, as before: no check is ever skipped.
+40 ms of an access decision right after a restart): every write of a subscription record keeps the check it made itself
+of the record it stores (`keep`, called by `agent_hub.credentials.records.verified_record`), and the job
+`subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` before the hub serves its first
+request and every hour after (`warm`; a failure never stops the start, and a failure of one owner leaves the others to
+it). A verdict that meets bytes not checked yet - a changed key, a record beyond `SIGNED_KEPT`, one a failed pass left
+out - checks them itself, as before: no check is ever skipped, and no record counts as verified without one.
 """
 
 from __future__ import annotations
@@ -53,10 +52,8 @@ import json
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -71,11 +68,12 @@ from agent_hub.credentials.records import (
     Owner,
     identity_key,
     identity_of,
-    record_json,
 )
 from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.errors import CryptoError, fail
+from agent_hub.crypto.keys import ed25519_verify
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.wraps import cred_readers
 from agent_hub.orgs.logs import member_orgs, org_row, platform_state, verified_log
@@ -93,12 +91,18 @@ SIGNED_KEPT = 8192
 record's bytes - about 2 MB at most per hub process, whatever size the stored records have."""
 _SIGNED: OrderedDict[bytes, Any] = OrderedDict()
 _SIGNED_LOCK = threading.Lock()
-_CHECKS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="subscription-signatures")
-"""The worker of the checks made at the write of a record (`prepare`): outside the request that writes it."""
 WARM_PAGE = 200
 """The records one transaction of `warm` reads and checks."""
 _WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%s) AND id > %s ORDER BY id LIMIT %s"
 """The next page of the stored subscription records (`warm`), by the primary key."""
+_WARM_UPLOADED = (
+    "SELECT header_text, ct, sig, author_key, org_id, user_id, rotation_id, credential_id"
+    " FROM hub.org_rotation_record WHERE kind = ANY(%s)"
+    " AND (org_id, user_id, rotation_id, credential_id) > (%s, %s, %s, %s)"
+    " ORDER BY org_id, user_id, rotation_id, credential_id LIMIT %s"
+)
+"""The next page of the uploaded records of the open rotations (`warm`), which the switch of the key makes stored ones,
+by the primary key."""
 
 
 def _identities(
@@ -195,14 +199,20 @@ def verdict(
 ) -> str:
     """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`;
     `writers`: the writers looked up in this read so far (a new lookup with `platform` without)."""
+    found = writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)
+    return judged(identity, epochs, found)[0]
+
+
+def judged(identity: Identity, epochs: set[int], writers: Writers) -> tuple[str, bytes]:
+    """`verdict` with the signing key of the author it checked the signature under (empty when the header names no
+    writer of the owner's records): the stored verdict of the access decision binds it
+    (`agent_hub.models.candidate_rows`, ADR-1963 section 3)."""
     author = _author(identity)
-    if author is None:
-        return UNVERIFIABLE
-    key = (writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)).key(author)
+    key = None if author is None else writers.key(author)
     if key is None:
-        return UNVERIFIABLE
+        return UNVERIFIABLE, b""
     epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key)
-    return VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE
+    return (VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE), key
 
 
 def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes:
@@ -213,6 +223,21 @@ def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes
         digest.update(len(part).to_bytes(8, "big"))
         digest.update(part)
     return digest.digest()
+
+
+def verify_stored(header: object, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
+    """`credential.verify_credential` of a stored record from its parsed header and its raw `ct` and `sig`: the checks
+    of `agent_hub.crypto.signed.verify` in its order - the header (`check_header`), the size, the signature - with the
+    same codes, without encoding `ct` and `sig` as base64url only for `verify` to decode them again (raw bytes always
+    give strict base64url text that decodes to them, so that check of `verify` cannot fail here). On the cold verdict
+    of an organization's 200 records, right after a restart before `warm`, the round trip was 11 % of the checks
+    (`tests/platform/hub/subscriptions/test_org_owned_timing.py`); `test_verdict.py` holds both to the same answers.
+    Kept here, not in the reference crypto, which `agent_runner.crypto` copies unchanged."""
+    checked = credential_format.check_header(header)
+    if len(ct) > credential_format.MAX_CT_BYTES:
+        fail("size_exceeded")
+    ed25519_verify(key, sig, signed.signature_text(credential_format.FORMAT, checked, ct))
+    return checked
 
 
 def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
@@ -227,66 +252,32 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
         if found in _SIGNED:
             _SIGNED.move_to_end(found)
             return _SIGNED[found]
+    header = json.loads(header_text)
     try:
-        epoch = credential_format.verify_credential(record_json(header_text, ct, sig), key).get("epoch")
+        epoch = verify_stored(header, ct, sig, key).get("epoch")
     except CryptoError:
         epoch = None
+    _keep(found, epoch)
+    return epoch
+
+
+def _keep(found: bytes, epoch: Any) -> None:
+    """Keep the check of the digest `found` (`_signed_digest`), the oldest beyond `SIGNED_KEPT` dropped."""
     with _SIGNED_LOCK:
         _SIGNED[found] = epoch
         _SIGNED.move_to_end(found)
         while len(_SIGNED) > SIGNED_KEPT:
             _SIGNED.popitem(last=False)
-    return epoch
 
 
-def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
-    """Have the signature check of the bytes a write stores made now, in the worker `_CHECKS` and not in the request
-    that writes them (module docstring): the same check `_signed_epoch` makes, kept for the verdicts that read the
-    record later. Its future gives the epoch the check found (None: the signature does not verify under `key`). Inside
-    `held` (in the same context, `_HELD`) the check is handed to the worker when that block ends."""
-    waiting = _HELD.get()
-    if waiting is None:
-        return _CHECKS.submit(_signed_epoch, header_text, ct, sig, key)
-    found: Future[Any] = Future()
-    waiting.append(((header_text, ct, sig, key), found))
-    return found
-
-
-_HELD: ContextVar[list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]] | None] = ContextVar(
-    "agent_hub_subscription_held_checks", default=None
-)
-"""The checks `prepare` keeps in the current context while a `held` block runs (None: no block runs), set and reset
-by `held` as `agent_hub.http.timing.CURRENT` is."""
-
-
-@contextmanager
-def held() -> Iterator[None]:
-    """Keep the checks `prepare` gets in the current context (`_HELD`) until the block ends, then hand them to the
-    worker at once, in one job. A write of many records in one request (the rotation of an organization's key,
-    `agent_hub.subscriptions.orgowned.rotate_org`) checks each record itself first (`records.verify_record`); on one
-    core the worker's check of every stored record, running beside those checks, took about a quarter of the request
-    (M73). The worker still checks every record, right after the request's own checks; nothing is skipped, and a nested
-    block keeps its checks for the outer one."""
-    if _HELD.get() is not None:
-        yield
-        return
-    waiting: list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]] = []
-    token = _HELD.set(waiting)
-    try:
-        yield
-    finally:
-        _HELD.reset(token)
-        if waiting:
-            _CHECKS.submit(_checked_all, waiting)
-
-
-def _checked_all(waiting: list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]]) -> None:
-    """The checks a `held` block kept, each made as `prepare` makes it, its result in its future."""
-    for parts, found in waiting:
-        try:
-            found.set_result(_signed_epoch(*parts))
-        except Exception as error:  # the future carries it, as `ThreadPoolExecutor.submit` does
-            found.set_exception(error)
+def keep(header_text: str, ct: bytes, sig: bytes, key: bytes, epoch: object) -> None:
+    """Keep the check a write made itself of the record it stores: its signature verified under `key` and its header
+    names `epoch`. The caller checked exactly these bytes with `agent_hub.credentials.records._checked`, whose signature
+    covers the canonical header (`header_text`) and `ct`, so `_signed_epoch` of the stored bytes gives the same answer
+    (`tests/platform/hub/models/test_access_signatures.py`) and need not make the check a second time. Until #2675 a
+    worker made it again for every written record; in the rotation of an organization's key, with every record in one
+    request (`agent_hub.subscriptions.orgowned.rotate_org`), that second round ran beside the request's end."""
+    _keep(_signed_digest(header_text, ct, sig, key), epoch)
 
 
 def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:
@@ -296,7 +287,20 @@ def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: by
     verdict makes itself when they are missing, so a failure never stops it: a page whose verified platform state cannot
     be read (`platform_state`) and an owner whose records cannot be judged (a log that does not verify, `verified_log`;
     a failed statement, in a savepoint of its own) are logged by the kind of the failure and left out, and the next page
-    or owner goes on (`_owner`)."""
+    or owner goes on (`_owner`); a page that cannot be read at all is logged and ends the pass, so it never stops the
+    start of the hub either. The checks of the uploaded records of an open rotation come last (`_WARM_UPLOADED`): a
+    restart between its parts and its end leaves none of them to the requests after it."""
+    judged = 0
+    try:
+        judged = _stored(connect, root_key)
+        _uploaded(connect, SIGNED_KEPT - judged)
+    except Exception as error:  # `warm` only fills a cache; the requests check themselves
+        LOG.warning("subscriptions.warm_signatures page_failed error=%s", type(error).__name__)
+    return judged
+
+
+def _stored(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:
+    """The pages of `warm` over the stored records; the number judged."""
     after, judged, kinds = UUID(int=0), 0, sorted(KINDS)
     while judged < SIGNED_KEPT:
         with connect() as connection:
@@ -312,6 +316,20 @@ def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: by
                     judged += _owner(connection, owner, pairs, platform, kinds)
         after = page[-1][0]
     return judged
+
+
+def _uploaded(connect: Callable[[], AbstractContextManager[Connection]], left: int) -> None:
+    """The pages of `warm` over the uploaded records, at most `left` of them."""
+    after: tuple[UUID, ...] = (UUID(int=0),) * 4
+    while left > 0:
+        with connect() as connection:
+            page = connection.execute(_WARM_UPLOADED, (sorted(KINDS), *after, min(WARM_PAGE, left))).fetchall()
+        if not page:
+            return
+        for header_text, ct, sig, key, *_place in page:
+            _signed_epoch(header_text, bytes(ct), bytes(sig), bytes(key))
+        after = tuple(page[-1][4:])
+        left -= len(page)
 
 
 _UNREADABLE: Any = object()

@@ -1,11 +1,14 @@
 """Routes of the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
 
-- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests`.
+- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
+  whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
+  before the approval, and which of the answered requests have their canary (`canary.created`).
+- `GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`): `overview.view`.
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
 
 Every route reads and writes the hub's own tables only (ADR-1191): the facts of GitHub come from the job
-`release.facts`.
+`release.facts` and `release.overview`.
 """
 
 from __future__ import annotations
@@ -21,17 +24,28 @@ from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
-from agent_hub.release import approvals, gate
+from agent_hub.orgs import rights
+from agent_hub.release import approvals, canary, exception, gate, overview
 from agent_hub.release.models import ApprovalBody
+from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 APPROVALS = "/v1/workgroups/{wg}/release-approvals"
+OVERVIEW = "/v1/workgroups/{wg}/release-overview"
+Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
+Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 
 
 def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return approvals.list_requests(connection, user, wg, repo=repo, number=number)
+        found = approvals.list_requests(connection, user, wg, repo=repo, number=number, now=context.clock())
+        org = cast(UUID, rights.wg_org(connection, wg))  # before the click: could the caller's canary run at all
+        found["canary"] = {
+            "model_access": canary.access(connection, user, org, context.clock()),
+            "created": canary.created(connection, wg, [item["request_id"] for item in found["requests"]]),
+        }
+        return found
 
 
 @router.get(
@@ -41,10 +55,24 @@ async def get_release_approvals(
     context: Context,
     principal: CurrentPrincipal,
     wg: str,
-    repo: Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")],
-    number: Annotated[int, Query(ge=1, le=2_147_483_647)],
+    repo: Repo,
+    number: Number,
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_list, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
+
+
+def _overview(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return overview.view(connection, user, wg, repo=repo, number=number, now=context.clock())
+
+
+@router.get(
+    OVERVIEW, auth="browser", right="wg:read", read_resource="workgroup.release_overview", feature=MERGE_REQUESTS
+)
+async def get_release_overview(
+    context: Context, principal: CurrentPrincipal, wg: str, repo: Repo, number: Number
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_overview, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
 
 
 def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:
@@ -55,21 +83,26 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
         proposal_sig=body.proposal_sig,
         credential_id=body.credential_id,
         signature=body.signature,
+        exception=None if body.exception is None else exception.confirmed((c.name, c.state) for c in body.exception),
+        review=body.review,
     )
     with context.pool.connection() as connection:
         with connection.transaction():
-            answer, refusal = approvals.approve(
+            done = approvals.approve(
                 connection,
                 cast(UUID, principal.principal_id),
                 wg,
                 approval,
                 now=context.clock(),
                 rp=gate.relying_of(context.config),
+                root_key=context.config.platform_root_key,
                 session=session_agent(connection, principal),
             )
-        if refusal is not None:  # raised after the commit, so a request it voided stays void
-            raise refusal
-    return cast(dict[str, Any], answer)
+        if done.refusal is not None:  # raised after the commit, so a request it voided stays void
+            raise done.refusal
+    if done.released is not None:  # after the commit: the central executor fetches the request the approval released
+        hint(done.released.device_id, "request", {"request_id": str(done.released.id)})
+    return cast(dict[str, Any], done.answer)
 
 
 @router.post(APPROVALS, auth="browser", right="wg:write", feature=MERGE_REQUESTS)

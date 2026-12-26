@@ -5,7 +5,8 @@ Every hunk of the diff 57c8c4a..35e617f of the device packages (`src/agent_runne
 the source device itself decides whether to offer a run or hand a check, holds back a refused size, takes a check back, keeps lost handovers and ends a handed run by its own deadline (EA-01 to EA-04). #776 wipes every trace of a closed task (`taskwipe/`, `taskkeys.py`, `taskseal.py`, `sealfile.py`, the guest's `purge`):
 the device finds closed tasks by sweeping the hub and schedules, holds and retries the wipe itself (EA-05, EA-06); the sealing is crypto. #871 (ADR-871) brings the approval gate, which judges pull requests by a policy file shipped with the release and by the A38 guard's own code, which it now calls on the device (the legacy modules `agent_cli.a38_guard`, `pr_guard_config` and `a38`,
 and the six modules of `a38_job_adapters` whose config parsers `a38.load_policy` runs, join the device scope of ADR-820 section 1), runs where an operator setting says,
-and schedules itself (EB-01 to EB-03). #806 (ADR-538 P1) puts only a byte copy of the hub's central-certificate check on the device. #775 and #874 relay `loki.query` to the hub after the device checked the Anthropic rule and the time range itself, which the hub repeats (EB-04, EB-05), keep a task that read logs on Anthropic by a local mark and a claim at the hub (EB-06),
+and schedules itself (EB-01 to EB-03). #806 (ADR-538 P1) puts only a byte copy of the hub's central-certificate check on the device. #775 and #874 relay `loki.query` to the hub after the device checked the rule of the permitted provider families and the time range itself, which the hub repeats (EB-04, EB-05),
+keep a task that read logs on the permitted provider families by a local mark and a claim at the hub (EB-06),
 and retry an unanswered claim (EB-07). #859 lets `github.merge_base` update the task's own fork branch (GA-52). #835 and #836 bring voice messages to the Telegram bridge, with an offline transcription in the guest (`agent_guest/transcribe.py`, `agent_guest/ogg.py`, `telegram/media.py`):
 the length bound, the transcription's time and CPU share, the hand-over's hold and budget and the guest's transcript cache are decisions (EC-01 to EC-04). #868 changes no device code, #825 only a contract note.
 Line numbers refer to 35e617f, except those in modules the pull request of the ADR-072 addendum of 2026-12-12 changed, which refer to its head (see the inventory's status line).
@@ -184,14 +185,14 @@ Line numbers refer to 35e617f, except those in modules the pull request of the A
 - adr538: P4
 - risk: medium
 
-### EB-04  The device checks the Anthropic rule of `loki.query` over its own session rows
-- where: `src/agent_runner/loki/access.py` `ANTHROPIC_ACCESS` (27), `anthropic` (39), `check` (44); `src/agent_runner/loki/op_prechecks.py` `loki_check` (18); `src/agent_runner/loki/executors.py` `query` (57-61); `src/agent_runner/loki/reads.py` `RESUMING` (36), `task_outside` (49)
-- names: `agent_runner.loki.access:check`, `agent_runner.loki.access:anthropic`, `agent_runner.loki.access:ANTHROPIC_ACCESS`, `agent_runner.loki.op_prechecks:loki_check`, `agent_runner.loki.reads:task_outside`
+### EB-04  The device checks the rule of the permitted provider families of `loki.query` over its own session rows
+- where: `src/agent_runner/loki/access.py` `PERMITTED_ACCESS` (34), `permitted` (48), `check` (54); `src/agent_runner/loki/op_prechecks.py` `loki_check` (18); `src/agent_runner/loki/executors.py` `query` (57-61); `src/agent_runner/loki/reads.py` `RESUMING` (43), `task_outside` (56)
+- names: `agent_runner.loki.access:check`, `agent_runner.loki.access:permitted`, `agent_runner.loki.access:PERMITTED_ACCESS`, `agent_runner.loki.op_prechecks:loki_check`, `agent_runner.loki.reads:task_outside`
 - kind: admit, policy-check, local-state
-- decides: `rights_denied` before registration and again before relaying, unless the session runs on `api_key` or `subscription` and no non-final session of the task on this device runs outside Anthropic, on an unknown access, or is resuming.
+- decides: `rights_denied` before registration and again before relaying, unless the session runs on `api_key` or `subscription` and no non-final session of the task on this device runs outside the permitted provider families (the first and, since the amendment of ADR-775 section 3 of 2026-12-23, the second program's family on their own kinds), on an unknown access, or is resuming.
 - inputs: the `runner.session` rows of this device, `model.provision.CREDENTIAL_KINDS` of this release.
-- hub knows today: everything it needs: `agent_hub.loki.service` (`outside_anthropic`) applies the same rule over all of the task's sessions.
-- two devices differ: a device sees only the sessions of the task it hosts, so a sibling outside Anthropic on another device passes the device check; a release with other credential kinds admits differently.
+- hub knows today: everything it needs: `agent_hub.loki.service` (`outside_permitted`) applies the same rule over all of the task's sessions.
+- two devices differ: a device sees only the sessions of the task it hosts, so a sibling outside the permitted families on another device passes the device check; a release with other credential kinds admits differently.
 - verdict: removed
 - why: a second copy of the hub's check with less knowledge; the device relays, and the hub's refusal is the visible failure (ADR-820 section 5).
 - adr538: none
@@ -210,17 +211,17 @@ Line numbers refer to 35e617f, except those in modules the pull request of the A
 - adr538: none
 - risk: low
 
-### EB-06  Production logs stay with Anthropic: the model walk skips the platform step by a local mark and a claim at the hub
-- where: `src/agent_runner/model/access.py` `ClaimUnanswered` (133), `CLAIM_UNANSWERED` (141), `anthropic` (563), `logs_read` (569), `kept` (582), `_claimed` (591), `refusal`, `resolve`; `src/agent_runner/model/policy.py` `logs_read` (119); `src/agent_runner/loki/reads.py` `READ_STATES` (34), `task_read` (40); `src/agent_runner/loki/claims.py` `needed` (34), `claim` (39)
-- names: `agent_runner.model.access:anthropic`, `agent_runner.model.access:logs_read`, `agent_runner.model.access:kept`, `agent_runner.model.access:_claimed`, `agent_runner.model.policy:logs_read`, `agent_runner.loki.reads:task_read`, `agent_runner.loki.claims:needed`, `agent_runner.loki.claims:claim`
+### EB-06  Production logs stay with the permitted provider families (ADR-775 section 3 as amended on 2026-12-23): the model walk skips the platform step by a local mark and a claim at the hub
+- where: `src/agent_runner/model/access.py` `ClaimUnanswered` (133), `CLAIM_UNANSWERED` (141), `logs_permitted` (563), `logs_read` (569), `kept` (582), `_claimed` (591), `refusal`, `resolve`; `src/agent_runner/model/policy.py` `logs_read` (119); `src/agent_runner/loki/reads.py` `READ_STATES` (34), `task_read` (40); `src/agent_runner/loki/claims.py` `needed` (34), `claim` (39)
+- names: `agent_runner.model.access:logs_permitted`, `agent_runner.model.access:logs_read`, `agent_runner.model.access:kept`, `agent_runner.model.access:_claimed`, `agent_runner.model.policy:logs_read`, `agent_runner.loki.reads:task_read`, `agent_runner.loki.claims:needed`, `agent_runner.loki.claims:claim`
 - kind: choose, fallback, local-state, policy-check
 - decides: that once the task has read logs (the hub's `logs_read` mark, or a `loki.query` of the task executing or succeeded on this device) the walk leaves out the `platform` step for every start, resume and fallback; that a session left with no other step waits, ends as a subagent with `LOGS`, or fails `model_quota_exhausted` or `model_access_unavailable`;
   and that while the hub sends `outside_claims` a platform step is first claimed with the outbox position, a `read` answer skipping it and an unanswered claim aborting the walk.
 - inputs: `desired.sessions[].logs_read`, `desired.outside_claims`, this device's `runner.operation` rows, the hub's claim answer.
 - hub knows today: the lasting mark (`hub.log_query`) and every claim it grants under the query lock; not which step the device skipped.
-- two devices differ: until the next desired state only the device that ran the query holds the mark; toward a hub without `outside_claims` another device starts a sibling outside Anthropic; an older release never skips.
+- two devices differ: until the next desired state only the device that ran the query holds the mark; toward a hub without `outside_claims` another device starts a sibling outside the permitted families; an older release never skips.
 - verdict: moves
-- why: the hub chooses a session's access (MQ-21, WP-SUB) and already holds the mark; it leaves non-Anthropic accesses out of what it sends, so the local mark and the claim protocol go; until then the device keeps refusing.
+- why: the hub chooses a session's access (MQ-21, WP-SUB) and already holds the mark; it leaves the accesses outside the permitted provider families out of what it sends, so the local mark and the claim protocol go; until then the device keeps refusing.
 - adr538: P3
 - risk: high
 
@@ -268,7 +269,7 @@ Line numbers refer to 35e617f, except those in modules the pull request of the A
   `src/agent_runner/telegram/bridge.py` `_settle_updates` (287, 326); `src/agent_runner/telegram/store.py` `count_pass` (331)
 - names: `agent_runner.telegram.inbound:VOICE_HOLD_S`, `agent_runner.telegram.inbound:VOICE_HOLD_MAX_S`, `agent_runner.telegram.inbound:MAX_VOICE_HOLDS`, `agent_runner.telegram.inbound:MAX_UNAVAILABLE_HOLDS`, `agent_runner.telegram.inbound:_voice_busy`, `agent_runner.telegram.inbound:_hold_voice`, `agent_runner.telegram.inbound:_unavailable`, `agent_runner.telegram.inbound:voice_wait`
 - kind: retry-policy, schedule, threshold, fallback, local-state
-- decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it is kept for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07; that five `transcriber_unavailable` answers in a row end it with "not delivered";
+- decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it waits without a word for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07, and is then kept as TG-07 says; that five `transcriber_unavailable` answers in a row end it with "not delivered";
   that 81 stored passes end it whatever the memory says, a pass being counted before the download; that a `400`, a `404` or a missing `file_path` is "could not be fetched" or "too large", an unreachable Telegram kept and spaced; and that a fixed text held back for the bot's pause is owed and sent alone at the next pass.
 - inputs: the guest's refusal cause, Telegram's error kind and status, the stored `attempts`, the host's monotonic clock, a dictionary of waits in the daemon's memory.
 - hub knows today: only a prompt that arrives; no held, spaced or abandoned voice message.

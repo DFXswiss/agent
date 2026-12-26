@@ -3,36 +3,33 @@
 dfxserve.com) watches, so a subscription that asks for a login or a check for humans is seen before its sessions stop.
 
 **The scope.** Exactly one organization, `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` (`config.health_subscription_org`); while
-it is not set the job reads nothing and the route answers `404 not_found`. Of it only the subscriptions its sessions
-may use, by the one rule of the hub (`agent_hub.subscriptions.shared.released_in`, ADR-788 section 1, the rows of the
-organization's figure "net free", `summary.org_rows`, ADR-1148 section 1):
+it is not set the job reads nothing and the route answers `404 not_found`. Of it only the subscription records the
+organization owns itself (ADR-1892), of both agent programs while the switch `multi_agent` is on
+(`orgowned.asked_records`, ADR-1882 as amended on 2026-12-25), the records the page "My subscriptions" lists to every
+admin of the organization under "Waiting for your login or check" (`owner_requests` of `GET
+/v1/orgs/{org}/subscriptions`, `summary.org_owner_keys`), so the admins can always clear the count themselves (owner
+decision of 2026-12-23).
 
-- every further subscription record whose use names that organization while its owner is an active member of it, or
-  that sits in the operator's pool while the verified platform log grants the operator's subscriptions to it;
-- the token files of that organization while the log grants it (`operator_subscriptions`, once per label by
-  `summary.newest_files`).
+Never counted: every record of another owner, also one its member owner released to the organization's sessions (a
+member's records are shown only to that member), the operator's token files, also while the platform log grants them
+to the organization (they are shown only to the role `operator`), and every record of another organization (another
+tenant). No caller chooses the organization: the route takes no parameter.
 
-Never counted: a member's primary record and every record whose use does not release it to that organization (a
-private subscription serves only its owner's sessions), a record released only to another organization (another
-tenant), and a record released by naming the organization whose owner left it (a record in the operator's pool counts
-through the grant, as the one rule has it). No caller chooses the organization: the route takes no parameter.
-
-**The rule** is the one behind the list "Waiting for your login or check" of "My subscriptions" and the tile "Needs a
-decision" (`summary.owner_keys`, `Row.asks`), applied for each subscription's own owner: a record the hub verifies
-(`verdict.of_records`) whose need (`store.need_of`: the stored need of the measuring device, else a block by the
-provider, else an unreadable reading) names a blocker, or a token file that cannot be read. A record that does not
-verify is not counted, as the page leaves it out.
+**The rule** is the one behind that list and the admins' tile "Needs a decision" (`summary.owner_keys`, `Row.asks`,
+`summary.org_requests`): a record the hub verifies (`verdict.verdicts`, for an organization's record its key and its
+admins' signatures) whose need (`store.need_of`: the stored need of the measuring device, else a block by the
+provider, else an unreadable reading) names a blocker. A record that does not verify is not counted, as the page leaves
+it out.
 
 **Who reads it.** Only the internal monitor that holds the dedicated read-only token: the route answers only a request
 with `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`
 (`agent_hub.health.routes`), never an anonymous one, and never lets a shared cache keep the answer. The hub holds only
 the hash; the token lives in the monitor's deployment environment, in no repository. Even then the answer holds no
 name, label, record ID, owner, device, organization ID or free text - only the number of waiting subscriptions, their
-number per cause and blocker (fixed words of the hub, `need.py`) and the oldest `since`. The count is organization-wide;
-which subscription waits is shown only on the protected page "My subscriptions" (`/subscriptions?waiting=1`), behind
-the hub's login and its unchanged rights, and there only the cases the signed-in person may see: their own
-subscriptions and, for the holder of the role `operator`, the granted token files - never another member's record. The
-monitor links there under the label "Meine Abos" and says so; no new view or right is added for it.
+number per cause and blocker (fixed words of the hub, `need.py`) and the oldest `since`. Which subscription waits is
+shown only on the protected page "My subscriptions" (`/subscriptions?waiting=1`), behind the hub's login and its
+unchanged rights: every admin of the organization sees there each subscription this count holds. The monitor links
+there under the label "Meine Abos"; no new view or right is added for it.
 
 **When.** The job `health.subscription_state` (`agent_hub.health.jobs`) computes the state every `REFRESH_SECONDS`
 and puts it into `STATES`; the route reads only that and never the database (ADR-1191 section 4). A stored state older
@@ -46,7 +43,6 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -57,12 +53,9 @@ import psycopg
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import limits
-from agent_hub.models.quotas import operator_subscriptions
-from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Release, released_in
-from agent_hub.subscriptions.store import MANUAL, UNREADABLE, blocked_since, need_of, readings_of
+from agent_hub.subscriptions.orgowned import asked_records
+from agent_hub.subscriptions.store import rows_for
 
 Connection = psycopg.Connection[Any]
 
@@ -75,9 +68,6 @@ REFRESH_SECONDS = 60.0
 """The job `health.subscription_state` computes the state this often."""
 MAX_TOKEN_CHARS = 512
 """A longer bearer token is refused without hashing it."""
-FILE_CAUSE = UNREADABLE
-"""The cause of a token file that cannot be read: its operator logs it in on the device (`summary.file_row`)."""
-NEEDS_SELECT = "SELECT credential_id, cause, blocker, since FROM hub.subscription_need WHERE credential_id = ANY(%s)"
 
 
 @dataclass(frozen=True)
@@ -129,58 +119,34 @@ def _since(text: Any) -> datetime | None:
         return None
 
 
-def _stored_needs(connection: Connection, records: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
-    """The stored needs of `records` in one read, as `need.of_owner` gives them for one owner."""
-    if not records:
-        return {}
-    rows = connection.execute(NEEDS_SELECT, (list(records),)).fetchall()
-    return {UUID(str(row[0])): {"cause": row[1], "blocker": row[2], "since": format_time(row[3])} for row in rows}
-
-
-def record_waiting(
-    connection: Connection, releases: Sequence[Release], now: datetime, platform: PlatformState | None
+def scope_waiting(
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, programs: bool = False
 ) -> list[Waiting]:
-    """The released records that wait for their owner (module docstring, "The rule"), in the order of `releases`."""
-    if not releases:
+    """Every subscription the organization `org` owns itself that waits for its admins (module docstring): the records
+    of `summary.org_owner_keys` (`orgowned.asked_records`, `programs` the switch `multi_agent`) by the same rows
+    (`store.rows_for`) and the same verdict - nothing else."""
+    held = asked_records(connection, org, programs=programs)
+    if not held:
         return []
-    ids = [release.id for release in releases]
-    verdicts = verdict_rule.of_records(connection, [(release.id, release.owner) for release in releases], platform)
-    stored = _stored_needs(connection, ids)
-    readings = readings_of(connection, ids)
-    held = limits.active(connection, [str(record) for record in ids], now)
+    verdicts = verdict_rule.verdicts(connection, org, held, platform)
     found = []
-    for release in releases:
-        if verdicts.get(release.id) != verdict_rule.VERIFIED:
+    for identity, row in zip(held, rows_for(connection, org, now, held), strict=True):
+        wanted = row["need"]
+        if verdicts.get(identity.id) != verdict_rule.VERIFIED or wanted is None or wanted["blocker"] is None:
             continue
-        wanted = need_of(stored.get(release.id), readings.get(release.id), blocked_since(held.get(str(release.id), [])))
-        if wanted is not None and wanted["blocker"] is not None:
-            found.append(Waiting(str(wanted["cause"]), str(wanted["blocker"]), _since(wanted.get("since"))))
+        found.append(Waiting(str(wanted["cause"]), str(wanted["blocker"]), _since(wanted.get("since"))))
     return found
 
 
-def file_waiting(entries: Iterable[dict[str, Any]]) -> list[Waiting]:
-    """The token files that cannot be read (`summary.file_row`: `asks`), since their last read."""
-    return [Waiting(FILE_CAUSE, MANUAL, _since(entry.get("fetched_at"))) for entry in entries if not entry["readable"]]
-
-
-def scope_waiting(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Waiting]:
-    """Every subscription of the organization `org` that waits for its owner (module docstring): its token files while
-    the platform log grants it, then the further records the one rule releases for it - nothing else."""
-    granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
-    files = summary.newest_files(operator_subscriptions(connection, granted_org, now) for granted_org in granted)
-    releases = released_in(connection, [str(org)], platform)
-    return [*file_waiting(files), *record_waiting(connection, releases, now, platform)]
-
-
 def compute(
-    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, programs: bool = False
 ) -> SubscriptionState | None:
     """The state of the organization at `now` (the job, module docstring); None when the hub holds no such
     organization (a mistyped setting): the job then stores nothing and the route answers `503`, never a green it
     cannot prove."""
     if connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (org,)).fetchone() is None:
         return None
-    found = scope_waiting(connection, org, now, platform)
+    found = scope_waiting(connection, org, now, platform, programs=programs)
     return SubscriptionState(WAITING if found else OK, now, tuple(found))
 
 

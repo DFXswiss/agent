@@ -40,11 +40,12 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 ## Release requirements that stay
 
 - A release pull request is opened by the release automation and merged with a merge commit: `develop` -> `staging` and `staging` -> `main` where a repository has `staging`, `develop` -> `main` in `packages` and `docs`.
-- The release gate of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) (every heavy suite on the newest `staging` head, the release review and the Cloudflare security review) exists for `main` of `agent`, `app` and `wallet-api`; `packages` and `docs` have none (ADR-1065 section 4).
+- The release gate of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) (fresh results of the heavy tests at the newest `staging` head, the release review and the Cloudflare security review) exists for `main` of `agent`, `app` and `wallet-api`;
+  the gate of `wallet-api` still asks for the `Full-stack E2E` of the app on that head as well; `packages` and `docs` have none (ADR-1065 section 4).
 - The hub declares that gate for `main` of these three repositories and its merge executor waits for it ([ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md)); GitHub's `main` rulesets do not require the status `release gate` today, which ADR-1688 leaves to an admin and which this runbook does not change.
-- In `front-api` and the private API repository the items of ADR-1065 section 4 hold before the `staging` -> `main` merge as well; with no gate there, the person who asks the hub for that merge under a release grant checks them on the head, as ADR-1065 section 4 says.
+- In `front-api` and the private API repository the items of ADR-1065 section 4 hold before the `staging` -> `main` merge as well; with no gate there that the hub waits for, the person who asks the hub for that merge under a release grant checks them on the head, as ADR-1065 section 4 says.
 - agent.dfx.swiss production is released only after one valid approval of the release commit from an allowlisted key ([ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)); a merge into `main` is not the release.
-- No tool for this approval exists yet ([platform-release.md](platform-release.md)); an operator runs the release steps by hand once the approval of that commit exists.
+- The release without SSH, one approval on agent.dfx.swiss and the device's gate, is not yet switched on on the device ([production-release-without-ssh.md](production-release-without-ssh.md)); until then an operator runs the release steps by hand once the approval of that commit exists ([platform-release.md](platform-release.md)).
 - The other repositories of the mandate have no such key gate.
 - No further approval, key gate or check is added by hub-only merging.
 

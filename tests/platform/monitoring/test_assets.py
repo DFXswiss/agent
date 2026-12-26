@@ -184,12 +184,15 @@ SPEC_RULES = {
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
     "agent-hub-pulls-read-failing": "15m",  # ADR-1316 P5: more than 5 failed reads of the pull reader in 15 minutes
+    "agent-hub-pull-facts-late": "0m",  # follow-up of #2576: the reader measures the wait itself, one is enough
     "agent-hub-database-growth": "60m",  # task 01a2699c: a day's growth above the runbook's expected rate
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
     "agent-hub-github-deliveries-fill-disk": "60m",  # ADR-2032 S0: W4 of ADR-1937, the growth of the deliveries
     "agent-hub-github-hook-unhealthy": "5m",  # ADR-2032 S1: a webhook not compared, failing or with gaps
     "agent-hub-github-deliveries-lost": "0m",  # ADR-2032 S1: a delivery GitHub no longer sends
+    "agent-hub-github-redelivery-refused": "0m",  # ADR-2032 S1c: GitHub refused a redelivery of the hub
+    "agent-hub-github-redelivery-failing": "0m",  # ADR-2032 S1c: a redelivery of the hub without GitHub's answer
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
@@ -629,6 +632,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-request-over-budget",
         "agent-hub-open-call-over-budget",
         "agent-hub-statement-over-budget",
+        "agent-hub-pull-facts-late",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

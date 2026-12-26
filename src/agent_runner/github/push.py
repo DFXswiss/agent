@@ -2,8 +2,9 @@
 earlier `github.commit` of the task (the formal checks ensure that), never forced.
 
 Pre-check: `GET /repos/{r}` (access); its `html_url` is kept for the result URL. With a company account's GitHub App
-(ADR-681 section 2) it also notes `workflows` when the push brings a change below `.github/workflows/` (`_workflows`):
-only then the executor's installation token asks for `workflows: write`.
+(ADR-681 section 2) it also notes `workflows` when the push brings a change below `.github/workflows/` or its commit
+holds a file there that differs from the default branch's (`_workflows`): only then the executor's installation token
+asks for `workflows: write`.
 
 Executor: `GET /repos/{r}/git/ref/heads/{branch}`:
 
@@ -25,22 +26,24 @@ enough to read for any pull request, so a session checks the verification of its
 
 An identity that may only read the repository pushes to its fork (HOT-33, the pre-check's `fork`; the fork is created
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
-result names it (`fork`).
+result names it (`fork`). A merge commit made in the repository itself never goes to a fork (`_merge_here`, #2596): the
+pre-check runs once more with the identity that writes the repository, else it is `repo_read_only`.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, fork, merge_prep, ops
+from agent_runner.github import access, app, fork, identity, merge_prep, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.db import session as store_session
+from agent_runner.sync.runtime import SyncRuntime, runtime
 
 NOT_FAST_FORWARD = "The branch is not an ancestor of the commit."
 MAX_BROUGHT = 100
@@ -49,39 +52,75 @@ REASON_RE = re.compile(r"^[a-z_]{1,64}$")
 MAX_PULL_COMMITS = 250
 """GitHub lists at most this many commits of a pull request (`list_commits`)."""
 MAX_COMPARE_FILES = 300
-"""GitHub lists at most this many files of a compare (`_workflows`)."""
+"""GitHub lists at most this many files of a compare (`workflows_between`)."""
+MAX_DIRECTORY_FILES = 1000
+"""GitHub lists at most this many entries of a directory (`_workflow_files`)."""
 RENAMED = ("filename", "previous_filename")
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo = str(request.params["repo"])
     async with access.client(request) as github:
-        info, routed = await access.writable(github, repo)
+        info, routed = await access.writable(
+            github, repo, first=lambda found: _merge_here(request, github, repo, found)
+        )
         url = ops.text(info.get("html_url"), ops.URL_RE)
         workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
     return PrecheckResult(data={**data, "workflows": True} if workflows else data)
 
 
+async def _merge_here(request: PrecheckRequest, github: GitHubClient, repo: str, info: Mapping[str, Any]) -> None:
+    """A push of an identity that may only read the repository, before its way through a fork is looked for: a merge
+    commit the task made in the repository itself (its `github.commit` result has a `merge_parent` and no `fork`)
+    belongs on the pull request's branch there, so it needs an identity that writes the repository
+    (`identity.WriterNeeded`). Decided from the commit's result, not from the session's preparation: also after the
+    session moved to another device or checked out again, and for a merge commit of another session of the task."""
+    if fork.app_writes_itself(github) or fork.may_push(info):
+        return
+    session, sha = request.session, str(request.params["commit_sha"])
+    made = await results.commit_result(
+        request.context,
+        request.context.pool,
+        session.task_id,
+        sha,
+        wg_id=session.wg_id,
+        storage_key=cast(SyncRuntime, runtime(request.context)).storage_key,
+    )
+    if made is None or made.get("merge_parent") is None or made.get("fork") is not None:
+        return
+    values = {"login": await fork.login(github), "rights": fork.rights(info), "commit": sha}
+    raise identity.WriterNeeded(fork.read_only(github, repo, "merge_here", **values))
+
+
 async def _workflows(github: GitHubClient, repo: str, params: Mapping[str, Any], info: Mapping[str, Any]) -> bool:
-    """Whether the push of a company account's App brings a change below `.github/workflows/` (ADR-681 section 2: only
-    then its token asks for `workflows: write`): `GET /repos/{r}/compare/{base}...{sha}` from the branch's head, or the
-    default branch for a new branch. A compare GitHub cannot answer, or one that lists `MAX_COMPARE_FILES` files (GitHub
-    leaves the rest out), counts as one that does."""
-    base = await head(github, repo, str(params["branch"]))
-    if base is None:
-        branch = info.get("default_branch")
-        base = branch if isinstance(branch, str) and branch else None
-    return await workflows_between(github, repo, base, str(params["commit_sha"]))
+    """Whether the push of a company account's App needs `workflows: write` (ADR-681 section 2: only then its token asks
+    for it): `GET /repos/{r}/compare/{base}...{sha}` from the branch's head, or the default branch for a new branch, and
+    the workflow files of the commit against the default branch's (`workflows_between`)."""
+    default = _default_branch(info)
+    base = await head(github, repo, str(params["branch"])) or default
+    return await workflows_between(github, repo, base, str(params["commit_sha"]), default)
 
 
-async def workflows_between(github: GitHubClient, repo: str, base: str | None, target: str) -> bool:
-    """Whether moving a ref of `repo` from `base` (a ref or SHA; None: nothing to compare with) to `target` brings a
-    change below `.github/workflows/` - what GitHub refuses an App's token without `workflows: write` (ADR-681 section
-    2): `GET /repos/{r}/compare/{base}...{target}`. No base, a compare GitHub cannot answer, or one that lists
-    `MAX_COMPARE_FILES` files (GitHub leaves the rest out) counts as one that does; a transient failure or a refused
-    token is passed on. Every write of a ref by a company account's App decides its widening with it (`github.push`,
-    `github.create_branch`, `github.merge`, `github.rebase`)."""
+def _default_branch(info: Mapping[str, Any]) -> str | None:
+    branch = info.get("default_branch")
+    return branch if isinstance(branch, str) and branch else None
+
+
+async def workflows_between(
+    github: GitHubClient, repo: str, base: str | None, target: str, default: str | None
+) -> bool:
+    """Whether moving a ref of `repo` from `base` (a ref or SHA; None: nothing to compare with) to `target` needs
+    `workflows: write` of an App's token (ADR-681 section 2). GitHub refuses the move without it in two cases:
+
+    - it brings a change below `.github/workflows/` (`GET /repos/{r}/compare/{base}...{target}`);
+    - `target` holds a file there that the default branch (`default`) does not hold with the same content
+      (`_beyond_default`), also when the move itself changes none: the branch is behind a workflow change of the
+      default branch.
+
+    No base, a compare GitHub cannot answer, or one that lists `MAX_COMPARE_FILES` files (GitHub leaves the rest out)
+    counts as a change; a transient failure or a refused token is passed on. Every write of a ref by a company account's
+    App decides its widening with it (`github.push`, `github.create_branch`, `github.rebase`)."""
     if base is None:
         return True
     try:
@@ -94,21 +133,50 @@ async def workflows_between(github: GitHubClient, repo: str, base: str | None, t
     if not isinstance(files, list) or len(files) >= MAX_COMPARE_FILES:
         return True
     names = [str(item.get(key, "")) for item in files if isinstance(item, dict) for key in RENAMED]
-    return any(name.startswith(app.WORKFLOWS) for name in names)
+    return any(name.startswith(app.WORKFLOWS) for name in names) or await _beyond_default(github, repo, default, target)
+
+
+async def _beyond_default(github: GitHubClient, repo: str, default: str | None, target: str) -> bool:
+    """Whether `target` holds a file below `.github/workflows/` that the tip of the default branch does not hold with
+    the same content. GitHub names this rule for a release ("adds or modifies any file under .github/workflows/ relative
+    to the repository's default branch") and applies it to the move of a ref as well. A file only the default branch
+    holds does not count. An unknown default branch or a list GitHub cannot give counts as a difference."""
+    mine = await _workflow_files(github, repo, target)
+    if not mine:
+        return mine is None
+    theirs = None if default is None else await _workflow_files(github, repo, default)
+    return theirs is None or not mine <= theirs
+
+
+async def _workflow_files(github: GitHubClient, repo: str, ref: str) -> frozenset[tuple[str, str]] | None:
+    """Name and object ID of every entry of `.github/workflows` at `ref` (`GET /repos/{r}/contents/{path}`; a directory
+    in it is one entry, whose ID changes with its files); empty when there is none (`404`), None when GitHub cannot
+    list them all. A transient failure or a refused token is passed on."""
+    path = f"/repos/{repo}/contents/{app.WORKFLOWS.rstrip('/')}"
+    try:
+        answer = await github.request("GET", path, params={"ref": ref})
+    except GitHubError as error:
+        if error.retryable or error.kind == "unauthorized":
+            raise
+        return frozenset() if error.kind == "not_found" else None
+    found = answer.data
+    if not isinstance(found, list) or len(found) >= MAX_DIRECTORY_FILES:
+        return None
+    return frozenset((str(member(item, "name")), str(member(item, "sha"))) for item in found)
 
 
 async def app_widens(github: GitHubClient, repo: str, base: str | None, target: str) -> bool:
-    """`workflows_between` for a client of a company account's App; False for every other client (no request)."""
-    return github.company_app is not None and await workflows_between(github, repo, base, target)
+    """`workflows_between` for a client of a company account's App, with the repository's default branch (`GET
+    /repos/{r}`), which is also the base of a new ref (`base` None); False for every other client (no request)."""
+    if github.company_app is None:
+        return False
+    default = _default_branch(ops.obj((await github.request("GET", f"/repos/{repo}")).data))
+    return await workflows_between(github, repo, base or default, target, default)
 
 
 async def app_widens_new_ref(github: GitHubClient, repo: str, target: str) -> bool:
-    """`app_widens` for a new ref at `target`, compared with the repository's default branch (`GET /repos/{r}`); no
-    request for any other client than a company account's App."""
-    if github.company_app is None:
-        return False
-    branch = ops.obj((await github.request("GET", f"/repos/{repo}")).data).get("default_branch")
-    return await workflows_between(github, repo, branch if isinstance(branch, str) and branch else None, target)
+    """`app_widens` for a new ref at `target`."""
+    return await app_widens(github, repo, None, target)
 
 
 def _ref(branch: str) -> str:
@@ -285,8 +353,8 @@ _execute = ops.executor(push)
 
 
 async def execute(ctx: OperationContext) -> dict[str, Any]:
-    """The executor; a push that brings a change below `.github/workflows/` (the pre-check's `workflows`, only for a
-    company account's App) widens the App token's scope by `workflows` (ADR-681 section 2, `app.widened`)."""
+    """The executor; a push that needs it (the pre-check's `workflows`, `workflows_between`, only for a company
+    account's App) widens the App token's scope by `workflows` (ADR-681 section 2, `app.widened`)."""
     if ctx.data.get("workflows") is not True:
         return await _execute(ctx)
     with app.widened("workflows"):

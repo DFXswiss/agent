@@ -23,6 +23,9 @@
   (never on the command line), `--account`, `--project <name>` and `--release <wg>` (both repeatable; without them
   the stored list and release stay). The list shows the projects and the released workgroups, never the token or the
   account.
+- `credentials set-kas`, `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`: the organization's KAS login
+  (`agent_platform.orgkas`, ADR-418 as amended on 2026-12-23); on a hub with `org_kas` or `org_subscriptions` off
+  `set-kas` stores the user's own record as before (`set_kas`).
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
 - `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
@@ -78,7 +81,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_platform import githubapp, identities
+from agent_platform import githubapp, identities, orgkas
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -113,7 +116,9 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.hub import segment
 from agent_platform.resign import Resigner
+from agent_platform.subscriptions import explain_login
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -230,6 +235,8 @@ def credentials_list(account: Account) -> dict[str, Any]:
             hint = resigner.hint(record) if error.code == "author_not_writer" else {}
             entries.append({**listed, "status": "unverifiable", "code": error.code, **hint})
     entries.sort(key=lambda entry: KINDS.index(entry["kind"]))
+    # an own KAS login from before is moved to the organization (ADR-418 as amended on 2026-12-23, `orgkas`)
+    orgkas.mark_own(account, entries)
     return {"credentials": entries}
 
 
@@ -270,9 +277,10 @@ def set_mailbox(account: Account, args: Any, password: str) -> dict[str, Any]:
 
 
 def set_kas(account: Account, args: Any, password: str) -> dict[str, Any]:
-    """`credentials set-kas`: the login of the KAS account at the mail provider that holds the subscriptions'
-    mailboxes (`subscriptions mailbox --from-kas`). The password comes from standard input only, like the password of
-    `set-mailbox`; it is never printed."""
+    """`credentials set-kas` on a hub with `org_kas` or `org_subscriptions` off: the user's own login of the KAS
+    account at the mail provider that holds the subscriptions' mailboxes (`subscriptions mailbox --from-kas`). The
+    password comes from standard input only, like the password of `set-mailbox`; it is never printed. With both
+    switches on the login is the organization's (`orgkas.store`)."""
     body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
     if not valid_kas(body):
         body.clear()
@@ -634,31 +642,75 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
 
     `--org <org>` (an admin of it; ADR-1882 as amended on 2026-12-21, ADR-1892): the organization's subscription of the
     second program - the request names the organization (`owner` in the sealed body, `org_id` in plaintext) and goes to
-    a central executor that reads the organization's credential key (`org_serving_device`; KONZEPT E-95: the hub
-    lists no other device for it), which stores the login as the
+    a device that reads the organization's credential key (`org_serving_device`; the hub lists every such device, as
+    for `claude login` of the organization, ADR-1882 amendment of 2026-12-23), which stores the login as the
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
-    program's family then runs on it before its owner's own record."""
-    if not multi_agent_on(account):
-        raise PlatformError("hub_refused", reason="multi_agent_off")
+    program's family then runs on it before its owner's own record; its renewal is the elected key holder's, and only
+    the reading of its quota stays with a central executor (the decision of 2026-12-22)."""
     org = getattr(args, "org", None)
     org = None if org is None else uuid_argument(org)
-    if args.request is not None:
-        prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
-        return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+    if args.request is None:
+        return run_program_login(account, context, device=args.device, seconds=args.wait, org=org)
+    if not multi_agent_on(account):
+        raise PlatformError("hub_refused", reason="multi_agent_off")
+    prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
+    return _ended(account, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})), prepared["org"])
+
+
+def _ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    """The result of a step of a `program.login` (`finish`). Once an organization's login is `done`, the admin's client
+    compares its account with those of the organization's other subscriptions of the program and refuses a second login
+    of one account (ADR-1882 point 8, `orgsubs.refuse_same_account`); the hub names the record the login wrote
+    (`subscription_id` of the request; an older hub names none, and the list alone marks such a record). The ones it
+    could not compare, because their records do not open here, are named in the result (`not_compared`)."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
+
+    result = finish(prepared, found)
+    if org is not None and found["step"] == "done":
+        written = account.call("GET", f"/v1/device-requests/{segment(prepared['id'])}").get("subscription_id")
+        if isinstance(written, str):
+            skipped = orgsubs.refuse_same_account(account, org, written)
+            if skipped:
+                result["not_compared"] = skipped
+    return result
+
+
+def run_program_login(
+    account: Account,
+    context: Context,
+    *,
+    device: str | None,
+    seconds: int,
+    org: str | None = None,
+    record_id: str | None = None,
+    words: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Send a login of the second program and follow it for `seconds` (`program_login`). With `record_id` it names the
+    organization's subscription it is for (`subscription_id` and the plaintext `slot`), with `words` the name and note
+    of a new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps only one record.
+    Without `record_id` nothing but the kind and the owner is sent, which every device takes."""
+    if not multi_agent_on(account):
+        raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
     if org is None:
         # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
         # chooses it
-        device, keys, _can = serving_device(account, args.device, PROGRAM_LOGIN_PURPOSE, assign=True)
+        chosen, keys, _can = serving_device(account, device, PROGRAM_LOGIN_PURPOSE, assign=True)
     else:
-        device, keys, _can = org_serving_device(account, org, args.device, PROGRAM_LOGIN_PURPOSE)
+        chosen, keys, _can = org_serving_device(account, org, device, PROGRAM_LOGIN_PURPOSE)
         body["owner"] = org
-    prepared = submit(account, (device, keys), PROGRAM_LOGIN, body, org=org)
-    found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
+    if record_id is not None:
+        body.update(words or {}, subscription_id=record_id)
+    try:
+        prepared = submit(account, (chosen, keys), PROGRAM_LOGIN, body, org=org, slot=record_id)
+    except PlatformError as error:
+        explain_login(error)
+        raise
+    found = wait(account, prepared, seconds, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         code = found.get("user_code")
         show_in_browser(context.environ, found["url"], "sign in" if code is None else f"enter the code {code} at")
-    return finish(prepared, found)
+    return _ended(account, prepared, found, org)
 
 
 # --- commands ---
@@ -677,7 +729,23 @@ def _mailbox_command(account: Account, args: Any, context: Context) -> dict[str,
 
 
 def _kas_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return set_kas(account, args, context.read_stdin())
+    return orgkas.store(account, args, context.read_stdin())
+
+
+def _show_kas(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return orgkas.show(account, args)
+
+
+def _reveal_kas(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return orgkas.reveal(account, args)
+
+
+def _move_kas(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return orgkas.move(account, args)
+
+
+def _delete_kas(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return orgkas.delete(account, args)
 
 
 def _dfx_debug_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -751,17 +819,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-port", type=int, default=993)
     sub.add_argument("--imap-user", required=True)
     sub.add_argument("--email", required=True)
-    sub = tree.command(
-        group,
-        "set-kas",
-        _kas_command,
-        "store the login of the KAS account that holds the subscriptions' mailboxes (password on stdin)",
-        writes=True,
-        example="printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login w0000000",
-        words="kas all-inkl technische verwaltung postfächer mailanbieter zugang mail provider hosting login",
-        then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
-    )
-    sub.add_argument("--login", required=True, help="the KAS login of the account (not its password)")
+    _register_kas(tree, group)
     sub = tree.command(
         group,
         "set-dfx-debug",
@@ -906,6 +964,68 @@ def register(tree: Tree) -> None:
     sub.add_argument("--code", action="store_true", help="send the authorization code from stdin (with --request)")
     _flow_options(sub)
     _register_program(tree)
+
+
+def _register_kas(tree: Tree, group: Any) -> None:
+    """The commands of the organization's KAS login (`agent_platform.orgkas`; ADR-418 as amended on 2026-12-23)."""
+    org_help = "the organization (default: your only team organization)"
+    sub = tree.command(
+        group,
+        "set-kas",
+        _kas_command,
+        "store the organization's login of the KAS account that holds the subscriptions' mailboxes (password on "
+        "stdin; admins; on a hub without both org_kas and org_subscriptions on your own as before)",
+        writes=True,
+        example="printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login w0000000",
+        words="kas all-inkl technische verwaltung postfächer mailanbieter zugang mail provider hosting login"
+        " organisation firma organization company",
+        # the hint of before, which holds with the organization's KAS login on and off (`show-kas` is refused while
+        # it is off: `org_kas` or `org_subscriptions` off)
+        then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
+    )
+    sub.add_argument("--login", required=True, help="the KAS login of the account (not its password)")
+    sub.add_argument("--org", help=org_help)
+    sub = tree.command(
+        group,
+        "show-kas",
+        _show_kas,
+        "the organization's KAS login: login, version and last change, never the password (admins)",
+        example="agent-platform credentials show-kas",
+        words="kas all-inkl login anzeigen organisation zugang show organization mail provider",
+        then="agent-platform credentials reveal-kas",
+    )
+    sub.add_argument("--org", help=org_help)
+    sub = tree.command(
+        group,
+        "reveal-kas",
+        _reveal_kas,
+        "print the password of the organization's KAS login, for the person's own identity only (audited; admins; "
+        "never in a session)",
+        example="agent-platform credentials reveal-kas",
+        words="kas passwort anzeigen web oberfläche einloggen all-inkl password reveal sign in panel",
+    )
+    sub.add_argument("--org", help=org_help)
+    sub = tree.command(
+        group,
+        "move-kas",
+        _move_kas,
+        "move your own stored KAS login to the organization without typing the password again (admins)",
+        writes=True,
+        example="agent-platform credentials move-kas",
+        words="kas umziehen verschieben organisation übertragen move transfer organization",
+        then="agent-platform credentials show-kas",
+    )
+    sub.add_argument("--org", help=org_help)
+    sub = tree.command(
+        group,
+        "delete-kas",
+        _delete_kas,
+        "remove the organization's KAS login (admins)",
+        writes=True,
+        example="agent-platform credentials delete-kas",
+        words="kas löschen entfernen organisation delete remove organization",
+    )
+    sub.add_argument("--org", help=org_help)
 
 
 def _register_program(tree: Tree) -> None:

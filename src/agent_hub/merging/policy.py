@@ -51,12 +51,28 @@ class Pinned:
     org: str = ""
 
 
+OUTSIDE = "records_outside"
+"""The origin of a request for a pull request outside the core repositories (switch `pull_records_outside_hub`,
+`agent_hub.merging.requests.OUTSIDE`): the hub's assessor judges it on the hub's own build of its row
+(`agent_hub.records.outside_merge`)."""
 FACTS_PENDING = "facts_pending"
 """The one reason of an assessment that could not judge the head because the hub has no fresh facts of it yet
 (`agent_hub.mergepolicy.engine.HubAssessor`; the engine's verdict `unknown` on its rule `facts`): no fact of the head
 failed, so the executor keeps the request queued and assesses it again once the reader built the facts - a live request
 makes them due first (`agent_hub.automerge.hubfacts.due`) - instead of refusing it (incident of 2026-12-22: agent#2035
 was refused three times for it and then merged by hand)."""
+APPROVALS_MISSING = "approvals_missing"
+NOT_MERGEABLE = "not_mergeable"
+"""The rule of the assessment that fails while GitHub does not report the head as cleanly mergeable: also while only the
+approving review is missing (`agent_hub.automerge.release_hold`)."""
+REVIEW_PENDING = "github_approval_pending"
+"""The reason of a release request that waits for the GitHub approval of its head (ADR-1821 section 7,
+`executor._review_wait`)."""
+FROZEN = "frozen"
+"""The first reason of an assessment that found the organization's merges frozen (the stored decision's gate
+`agent_hub.evaluation.decide.FROZEN`, ADR-2363): nothing of the head failed, so the executor puts the request back to
+`queued` without an attempt, as its own freeze check does (`executor.REQUEUED`), also when the freeze ended before its
+second check, and never refuses it."""
 
 
 @dataclass(frozen=True)

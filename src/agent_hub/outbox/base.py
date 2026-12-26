@@ -11,18 +11,21 @@ from the hub's own state - fails the whole push, which the runner retries. Effec
 commit are recorded, never sent directly: frames, hints and signals in `item.effects`
 (`agent_hub.sessions.effects.Effects`), other calls in `item.after`, the notification rows it wrote in `item.notices`
 (published after the commit with their recipients' unread counts, `agent_hub.notifications.rules.publish_rows`),
-writes that need a transaction of their own in `item.later`. A refused item's recorded effects are dropped with its
-savepoint.
+work that needs a connection of its own after the commit - a write, or reads kept out of the push's locks - in
+`item.later`. A refused item's recorded effects are dropped with its savepoint.
 
 Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
 stored first (org rows, scope heads, audit lock), then the handlers run in `origin_seq` order; a handler locks task
-rows before session rows and writes its audit rows last. A handler whose effect locks the task rows of other sessions
-and then takes the lock of the audit chain again - a decision of the model access made again
-(`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock of the audit chain already (its
-events, an earlier item), and every other writer of a session takes the task row first. It keeps an open row of
-`hub.access_pending` instead, which the notification worker decides right after the answer
+rows before session rows and writes its audit rows last. The rows the items leave with `item.together` are written after
+everything else, so a push holds them only for its commit and never waits for another lock while it does. A handler
+whose effect locks the task rows of other sessions and then takes the lock of the audit chain again - a decision of the
+model access made again (`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock
+of the audit chain already (its events, an earlier item), and every other writer of a session takes the task row first.
+It keeps an open row of `hub.access_pending` instead, which the notification worker decides right after the answer
 (`agent_hub.models.pending`). `item.later`, which the route runs after the commit
-(`agent_hub.outbox.process.Outcome.follow`), still carries the log counts of `agent_hub.outbox.handlers_audit`.
+(`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit`. The
+`session` frames of a push's `usage` items are read once per push for all its sessions, after the commit and on the
+notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues them.
 """
 
 from __future__ import annotations
@@ -37,15 +40,28 @@ import psycopg
 
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device import row as device_rows
 from agent_hub.device.access import DeviceView, device_view
+from agent_hub.device.row import DeviceRow
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
 
 if TYPE_CHECKING:
+    from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
 
 Connection = psycopg.Connection[Any]
+Write = Callable[["PushContext", list[Any]], None]
+"""A writer of rows the items of a push left for its end (`ItemContext.together`)."""
+PLATFORM_KIND = "platform"
+"""The `kind` of a platform device in `hub.device`."""
+
+
+class HeadsFirst(Exception):
+    """A push that meant to take its scope heads last (`agent_hub.outbox.process`, rule 2a) cannot: an item wrote a row
+    shared with other pushes, an event is refused, or another call stored one of its events meanwhile. The caller rolls
+    the push back and runs it again with its events before its items."""
 
 
 @dataclass
@@ -65,15 +81,66 @@ class PushContext:
     read_log: ReadLog | None = None
     """The hub's read log (`agent_hub.http.readlog`): the read rows of `audit` items go through its windows
     (`agent_hub.outbox.handlers_audit`); without it (a push processed outside the route) every read is appended."""
+    admin: bool = False
+    """The switch `admin_private_accesses` (ADR-1907): whether the use of a session of an admin's private organization
+    on a subscription of an organization its owner is an active admin of is kept (`agent_hub.subscriptions.outbox`)."""
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys (`agent_hub.http.readlog.read_key`) whose first row this push appended: an identical read later
     in the same push is counted in that row's window after the commit, not appended again."""
+    session_frames: dict[UUID, tuple[UUID, UUID]] = field(default_factory=dict)
+    """The sessions whose `session` frame the push's `usage` items leave for after the commit, with their org and
+    task (`agent_hub.usage.outbox.frame_later`): built once for all of them, however many items name a session."""
+    sessions: dict[str, tuple[UUID, UUID, UUID, UUID]] = field(default_factory=dict)
+    """`(org_id, wg_id, task_id, session_id)` of the sessions the push's `runtime` items name, by session ID
+    (`agent_hub.outbox.runtime`): read once per push, as a session never changes them."""
+    market: Market = field(default_factory=dict)
+    """The market prices in force over the intervals of the push's `runtime` items (`agent_hub.outbox.runtime`)."""
+    quiet: set[int] = field(default_factory=set)
+    """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
+    together: bool = True
+    """Whether what the items leave with `ItemContext.together` is written once for the push; False writes it item by
+    item, each in its item's savepoint, after the database refused the rows of a push (`agent_hub.outbox.process`)."""
+    batches: dict[Write, list[Any]] = field(default_factory=dict)
+    """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
+    heads_last: bool = False
+    """Whether the push takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
+    _device_row: DeviceRow | None = None
+    _device_read: bool = False
+
+    def took_shared_row(self) -> None:
+        """A handler wrote a row that pushes of other devices write as well, before the end of the push: a push that
+        takes its scope heads last must not wait for them while it holds that row, so it ends here and runs again with
+        its events first (`HeadsFirst`). Nothing to do in a push that took its heads already."""
+        if self.heads_last:
+            raise HeadsFirst
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""
         if self._view is None:
             self._view = device_view(self.connection, self.device, self.root_key)
         return self._view
+
+    def device_row(self) -> DeviceRow | None:
+        """The pushing device's row of `hub.device` (`agent_hub.device.row`), read once per push: its kind does not
+        change while the push holds the device's stream row (ADR-1191, read once)."""
+        if not self._device_read:
+            self._device_row = device_rows.of(self.connection, self.device)
+            self._device_read = True
+        return self._device_row
+
+    def device_row_sent(self) -> Callable[[], None]:
+        """`device_row` with its answer read by the returned call, for a statement that goes out in a pipeline."""
+        asked = device_rows.sent(self.connection, self.device)
+
+        def read() -> None:
+            self._device_row, self._device_read = asked(), True
+
+        return read
+
+    def platform_device(self) -> bool:
+        """The pushing device is a platform device (`device_row`)."""
+        row = self.device_row()
+        return row is not None and row.kind == PLATFORM_KIND
 
 
 @dataclass
@@ -90,13 +157,32 @@ class ItemContext:
     notices: list[Any] = field(default_factory=list)
     """Notification rows (`agent_hub.notifications.rules.Notification`) the item wrote."""
     later: list[Callable[[Any], None]] = field(default_factory=list)
-    """Work the item leaves for after the commit of its push that writes again, in a transaction of its own: each
-    call gets the hub context of the route (its pool and configuration). For a write that must lock task rows after
-    the push took the lock of the audit chain (module docstring) - it cannot be made inside the push."""
+    """Work the item leaves for after the commit of its push, on a connection of its own: each call gets the hub
+    context of the route (its pool and configuration). For a write that must lock task rows after the push took the
+    lock of the audit chain (module docstring): it cannot be made inside the push. The answer waits for it, so reads
+    nobody waits for go to the notification worker instead (`agent_hub.usage.outbox.frame_later`)."""
     measuring: list[UUID] | None = None
     """The central executors that take the measurement (`agent_hub.central.store.measuring`), read once per item by
     the first handler of its chain that needs them (`agent_hub.usage.binding.measuring`); None until then. The usage
     area's and the models area's handler of a `quota` item judge it with the same list (rule E-87: read once)."""
+    sessions: dict[str, SessionFacts] = field(default_factory=dict)
+    """The session rows the handlers of the item read (`session_facts`), by the session ID of the body: the handlers
+    of one `usage` item read the row once (rule E-87, ADR-1191)."""
+    persons: dict[tuple[UUID | None, str | None], str | None] = field(default_factory=dict)
+    """The attribution of the item's `triggered_by` per task (`agent_hub.billing.outbox.attributed`), computed once
+    for the handlers of the item that need it."""
+    batches: dict[Write, list[Any]] = field(default_factory=dict)
+    """The rows the item leaves for the end of its push (`together`); a refused item's are dropped with it."""
+
+    def together(self, write: Write, rows: list[Any]) -> None:
+        """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the
+        push (`agent_hub.outbox.process`, ADR-1191): for additive rows no handler of the push reads. `write` sums the
+        rows of one key, writes in the order of the keys and reads no answer: the statements go out in one pipeline
+        (`agent_hub.outbox.process`). At once when the push writes item by item."""
+        if self.push.together:
+            self.batches.setdefault(write, []).extend(rows)
+        else:
+            write(self.push, rows)
 
     @property
     def connection(self) -> Connection:
@@ -137,6 +223,44 @@ def session_on_device(item: ItemContext, session_id: str | UUID) -> tuple[UUID, 
         raise HubError("not_found")
     on_device(item, row[4])
     return row[0], row[1], row[2], row[3]
+
+
+SESSION_FACTS = (
+    "SELECT org_id, wg_id, task_id, id, device_id, owner_id, model_access, model_id, created_at"
+    " FROM hub.session WHERE id = %s"
+)
+
+
+@dataclass(frozen=True)
+class SessionFacts:
+    """The columns of a session row the handlers of a `usage` item read (`session_facts`)."""
+
+    org_id: UUID
+    wg_id: UUID
+    task_id: UUID
+    id: UUID
+    device_id: UUID | None
+    owner_id: UUID
+    model_access: str | None
+    model_id: str | None
+    created_at: datetime
+
+
+def session_facts(item: ItemContext, session_id: str | UUID) -> SessionFacts:
+    """The row of a session that runs on the pushing device (the rule of `session_on_device`: `404 not_found`,
+    `403 forbidden`), read once per item: the handlers of a `usage` item - its base handler and the extensions of the
+    billing, models and subscriptions areas - share it (rule E-87, ADR-1191). None of them changes these columns, so
+    the row read by the first stays the row of the item; an item of another kind reads its own."""
+    key = str(session_id)
+    facts = item.sessions.get(key)
+    if facts is None:
+        row = item.connection.execute(SESSION_FACTS, (key,)).fetchone()
+        if row is None:
+            raise HubError("not_found")
+        facts = SessionFacts(*row)
+        item.sessions[key] = facts
+    on_device(item, facts.device_id)
+    return facts
 
 
 def on_device(item: ItemContext, device: UUID | None) -> None:

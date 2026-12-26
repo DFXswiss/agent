@@ -33,7 +33,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, features_of
+from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.profiles import store
 from agent_hub.profiles.model import (
@@ -71,28 +71,20 @@ def device_json(profile: Profile, *, lookups: bool, tools: bool) -> dict[str, An
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `agent_profiles` for the device of `request` (module docstring)."""
-    # both flags in one read of the device (`features_of`, ADR-1191): the device state keeps its number of statements
-    # although the placed test runs add their section (#1776)
-    announced = features_of(request.connection, request.device_id)
-    lookups, tools = ORCHESTRATOR_LOOKUPS in announced, PROFILE_TOOLS in announced
-    wgs = [wg for _org, wg in request.view.assigned()]
-    rows = request.connection.execute(
-        "SELECT id FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')"
-        " AND wg_id = ANY(%s::uuid[]) ORDER BY created_at, id",
-        (request.device_id, wgs),
-    ).fetchall()
+    # both flags from the request's one read of the device (`StateRequest.device`, ADR-1191): no statement of its own
+    lookups = request.announced(ORCHESTRATOR_LOOKUPS)
+    tools = request.announced(PROFILE_TOOLS)
+    wgs = {wg for _org, wg in request.view.assigned()}
+    listed = [session_id for session_id, wg in request.live_sessions() if str(wg) in wgs]
     # the profiles of all sessions in one read (ADR-1191: one read per session took 15 ms for a device with 30 tasks)
-    effective = store.effective_many(request.connection, [session_id for (session_id,) in rows])
+    effective = store.effective_many(request.connection, listed)
     sessions: dict[str, Any] = {}
-    for (session_id,) in rows:
+    for session_id in listed:
         found = effective.get(str(session_id))
         sessions[str(session_id)] = None if found is None else device_json(found, lookups=lookups, tools=tools)
     workgroups = {
-        wg: {
-            name: device_json(item.profile, lookups=lookups, tools=tools)
-            for name, item in sorted(store.definitions(request.connection, org, wg).items())
-        }
-        for org, wg in request.view.assigned()
+        wg: {name: device_json(item.profile, lookups=lookups, tools=tools) for name, item in sorted(found.items())}
+        for wg, found in store.definitions_many(request.connection, request.view.assigned()).items()
     }
     return {"agent_profiles": {"api": API, "sessions": sessions, "workgroups": workgroups}}
 

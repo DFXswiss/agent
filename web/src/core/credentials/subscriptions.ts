@@ -4,11 +4,11 @@
 // - `loadSubscriptions`: `GET /v1/me/subscriptions` (metadata and the newest reading), then every record (`GET
 //   /v1/subscriptions/{id}`), checked like every own record: the answer names the user, the header the record, the
 //   user and the kind; the author is the user or a device the verified logs entitle to the user's `CK`; signature, the
-//   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json` (`isSubscriptionRecord`).
-//   Only label, note, address, status, use and the reading leave this module – never the token. The primary record is
-//   `own sessions`; a record that does not open is `unverifiable` with its code - or `unchecked` when only its author
-//   is unknown while a log of the user's orgs, or the platform log one of them needs, is missing (no verdict yet,
-//   ADR-082 section 9.14).
+//   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json`
+//   (`isSubscriptionRecord`). Only label, note, address, status, use and the reading leave this module – never the
+//   token. The primary record is `own sessions`; a record that does not open is `unverifiable` with its code - or
+//   `unchecked` when only its author is unknown while a log of the user's orgs, or the platform log one of them needs,
+//   is missing (no verdict yet, ADR-082 section 9.14).
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
@@ -44,7 +44,7 @@ import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
-import { currentKey, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
+import { currentKey, isHeaderTime, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
@@ -76,10 +76,9 @@ export const MAX_ORGS = 50;
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
-// The full login of KOR-71 (ADR-092) adds the refresh token, its scopes and plan, and the mark of a refused renewal.
-const FULL_KEYS = ['refresh_token', 'scopes', 'subscription_type', 'rate_limit_tier', 'relogin'];
-const BODY_KEYS = ['token', 'email', 'kind', 'expires_at', 'name', 'note', 'use', 'mailbox', ...FULL_KEYS];
+const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
 const IMAP_USER_RE = /^[ -~]{1,256}$/;
 const KINDS = ['setup_token', 'login_token', 'oauth_login'];
@@ -118,9 +117,9 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   value.email.length <= 254 &&
   EMAIL_RE.test(value.email);
 
-/** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01). `unchecked`: an author the
- *  logs do not name while a log of the user's orgs, or the platform log one of them needs, is missing - no verdict
- *  yet. */
+/** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01).
+ *  `unchecked`: an author the logs do not name while a log of the user's orgs, or the platform log one of them needs,
+ *  is missing - no verdict yet. */
 export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
@@ -147,6 +146,19 @@ export interface Subscription {
   readonly reading: SubscriptionReading | null;
   /** The address of the subscription's own mailbox (never its password), null without one. */
   readonly mailbox: string | null;
+  /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
+  readonly owned?: OrgOwned;
+}
+
+/** The agent program a subscription belongs to, by its provider family (`providerName`). */
+export type Program = 'claude' | 'openai';
+export const PROGRAMS: readonly Program[] = ['claude', 'openai'];
+
+export interface OrgOwned {
+  readonly org: string;
+  readonly program: Program;
+  /** The title of an earlier subscription of the same account, whose quota it shares; null without one. */
+  readonly sameAs: string | null;
 }
 
 function refuse(code: string): never {
@@ -162,39 +174,75 @@ export const isUse = (value: unknown): value is SubscriptionUse =>
   value.orgs.every((org) => typeof org === 'string' && UUID_RE.test(org)) &&
   new Set(value.orgs).size === value.orgs.length;
 
-const isPlan = (value: unknown): boolean => value === undefined || (typeof value === 'string' && PLAN_RE.test(value));
+/** The length of a text as JSON Schema counts it (code points). */
+const chars = (value: string): number => [...value].length;
+const matches =
+  (pattern: RegExp) =>
+  (value: unknown): boolean =>
+    typeof value === 'string' && pattern.test(value);
+const isAddress = (value: unknown): boolean => typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
+const isText =
+  (least: number, most: number) =>
+  (value: unknown): boolean =>
+    typeof value === 'string' && chars(value) >= least && chars(value) <= most;
+const isContractLabel =
+  (most: number) =>
+  (value: unknown): boolean =>
+    // eslint-disable-next-line no-control-regex
+    isText(1, most)(value) && !/[\u0000-\u001f]/.test(value as string);
 
-/** The fields of a full login (ADR-092), each optional. */
-function isFullLogin(value: Record<string, unknown>): boolean {
-  const scopes = value.scopes;
-  return (
-    (value.refresh_token === undefined ||
-      (typeof value.refresh_token === 'string' && TOKEN_RE.test(value.refresh_token))) &&
-    (scopes === undefined ||
-      (Array.isArray(scopes) &&
-        scopes.length <= MAX_SCOPES &&
-        scopes.every((item) => typeof item === 'string' && SCOPE_RE.test(item)))) &&
-    isPlan(value.subscription_type) &&
-    isPlan(value.rate_limit_tier) &&
-    (value.relogin === undefined || value.relogin === 'renewal_refused')
-  );
-}
+/** `mailbox` of the contract (`$defs/mailbox`): exactly its five fields, each of its form. */
+const isContractMailbox = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === MAILBOX_KEYS.length &&
+  MAILBOX_KEYS.every((key) => Object.hasOwn(value, key)) &&
+  matches(HOST_RE)(value.imap_host) &&
+  Number.isSafeInteger(value.imap_port) &&
+  (value.imap_port as number) >= 1 &&
+  (value.imap_port as number) <= 65535 &&
+  matches(IMAP_USER_RE)(value.imap_user) &&
+  isText(1, 1024)(value.imap_password) &&
+  isAddress(value.email);
 
-/** A body of `contracts/credentials/claude_subscription.json` (also of a further subscription). */
+/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
+ *  `uniqueItems`). */
+const isContractUse = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === 2 &&
+  typeof value.pool === 'boolean' &&
+  Array.isArray(value.orgs) &&
+  value.orgs.length <= MAX_ORGS &&
+  value.orgs.every(matches(UUID7_RE)) &&
+  new Set(value.orgs).size === value.orgs.length;
+
+/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
+ *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
+const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
+  token: matches(TOKEN_RE),
+  email: (value) => value === null || isAddress(value),
+  kind: (value) => typeof value === 'string' && KINDS.includes(value),
+  expires_at: isHeaderTime,
+  refresh_token: matches(TOKEN_RE),
+  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
+  subscription_type: matches(PLAN_RE),
+  rate_limit_tier: matches(PLAN_RE),
+  relogin: (value) => value === 'renewal_refused',
+  name: isContractLabel(64),
+  note: isContractLabel(500),
+  use: isContractUse,
+  mailbox: isContractMailbox,
+};
+const REQUIRED = ['email', 'kind'];
+
+/** A body of `contracts/credentials/claude_subscription.json` (also of a further subscription), every constraint of
+ *  it: an object with the required fields, no field the contract does not name and each field as `CONTRACT` checks it
+ *  (`expires_at` in the time form of a signed header, `isHeaderTime`). The one check of the contract in this client:
+ *  the writers of the addresses admit only such a body. */
 export function isSubscriptionRecord(value: unknown): value is Record<string, unknown> {
-  if (!isRecord(value) || !('email' in value) || !('kind' in value)) return false;
-  if (!Object.keys(value).every((key) => BODY_KEYS.includes(key))) return false;
-  const email = value.email;
   return (
-    KINDS.includes(String(value.kind)) &&
-    isFullLogin(value) &&
-    (email === null || (typeof email === 'string' && email.length <= 254 && EMAIL_RE.test(email))) &&
-    (value.token === undefined || (typeof value.token === 'string' && TOKEN_RE.test(value.token))) &&
-    (value.expires_at === undefined || typeof value.expires_at === 'string') &&
-    (value.name === undefined || isLabel(value.name, 64)) &&
-    (value.note === undefined || isLabel(value.note, 500)) &&
-    (value.use === undefined || isUse(value.use)) &&
-    (value.mailbox === undefined || isMailbox(value.mailbox))
+    isRecord(value) &&
+    REQUIRED.every((key) => Object.hasOwn(value, key)) &&
+    Object.entries(value).every(([key, found]) => Object.hasOwn(CONTRACT, key) && CONTRACT[key]!(found))
   );
 }
 
@@ -401,7 +449,7 @@ export async function loginDevices(context: TasksContext): Promise<{
 
 /** The purpose of the second agent program's subscription login (`program.login`): a device whose runner announced
  *  `login.program` - it handles the kind and the program's login command is there (`agent_hub.requests.purposes`). */
-export const PROGRAM_LOGIN: Capability = 'program_login';
+export const PROGRAM_LOGIN = 'program_login' satisfies Capability;
 
 /** The devices that may run the second agent program's login (`PROGRAM_LOGIN`, never a device without its login
  *  program; the agent tool chooses alike) and, when none is preselected and the user has devices of which none can,
@@ -506,20 +554,22 @@ export async function createSubscription(context: RequestsContext, id: string, i
 /** The devices that may log in a subscription of `org` (ADR-1892): those the hub names for an active admin's login of
  *  the organization's subscription (`GET /v1/me/devices?purpose=…&org=`, the devices that hold its key now) whose keys
  *  the organization's verified log confirms (`orgDeviceKeys`), its preferred one preselected; with `parallel` the
- *  purpose of a login with the subscription's own mailbox. Without one, why: `login_cli_missing` or
+ *  purpose of a login with the subscription's own mailbox, and `PROGRAM_LOGIN` as `wanted` that of the second agent
+ *  program's login. Without one, why: `login_cli_missing` (the first program's logins only) or
  *  `device_outdated` when a device of the key cannot serve it, else null (none of them is online, or none holds the key
  *  - an admin rotates it, `agent-platform subscriptions org-rotate`). */
 export async function orgLoginDevices(
   context: RequestsContext,
   org: string,
   parallel: boolean,
+  wanted?: typeof PROGRAM_LOGIN,
 ): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
   readonly parallel: boolean;
   readonly cause: NoDeviceCause;
 }> {
-  const purpose = parallel ? PARALLEL : LOGIN;
+  const purpose = wanted ?? (parallel ? PARALLEL : LOGIN);
   const listed = await devicesFor(context, purpose, { org });
   const devices: DeviceChoice[] = [];
   for (const item of listed.devices) {
@@ -533,15 +583,17 @@ export async function orgLoginDevices(
   // verified log does not confirm (or none online) names no cause
   let cause: NoDeviceCause = null;
   if (preselected === null && listed.devices.length > 0 && !listed.devices.some((item) => item.can.includes(purpose)))
-    cause = listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
-      ? 'login_cli_missing'
-      : 'device_outdated';
+    cause =
+      wanted === undefined && listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
+        ? 'login_cli_missing'
+        : 'device_outdated';
   return { devices, preselected, parallel: chosen?.can.includes(PARALLEL) === true, cause };
 }
 
 /** Seals and posts `claude.login` for a further subscription to `device` (module comment); with `org` the login of
  *  that organization's subscription by an active admin (ADR-1892: the request names the organization, its device holds
- *  the organization's key; no new record is written here, the organization's subscription exists). */
+ *  the organization's key; no record is written here - a new `subscriptionId` is a new subscription of the
+ *  organization, which the device stores with its label and note). */
 export async function startSubscriptionLogin(
   context: RequestsContext,
   device: string,
@@ -740,30 +792,48 @@ export async function changeSubscription(
   if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
 }
 
-export function renameSubscription(context: RequestsContext, id: string, name: string): Promise<void> {
+/** A change of a subscription's sealed body. */
+export type Edit = (body: Record<string, unknown>) => void;
+
+/** The edit of a new name (both programs' records hold it alike); `invalid_argument` for one the contract refuses. */
+export function nameEdit(name: string): Edit {
   if (!isLabel(name.trim(), 64)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body) => {
+  return (body) => {
     body.name = name.trim();
-  });
+  };
+}
+
+/** The edit of the note: sets it, or removes it for an empty text. */
+export function noteEdit(note: string): Edit {
+  const text = note.trim();
+  if (text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
+  return (body) => {
+    delete body.note;
+    if (text !== '') body.note = text;
+  };
+}
+
+export function renameSubscription(context: RequestsContext, id: string, name: string, org?: string): Promise<void> {
+  return changeSubscription(context, id, nameEdit(name), org);
 }
 
 /** Sets the note, or removes it for an empty text. */
-export function noteSubscription(context: RequestsContext, id: string, note: string): Promise<void> {
-  const text = note.trim();
-  if (text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body) => {
-    delete body.note;
-    if (text !== '') body.note = text;
-  });
+export function noteSubscription(context: RequestsContext, id: string, note: string, org?: string): Promise<void> {
+  return changeSubscription(context, id, noteEdit(note), org);
 }
 
-export function logoutSubscription(context: RequestsContext, id: string): Promise<void> {
-  return changeSubscription(context, id, (body) => {
-    // nothing left that a device could renew (ADR-092)
-    delete body.token;
-    delete body.refresh_token;
-    delete body.relogin;
-  });
+export function logoutSubscription(context: RequestsContext, id: string, org?: string): Promise<void> {
+  return changeSubscription(
+    context,
+    id,
+    (body) => {
+      // nothing left that a device could renew (ADR-092)
+      delete body.token;
+      delete body.refresh_token;
+      delete body.relogin;
+    },
+    org,
+  );
 }
 
 /** Sets the own mailbox of a further subscription, or removes it (`null`); with `org` of that organization's

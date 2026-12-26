@@ -38,7 +38,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.platformkey.store import platform_holders, readable_for_platform
+from agent_hub.db import kept
+from agent_hub.log.wraps import cred_readers
+from agent_hub.orgs import logs
+from agent_hub.platformkey.store import platform_held, platform_holders, readable_for_platform
 from agent_hub.wraps.rules import org_cred_readers
 
 Connection = psycopg.Connection[Any]
@@ -77,6 +80,20 @@ _ELIGIBLE_OWNERS = (
     "SELECT DISTINCT a.user_id" + _RULE + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = %(device)s"
 )
 """The users among some for whom one device is eligible (`eligible_owners`)."""
+_ELIGIBLE_USERS = (
+    "WITH g AS MATERIALIZED (SELECT d.wg_id, w.org_id FROM hub.wg_device d"
+    " JOIN hub.wg w ON w.id = d.wg_id"
+    " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE d.device_id = %(device)s AND d.unassigned_seq IS NULL)"
+    " SELECT DISTINCT a.user_id FROM g"
+    " JOIN hub.wg_access a ON a.wg_id = g.wg_id AND a.revoked_seq IS NULL AND NOT a.inherited"
+    " JOIN hub.org_member mu ON mu.org_id = g.org_id AND mu.principal_id = a.user_id AND mu.removed_seq IS NULL"
+    " AND mu.consented"
+)
+"""Every user for whom one device is eligible (`eligible_users`): `_RULE` with the device's own part read once (`g`), as
+`_ELIGIBLE` reads the user's, so PostgreSQL does not search the join orders of seven relations."""
 
 
 @dataclass(frozen=True)
@@ -155,6 +172,18 @@ def org_key_holders(connection: Connection, org_id: UUID | str) -> list[Eligible
     return _grouped(connection.execute(_ORG_HOLDERS, {"org": org_id}))
 
 
+def eligible_users(connection: Connection, device_id: UUID | str) -> set[UUID]:
+    """Every user for whom the device is eligible (`is_eligible` of each user, in one statement): read once per
+    snapshot of the device state (`agent_hub.db.kept`), whose sections ask it for the users of their requests, notices
+    and subscriptions (ADR-1191: they asked one statement per user)."""
+    device = UUID(str(device_id))
+    return kept.once(
+        connection,
+        (_ELIGIBLE_USERS, device),
+        lambda: {UUID(str(row[0])) for row in connection.execute(_ELIGIBLE_USERS, {"device": device}).fetchall()},
+    )
+
+
 def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterable[UUID | str]) -> set[UUID]:
     """The owners among `users` whose records the device opens: users for whom the device is eligible (`is_eligible`
     of each, in one statement; a decision over many further subscriptions asks it for each of their owners,
@@ -164,8 +193,16 @@ def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterab
     if not wanted:
         return set()
     found = connection.execute(_ELIGIBLE_OWNERS, {"users": wanted, "device": device_id}).fetchall()
-    orgs = connection.execute(_ORG_OWNERS, {"users": wanted, "device": device_id}).fetchall()
-    return {UUID(str(row[0])) for row in [*found, *orgs]}
+    return {UUID(str(row[0])) for row in found} | org_key_owners(connection, device_id, wanted)
+
+
+def org_key_owners(connection: Connection, device_id: UUID | str, owners: Iterable[UUID | str]) -> set[UUID]:
+    """The organizations among `owners` whose credential key the device holds (`_ORG_OWNERS`, ADR-1892)."""
+    wanted = sorted({str(owner) for owner in owners})
+    if not wanted:
+        return set()
+    rows = connection.execute(_ORG_OWNERS, {"users": wanted, "device": device_id}).fetchall()
+    return {UUID(str(row[0])) for row in rows}
 
 
 _OWNERS_OF_DEVICES = (
@@ -241,11 +278,11 @@ def is_org(connection: Connection, owner_id: UUID | str) -> bool:
     return connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (owner_id,)).fetchone() is not None
 
 
-def org_device_ids(connection: Connection, org_id: UUID | str, root_key: bytes) -> set[UUID]:
+def org_device_ids(connection: Connection, org_id: UUID | str, root_key: bytes, *, share: bool = True) -> set[UUID]:
     """The devices eligible for the org's credential key: exactly the readers of the org's `cred` scope in the hub's
     verified log (`agent_hub.wraps.rules.org_cred_readers`: active devices assigned to a workgroup of it, decertified
-    platform devices left out, KM-35)."""
-    return {UUID(reader) for reader in org_cred_readers(connection, UUID(str(org_id)), root_key)}
+    platform devices left out, KM-35); with `share` off the org's row is read without a lock."""
+    return {UUID(reader) for reader in org_cred_readers(connection, UUID(str(org_id)), root_key, share=share)}
 
 
 def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) -> set[UUID]:
@@ -258,20 +295,59 @@ def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) ->
     return eligible_device_ids(connection, owner_id) | platform_holders(connection, owner_id)
 
 
-def holds(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
+def org_owners_held(
+    connection: Connection, device_id: UUID, owners: Iterable[UUID], root_key: bytes
+) -> tuple[set[UUID], set[UUID]]:
+    """The organizations among `owners`, and those of them whose credential key the device may hold (`org_device_ids`):
+    their rows in one statement without a lock - for a read in a repeatable-read snapshot, where a lock fails once an
+    append updated the row (`agent_hub.wraps.rules.org_cred_readers`) -, each verified log from the hub's kept ones."""
+    rows = logs.org_rows(connection, owners)
+    platform = logs.platform_state(connection, root_key) if rows else None
+    verified = logs.verified_logs(connection, rows, platform)
+    held = set()
+    for org in rows:
+        log = verified[org.id]
+        excluded = frozenset() if platform is None else platform.excluded(log.state)
+        if str(device_id) in cred_readers([log.state], str(org.id), excluded):
+            held.add(org.id)
+    return {org.id for org in rows}, held
+
+
+def owners_held(connection: Connection, device_id: UUID, owners: Iterable[UUID], root_key: bytes) -> set[UUID]:
+    """The owners among `owners` that have the device among their `holder_ids`, whatever their number in at most three
+    statements beside the logs (ADR-1191: `GET /v1/device/state` read three per noticed owner). For a read in a
+    repeatable-read snapshot: an organization's row is read without a lock (`org_owners_held`)."""
+    wanted = set(owners)
+    if not wanted:
+        return set()
+    orgs, held = org_owners_held(connection, device_id, wanted, root_key)
+    users = wanted - orgs
+    if users:
+        held |= users & eligible_users(connection, device_id)
+    rest = users - held
+    return held | platform_held(connection, device_id, rest) if rest else held
+
+
+def holds(
+    connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes, *, share: bool = True
+) -> bool:
     """The device may read the records of an owner: eligible for the credential key of a user or an organization, or
     (ADR-470) an active platform device sharing an organization with the user for a user's records, which it opens with
     the user's `CK` sealed for the platform key. An organization's records (its company records and, ADR-1892, its
     subscriptions) only its devices read: no organization's key is sealed for the platform key. Writes keep the
-    eligibility rule (`is_eligible`, `writes_for`)."""
+    eligibility rule (`is_eligible`, `writes_for`). With `share` off an organization's row is read without a lock."""
     if is_org(connection, owner_id):
-        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key)
+        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key, share=share)
     return is_eligible(connection, device_id, owner_id) or readable_for_platform(connection, device_id, owner_id)
 
 
-def writes_for(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
+def writes_for(
+    connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes, *, share: bool = True
+) -> bool:
     """The device may write a record of the owner: eligible for a user's `CK` (`is_eligible`), or, for an
-    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`)."""
+    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`). With
+    `share` off an organization's row is read without a lock: only for a check the caller repeats under the
+    organization's lock (`PUT /v1/device/credentials/{owner}/{kind}`)."""
     if is_org(connection, owner_id):
-        return holds(connection, device_id, owner_id, root_key)
+        return holds(connection, device_id, owner_id, root_key, share=share)
     return is_eligible(connection, device_id, owner_id)

@@ -6,7 +6,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 
 0. the size of a VM `workvm.request` and `test.run` start (`SIZED`, `_size_check`): a size name `size` or `cpus`
    that is no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5) is `vm_size_invalid` with the fixed
-   sentence of `agent_runner.vm_size` and the reason;
+   sentence of `agent_runner.vm_size` and the reason; then a `test.run` whose `timeout_seconds` is above the work
+   time of its VM (`_timeout_check`) is `params_invalid` with the fixed sentence of `agent_guest.run_timeout`, which
+   names the limit (ADR-1849);
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
    tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
@@ -19,7 +21,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
-   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); a type whose contract holds rules that
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `task.capture` names a new task by `title`
+   and `text`, or `task_id`, or `number` (`params_invalid`, ADR-2778); a type whose contract holds rules that
    admit or refuse (`github.workflow_dispatch`: its allowlist, its hard deny and its ref rules, ADR-1259) is validated
    with that contract part itself (`contract.check`, a byte copy of `contracts/workflow-dispatch.json`,
    `params_invalid` with pointers; rule E-76: no rule of the runner admits a workflow); `loki.query`: the rules
@@ -51,6 +54,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    registration's answer (`child_access`, ADR-818 section 5). Whether the `session_id` of `subagent.instruct` /
    `subagent.stop` names a running child of the session is the subagent area's pre-check
    (`subagents/target_checks.py`).
+8. `human.question` / `human.approval` / `person.request`: the optional `reason` has the form of a reason name (step
+   1, `agent_guest.questions.REASON_RE`); whether it names what only a person can do is the hub's question rule,
+   applied by the rules area's pre-check (`agent_runner.rules.questions`, ADR-2194): no rule of the device judges it.
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
 taken from the settings' `pr_draft_default` when the session left it out. Checks that need GitHub or the workspace
@@ -66,11 +72,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_guest import questions as question_rule
+from agent_guest import run_timeout
 from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
-from agent_runner.operations import contract, rules
+from agent_runner.operations import contract, notice_record, rules
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
@@ -249,8 +257,131 @@ def _findings(value: object) -> bool:
     )
 
 
+FINDING_CLASSES = frozenset({"merge_blocker", "task_todo", "hint"})
+FINDING_HARMS = frozenset({"build", "regression", "security", "data", "money", "rule", "false_rule"})
+RECORD_FINDINGS = 100
+"""`contracts/ops/objects.json#/$defs/review_record` (pull request records): the form of the findings; the hub refuses
+more than 50 with its own reason (`findings_limit`), as every other rule of a record (check H3f)."""
+
+
+def _id(value: object) -> bool:
+    """`value` is the text of an ID; anything else is False, never an exception (a malformed `reopens` fails the form
+    check like every other field)."""
+    return isinstance(value, str) and _UUID_RE.fullmatch(value) is not None
+
+
+def _finding(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and "class" in item
+        and set(item) <= {"class", "harm", "reopens"}
+        and isinstance(item["class"], str)
+        and item["class"] in FINDING_CLASSES
+        and ("harm" not in item or (isinstance(item["harm"], str) and item["harm"] in FINDING_HARMS))
+        and ("reopens" not in item or _id(item["reopens"]))
+    )
+
+
+AUTOMERGE_CLASSES = frozenset({"bugfix", "feature_off", "tests"})
+"""`automerge_class` of `contracts/ops/objects.json#/$defs/review_record`: the auto-merge class a review confirms, the
+closed list of the hub (`agent_hub.records.lists.AUTOMERGE_CLASSES`)."""
+
+
+def _record(value: object) -> bool:
+    """`review.verdict` `record` (`contracts/ops/objects.json#/$defs/review_record`): run, complete passes, the model
+    number of each lane, the findings in their order and, optionally, the auto-merge class the review confirms."""
+    return (
+        isinstance(value, dict)
+        and set(value) - {"automerge_class"} == {"run", "passes", "models", "findings"}
+        and (
+            "automerge_class" not in value
+            or (isinstance(value["automerge_class"], str) and value["automerge_class"] in AUTOMERGE_CLASSES)
+        )
+        and type(value["run"]) is int
+        and value["run"] in (1, 2)
+        and type(value["passes"]) is int
+        and 1 <= value["passes"] <= 5
+        and isinstance(value["models"], list)
+        and 1 <= len(value["models"]) <= 8
+        and all(MODEL(model) for model in value["models"])
+        and isinstance(value["findings"], list)
+        and len(value["findings"]) <= RECORD_FINDINGS
+        and all(_finding(item) for item in value["findings"])
+    )
+
+
+RELEASE_TYPES = frozenset({"release_review", "security_review"})
+RELEASE_OUTCOMES = frozenset({"pass", "fail"})
+RELEASE_FINDINGS = 1000
+"""`contracts/ops/objects.json#/$defs/release_record` (pull request records, kind `release`): the form of the facts;
+the hub refuses a pass that names findings with its own reason (`release_facts`, check H3f)."""
+
+
+def _release_record(value: object) -> bool:
+    """`github.comment` `release_record` (`contracts/ops/objects.json#/$defs/release_record`): the head, the type, the
+    outcome and the count of findings of the release review or security review the comment gives."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"head_sha", "type", "outcome", "findings"}
+        and SHA(value["head_sha"])
+        and isinstance(value["type"], str)
+        and value["type"] in RELEASE_TYPES
+        and isinstance(value["outcome"], str)
+        and value["outcome"] in RELEASE_OUTCOMES
+        and type(value["findings"]) is int
+        and 0 <= value["findings"] <= RELEASE_FINDINGS
+    )
+
+
+VISUAL_STATUSES = frozenset({"added", "modified", "removed", "renamed"})
+VISUAL_DEFECTS = 50
+VISUAL_FILES = 100
+"""`contracts/ops/objects.json#/$defs/visual_review` (pull request records, ADR-1525): the defects and the changed
+baselines of a visual review, the limits of `agent_hub.records.lists`."""
+_BLOB_RE = re.compile(r"[0-9a-f]{40}")
+_VISUAL_PATH_MAX = 1024
+
+
+def _visual_file(item: object) -> bool:
+    """One changed baseline: its status a str of `VISUAL_STATUSES` (its type first: a list or an object is no member
+    and never raises), the path, the previous path of a rename and the blob SHA."""
+    if not isinstance(item, dict):
+        return False
+    status = item.get("status")
+    if not isinstance(status, str) or status not in VISUAL_STATUSES:
+        return False
+    keys = {"status", "path", "sha"} | ({"previous"} if status == "renamed" else set())
+    return (
+        set(item) == keys
+        and all(
+            isinstance(item[name], str) and 1 <= len(item[name]) <= _VISUAL_PATH_MAX
+            for name in ("path", "previous")
+            if name in item
+        )
+        and isinstance(item["sha"], str)
+        and _BLOB_RE.fullmatch(item["sha"]) is not None
+    )
+
+
+def _visual(value: object) -> bool:
+    """`review.verdict` `visual` (`contracts/ops/objects.json#/$defs/visual_review`): the reviewed head, the defects and
+    the changed baselines, each path once."""
+    if not isinstance(value, dict) or set(value) != {"base_sha", "defects", "files"}:
+        return False
+    files = value["files"]
+    if not SHA(value["base_sha"]) or type(value["defects"]) is not int or not 0 <= value["defects"] <= VISUAL_DEFECTS:
+        return False
+    if not isinstance(files, list) or not 1 <= len(files) <= VISUAL_FILES or not all(map(_visual_file, files)):
+        return False
+    paths = [item["path"] for item in files] + [item["previous"] for item in files if "previous" in item]
+    return len(set(paths)) == len(paths)
+
+
 EVIDENCE: Rule = _evidence
 FINDINGS: Rule = _findings
+RECORD: Rule = _record
+RELEASE_RECORD: Rule = _release_record
+VISUAL: Rule = _visual
 TOOL: Rule = lambda value: isinstance(value, str) and _TOOL_RE.fullmatch(value) is not None  # noqa: E731
 RUN_ID: Rule = lambda value: isinstance(value, str) and _RUN_ID_RE.fullmatch(value) is not None  # noqa: E731
 UUID: Rule = lambda value: isinstance(value, str) and _UUID_RE.fullmatch(value) is not None  # noqa: E731
@@ -261,6 +392,7 @@ _TIME_RE = re.compile(
 )
 _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
+_ENTRY_RE = re.compile(r"[!-~]([ -~]{0,198}[!-~])?")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
 # ADR-904 stage S2a (`contracts/ops/objects.json` `mail_address`, `mail_subject`, `mail_flag`)
 # an address of at most 254 characters (the contract's `maxLength`, RFC 5321); a subject without a character that ends
@@ -350,6 +482,12 @@ def _vault_items(value: object) -> bool:
             for entry in value
         )
     )
+
+
+RESULT_FILES_MAX = 50
+RESULT_RUNS_MAX = 32
+"""`files` and `files_from` of `contracts/ops/objects.json#/$defs/params_test_run`: their `maxItems` (ADR-2488)."""
+_RESULT_FILE_RE = re.compile(r"[^/\x00-\x1f][^\x00-\x1f]{0,1023}")
 
 
 @dataclass(frozen=True)
@@ -447,6 +585,8 @@ TYPES: Mapping[str, TypeRules] = {
             "outcome": _one_of("passed", "rejected"),
             "summary": _text(1, 4000),
             "evidence": EVIDENCE,
+            "record": RECORD,
+            "visual": VISUAL,
         },
         ("repo", "number", "head_sha", "outcome", "summary"),
     ),
@@ -496,6 +636,7 @@ TYPES: Mapping[str, TypeRules] = {
             "body": _text(1, rules.COMMENT_LIMITS["body_max_length"]),
             "a38_review": BOOL,  # FIX-02: posted only when the A38 guard would count it
             "github_identity": UUID,
+            "release_record": RELEASE_RECORD,  # pull request records, kind release (`operations.release_record`)
         },
         ("repo", "number", "body"),
     ),
@@ -543,6 +684,7 @@ TYPES: Mapping[str, TypeRules] = {
             "title": _text(1, ISSUE_TITLE_MAX),
             "body": _text(0, rules.COMMENT_LIMITS["body_max_length"]),
             "labels": _labels,
+            "notice": notice_record.notice,
             "github_identity": UUID,
         },
         ("repo", "number"),
@@ -556,6 +698,7 @@ TYPES: Mapping[str, TypeRules] = {
             "body": _text(0, rules.PULL_REQUEST_LIMITS["body_max_length"]),
             "draft": BOOL,
             "labels": _labels,
+            "notice": notice_record.notice,
             "github_identity": UUID,
         },
         ("repo", "number"),
@@ -621,10 +764,15 @@ TYPES: Mapping[str, TypeRules] = {
             "kind": _one_of("lint", "format", "unit", "integration", "security", "custom"),
             "command": _text(1, 65536),
             "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
-            "timeout_seconds": _range(1, 86400),
+            # at most the work time of the run's VM (`_timeout_check` refuses more with the sentence first, ADR-1849)
+            "timeout_seconds": _range(1, run_timeout.MAX_SECONDS),
             "cpus": _cpus,
             # vault items of the run (ADR-904 stage S1c, `vaultuse.vm`)
             "vault": _vault_items,
+            # result files of the run and earlier runs of the task (ADR-2488); `workvm.testrun` checks the paths further
+            # and refuses both while the hub names no limits for them
+            "files": _distinct(1, RESULT_FILES_MAX, _RESULT_FILE_RE),
+            "files_from": _distinct(1, RESULT_RUNS_MAX, _RUN_ID_RE),
         },
         ("kind", "command"),
     ),
@@ -643,8 +791,10 @@ TYPES: Mapping[str, TypeRules] = {
         ("purpose",),
     ),
     "mac.release": TypeRules({"scope": _one_of("task", "session")}, ()),
-    "human.question": TypeRules({"question": QUESTION}, ("question",)),
-    "human.approval": TypeRules({"question": QUESTION}, ("question",)),
+    # ADR-2194: `reason` has the form of a reason name here; whether it counts is the hub's question rule, applied by
+    # the rules area's pre-check (`agent_runner.rules.questions`), also for `person.request`
+    "human.question": TypeRules({"question": QUESTION, "reason": _matches(question_rule.REASON_RE)}, ("question",)),
+    "human.approval": TypeRules({"question": QUESTION, "reason": _matches(question_rule.REASON_RE)}, ("question",)),
     # ADR-351: another person of the organization, reached through a task the hub captures for that person
     "person.request": TypeRules(
         {
@@ -652,6 +802,7 @@ TYPES: Mapping[str, TypeRules] = {
             "title": rules.title_valid,
             "text": QUESTION,
             "urgency": _one_of("low", "normal", "high", "urgent"),
+            "reason": _matches(question_rule.REASON_RE),
         },
         ("person", "title", "text"),
     ),
@@ -843,6 +994,27 @@ TYPES: Mapping[str, TypeRules] = {
         {"milestone_id": UUID, "repo": REPO, "number": _number}, ("milestone_id", "repo", "number")
     ),
     "milestone.link_task": TypeRules({"milestone_id": UUID}, ("milestone_id",)),
+    # pull-request-records.md, "The to-do list of a task": the hub does the work when it accepts the registration
+    "task.todo_list": TypeRules({"after": _range(0, MAX_NUMBER)}, ()),
+    "task.todo_add": TypeRules({"text": _text(1, 300)}, ("text",)),
+    "task.todo_done": TypeRules(
+        {"todo_id": UUID, "repo": REPO, "number": _number, "head_sha": SHA}, ("todo_id", "repo", "number", "head_sha")
+    ),
+    "task.todo_drop": TypeRules({"todo_id": UUID}, ("todo_id",)),
+    # ADR-2778: who repairs an ignored entry of a repository's lists, kept by the hub: a new task (title and text), an
+    # existing task or an existing pull request of the repository (`_capture_check`)
+    "task.capture": TypeRules(
+        {
+            "repo": REPO,
+            "list": _one_of("test-results", "response-times"),
+            "entry": _matches(_ENTRY_RE),
+            "title": rules.title_valid,
+            "text": QUESTION,
+            "task_id": UUID,
+            "number": _number,
+        },
+        ("repo", "list", "entry"),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
@@ -903,17 +1075,26 @@ SIZED = frozenset({"workvm.request", "test.run"})
 """The operation types that start a VM of the size they name (`cpus`, `agent_runner.vm_size`)."""
 
 
-def _size_check(params: Mapping[str, Any]) -> None:
+def _size_check(kind: str, params: Mapping[str, Any]) -> None:
     """A size name (`size`) or cores (`cpus`) that are no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16
     on M5) are `vm_size_invalid` with the fixed sentence of `vm_size` and the reason, before every other check (the
     device's class decides when the VM is sized). A request that names no `cpus` passes here: its command's
     resource declaration may name them, and without both the executor takes the default the hub names (`default_cpus`,
-    1 core, KONZEPT E-84 point 2)."""
+    1 core, KONZEPT E-84 point 2). The sentence of a `test.run` names the sizes, the one of a work VM only its 1 core
+    (ADR-2054)."""
     try:
         vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
         name = "size" if "size" in params else "cpus"
-        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.work_message) from None
+        message = error.message if kind == "test.run" else error.work_message
+        raise CheckFailed(error.code, pointers=[_pointer(name)], message=message) from None
+
+
+def _timeout_check(params: Mapping[str, Any]) -> None:
+    """`test.run`: a `timeout_seconds` above the work time of the run's VM is `params_invalid` with the fixed sentence
+    that names the limit (`agent_guest.run_timeout`, ADR-1849), before the schema's general message; never cut."""
+    if run_timeout.too_long(params):
+        raise CheckFailed(run_timeout.CODE, pointers=[run_timeout.POINTER], message=run_timeout.SENTENCE)
 
 
 def _paths_check(params: Mapping[str, Any]) -> None:
@@ -968,6 +1149,7 @@ def _update_check(params: Mapping[str, Any]) -> None:
             pointers=[_pointer("state_reason")],
             message="state_reason reopened goes with state open, completed and not_planned with state closed.",
         )
+    _notice_check("github.update_issue", params)
 
 
 def _pull_update_check(params: Mapping[str, Any]) -> None:
@@ -977,6 +1159,21 @@ def _pull_update_check(params: Mapping[str, Any]) -> None:
             "params_invalid",
             pointers=sorted(_pointer(name) for name in PULL_UPDATE_FIELDS),
             message="The update names none of title, body, draft and labels.",
+        )
+    _notice_check("github.update_pull_request", params)
+
+
+def _notice_check(op_type: str, params: Mapping[str, Any]) -> None:
+    """A `notice` records what the update does (`notice_record.fits`): the close of the pull request, or the person a
+    `waits-for:<login>` label names."""
+    if notice_record.PARAM in params and not notice_record.fits(op_type, params):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer(notice_record.PARAM)],
+            message=(
+                "A notice goes with github.update_issue of state closed alone or with github.update_pull_request of a"
+                " label waits-for:<login>."
+            ),
         )
 
 
@@ -988,6 +1185,18 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
             "params_invalid",
             pointers=sorted(_pointer(name) for name in JOB_SOURCES),
             message="Name exactly one of run_id, ref and number.",
+        )
+
+
+def _capture_check(params: Mapping[str, Any]) -> None:
+    """`task.capture` names who repairs the entry: a new task by `title` and `text`, or exactly one of `task_id` and
+    `number` (ADR-2778)."""
+    named = {name for name in ("title", "text", "task_id", "number") if name in params}
+    if named not in ({"title", "text"}, {"task_id"}, {"number"}):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=sorted(_pointer(name) for name in ("title", "text", "task_id", "number")),
+            message="Name title and text for a new task, or only task_id, or only number for an existing target.",
         )
 
 
@@ -1032,12 +1241,39 @@ def _issue_read_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _verdict_check(params: Mapping[str, Any]) -> None:
+    """`review.verdict` names a code review (`record`) or a visual review (`visual`), never both; a visual review
+    carries the reviews of another head, and its outcome is its result: `passed` without a defect, `rejected` with at
+    least one (`contracts/ops/objects.json#/$defs/visual_review`)."""
+    visual = params.get("visual")
+    if visual is None:
+        return
+    if "record" in params:
+        raise CheckFailed(
+            "params_invalid", pointers=[_pointer("visual")], message="A verdict names record or visual, not both."
+        )
+    if str(visual["base_sha"]).lower() == str(params["head_sha"]).lower():
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("visual")],
+            message="visual.base_sha names the reviewed head, never head_sha itself.",
+        )
+    if (params["outcome"] == "passed") != (visual["defects"] == 0):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("visual")],
+            message="A passed visual review names no defect, a rejected one at least one.",
+        )
+
+
 BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
+    "review.verdict": _verdict_check,
     "github.get_pull_request": _pull_read_check,
     "github.get_issue": _issue_read_check,
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,
+    "task.capture": _capture_check,
     "web.request": web.check,
     "mail.draft": mail_rules.recipients_check,
     "mail.send": mail_rules.recipients_check,
@@ -1064,7 +1300,9 @@ def check(request: CheckRequest) -> dict[str, Any]:
     """The effective parameters of a request that passes every formal check; `CheckFailed` otherwise."""
     op_type, params, settings = request.op_type, request.params, request.settings
     if op_type in SIZED:
-        _size_check(params)
+        _size_check(op_type, params)
+    if op_type == "test.run":
+        _timeout_check(params)
     _schema(op_type, params)
     contract.check(op_type, params)
     if op_type == "github.commit":

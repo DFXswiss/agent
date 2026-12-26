@@ -11,12 +11,8 @@ record the org credential key, ADR-078) - except the device that made the change
   queues hints, 03-api.md section 6.2).
 
 An organization's primary record of the second program's subscription kind (`records.ORG_PRIMARY_KINDS`, ADR-1882 as
-amended, decision 4) is read only by a valid central executor (`GET /v1/device/credentials/{org}/{kind}` refuses every
-other device): its notice and hint go only to the valid central executors among the holders
-(`agent_hub.central.store.executors` intersected with `holder_ids`; the writer names such kinds as `central_kinds`), in
-its write (login and renewal, `records.put_record`) and in a rotation of the organization's key
-(`agent_hub.subscriptions.orgowned.rotate_org`). Any other key holder would keep a notice it can never clear and list
-the organization in `credentials_changed` for ever. Every other kind is noticed to every holder as above.
+amended on 2026-12-23) is read by every device that holds the organization's key, as its first-program subscriptions
+(`GET /v1/device/credentials/{org}/{kind}`), so it is noticed to every holder like every other kind.
 
 A device's fetch of the owner's record of a kind (`GET /v1/device/credentials/{owner}/{kind}`, also a `404` after a
 deletion) clears its notice of that kind (of kind `github` the list of every record of the owner,
@@ -29,18 +25,28 @@ listed and are removed by the job `credentials.prune_notices`.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.central import store as central
-from agent_hub.credentials.eligibility import holder_ids
+from agent_hub.credentials.eligibility import holder_ids, owners_held
 from agent_hub.stream.publish import hint
 
 Connection = psycopg.Connection[Any]
+
+NOTE = (
+    "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
+    " SELECT d.device, %s, k.kind, %s FROM unnest(%s::uuid[]) WITH ORDINALITY AS d(device, n)"
+    " CROSS JOIN unnest(%s::text[]) WITH ORDINALITY AS k(kind, m) ORDER BY d.n, k.m"
+    " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at"
+)
+"""Every notice of one change in one statement: one row per noticed device and changed kind, written in the order of
+the devices, then of the kinds, as one statement per row wrote them before (ADR-1191 section 4: in the login scenes of
+`tests/platform/hub/credentials/occupancy_logins.py` a write noticed about 300 holders of the owner's key with one
+statement each, about 24 ms of the request)."""
 
 
 def note_change(
@@ -51,29 +57,14 @@ def note_change(
     *,
     root_key: bytes,
     except_device: UUID | None = None,
-    central_kinds: Collection[str] = (),
 ) -> list[UUID]:
-    """Write the notices of a change of the owner's records of `kinds`; returns the noticed devices (sorted). A kind of
-    `central_kinds` is noticed only to the valid central executors among the holders (module docstring)."""
+    """Write the notices of a change of the owner's records of `kinds` (`NOTE`); returns the noticed devices
+    (sorted)."""
     changed = sorted(set(kinds))
     holders = sorted(holder_ids(connection, owner_id, root_key) - {except_device}, key=str) if changed else []
-    readers = (
-        set(central.executors(connection, root_key))
-        if holders and any(kind in central_kinds for kind in changed)
-        else set()
-    )
-    devices: list[UUID] = []
-    for device in holders:
-        noticed = [kind for kind in changed if kind not in central_kinds or device in readers]
-        for kind in noticed:
-            connection.execute(
-                "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, %s, %s)"
-                " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at",
-                (device, owner_id, kind, now),
-            )
-        if noticed:
-            devices.append(device)
-    return devices
+    if holders:
+        connection.execute(NOTE, (owner_id, now, holders, changed))
+    return holders
 
 
 def hint_devices(devices: Iterable[UUID], owner_id: UUID) -> None:
@@ -91,11 +82,13 @@ def clear(connection: Connection, device_id: UUID, owner_id: UUID, kind: str, re
 
 
 def owners_for(connection: Connection, device_id: UUID, root_key: bytes) -> list[str]:
-    """The owners with a notice for the device for whom the device is still eligible, sorted."""
+    """The owners with a notice for the device for whom the device is still eligible (`holder_ids`, for all of them at
+    once: `owners_held`), sorted; read in the device state's repeatable-read snapshot."""
     rows = connection.execute(
         "SELECT DISTINCT owner_id FROM hub.credential_notice WHERE device_id = %s ORDER BY owner_id", (device_id,)
     ).fetchall()
-    return [str(owner) for (owner,) in rows if device_id in holder_ids(connection, owner, root_key)]
+    held = owners_held(connection, device_id, [owner for (owner,) in rows], root_key)
+    return [str(owner) for (owner,) in rows if owner in held]
 
 
 def prune(connection: Connection, root_key: bytes) -> int:

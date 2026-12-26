@@ -1,0 +1,23 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0",
+  "base": "staging",
+  "state": "open",
+  "stage": "release_staging",
+  "judged": false,
+  "assessed_at": null,
+  "done": 0,
+  "points": [
+    {
+      "key": "conflict",
+      "kind": "conflict",
+      "state": "unknown",
+      "name": null,
+      "found": { "code": "unread", "values": {} },
+      "read_at": null,
+      "link": null,
+      "children": []
+    }
+  ]
+}

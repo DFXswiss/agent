@@ -42,6 +42,8 @@ while it is open (attached for the session, detached at its end).
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
 - The same request names the runner version of this release in the header `Agent-Runner-Version` (`RUNNER_VERSION`,
   KONZEPT E-89): the hub gives no work to a device whose runner is below the version it expects.
+- The same request names the commit of the release directory the daemon runs from in the header `Agent-Runner-Commit`
+  (`RELEASE_COMMIT`; left out by a runner outside one), so a production rollout can prove what the device runs.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
@@ -53,6 +55,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from importlib import resources
@@ -78,6 +81,7 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
+COMMIT_HEADER = "Agent-Runner-Commit"
 FROZEN_VERSION = 11
 """The runner version the frozen raises reach (`agent_hub.device.runner_version.RAISES`, whose highest number it equals,
 a test): the raises up to it keep their numbers; every later raise is one file of `RAISES_DIR` (ADR-1299, amendment of
@@ -120,6 +124,29 @@ the device may hand a check to the hub, which a runner without that raise file i
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
+_RELEASE_DIRECTORY = re.compile(r"[0-9a-f]{40}")
+
+
+def release_commit(module: Path) -> str | None:
+    """The commit of the release directory `module` (this file) lies in, from its path alone: a release is the worktree
+    `<base>/releases/<commit>/` its code is imported from (`scripts/release/runner_update.py`); None for a runner
+    installed another way (a checkout, the own-device package)."""
+    checkout = module.resolve().parents[3]
+    if checkout.parent.name != "releases" or _RELEASE_DIRECTORY.fullmatch(checkout.name) is None:
+        return None
+    return checkout.name
+
+
+RELEASE_COMMIT = release_commit(Path(__file__))
+"""The commit of the release this daemon runs, read once at import: a later switch of the link `current` changes only
+what the next daemon runs. A fact the runner only reports (rule E-76)."""
+
+
+def commit_headers(commit: str | None) -> dict[str, str]:
+    """The header `Agent-Runner-Commit` (none without a commit)."""
+    return {} if commit is None else {COMMIT_HEADER: commit}
+
+
 FEATURES = (
     "run.placed",
     "log.admit",
@@ -154,7 +181,13 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "model.admin_private",
+    "model.program_records",
     "ready.hub",
+    "review.ended",
+    "github.release_review",
+    "wait.self_pull",
+    "mac.refusal",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -210,11 +243,32 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and writes none, and names `ready_target` in
-every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
-the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
-passes as before from version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's
-`policy.GATE_WORK_MINIMUM`)."""
+lists `retry_of` only for such a device; `model.admin_private` - it admits an order of a session of an admin's private
+organization on a subscription released for an organization its owner is an active admin of, by its own verified logs,
+while the device state names `subscriptions.admin_private` (`model.hosted.admin_orgs`, ADR-1907), so the hub places
+such a session on such a subscription only on this device and an older runner never refuses (and bars) it;
+`model.program_records` - it keeps an organization's subscriptions of the second agent program by record ID, opens
+exactly the ordered one, renews each on its own, logs one in by its ID (`program.login` with `subscription_id`, `name`,
+`note`) and reports what each needs (`credentials.program_records`, `quota.program_renewal`, ADR-1882 as amended on
+2026-12-24), so the hub orders a further record of an organization only to such a device and sends it such a login;
+`ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
+`github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
+for such a device and refuses its registration without the target, while an older runner's passes as before from
+version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy.GATE_WORK_MINIMUM`);
+`review.ended` - it reads `review_ended` of a registration answer (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), so
+the hub names its end of a review comment while the switch `records_decide` is on only to such a device, whose
+session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`);
+`github.release_review` - as a central executor it gives the GitHub approval of a release for the person who approved it
+(`github.release_review`, ADR-1821 section 7), so the hub releases that request only to a central executor that
+announced it;
+`wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
+ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
+(`agent_hub.device.features.SELF_PULL`);
+`mac.refusal` - it reads `mac_booking_refused` of a registration answer (contracts/changes/MAC-BOOKING-REFUSED.md), so
+the hub names which of its two refusals `workvm_unavailable` of a `mac.request` it is only to such a device, whose
+session then reads the sentence of that refusal (`operations.failures.MAC_REFUSALS`). The booking of a Mac in its
+`runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
+`billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -738,6 +792,7 @@ class WsClient:
                     **signed.headers,
                     FEATURES_HEADER: ",".join(self.announced),
                     VERSION_HEADER: str(RUNNER_VERSION),
+                    **commit_headers(RELEASE_COMMIT),
                     **named,
                 }
                 async with self.connect(self.url, headers) as socket:

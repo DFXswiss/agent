@@ -30,7 +30,7 @@ import json
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -41,6 +41,8 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError, fail
+from agent_hub.db import kept
+from agent_hub.db.arrays import uuid_array
 from agent_hub.log.platform import PlatformState, apply_platform
 from agent_hub.log.verify import VerifiedLog, verify_log
 
@@ -203,6 +205,17 @@ def org_row(connection: Connection, org_id: UUID, *, lock: bool = False, share: 
     return None if record is None else _org(record)
 
 
+def org_rows(connection: Connection, org_ids: Iterable[UUID | str]) -> list[OrgRow]:
+    """The rows of those of `org_ids` that are organizations, by ID, in one statement and without a lock."""
+    wanted = sorted({str(org) for org in org_ids})
+    if not wanted:
+        return []
+    rows = connection.execute(
+        f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (uuid_array(wanted),)
+    ).fetchall()
+    return [_org(record) for record in rows]
+
+
 def replace_head(org: OrgRow, seq: int, entry_hash: str) -> OrgRow:
     """The org row with another head (the rebuild derives the head from the stored entries)."""
     return replace(org, head_seq=seq, head_hash=entry_hash)
@@ -219,10 +232,29 @@ def identity_keys(connection: Connection, user_id: UUID | str) -> tuple[str, str
 def platform_state(connection: Connection, root_key: bytes) -> PlatformState | None:
     """The verified platform-log state at the stored head, None while the platform log is empty (module docstring:
     a kept state, the newest kept state before the head extended by the entries after it, or the whole log verified)."""
-    head = connection.execute("SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1").fetchone()
+    return platform_state_at(connection, root_key, platform_head(connection))
+
+
+def platform_head(connection: Connection) -> tuple[int, str] | None:
+    """The stored head of the platform log (`seq`, `entry_hash`), None while it is empty; one read per snapshot of the
+    device state (`agent_hub.db.kept`)."""
+    return kept.once(connection, PLATFORM_HEAD, lambda: _head(connection.execute(PLATFORM_HEAD).fetchone()))
+
+
+def _head(row: Sequence[Any] | None) -> tuple[int, str] | None:
+    return None if row is None or row[0] is None else (int(row[0]), str(row[1]))
+
+
+PLATFORM_HEAD = "SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1"
+"""The stored head of the platform log (its primary key, one row)."""
+
+
+def platform_state_at(connection: Connection, root_key: bytes, head: tuple[int, str] | None) -> PlatformState | None:
+    """`platform_state` at the stored head `head` (`seq`, `entry_hash`) its caller read (`PLATFORM_HEAD`, or with the
+    member organizations in one statement, `member_orgs_at_head`); None for an empty platform log."""
     if head is None:
         return None
-    seq, entry_hash, root = int(head[0]), str(head[1]), b64u_encode(root_key)
+    seq, entry_hash, root = head[0], head[1], b64u_encode(root_key)
     cached = PLATFORM_LOGS.get(root, seq, entry_hash)
     if cached is not None:
         return cached
@@ -298,16 +330,63 @@ def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | 
 
 
 def verified_log(connection: Connection, org: OrgRow, platform: PlatformState | None) -> VerifiedLog:
-    """The stored log of `org`, verified (cached per org at its head, `OrgLogs`)."""
+    """The stored log of `org`, verified (cached per org at its head, `OrgLogs`). Only the entries up to the row's head
+    are read (`seq` counts from 0): a row read without a lock may be older than an append that commits before the
+    entries are read, and its log is the one at that head."""
     cached = ORG_LOGS.get(org.id, org.head_seq, org.head_hash)
     if cached is not None:
         return cached
     founder = identity_keys(connection, org.created_by)
     if founder is None:
-        raise StoredLogInvalid("the founder of a stored log has no registered identity")
-    stored = entries(connection, org.id)
+        raise StoredLogInvalid(NO_FOUNDER)
+    return _verified(org, founder[1], entries(connection, org.id, limit=org.head_seq + 1), platform)
+
+
+def verified_logs(
+    connection: Connection, orgs: Sequence[OrgRow], platform: PlatformState | None
+) -> dict[UUID, VerifiedLog]:
+    """`verified_log` of many organizations by ID: the founders' keys and the entries of all logs this process does not
+    keep at their head in one statement each (ADR-1191: the first device state after a start of the hub read two
+    statements per organization of the device)."""
+    found: dict[UUID, VerifiedLog] = {}
+    missing: list[OrgRow] = []
+    for org in orgs:
+        cached = ORG_LOGS.get(org.id, org.head_seq, org.head_hash)
+        if cached is None:
+            missing.append(org)
+        else:
+            found[org.id] = cached
+    if len(missing) < 2:
+        return found | {org.id: verified_log(connection, org, platform) for org in missing}
+    founders = {
+        row[0]: b64u_encode(bytes(row[1]))
+        for row in connection.execute(_FOUNDERS, (uuid_array({org.created_by for org in missing}),)).fetchall()
+    }
+    stored: dict[UUID, list[dict[str, Any]]] = {org.id: [] for org in missing}
+    heads = [org.head_seq for org in missing]
+    for org_id, text in connection.execute(_ENTRIES_OF, (uuid_array(stored), heads)).fetchall():
+        stored[org_id].append(json.loads(text))
+    for org in missing:
+        if org.created_by not in founders:
+            raise StoredLogInvalid(NO_FOUNDER)
+        found[org.id] = _verified(org, founders[org.created_by], stored[org.id], platform)
+    return found
+
+
+NO_FOUNDER = "the founder of a stored log has no registered identity"
+_FOUNDERS = "SELECT user_id, sig_pub FROM hub.user_identity WHERE user_id = ANY(%s::uuid[])"
+_ENTRIES_OF = (
+    "SELECT e.org_id, e.entry_text FROM unnest(%s::uuid[], %s::integer[]) AS o(id, head)"
+    " CROSS JOIN LATERAL (SELECT org_id, seq, entry_text FROM hub.membership_entry"
+    " WHERE org_id = o.id AND seq <= o.head ORDER BY seq) e ORDER BY e.org_id, e.seq"
+)
+"""The entries of some organizations up to a head each, by the primary key (`verified_logs`)."""
+
+
+def _verified(org: OrgRow, founder: str, stored: list[dict[str, Any]], platform: PlatformState | None) -> VerifiedLog:
+    """The log of the entries `stored`, verified against the row's head and kept (`OrgLogs`)."""
     try:
-        log = verify_log(stored, founder[1], platform=platform)
+        log = verify_log(stored, founder, platform=platform)
     except CryptoError:
         raise StoredLogInvalid("a stored membership log does not verify") from None
     if log.head.seq != org.head_seq or log.head.hash != org.head_hash:
@@ -335,3 +414,27 @@ def member_orgs(connection: Connection, principal_id: UUID | str) -> list[OrgRow
         (principal_id,),
     )
     return [_org(record) for record in rows]
+
+
+MEMBER_ORGS_AT_HEAD = (
+    "SELECT h.seq, h.entry_hash, "
+    + ", ".join(f"o.{name.strip()}" for name in _ORG_COLUMNS.split(","))
+    + " FROM (SELECT 1) one"
+    " LEFT JOIN LATERAL (SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1) h ON true"
+    " LEFT JOIN (hub.org o JOIN hub.org_member m ON m.org_id = o.id) ON m.principal_id = %s AND m.removed_seq IS NULL"
+    " ORDER BY o.id"
+)
+"""`PLATFORM_HEAD` and `member_orgs` in one statement: one row per organization in which the principal is an active
+member (the member's index and the organization's primary key), each with the platform log's head, or one row without
+an organization when it is a member of none; the head is null while the platform log is empty."""
+
+
+def member_orgs_at_head(
+    connection: Connection, principal_id: UUID | str
+) -> tuple[tuple[int, str] | None, list[OrgRow]]:
+    """The stored head of the platform log (`PLATFORM_HEAD`) and the principal's organizations (`member_orgs`), read in
+    one statement (`MEMBER_ORGS_AT_HEAD`, ADR-1191: one round trip instead of two for the device's view of a read)."""
+    rows = connection.execute(MEMBER_ORGS_AT_HEAD, (principal_id,)).fetchall()
+    # the head serves every later reader of the snapshot too (`platform_head`)
+    head = kept.once(connection, PLATFORM_HEAD, lambda: _head(rows[0] if rows else None))
+    return head, [_org(row[2:]) for row in rows if row[2] is not None]

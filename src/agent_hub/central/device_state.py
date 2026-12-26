@@ -47,7 +47,8 @@ field it does not know, so it keeps the behaviour of `api` 2):
 
 The field `central_builds` (ADR-538 section 4c point 3): for a platform device that announced `ci.central_build`, the
 builds placed on it that it builds or uploads (`agent_hub.centralbuilds.store.device_orders`); absent for every other
-device. The device's kind and features come from one read (`DEVICE`), also for `transfers` below.
+device. The device's kind and features come from the row the device state keeps (`agent_hub.device.row`), also for
+`transfers` below.
 
 The fields of the operation protocol (`api` 3; `agent_hub.central.transfers` keeps the record `hub.central_transfer`
 they are read from), each a list of at most `PAGE` entries, oldest first:
@@ -83,8 +84,9 @@ from agent_hub.central.transfer import KEEP
 from agent_hub.central.transfers import GONE_AFTER
 from agent_hub.centralbuilds import store as builds
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.device import row as device_row
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.platform import log as platform_log
+from agent_hub.orgs.logs import platform_head
 
 API = 3
 PAGE = 500
@@ -256,19 +258,18 @@ def _routed(request: StateRequest) -> list[dict[str, Any]]:
     ]
 
 
-DEVICE = "SELECT kind, features FROM hub.device WHERE id = %s"
-"""The device's kind and announced features in one read: the platform check and the features of the image builds
-(`central.builds`, `ci.central_build`) take no read of their own (ADR-1191: the device state is violation V1)."""
-
-
 def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The fields `central` and `central_builds` for the device of `request` (module docstring)."""
+    """The fields `central` and `central_builds` for the device of `request` (module docstring). The device's kind and
+    announced features come from the row the device state keeps (`agent_hub.device.row`): the platform check
+    and the features of the image builds (`central.builds`, `ci.central_build`) take no read of their own (ADR-1191:
+    the device state is violation V1)."""
     root = request.config.platform_root_key
-    row = request.connection.execute(DEVICE, (request.device_id,)).fetchone()
-    platform = row is not None and row[0] == "platform"
-    features = frozenset(row[1] or ()) if row is not None else frozenset()
-    executor = platform and store.is_executor(request.connection, request.device_id, root)
-    head = platform_log.stored_head(request.connection) if executor else None
+    row = device_row.of(request.connection, request.device_id)  # kept for the request (`agent_hub.device.row`)
+    platform = row is not None and row.kind == "platform"
+    features = row.features if row is not None else frozenset()
+    # the executors and the platform log's head are read once for every section (`agent_hub.db.kept`)
+    executor = platform and request.device_id in store.executor_facts(request.connection, root)
+    head = platform_head(request.connection) if executor else None
     window = request.config.device_online_seconds
     online = relay.Online(request.now, window)
     section: dict[str, Any] = {
@@ -282,7 +283,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "routed": _routed(request) if platform else [],
         "renewals": renewals.listed(request.connection, request.device_id, root) if executor else [],
         "minted": minted.listed(request.connection, request.device_id, root) if executor else [],
-        **({} if head is None else {"platform_head": head.seq}),
+        **({} if head is None else {"platform_head": head[0]}),
     }
     if executor and relay.serves(request.connection, request.device_id, root, online):
         section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}

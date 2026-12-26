@@ -11,7 +11,8 @@
 | `GET /v1/subscriptions/{id}/limits` | `user`: the history of an own record's limits (`refusals.answer`, SUB-LIMITS) |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
-| `GET /v1/device/subscriptions?owner_id=` | `device_eligible`: the metadata of every subscription of the owner |
+| `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses for members (`addresses`, ADR-1892 §6c) |
+| `GET /v1/device/subscriptions?owner_id=&kind=` | `device_eligible`: the metadata of the owner's subscriptions |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
 
@@ -28,6 +29,17 @@ new record is never primary, and a write of the primary record is `403 forbidden
 plaintext mirror of the record's sealed use (`store.set_use`; ADR-090 section 3); without it the mirror stays. Reads and
 deletes of a record that is not the caller's are `404 not_found`.
 
+The routes by ID and the organization's list serve an organization's subscriptions of the second agent program
+(`openai_subscription`, ADR-1882 amendment of 2026-12-24) with the same rights and forms: every active admin of the
+organization reads, renames, logs out and removes each of them, its primary one included (`orgowned.manageable`), and a
+person's own one stays behind `/v1/me/credentials`. The switch `org_program_subscriptions` guards one act alone, the
+creation of a further one, on the browser's and the device's `PUT`, at a `program.login`
+(`agent_hub.requests.store.create_request`) and at the move of a person's own login to an organization that holds a
+primary one (`orgowned.start_transfer`, `orgowned.put_item`); while `multi_agent` is off these records are
+unknown here, except to the deletion, which stays possible at any time. A device writes a further one while answering an
+active `program.login` whose `slot` names it - the primary one through `PUT /v1/device/credentials/{owner}/{kind}` - or
+without a request by the rules below.
+
 A device writes a user's further subscription while answering an active `claude.login` of that user
 (`request_id`, `agent_hub.requests.store.authorizes_write`), or - without `request_id` - **re-seals** or **renews**
 one (ADR-090 section 1, ADR-092 section 2): the stored record is a non-primary subscription of the owner and either
@@ -42,11 +54,11 @@ it to the central executor instead (`agent_hub.central.renewals`); a device of a
 organization keeps this way (the recorded exception of ADR-538 section 6 until D-538-1); the new version is under the
 current epoch (checked by `put_identity`). Anything else is `403 forbidden`, as is a write of a device that is not
 eligible for the owner's `CK`. A device read needs the same eligibility (`404 not_found` otherwise, also for a
-malformed or missing `owner_id`); only the list clears the device's change notice of `(owner, claude_subscription)` up
-to the time it read (it shows every record of the owner).
+malformed or missing `owner_id`); only the list clears the device's change notice of the owner and the `kind` it asked
+for (`claude_subscription` without one) up to the time it read (it shows every record of the owner of that kind).
 
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
-writes the account notification `credential_changed` (target `claude_subscription`). A stored or removed further
+writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
 the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4).
 """
@@ -57,29 +69,37 @@ import asyncio
 import json
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
-from agent_hub.credentials import notices, records, renewal
+from agent_hub.agents.scope import session_paired
+from agent_hub.credentials import notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.features import MULTI_AGENT, ORG_SUBSCRIPTIONS, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
+from agent_hub.features import (
+    MULTI_AGENT,
+    ORG_PROGRAM_SUBSCRIPTIONS,
+    ORG_SUBSCRIPTIONS,
+    URGENCY_QUOTA_PAUSE,
+    WORKSPACE_USAGE,
+)
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import pending
+from agent_hub.models import candidate_rows, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write
+from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import hours, orgowned, refusals, store, summary, tokens, usage
+from agent_hub.subscriptions import addresses, hours, orgowned, refusals, store, summary, tokens, usage
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
 
@@ -89,6 +109,8 @@ UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 Uuid = Annotated[str, Field(pattern=UUID7)]
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 KIND = records.SUBSCRIPTION
+PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
+"""The kinds of the second program's subscriptions an organization holds, served here beside `KIND`."""
 
 
 class UseBody(BaseModel):
@@ -152,19 +174,39 @@ async def _after(context: HubContext, change: records.Change, owner: UUID, accou
     await publish_rows_async(context, account)
 
 
-def _decide_again(connection: Any, effects: Effects, owner: UUID, record_id: UUID, now: datetime) -> None:
-    """A further subscription was stored or removed: the hub decides the model access again for the sessions on it,
+def _decide_again(
+    connection: Any, effects: Effects, owner: UUID, record_id: UUID, now: datetime, *, kind: str = KIND
+) -> None:
+    """A subscription of `kind` was stored or removed: the hub decides the model access again for the sessions on it,
     of its owner and those that wait where it is released (ADR-818 section 6;
     `agent_hub.models.occasions.credential_sessions`). The record carries the sealed use, so this is also the occasion
     of a release that changed (ADR-788 section 4). The record's transaction keeps the open decision, which the hub
     makes right after the answer (`agent_hub.models.pending`): the write holds the lock of the audit chain, and a
     decision locks task rows first."""
-    pending.credential(connection, effects, owner, KIND, now, record=record_id)
+    pending.credential(connection, effects, owner, kind, now, record=record_id)
 
 
-def _primary(connection: Any, record_id: UUID) -> bool:
-    found = records.load_identity(connection, record_id, KIND)
-    return found is not None and found.primary
+def _programs_on(context: HubContext) -> bool:
+    """The feature `multi_agent`: off, the second program's records are answered like unknown ones."""
+    return context.config.features.enabled(MULTI_AGENT)
+
+
+def _creates_program(context: HubContext) -> bool:
+    """The switch `org_program_subscriptions`: an organization's further subscription of the second program is
+    created."""
+    return context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS)
+
+
+def _written_kind(context: HubContext, record: dict[str, Any]) -> str:
+    """The kind of subscription a write names in its record's header: one of `PROGRAM_KINDS` (`403 forbidden` while
+    `multi_agent` is off), else `KIND`, whose checks refuse any other header (`records.verify_record`)."""
+    header = record.get("header")
+    kind = header.get("kind") if isinstance(header, dict) else None
+    if not isinstance(kind, str) or kind not in PROGRAM_KINDS:
+        return KIND
+    if not _programs_on(context):
+        raise HubError("forbidden")
+    return kind
 
 
 @router.get("/v1/me/subscriptions", auth="browser", right="user", read_resource="me.subscriptions")
@@ -180,6 +222,8 @@ async def get_subscriptions(context: Context, principal: CurrentPrincipal, *, sh
         return {
             "subscriptions": store.rows_for(connection, user, now),
             **usage.shared_rows(connection, user, now, platform, brief=shared == "brief"),
+            # the caller's records with their sealed addresses and where one is due (ADR-1892 section 6c)
+            "own_addresses": addresses.own_addresses(connection, user),
         }
 
     return await _encoded(await _in_transaction(context, work))
@@ -269,6 +313,7 @@ async def get_subscriptions_summary(
     step: str | None = None,
     ahead: str | None = None,
     variant: str | None = None,
+    cursor: str | None = None,
 ) -> Response:
     # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
     # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
@@ -281,6 +326,7 @@ async def get_subscriptions_summary(
         "step": step,
         "ahead": ahead,
         "variant": variant,
+        "cursor": cursor,
     }
     query = summary.checked(params, now)
     held = context.config.features.enabled(URGENCY_QUOTA_PAUSE)
@@ -307,9 +353,9 @@ def _org_on(context: HubContext) -> bool:
 
 @router.get("/v1/subscriptions/{id}", auth="browser", right="user", read_resource="subscription")
 async def get_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
-    user, record_id, enabled = user_id(principal), _path(id), _org_on(context)
+    user, record_id, enabled, programs = user_id(principal), _path(id), _org_on(context), _programs_on(context)
     return await _in_transaction(
-        context, lambda c: store.answer(orgowned.manageable(c, record_id, user, enabled=enabled))
+        context, lambda c: store.answer(orgowned.manageable(c, record_id, user, enabled=enabled, programs=programs))
     )
 
 
@@ -320,33 +366,44 @@ async def get_subscription_limits(
     """The history of the limits of an own subscription record, or of one of an organization the caller is an active
     admin of (`refusals.answer`, ADR-1892); another caller's record and an unknown one are `404 not_found`."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
-    after = refusals.checked(cursor)
+    after, programs = refusals.checked(cursor), _programs_on(context)
 
     def work(connection: Any) -> dict[str, Any]:
-        identity = orgowned.manageable(connection, record_id, user, enabled=enabled)
+        identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=programs)
         return refusals.answer(connection, identity, identity.owner.id, after, now)
 
     return await _in_transaction(context, work)
 
 
-def _write_owner(connection: Any, record_id: UUID, user: UUID, org_id: str | None, *, enabled: bool) -> records.Owner:
-    """The owner of a browser write (module docstring): the stored record's owner when the caller manages it, else -
-    a new record - the caller, or the organization `org_id` names while the caller is an active admin of it and the
+def _write_owner(
+    connection: Any, record_id: UUID, user: UUID, org_id: str | None, *, enabled: bool, kind: str, create: bool
+) -> records.Owner:
+    """The owner of a browser write of a record of `kind` (module docstring): the stored record's owner when the caller
+    manages it, else
+    - a new record - the caller, or the organization `org_id` names while the caller is an active admin of it and the
     switch `org_subscriptions` is on (ADR-1892). A stored record of somebody else is written as the caller's, which
-    `records.put_identity` refuses (`409 id_conflict`, as before ADR-1892); the primary record is `403 forbidden`."""
-    stored = records.load_identity(connection, record_id, KIND)
+    `records.put_identity` refuses (`409 id_conflict`, as before ADR-1892), as it does a stored record of another kind;
+    a person's primary record is `403 forbidden`, an organization's primary subscription of the second program is
+    written here like its further ones. A new record of the second program belongs to an organization
+    (`request_invalid`, pointer `/org_id`, without one) and is created only with `create`, the switch
+    `org_program_subscriptions` (`request_invalid`, pointer `/record/header/kind`)."""
+    stored = records.load_subscription(connection, record_id)
     if stored is not None:
-        if stored.primary:
+        if stored.primary and stored.owner.kind == records.USER:
             raise HubError("forbidden")
         try:
-            return orgowned.manageable(connection, record_id, user, enabled=enabled).owner
+            return orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True).owner
         except HubError:
             return records.Owner(user, records.USER)
     if org_id is None:
+        if kind in PROGRAM_KINDS:
+            raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
         return records.Owner(user, records.USER)
     org = UUID(org_id)
     if not enabled or not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         raise HubError("forbidden")
+    if kind in PROGRAM_KINDS and not create:
+        raise HubError("request_invalid", detail={"pointers": ["/record/header/kind"]})
     return records.Owner(org, records.ORG)
 
 
@@ -356,9 +413,15 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
     effects = Effects()
     if body.org_id is not None and not enabled:
         raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
+    kind = _written_kind(context, body.record)
+    create = kind == KIND or _creates_program(context)
+    if kind != KIND and body.use is not None:
+        # the sealed use is the first program's own way to lend a person's record (ADR-090 section 3); an organization's
+        # subscription of the second program serves its organization alone
+        raise HubError("request_invalid", detail={"pointers": ["/use"]})
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
-        owner = _write_owner(connection, record_id, user, body.org_id, enabled=enabled)
+        owner = _write_owner(connection, record_id, user, body.org_id, enabled=enabled, kind=kind, create=create)
         change = records.put_identity(
             connection,
             owner=owner,
@@ -368,16 +431,22 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,
-            kind=KIND,
+            kind=kind,
             org_subscriptions=enabled,
+            create=create,
         )
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
-        account = account_change(connection, user, "credential_changed", now, target=KIND)
-        _decide_again(connection, effects, owner.id, record_id, now)
+        account = account_change(connection, user, "credential_changed", now, target=kind)
+        _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer, and a new epoch of
+    # an organization's key moves the lists with its other records as well (ADR-1963 section 2, option (b))
+    candidate_rows.moved(record=record_id)
+    if owner_id != user:
+        candidate_rows.moved(owner=owner_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {"version": change.version}
@@ -385,36 +454,87 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
 
 @router.delete("/v1/subscriptions/{id}", auth="browser", right="user")
 async def delete_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+    """Remove a record; the answer names its `kind`, so the client says at which provider the login ends also while the
+    record itself is not readable (`multi_agent` off)."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     effects = Effects()
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
-        identity = orgowned.manageable(connection, record_id, user, enabled=enabled)
+    def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
+        # a record is removed whatever the switches of the second program: nothing of it stays behind them
+        identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
-        account = account_change(connection, user, "credential_changed", now, target=KIND)
-        _decide_again(connection, effects, identity.owner.id, record_id, now)
-        return change, account, identity.owner.id
+        # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
+        addresses.clear_for_login(connection, record_id, now)
+        account = account_change(connection, user, "credential_changed", now, target=identity.kind)
+        _decide_again(connection, effects, identity.owner.id, record_id, now, kind=identity.kind)
+        return change, account, identity
 
-    change, account, owner_id = await _in_transaction(context, work)
-    await _after(context, change, owner_id, account)
+    change, account, identity = await _in_transaction(context, work)
+    # committed: the record's rows go with the release that ended, right after the answer (ADR-1963 sections 2 and 6)
+    candidate_rows.moved(record=record_id)
+    await _after(context, change, identity.owner.id, account)
     effects.flush()
-    return {}
+    return {"kind": identity.kind}
+
+
+class AddressBody(BaseModel):
+    """One address of `PUT /v1/subscriptions/{id}/addresses`: sealed for the members of `org_id` under the current
+    epoch of its scope key (04-crypto.md section 4.4d), or `sealed` null when the opened version names no address."""
+
+    model_config = ConfigDict(extra="forbid")
+    org_id: Uuid
+    epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")] | None
+
+
+class AddressesBody(BaseModel):
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the signed header and the
+    signature (`sig`) of the record the writer opened, and its addresses."""
+
+    model_config = ConfigDict(extra="forbid")
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
+    addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
+
+
+@router.put("/v1/subscriptions/{id}/addresses", auth="browser", right="user")
+async def put_subscription_addresses(
+    context: Context, principal: CurrentPrincipal, id: str, body: AddressesBody
+) -> dict[str, Any]:
+    """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
+    section 6c): the owner's client for a person's own record, an active admin's client for a record of the
+    organization; every other caller `404 not_found`; a stored record other than the opened one (another version, or
+    the same version of a record created again) `409 version_conflict`. Appends one row per changed address in one
+    statement."""
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
+    opened = addresses.Opened(body.version, b64u_decode(body.sig))
+    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now=now))
+    return written.body()
 
 
 @router.get("/v1/device/subscriptions", auth="device", right="device_eligible", read_resource="device.subscriptions")
 async def list_device_subscriptions(
-    context: Context, principal: ActiveDevice, *, owner_id: str | None = None
+    context: Context,
+    principal: ActiveDevice,
+    *,
+    owner_id: str | None = None,
+    kind: Literal["claude_subscription", "openai_subscription"] = "claude_subscription",
 ) -> dict[str, Any]:
+    """The metadata of every subscription of the owner of `kind`. The second program's while `multi_agent` is off: an
+    empty list whose notice is cleared all the same, as `GET /v1/device/credentials/{owner}/{kind}` does."""
     device, owner, now = device_id(principal), _path(owner_id or ""), context.clock()
+    served = kind == KIND or _programs_on(context)
 
     def work(connection: Any) -> dict[str, Any]:
         if not holds(connection, device, owner, context.config.platform_root_key):
             raise HubError("not_found")
-        notices.clear(connection, device, owner, KIND, now)
-        return {"subscriptions": [store.subscription_meta(item) for item in store.owner_records(connection, owner)]}
+        notices.clear(connection, device, owner, kind, now)
+        found = store.owner_records(connection, owner, kind) if served else []
+        return {"subscriptions": [store.subscription_meta(item) for item in found]}
 
     return await _in_transaction(context, work)
 
@@ -423,11 +543,13 @@ async def list_device_subscriptions(
     "/v1/device/subscriptions/{id}", auth="device", right="device_eligible", read_resource="device.subscription"
 )
 async def get_device_subscription(context: Context, principal: ActiveDevice, id: str) -> dict[str, Any]:
-    device, record_id = device_id(principal), _path(id)
+    device, record_id, programs = device_id(principal), _path(id), _programs_on(context)
 
     def work(connection: Any) -> dict[str, Any]:
-        identity = records.load_identity(connection, record_id, KIND)
-        if identity is None or not holds(connection, device, identity.owner.id, context.config.platform_root_key):
+        identity = records.load_subscription(connection, record_id)
+        if identity is None or (identity.kind != KIND and not programs):
+            raise HubError("not_found")
+        if not holds(connection, device, identity.owner.id, context.config.platform_root_key):
             raise HubError("not_found")
         return store.answer(identity)
 
@@ -435,20 +557,19 @@ async def get_device_subscription(context: Context, principal: ActiveDevice, id:
 
 
 def _device_write_allowed(
-    connection: Any, record_id: UUID, owner: UUID, device: UUID, now: datetime, *, root_key: bytes
+    connection: Any, found: records.Identity | None, device: UUID, now: datetime, *, root_key: bytes
 ) -> bool:
-    """A write without a request (module docstring): a further subscription of the owner that is re-sealed, renewed by
-    the measuring device or by another central executor that takes the measurement of an owner measured centrally, or
+    """A write without a request (module docstring): a stored further subscription (`found`) that is re-sealed, renewed
+    by the measuring device or by another central executor that takes the measurement of an owner measured centrally, or
     - while the owner is not measured centrally, or by a device of an organization - renewed by the device that wrote
     the stored version."""
-    found = records.load_identity(connection, record_id, KIND)
-    if found is None or found.owner.id != owner or found.primary:
+    if found is None:
         return False
-    # rules 1 to 4 of a write without a request (`renewal.may_renew`); the second program's subscription login takes
-    # only rules 2 and 3 (`renewal.measures_owner`)
+    # rules 1 to 4 of a write without a request (`renewal.may_renew`), for a further subscription of either program; the
+    # second program's primary login takes only rules 2 and 3 (`renewal.measures_owner`)
     return renewal.may_renew(
         connection,
-        owner=owner,
+        owner=found.owner.id,
         device=device,
         epoch=found.epoch,
         header_text=found.header_text,
@@ -463,24 +584,49 @@ async def put_device_subscription(
 ) -> dict[str, Any]:
     device, record_id, now = device_id(principal), _path(id, write=True), context.clock()
     owner_id, enabled, root = UUID(body.owner_id), _org_on(context), context.config.platform_root_key
-    effects = Effects()
+    kind, effects = _written_kind(context, body.record), Effects()
+    program = kind in PROGRAM_KINDS
+
+    def admitted(connection: Any, found: records.Identity | None) -> bool:
+        """The write is one of the module docstring: without a request a re-seal or a renewal, else the login the
+        request asks for - for the second program of exactly the record its `slot` names."""
+        if body.request_id is None:
+            return _device_write_allowed(connection, found, device, now, root_key=root)
+        request = UUID(body.request_id)
+        return authorizes_write(connection, device, owner_id, request_id=request, kind=kind, now=now) and (
+            not program or login_record(connection, request) == record_id
+        )
 
     def work(connection: Any) -> records.Change:
         # an organization's subscription (ADR-1892): a new one only while the switch is on; a stored one is renewed
         # whatever the switch, because the elected device renews it at the provider, which rotates the refresh token,
         # and a refused write would leave the hub with a dead login; the device holds its key
         org = is_org(connection, owner_id)
-        stored = org and records.load_identity(connection, record_id, KIND) is not None
+        # the writer first without a lock, then the owner's lock, which the write takes next anyway, and the writer
+        # again under it: two writers of one organization never both hold its row shared and then both ask for it
+        # exclusively (`PUT /v1/device/credentials/{owner}/{kind}`)
+        if (program and not org) or not writes_for(connection, device, owner_id, root, share=False):
+            raise HubError("forbidden")
+        records.lock_owner(connection, owner_id, records.ORG if org else records.USER)
+        found = records.load_subscription(connection, record_id)
+        if found is not None and found.primary:
+            raise HubError("forbidden")
+        if found is not None and (found.owner.id != owner_id or found.kind != kind):
+            found = None  # no record of this write; `put_identity` refuses the used ID
+        stored = org and found is not None
         if org and not (enabled or stored):
             raise HubError("forbidden")
-        if body.request_id is None:
-            allowed = _device_write_allowed(connection, record_id, owner_id, device, now, root_key=root)
-        else:
-            allowed = authorizes_write(
-                connection, device, owner_id, request_id=UUID(body.request_id), kind=KIND, now=now
-            ) and not _primary(connection, record_id)
-        if not allowed or not writes_for(connection, device, owner_id, root):
+        if not writes_for(connection, device, owner_id, root) or not admitted(connection, found):
             raise HubError("forbidden")
+        # a further subscription of the second program is created only while its switch is on, once per login, and never
+        # again after an admin removed it, also by a login that was open at the removal: judged under the owner's lock,
+        # which the removal holds as well
+        create = not program or (
+            _creates_program(context)
+            and body.request_id is not None
+            and bound_record(connection, UUID(body.request_id)) is None
+            and not (found is None and records.removed(connection, owner_id, record_id))
+        )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_identity(
             connection,
@@ -492,12 +638,26 @@ async def put_device_subscription(
             author=author,
             now=now,
             root_key=context.config.platform_root_key,
-            kind=KIND,
+            kind=kind,
+            create=create,
         )
-        _decide_again(connection, effects, owner_id, record_id, now)
+        if (
+            program
+            and body.request_id is not None
+            and not bind_record(connection, UUID(body.request_id), str(record_id))
+        ):
+            raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        if body.request_id is not None and change.stored:
+            # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
+            # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
+            # idempotent repeat of a login whose version is stored already (an address written since stays)
+            addresses.clear_for_login(connection, record_id, now)
+        _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
         return change
 
     change = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer (ADR-1963)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, [])
     effects.flush()
     return {"version": change.version}
@@ -513,26 +673,54 @@ async def put_device_subscription(
     read_resource="org.subscriptions",
     feature=ORG_SUBSCRIPTIONS,
 )
-async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, org: str) -> Response:
+async def get_org_subscriptions(
+    context: Context, principal: CurrentPrincipal, org: str, *, records: str | None = None
+) -> Response:
     """The organization's subscriptions with reading, state and need, as the owner's list shows its own
-    (`store.rows_for`), its subscription of the second agent program (`program_records`, ADR-1882 as amended on
-    2026-12-21: the sealed record itself, at most one per kind, which an admin's client opens with the organization's
-    key and seals again with every rotation of it), whether its credential key waits for a rotation (`rotation_due`)
-    and which of them wait for an admin's login or check (`owner_requests`, the rule of the tile "Needs a decision",
-    `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every active admin reads the same;
-    anybody else `404 not_found`."""
+    (`store.rows_for`), its subscriptions of the second agent program (`program_records`, ADR-1882 as amended on
+    2026-12-21 and 2026-12-24: the primary one first, then the further ones, each with the same row and the sealed
+    record itself, which an admin's client opens with the organization's key and seals again with every rotation of it;
+    after them its KAS login, ADR-418 as amended on 2026-12-23, `orgkas.listed`), whether its credential key waits for a
+    rotation (`rotation_due`) and which of them wait for an admin's login or check (`owner_requests`, the rule of the
+    tile "Needs a decision", `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every
+    active admin reads the same; anybody else `404 not_found`. With `records=sealed` also every subscription record
+    sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens
+    them in one request, and their addresses sealed for the members with the ones that are due (`addresses`,
+    `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent paired to a
+    platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is
+    left out."""
     user, found, now = user_id(principal), path_id(org), context.clock()
-    root = context.config.platform_root_key
+    root, session = context.config.platform_root_key, session_paired(principal)
+    if records not in (None, "sealed"):
+        raise HubError("request_invalid", detail={"pointers": ["/records"]})
+    sealed = records == "sealed"
+    # a login of the second program can only be started with `multi_agent` on, so only then one of its records asks
+    programs = context.config.features.enabled(MULTI_AGENT)
 
     def work(connection: Any) -> dict[str, Any]:
+        # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
+        # stored after the caller's demotion committed is never served on a right read before it (ADR-418 as amended);
+        # no statement of it takes a row lock (`rotation_due` reads its readers with `share=False`), so an append to
+        # the organization's log after the snapshot began never fails it with a serialization error
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
-        rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
+        held = orgowned.org_records(connection, found)
+        rows, program = orgowned.program_rows(held, store.rows_for(connection, found, now, held))
         due = orgowned.rotation_due(connection, found, root)
-        program = records.org_program_records(connection, found)
-        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
+        if not session:
+            program += orgkas.listed(connection, found)
+        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now, programs=programs)
         return {
             "subscriptions": rows,
             "program_records": program,
+            **(
+                {
+                    "records": orgowned.org_sealed(connection, found),
+                    "addresses": addresses.org_addresses(connection, found),
+                }
+                if sealed
+                else {}
+            ),
             "rotation_due": due,
             "owner_requests": {"count": len(asking), "subscriptions": asking},
         }
@@ -560,17 +748,36 @@ class TransferItemBody(BaseModel):
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
 
 
+Epoch = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
 class RotateBody(BaseModel):
-    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record the
-    organization can hold - its subscriptions, its `github` records and one primary record per kind of
-    `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-21)."""
+    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record of an
+    organization with at most `orgowned.MAX_ROTATED` of them; more, up to every record an organization can hold
+    (`orgowned.MAX_FULL`), are refused there with the reason `rotation_in_parts` (`orgowned.rotate_org`), which says
+    what to do. A longer list is no rotation: the model refuses it at its first item too many and reads no further, so
+    a body of 4 MiB full of empty items costs no validation of each (ADR-1191)."""
 
     model_config = ConfigDict(extra="forbid")
-    epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+    epoch: Epoch
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
-    records: list[dict[str, Any]] = Field(
-        max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_PRIMARY_KINDS)
-    )
+    records: list[dict[str, Any]] = Field(max_length=orgowned.MAX_FULL)
+
+
+class RotationRecordsBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/credentials/rotations/{id}/records` (ADR-1882): one part of the records."""
+
+    model_config = ConfigDict(extra="forbid")
+    epoch: Epoch
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=orgowned.MAX_PART)
+
+
+class RotationFinishBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/credentials/rotations/{id}/finish` (ADR-1882)."""
+
+    model_config = ConfigDict(extra="forbid")
+    epoch: Epoch
+    wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
 
 
 @router.post(
@@ -595,6 +802,7 @@ async def post_subscription_transfer(
             filter_text=body.filter,
             subscriptions=[UUID(item) for item in body.subscriptions],
             now=now,
+            create_further=_creates_program(context),
         )
 
     return await _in_transaction(context, work)
@@ -652,11 +860,21 @@ async def put_subscription_transfer_item(
     if (body.failed is None) == (body.record is None) or (body.record is None) != (body.expected_version is None):
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     effects = Effects()
+    ended: list[str] = []
 
     def work(connection: Any) -> tuple[records.Change | None, UUID | None]:
         if body.failed is not None:
-            orgowned.fail_item(
-                connection, org=found, user=user, transfer_id=transfer, record_id=record_id, reason=body.failed, now=now
+            # the item's state: `failed`, or that of an item that was no longer pending (`orgowned.fail_item`)
+            ended.append(
+                orgowned.fail_item(
+                    connection,
+                    org=found,
+                    user=user,
+                    transfer_id=transfer,
+                    record_id=record_id,
+                    reason=body.failed,
+                    now=now,
+                )
             )
             return None, None
         change = orgowned.put_item(
@@ -670,17 +888,25 @@ async def put_subscription_transfer_item(
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,
+            create_further=_creates_program(context),
         )
-        owner = records.load_identity(connection, record_id, KIND)
-        if owner is not None and change.stored:
+        owner = orgowned.moved_record(connection, record_id)
+        if change.stored and owner.kind == KIND:
             _decide_again(connection, effects, owner.owner.id, record_id, now)
-        return change, None if owner is None else owner.owner.id
+        elif change.stored:
+            # a subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
+            # 2026-12-23): the sessions of the person who held it are decided again right after the answer, as after
+            # any change of an own record; the organization's sessions take it with their next decision
+            # (`agent_hub.models.occasions`), as after a login of the organization's record
+            # (the job's starter is the person whose own record it was or becomes again, `orgowned.put_item`)
+            pending.credential(connection, effects, user, owner.kind, now)
+        return change, owner.owner.id
 
     change, owner_id = await _in_transaction(context, work)
     if change is None:
-        return {"state": "failed"}
-    if owner_id is not None:
-        await _after(context, change, owner_id, [])
+        return {"state": ended[-1]}
+    assert owner_id is not None  # a stored or repeated item names its record's owner
+    await _after(context, change, owner_id, [])
     effects.flush()
     return {"state": "done", "version": change.version}
 
@@ -694,8 +920,9 @@ async def put_subscription_transfer_item(
 )
 async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: str, body: RotateBody) -> dict[str, Any]:
     """Rotate the organization's credential key (`orgowned.rotate_org`): an active admin's client after an admin
-    left."""
+    left; an admin's agent paired to a platform session not while the organization holds its KAS login (`session`)."""
     user, found, now = user_id(principal), path_id(org), context.clock()
+    session = session_paired(principal)
 
     def work(connection: Any) -> records.Rotation:
         return orgowned.rotate_org(
@@ -708,8 +935,74 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
             record_list=body.records,
             now=now,
             root_key=context.config.platform_root_key,
+            session=session,
         )
 
     rotation = await _in_transaction(context, work)
+    # committed: the prepared candidate lists with a record of the organization are built right after the answer
+    candidate_rows.moved(owner=found)
     notices.hint_devices(rotation.devices, found)
     return {"epoch": body.epoch, "records": len(body.records)}
+
+
+@router.post(
+    "/v1/orgs/{org}/credentials/rotations/{id}/records",
+    auth="browser",
+    right="org:admin",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_org_rotation_records(
+    context: Context, principal: CurrentPrincipal, org: str, id: str, body: RotationRecordsBody
+) -> dict[str, Any]:
+    """Upload one part of the records of a rotation of the organization's credential key
+    (`orgowned.put_rotation_records`); the organization's key and records stay as they are."""
+    user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
+    session = session_paired(principal)
+
+    def work(connection: Any) -> int:
+        return orgowned.put_rotation_records(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            rotation=rotation,
+            epoch=body.epoch,
+            record_list=body.records,
+            now=now,
+            session=session,
+        )
+
+    return {"records": await _in_transaction(context, work)}
+
+
+@router.post(
+    "/v1/orgs/{org}/credentials/rotations/{id}/finish",
+    auth="browser",
+    right="org:admin",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_org_rotation_finish(
+    context: Context, principal: CurrentPrincipal, org: str, id: str, body: RotationFinishBody
+) -> dict[str, Any]:
+    """Rotate the organization's credential key with the records uploaded for the rotation
+    (`orgowned.finish_rotation`)."""
+    user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
+    session = session_paired(principal)
+
+    def work(connection: Any) -> tuple[records.Rotation, int]:
+        return orgowned.finish_rotation(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            rotation=rotation,
+            epoch=body.epoch,
+            wraps=body.wraps,
+            now=now,
+            root_key=context.config.platform_root_key,
+            session=session,
+        )
+
+    rotated, count = await _in_transaction(context, work)
+    notices.hint_devices(rotated.devices, found)
+    return {"epoch": body.epoch, "records": count}

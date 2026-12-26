@@ -19,9 +19,19 @@ task `01a2518c-af98-7b51-808d-c693b4c428b2` (ticket number 823, "ADR-538 P4: mov
 functions of #433, #524 and #608 to the central executor"); that finding is handled and fixed there, not here.
 Amended 2026-12-14 (rule E-83): [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 6 decide that for a pull request of a core repository a device's involvement row (ADR-650 section 1) also carries `pull: {repo, number}` in the clear and that the hub reads that pull request's merge state itself;
 by that decision the links, their tags and the conflict watch of this ADR stay as they are for every pull request, and the watch's reports remain the source of the notices to sessions.
+Amended 2026-12-22 (merged and closed pull requests counted as open on the "Pull requests" page): a closed task's link
+without an outcome, whose watch row names a pull request the hub's records tie to the link's own task in a repository
+the hub's reader keeps current, gets the reader's state on its watch row from the hub itself (`watch.reader_ended`, the
+job `contexts.pr_watch_outcomes`) - `merged` or `closed` when the reader keeps it ended, `checking` (open again) when
+the stored state is `closed` and the reader keeps it open again (reopened); a stored `merged` is final.
+No device is asked and nothing is read at GitHub ([KONZEPT E-88](../KONZEPT.md#e-88),
+[E-93](../KONZEPT.md#e-93)), the task stays closed; every other link of a
+closed task keeps its last state and stays open (§4).
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): behind the feature switch `auto_fix_conflicts` the hub orders the fix of a conflict of a task's pull request as priority 1 (its sections 4 to 6), and the assignment item carries `auto_fix {open, fixing}`, whose pull requests get no conflict notice of the device's own (its sections 6 and 13).
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone - no platform commit lands on a task branch, and the conflict watch itself tells every watching session in every live state (`watch.NOTICE`, in the tick of the daemon task `github_pr_watch`), where the summary,
 section 2 and the texts below say "through the keeper" or "the keeper's tick"; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
+Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): a report of `POST /v1/device/pr-watch` starts at most two tasks (five until #2638), the first in the order of its items among those whose start the conditions of this decision allow.
+The report decides them before its locks and again under the task's lock, and a refused task takes no place; it creates the sessions waiting for the scheduler's worker, and the notice of a further allowed task is kept, answered `waits` and started by one of the device's next reports.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -196,6 +206,8 @@ told, if any.
 The hub keeps two times per link: `checked_at`, the newest report that read the pull request (shown,
 and what the hub decides `current` by, `watch.CURRENT_S`, section 5), and `polled_at`, the newest report at all (internal, the order of the
 assignment).
+For a closed task's link the hub also sets both times itself, to the time it writes its reader's state (§4, amendment
+of 2026-12-22).
 A link's first report creates its row (a first `checking` with both times of that report, so the link
 enters the order).
 `checking` changes nothing else at the hub but `polled_at`: a link that cannot be read keeps the time its
@@ -245,8 +257,35 @@ starts no session and audits no `pr.conflict`, so a reopened task's next report 
 Its
 conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
 the hub no longer calls current (older than 15 minutes) fresh through a device.
+It stays so until the hub stores its reader's state of the pull request over it (below).
 A person who writes into the task reopens it as always; its next session
 is told by the watch.
+A closed task's link without an outcome gets its reader's state from the hub (amendment of 2026-12-22,
+`watch.reader_ended`), only for a pull request its watch row names, the hub's records tie to the link's own task and
+the reader keeps current, and only while the stored state is not `merged` and differs from the reader's: the reader's
+`merged` or `closed`, or `checking` (open again) when the stored state is `closed` and the reader keeps the pull
+request open again (reopened); the conflict columns and the reason are cleared.
+A stored `merged` is final; any other such link keeps its last state and stays open, never dropped as finished.
+The write reads its candidates by the partial index `pr_link_watch_reader` of the watch rows that name a pull request
+and are not `merged` (hub migration `20261222225014_pr_link_watch_reader`) and each one's link, task, pull request and
+tie by key, never by a scan of `hub.pr_link_watch` or `hub.pr_link` (ADR-1191).
+Only `hub.core_repo`, the small table of the listed repositories, may be read by a scan (50 rows in one page in the
+timing seed), which the planner prefers to its primary key at that size.
+
+Amended on 2026-12-22 as well (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): a second job of the hub,
+`pulls.linked`, settles the closed tasks' links whose pull request the hub knows in the clear
+(`hub.pr_link_pull`: named by a device's involvement row or by a member) and that have no outcome and no open task
+watches: `merged` or `closed` on its watch row when the hub's state of that pull request says so - the reader's
+(ADR-1137) where the reader holds it current (`agent_hub.pulls.held.READER_HOLDS`), else the job's own read with the
+hub's own installation - and `checking` for a stored `closed` the hub reads open again; a stored `merged` is final.
+It writes the same columns as `watch.reader_ended`.
+Where both jobs take a link (a coordinated core repository the
+reader keeps current, a pull request tied to the link's task) they read the same reader row and each leaves a row
+whose state is its target already, so the second writes nothing; where the reader does not keep a core repository
+current, `watch.reader_ended` takes nothing and `pulls.linked` reads the pull request itself (module docstring of
+`agent_hub.pulls.linked`, "Two jobs").
+The task stays closed, no outcome is booked and nothing is told; a link whose pull request the hub cannot read (no
+installation reaches the repository, a read that fails) keeps its stored state and stays open.
 
 ### 5. Visibility
 
@@ -260,6 +299,8 @@ link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-o
 `current` is the hub's decision, on its own clock, whether the stored state may be shown as it is: `merged` always (it
 never changes), `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old
 (`watch.CURRENT_S`), `checking` never.
+The time counts from `checked_at`: for a closed task's link the hub wrote from its reader (§4, amendment of
+2026-12-22) that is the time of the hub's write, so such a `closed` counts as current for 15 minutes after it.
 The rule lives in the hub alone ([KONZEPT E-58](../KONZEPT.md#e-58): no client
 computes a state rule; the tool compares no time).
 `agent-platform pr list`/`pr show` use a state while `current` is true (`state_source: platform`) and read through a
@@ -349,6 +390,8 @@ The web's rows show the kept state at once and read
 through a device in the background only a link whose kept state is not current, one without one and a kept conflict;
 the hub sends the stream frame `pr_watch` to the readers of a link's workgroup when a report changed what they are
 shown, and a kept state newer than a device's answer wins over it in the row.
+The job `contexts.pr_watch_outcomes` sends the frame as well (amendment of 2026-12-22), after its commit and with
+`untold` null, for each closed task's link whose watch row it wrote from the hub's reader (§4).
 
 ## Amendment (2026-12-12, the bound)
 
@@ -455,6 +498,10 @@ The decision is now:
    so its frame follows the job's. The job never waits for a row (a report without a conflict item locks its links'
    rows before it may want the audit lock, so waiting would deadlock): a link whose row a writer holds at that moment
    is left to the next pass.
+   One writer since the amendment of 2026-12-22 takes no lock of the link's row: the hub's write of a closed task's
+   link from its reader (§4, `watch.reader_ended`) locks only the watch rows it writes, `FOR UPDATE SKIP LOCKED`, so
+   it never waits for a report, and leaves a row another writer holds to its next pass; it writes only links of
+   closed tasks, which this job never audits.
    One query then finds the links audited already, and the lock stays until the
    commit, so a concurrent pass still audits each reason once.
 5. **The task and its owner see it.**
@@ -500,6 +547,9 @@ The decision is now:
    (ADR-1153), and it fixes no obligation before.
    The watch's `closed` of such a link is not booked: a booked link leaves the watch, and its device reports only pull
    requests that ended, so a pull request reopened after the read would stay `closed`.
+   Since the amendment of 2026-12-22 the job first writes the watch row of a closed task's link from the hub's reader
+   (§4); that write books no outcome, completes no task and audits nothing, and it follows the reader when a pull
+   request it wrote `closed` is reopened.
 
 The bound replaces the open end of "Worst-case delay".
 A conflict of a live session on an online device is told within

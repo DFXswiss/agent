@@ -1,7 +1,8 @@
 """U-RUN-model (ADR-775 section 3, LOKI-02, ADR-818): while the hub sends `outside_claims`, a start or resume on an
-ordered access outside Anthropic (DFX access) is claimed at the hub first by the runner's check of the order - a log
-query on another device that this device has not heard of yet refuses the order; without the field, for an Anthropic
-order and for a look at the order nothing is asked; an unanswered claim provisions nothing and the start is tried
+ordered access outside the permitted provider families (DFX access) is claimed at the hub first by the runner's check
+of the order - a log query on another device that this device has not heard of yet refuses the order; without the
+field, for an order of a permitted family and for a look at the order nothing is asked; an unanswered claim provisions
+nothing and the start is tried
 again."""
 
 from __future__ import annotations
@@ -60,7 +61,8 @@ def test_a_start_on_an_ordered_dfx_access_is_claimed_first(
 ) -> None:
     """The hub ordered DFX access (ADR-818); the runner's check claims the start at the hub before it provisions it
     (`model.ordered.outside`): granted, it starts there; refused, the order is refused with `logs_read`; unanswered,
-    the start is tried again (`access.ClaimUnanswered`). An Anthropic order and a look at the order claim nothing."""
+    the start is tried again (`access.ClaimUnanswered`). An order of a permitted family and a look at the order claim
+    nothing."""
     monkeypatch.setattr(ordered, "NEXT_S", 0.0)
     monkeypatch.setattr(ordered, "POLL_S", 0.0)
 
@@ -73,7 +75,9 @@ def test_a_start_on_an_ordered_dfx_access_is_claimed_first(
         async with found.env.pool.connection() as conn:
             assert sent["position"] == await outbox.head(conn)  # the device's outbox position at the claim
         hub.calls.clear()
-        assert (await ordered.resolve(senv, child(3, order()))).label == "subscription"  # Anthropic: not claimed
+        assert (
+            await ordered.resolve(senv, child(3, order()))
+        ).label == "subscription"  # a permitted family: not claimed
         assert ordered.outcome(senv, child(4, on_platform())) is not None  # a look at the order claims nothing
         assert hub.calls == []
         hub.answer = {"granted": False}  # a query of the task ran on another device
@@ -81,7 +85,7 @@ def test_a_start_on_an_ordered_dfx_access_is_claimed_first(
             await ordered.resolve(senv, child(5, on_platform()))
         assert refused.value.reason == access.UNAVAILABLE
         assert (await found.kit.of_kind("access_refused"))[-1]["reason"] == orders.LOGS_READ
-        hub.answer = HubTransportError("unreachable")  # no answer: nothing leaves Anthropic, the start tries again
+        hub.answer = HubTransportError("unreachable")  # no answer: nothing leaves the permitted families
         with pytest.raises(access.ClaimUnanswered) as unanswered:
             await ordered.resolve(senv, child(6, on_platform()))
         assert unanswered.value.reason == access.UNAVAILABLE  # what a caller that does not retry sees

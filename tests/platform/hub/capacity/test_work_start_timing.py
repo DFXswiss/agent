@@ -20,13 +20,18 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
   device is passed and the caller's own device gets the grant.
 - `admission, move`: a new ticket of another idle main session judged in full where every device announced
   `capacity.move`: the hub asks the release of the session to the least occupied device (`rebalance.consider`); once
-  the caller's device asked its releases of the round, the later tries judge the same moves and get the grant.
+  the caller's device asked its releases of the round, the later tries judge the same moves and get the grant. With the
+  switch `central_images` on, each move reads the RAM of the live image builds again under the lock (`room.pick`,
+  `diskroom.IMAGE_MEMORY_SQL`), one statement more; off, none.
 - `admission, targets booked full`: as the last, but every other device books a move that leaves it no room
   (`_BOOKED_FULL`): the admission weighs at most `starts.WEIGHED` targets with their bookings and grants the start on
   the caller's device.
 - `admission, refused by the cap of every work VM` (ADR-2054): a new ticket of the kind `work` above one core while the
   switch `work_vm_one_core_all` is on: the session check and the close of the caller's own ticket, with no placement
-  lock and no task or session row lock, then the answer `impossible` with the reason `cap`.
+  lock and no task or session row lock, then the answer `impossible` with the reason `cap`. It first reads whether the
+  session has a running `test.run` (`starts.TEST_RUNNING`), beside `OPERATIONS` ended ones.
+- `admission, test VM above the cap` (#2481): the same with a running `test.run` of the session on the caller, whose
+  test VM the rule does not cap: judged in full after that read.
 - `admission, no grant, room elsewhere weighed` (ML-18, the record of room elsewhere, `starts._room_elsewhere`): a new
   ticket of an idle main session whose device has 8 GiB of disk now, while every other device has the disk but books a
   move that leaves it no room (`_BOOKED_FULL`) and no device announces `capacity.move`: no move is weighed, the start
@@ -34,6 +39,10 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 - `admission of a subagent, no grant, room elsewhere weighed`: the same for a new ticket of a subagent on the caller
   (`pinned`): the judgement of its own device, then the workgroup's candidates read for the record alone (without a
   turn of the scheduler) and the same `starts.WEIGHED` bookings.
+- `admission, grant beside an open grant` (ML-15, "Several grants per device" of `starts`): the caller reports its
+  measured disk and its free RAM (`_SEVERAL`) and holds the open grant of another session; a new ticket judged in full
+  is granted beside it, after one probe of the open grant and the caller's bookings (`starts._beside`). Before ML-15
+  the same call waited `busy` behind the device's one grant.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
   asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live
@@ -55,6 +64,7 @@ from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import (
@@ -80,9 +90,10 @@ GRANT = frozenset({"grant"})
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-MAINS = 8 * TRIES + 1
-"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the eight
-admission paths of main sessions (the subagents of the ninth are children of the eighth's)."""
+MAINS = 9 * TRIES + 1
+"""The idle main sessions on the caller: one for the renewal and the waiting poll (and the open grant beside which the
+tenth path is granted), one per admission of the nine admission paths of main sessions (the subagents of the ninth
+are children of the eighth's)."""
 _DISK = (
     "UPDATE hub.device SET capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192,"
     " 'workvm_disk_pool_mib', %s, 'workvm_disk_max_mib', CASE WHEN id = %%(caller)s THEN %s ELSE %s END)"
@@ -107,6 +118,17 @@ _DISK_RESTORED = (
 )
 """The disk and the features of the estate before the paths of ML-18 (the pool's disk path, every device with
 `capacity.move`), for the due poll after them."""
+_SEVERAL = (
+    "UPDATE hub.device SET features = array_remove(features, 'capacity.move'), capacity = capacity ||"
+    " jsonb_build_object('disk_container_free_mib', 10485760, 'disk_container_growth_mib', 0) WHERE id = %(caller)s"
+)
+"""ML-15: the caller reports its measured disk (10 TiB free, nothing growing) beside its free RAM, so it may hold
+several grants (`starts.several`), and takes part in no move: every start of the path stays on it."""
+_ONE_AT_A_TIME = (
+    "UPDATE hub.device SET features = array_append(array_remove(features, 'capacity.move'), 'capacity.move'),"
+    " capacity = capacity - 'disk_container_free_mib' - 'disk_container_growth_mib' WHERE id = %(caller)s"
+)
+"""The caller as before `_SEVERAL`, for the due poll after it."""
 CLOSED = 1_000_000
 """Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
 WAITING = 200
@@ -175,6 +197,21 @@ FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id WHERE w.ticket L
 """
 """One live attempt of a placed run per recent grant, placed on the grant's device after its last measurement: the
 reservations count both (`RECENT_GRANTS` grants and as many attempts per device)."""
+OPERATIONS = 200_000
+"""Ended `test.run` operations of the caller's idle sessions: the hub keeps every operation (E-66)."""
+_OPERATIONS = """
+WITH s AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.session WHERE state = 'idle' AND device_id = %(caller)s)
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)
+SELECT gen_random_uuid(), x.org_id, x.wg_id, x.task_id, x.id, x.device_id, x.owner_id, 'test.run', 'succeeded',
+  %(now)s - make_interval(secs => i)
+FROM s CROSS JOIN generate_series(1, %(count)s) i JOIN hub.session x ON x.id = s.a[1 + i %% cardinality(s.a)]
+"""
+_TEST_RUNS = """
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)
+SELECT gen_random_uuid(), x.org_id, x.wg_id, x.task_id, x.id, x.device_id, x.owner_id, 'test.run', 'executing', %(now)s
+FROM hub.session x WHERE x.id = ANY(%(sessions)s::uuid[])
+"""
+"""One running `test.run` per session of the path `admission, test VM above the cap`."""
 VM_HISTORY = 500_000
 """Session VMs the fleet ever had (`hub.vm`): the hub keeps a deleted row, so the history only grows."""
 LIVE_VMS = 3
@@ -253,21 +290,27 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
         connection.execute(_VM_HISTORY, {**values, "count": VM_HISTORY, "live": LIVE_VMS})
         connection.execute(_RUN_HISTORY, {**values, "count": RUN_HISTORY})
         connection.execute(_LIVE_RUNS, values)
+        connection.execute(_OPERATIONS, {**values, "count": OPERATIONS})
         connection.execute(_MEASURED_BEFORE, values)
         connection.execute("UPDATE hub.device SET features = array_remove(features, 'capacity.move')")
-        connection.execute("ANALYZE hub.work_start, hub.vm, hub.device, hub.run_placement")
-    quiet(migrated_db, *SEEDED, "hub.work_start", "hub.vm", "hub.run_placement")
+        connection.execute("ANALYZE hub.work_start, hub.vm, hub.device, hub.run_placement, hub.operation")
+    quiet(migrated_db, *SEEDED, "hub.work_start", "hub.vm", "hub.run_placement", "hub.operation")
     return mains
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_the_central_admission_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
-    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
     mains = _seeded(desk, migrated_db)
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
@@ -347,13 +390,16 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     )
     # every try judged the moves in full; the first ones moved, the rest met the bound of releases per source and round
     assert "moving" in answers["admission, move"], answers
+    # ML-05: each move picked its target under the lock with the image RAM read again (`room.with_image_memory`): one
+    # statement more with the switch on, none off (`central_images.check` below), each call still within the bound
+    assert central_images.moves() > 0
     # every other device books a move that leaves it no room (one open release mark each, Review 1 of #1536); an
     # admission reads the bookings of `WEIGHED` targets, all in vain, and grants the start where it is
     reads = _counted_bookings(monkeypatch)
     admissions("admission, targets booked full", 2, GRANT, _BOOKED_FULL)
     # the unmeasured closes read no bookings, so every read belongs to a measured admission: each one weighed exactly
-    # the bound, all in vain
-    assert len(reads) == TRIES * starts.WEIGHED, len(reads)
+    # the bound, all in vain, in one batch
+    assert reads == [starts.WEIGHED] * TRIES, reads
     monkeypatch.undo()
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     # WORK-DISK: every device reports its disk figures; the caller can never hold 8 cores, the others can later only
@@ -371,6 +417,12 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     object.__setattr__(context, "config", dataclasses.replace(original, features=switches))
     try:
         admissions("admission, refused by the cap of every work VM", 6, frozenset({"impossible"}))
+        testing = mains[1 + 6 * TRIES : 1 + 7 * TRIES]
+        with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
+            connection.execute(_TEST_RUNS, {"now": hub.clock(), "sessions": testing})
+        admissions("admission, test VM above the cap", 9, frozenset({"grant_yield"}), sessions=testing)
+        with seeding(hub.pool) as connection:
+            connection.execute("UPDATE hub.operation SET state = 'succeeded' WHERE state = 'executing'")
     finally:
         object.__setattr__(context, "config", original)
     # ML-18: a start that waits for the disk of its device while the other devices have it records whether one of them
@@ -382,7 +434,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     admissions(
         "admission of a subagent, no grant, room elsewhere weighed", 8, frozenset({"waiting"}), sessions=subagents
     )
-    assert len(reads) == 2 * TRIES * starts.WEIGHED, len(reads)
+    assert reads == [starts.WEIGHED] * (2 * TRIES), reads  # one batch of the bound per judgement
     monkeypatch.undo()
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     with hub.pool.connection() as connection, connection.transaction():
@@ -393,6 +445,15 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
             (mains[1 + 7 * TRIES : 1 + 8 * TRIES] + subagents, scene.device.id),
         ).fetchone()
     assert recorded == (2 * TRIES, 2 * TRIES), recorded  # every judgement recorded, false: all booked full
+    # ML-15: the caller may hold several grants; each try is judged in full and granted beside the open grant of the
+    # first session's ticket 5, which stays open for the whole path
+    with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
+        connection.execute(_SEVERAL, {"caller": scene.device.id})
+    assert post(first, 5) == "grant"
+    admissions("admission, grant beside an open grant", 9, GRANT, sessions=mains[1 + 8 * TRIES : 1 + 9 * TRIES])
+    post(first, 5, "close")
+    with seeding(hub.pool) as connection:
+        connection.execute(_ONE_AT_A_TIME, {"caller": scene.device.id})
     with hub.pool.connection() as connection:
         started = time.perf_counter()
         waits = starts.waiting(connection, [scene.device.id], hub.clock())
@@ -412,6 +473,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     at_hub("due poll", lambda _index: post(first, 4), frozenset({"waiting"}), due)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 def _reservations(hub: Any) -> None:
@@ -459,15 +521,22 @@ def _subagents(desk: Desk, parents: list[str]) -> list[str]:
 
 
 def _counted_bookings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """From now on every read of a device's bookings (`room.booked_mib`) appends to the returned list."""
+    """From now on every batch of bookings read (`room.booked_many`) appends the number of its devices to the returned
+    list; a read of one device's bookings on its own (`room.booked_mib`, one round of statements per moving task booked
+    there) fails the scene (ADR-1191)."""
     reads: list[int] = []
-    booked_mib = room.booked_mib
+    booked_many = room.booked_many
 
-    def counted(*args: Any, **options: Any) -> int:
-        reads.append(1)
-        return booked_mib(*args, **options)
+    def counted(*args: Any, **options: Any) -> dict[str, int]:
+        found = booked_many(*args, **options)
+        reads.append(len(found))
+        return found
 
-    monkeypatch.setattr(room, "booked_mib", counted)
+    def single(*_args: Any, **_options: Any) -> int:
+        raise AssertionError("an admission reads its bookings in batches (`room.booked_many`)")
+
+    monkeypatch.setattr(room, "booked_many", counted)
+    monkeypatch.setattr(room, "booked_mib", single)
     return reads
 
 

@@ -1,0 +1,478 @@
+"""`scripts/response_times_touched.py` finds the endpoints whose handler, or code the handler calls itself, a change
+changes, and `scripts/measure_response_time.py` finds the tests of one endpoint and enters its measurement alone."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import logging
+import subprocess
+import sys
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
+OLD, NEW = "2026-12-24T08:00:00.000Z", "2026-12-24T12:00:00.000Z"
+
+
+def load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"{name}_under_test", ROOT / "scripts" / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+touched = load("response_times_touched")
+measure = load("measure_response_time")
+
+ROUTES = "src/hub/routes.py"
+STORE = "src/hub/store.py"
+DEEP = "src/hub/deep.py"
+NEAR = "src/hub/near/by.py"
+TREE = {
+    ROUTES: '''import asyncio
+
+from hub.passed_on import helper as named
+
+from . import store
+from .near.by import beside
+
+
+def one() -> None:
+    """The first."""
+    store.read(1)
+
+
+async def two() -> None:
+    await asyncio.to_thread(store.listed, 1)
+
+
+def three() -> None:
+    named()
+
+
+def four() -> None:
+    unknown.call()
+    beside()
+''',
+    "src/hub/__init__.py": "",
+    "src/hub/near/__init__.py": "",
+    NEAR: """from ..deep import other
+
+
+def beside() -> int:
+    return 5
+
+
+def five() -> int:
+    return other()
+""",
+    "src/hub/passed_on.py": "from hub.deep import helper\n",
+    STORE: """from hub import deep
+
+
+def read(number: int) -> int:
+    return deep.inner(number)
+
+
+def listed(number: int) -> int:
+    return number
+""",
+    DEEP: """def inner(number: int) -> int:
+    return number
+
+
+def helper() -> int:
+    return 1
+
+
+def other() -> int:
+    return 3
+""",
+}
+SERVED = {f"GET /{name}": touched.Place(ROUTES, name) for name in ("one", "two", "three", "four")}
+SERVED["GET /five"] = touched.Place(NEAR, "five")
+
+
+def files(tmp_path: Path) -> Path:
+    for path, text in TREE.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after", "expected"),
+    [
+        (ROUTES, "store.read(1)", "store.read(2)", ["GET /one"]),  # the handler itself
+        (STORE, "deep.inner(number)", "deep.inner(0)", ["GET /one"]),  # what it calls, one step
+        (STORE, "    return number\n", "    return 0\n", ["GET /two"]),  # what it hands to a call
+        (DEEP, "return 1", "return 2", ["GET /three"]),  # a name another module passes on
+        (NEAR, "return 5", "return 6", ["GET /four"]),  # a relative import
+        (DEEP, "return 3", "return 4", ["GET /five"]),  # one of the package above
+        (DEEP, "return number", "return 0", []),  # two steps away
+        (ROUTES, '"""The first."""', '"""Changed."""', []),  # a docstring
+        (ROUTES, "    store.read(1)", "    # said\n    store.read(1)", []),  # a comment
+    ],
+)
+def test_an_endpoint_is_touched_by_its_handler_and_one_step(
+    tmp_path: Path, path: str, before: str, after: str, expected: list[str]
+) -> None:
+    root = files(tmp_path)
+    assert before in TREE[path]
+    base = touched.Files(root, {path: TREE[path].replace(before, after)})
+    assert touched.touched(SERVED, touched.Files(root), base, [path]).touched == expected
+
+
+def test_a_new_file_and_a_new_endpoint_are_touched(tmp_path: Path) -> None:
+    root = files(tmp_path)
+    head = touched.Files(root)
+    new = touched.touched(SERVED, head, touched.Files(root, {STORE: None}), [STORE])
+    assert new.touched == ["GET /one", "GET /two"]
+    assert touched.touched(SERVED, head, head, [], ["GET /four", "GET /elsewhere"]).touched == ["GET /four"]
+
+
+def test_shared_code_is_named_and_touches_nothing(tmp_path: Path) -> None:
+    root = files(tmp_path)
+    served = {f"GET /{number}": touched.Place(ROUTES, "one") for number in range(touched.SHARED + 1)}
+    base = touched.Files(root, {STORE: TREE[STORE].replace("deep.inner(number)", "0")})
+    report = touched.touched(served, touched.Files(root), base, [STORE])
+    assert report == touched.Report([], {touched.Place(STORE, "read"): touched.SHARED + 1})
+    text = touched.written(report, touched.Rows([], {}, {}, {}))
+    assert text.startswith(
+        "Response times: 0 touched endpoints, 0 not measured again, 0 ignored\nChanged shared code (more than 10 "
+    )
+    assert text.endswith(f"- {STORE} read: 11 endpoints")
+
+
+def test_only_a_newer_measurement_than_the_base_has_counts() -> None:
+    rows = touched.times.read(f"{HEADER}GET /a,1.0,{NEW}\nGET /b,1.0,{OLD}\nGET /c,0,0\nGET /d,1.0,{OLD}\n")
+    before = touched.times.read(f"{HEADER}GET /a,1.0,{OLD}\nGET /b,1.0,{OLD}\nGET /c,0,0\nGET /d,0,0\n")
+    report = touched.Report(["GET /a", "GET /b", "GET /c", "GET /d", "GET /e"], {})
+    assert touched.missing(report, rows, before) == ["GET /b", "GET /c", "GET /e"]
+
+
+def test_every_endpoint_of_the_hub_has_a_handler_the_check_finds() -> None:
+    served = touched.handlers()
+    assert served.keys() == touched.times.endpoints()
+    here = touched.Files(ROOT)
+    # a handler made by a function (`make.<locals>.page`) or by the framework is no function at the top of a file
+    lost = {
+        place for place in served.values() if "." not in place.name and place.name not in here.functions(place.path)
+    }
+    assert lost == set()
+
+
+def git(root: Path, *args: str) -> None:
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+    subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
+
+
+def test_the_check_compares_with_the_base_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = files(tmp_path)
+    routes = root / touched.times.ROUTES
+    routes.mkdir(parents=True)
+    head = "| Method | Path | Auth | Kind | State |\n|---|---|---|---|---|\n"
+    for name in ("one", "two", "three"):
+        (routes / f"GET_{name}.md").write_text(head + f"| GET | `/{name}` | anon | plain | not measured |\n", "utf-8")
+    file = root / touched.times.FILE.relative_to(touched.times.ROOT)
+    file.parent.mkdir(parents=True)
+    file.write_text(f"{HEADER}GET /one,1.0,{OLD}\nGET /three,0,0\nGET /two,0,0\n", "utf-8")
+    monkeypatch.setattr(touched, "handlers", lambda: SERVED)
+    assert touched.main([], root) == 2
+    assert "not judged" in capsys.readouterr().err
+    git(root, "init", "-q")
+    git(root, "add", ".")
+    git(root, "commit", "-q", "-m", "base")
+    git(root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert touched.main([], root) == 0
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    (routes / "GET_four.md").write_text(head + "| GET | `/four` | anon | plain | not measured |\n", "utf-8")
+    capsys.readouterr()
+    assert touched.main(["--list"], root) == 0
+    assert capsys.readouterr().out == "GET /four\nGET /one\n"
+    assert touched.main([], root) == 1
+    out = capsys.readouterr().out
+    assert "- GET /one: NOT MEASURED AGAIN" in out
+    assert '  python scripts/measure_response_time.py "GET /four"' in out
+    file.write_text(f"{HEADER}GET /four,100.1,{NEW}\nGET /one,1.0,{NEW}\nGET /three,0,0\nGET /two,0,0\n", "utf-8")
+    assert touched.main(["--base", "HEAD"], root) == 0
+    assert "- GET /four: measured again, 100.1 ms, over 100 ms" in capsys.readouterr().out
+
+
+def test_an_ignored_row_is_named_and_holds_nothing_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / touched.times.FILE.relative_to(touched.times.ROOT)
+    file.parent.mkdir(parents=True)
+    (tmp_path / touched.times.ROUTES).mkdir(parents=True)
+    (tmp_path / touched.times.ROUTES / "GET_a.md").write_text("", "utf-8")
+    file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\n", "utf-8")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    report = touched.Report(["GET /a"], {})
+    monkeypatch.setattr(touched, "handlers", dict)
+    monkeypatch.setattr(touched, "touched", lambda *_: report)
+    now = datetime.now(UTC)
+
+    def judged(until: datetime | str, name: str = "a", row: str = "0,0") -> tuple[int, str]:
+        until = until if isinstance(until, str) else f"{until:{touched.times.UNTIL}}"
+        rows = {"a": "0,0,", "b": "0,0,"} | {name: f"{row},{until}"}
+        file.write_text(HEADER + "".join(f"GET /{key},{value}\n" for key, value in rows.items()), "utf-8")
+        return touched.main(["--base", "HEAD"], tmp_path), capsys.readouterr().out
+
+    day = timedelta(days=1)
+    until = f"{now + 7 * day:{touched.times.UNTIL}}"
+    assert judged(until) == (
+        0,
+        "Response times: 1 touched endpoints, 1 not measured again, 1 ignored\n"
+        f"- GET /a: NOT MEASURED AGAIN, ignored until {until}\n",
+    )
+    assert (
+        f"- GET /a: measured again, 900.0 ms, over 100 ms, ignored until {until}\n"
+        in judged(until, row=f"900.0,{NEW}")[1]
+    )
+    assert judged("")[0] == judged(now - day)[0] == 1
+    for value, words in ((now + 31 * day, "ignored for over 30 days"), ("soon", "with an unreadable ignored_until")):
+        for name in ("a", "b"):  # of a row the change does not touch as well
+            code, text = judged(value, name, f"1.0,{NEW}")
+            assert (code, f"- GET /{name}: {words}\n" in text) == (1, True)
+
+
+HUB_TEST = """import pytest
+
+PATH = "/v1/things"
+
+MARK
+
+
+def call(client, thing):
+    return client.get(f"/v1/things/{thing}/parts?all=1")
+
+
+class TestThings:
+    def test_through_a_helper(self, client):
+        assert call(client, 1)
+
+    def test_other(self, client):
+        assert client.post("/v1/other")
+
+
+def test_constant(client):
+    assert client.post(PATH)
+""".replace("MARK", "pytestmark = pytest.mark.timing")
+"""The mark is put in here: at the start of a line, `scripts/affected_tests.py` would count this file as timing."""
+
+
+def test_the_tests_of_an_endpoint_the_timed_ones_first(tmp_path: Path) -> None:
+    directory = tmp_path / measure.TESTS
+    directory.mkdir(parents=True)
+    (directory / "test_b.py").write_text(HUB_TEST, "utf-8")
+    (directory / "test_a.py").write_text('def test_plain(client):\n    client.get("/v1/things/7/parts")\n', "utf-8")
+    (directory / "test_c.py").write_text('def test_none(client):\n    client.get("/v2")\n', "utf-8")
+    here = "tests/platform/hub"
+    assert measure.candidates("GET /v1/things/{thing}/parts", tmp_path) == [
+        f"{here}/test_b.py::TestThings::test_through_a_helper",
+        f"{here}/test_a.py::test_plain",
+    ]
+    assert measure.candidates("POST /v1/things", tmp_path) == [f"{here}/test_b.py::test_constant"]
+    assert measure.candidates("GET /v1/thing", tmp_path) == []
+
+
+def test_an_endpoint_with_a_line_is_measured_by_its_line_alone(tmp_path: Path) -> None:
+    directory = tmp_path / measure.TESTS
+    (directory / "calls").mkdir(parents=True)
+    (directory / "test_b.py").write_text(HUB_TEST, "utf-8")
+    line = 'def test_of(endpoint):\n    return "test_line[1]" if endpoint == "POST /v1/things" else None\n'
+    (tmp_path / measure.LINES).write_text(line, "utf-8")
+    assert measure.candidates("POST /v1/things", tmp_path) == [f"{measure.CALLS}test_line[1]"]
+    assert measure.candidates("POST /v1/other", tmp_path) == [
+        "tests/platform/hub/test_b.py::TestThings::test_other",
+    ]
+
+
+def test_every_line_belongs_to_an_endpoint_of_the_hub() -> None:
+    """And runs the test of its own endpoint: no line is left behind when a route goes."""
+    lines = measure.loaded(measure.ROOT / measure.LINES)
+    named = [*lines.CALLS, *lines.PAGES]
+    assert set(named) <= measure.times.endpoints()
+    assert len(named) == len(set(named))
+    for endpoint in lines.CALLS:
+        assert measure.line_of(endpoint) == f"{measure.CALLS}test_the_call_is_answered[{endpoint}]"
+    assert {measure.line_of(endpoint) for endpoint in lines.PAGES} == {f"{measure.CALLS}test_the_pages_are_answered"}
+
+
+def test_without_the_packages_of_the_tests_the_run_names_what_to_install(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def loaded(file: Path) -> ModuleType:
+        raise ModuleNotFoundError("No module named 'agent_hub'")
+
+    monkeypatch.setattr(measure, "loaded", loaded)
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--dry-run"]) == 2
+    assert "pip install -e '.[platform,platform-test]'" in capsys.readouterr().err
+
+
+@contextlib.contextmanager
+def no_server() -> Iterator[str]:
+    yield "postgresql://none"
+
+
+def request(at: str, route: str, ms: str) -> str:
+    return f"{at} hub.request method=GET route={route} kind=plain status=200 ms={ms} budget=ok statements=1 db_ms=1.0"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (0, False, "7.5", ""),
+        (1, False, "120.0", ", over 100 ms"),
+        (0, True, "7.5", ""),  # an earlier test failed before it got an answer
+    ],
+)
+def test_the_first_test_that_reaches_the_endpoint_decides_and_only_its_row_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[int, bool, str, str],
+) -> None:
+    code, red, ms, over = case
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\n", "utf-8")
+    ran: list[str] = []
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        ran.append(test)
+        if test == "second":
+            log.write_text(request(NEW, "/a", ms) + "\n" + request(NEW, "/b", "1.0") + "\n", "utf-8")
+            return code
+        return 1 if red and test == "first" else 0
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first", "second", "third"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b"})
+    assert measure.main(["GET /a", "--file", str(file)]) == (1 if red else code)
+    assert ran == ["first", "second"]
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,{ms},{NEW},\nGET /b,0,0,\n"
+    said = capsys.readouterr()
+    assert said.err.splitlines() == [f"the test failed: {test}" for test in (["first"] * red + ["second"] * code)]
+    assert said.out == (f"GET /a: {ms} ms{over}, measured {NEW} in second\n" + request(NEW, "/a", ms) + "\n")
+
+
+@pytest.mark.parametrize("failing", ["", "start", "stop"])
+def test_the_server_is_stopped_and_its_directory_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failing: str
+) -> None:
+    """A start that fails is no measurement and is stopped as well; a stop that fails never takes a measurement back."""
+    calls: list[str] = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(command[-1])
+        return subprocess.CompletedProcess(command, int(command[-1] == failing), stderr=b"why")
+
+    monkeypatch.setattr(measure, "programs", lambda: tmp_path)
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    monkeypatch.setattr(measure.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(measure.tempfile, "tempdir", str(tmp_path))
+    if failing == "start":
+        with pytest.raises(measure.Unmeasured, match="why"), measure.server():
+            pytest.fail("the server did not start")
+    else:
+        with measure.server() as address:
+            assert address.startswith("postgresql://postgres@127.0.0.1:")
+    assert calls == ["--locale=C", "start", "stop"]
+    assert list(tmp_path.iterdir()) == []
+    assert ("the server was not stopped" in capsys.readouterr().err) == (failing == "stop")
+
+
+def test_what_was_not_measured_is_said_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "times.csv"
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", lambda test, postgres, log: 0)
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: [])
+    assert measure.main(["GET /none", "--file", str(file)]) == 2
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    assert measure.main(["GET /a", "--dry-run"]) == 0
+    assert capsys.readouterr().out == "first\n"
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    assert f"no successful answer in the 1 tests that name it: add a line to {measure.LINES}" in capsys.readouterr().err
+    assert not file.exists()
+
+
+def test_a_measurement_older_than_the_row_is_not_said_to_be_entered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,1.0,{NEW}\n", "utf-8")
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(OLD, "/a", "2.0") + "\n", "utf-8")
+        return 0
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    said = capsys.readouterr()
+    assert (said.out, "holds a newer row" in said.err) == ("", True)
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,1.0,{NEW},\n"
+
+
+def test_a_line_whose_call_fails_is_no_measurement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An answer the hub gave while the state was prepared is not the call of the line."""
+    file = tmp_path / "times.csv"
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(NEW, "/a", "1.0") + "\n", "utf-8")
+        return 1
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: [f"{measure.CALLS}test_the_call_is_answered[GET /a]"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    assert "was not answered as the line says" in capsys.readouterr().err
+    assert not file.exists()
+
+
+def test_the_recorder_writes_only_successful_answers_in_the_form_the_file_takes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "log"
+    monkeypatch.setenv("AGENT_RESPONSE_TIMES_LOG", str(log))
+    recorder = load("response_times_recorder")
+    logger = logging.getLogger("agent_hub.timing")
+    before = (logger.level, list(logger.handlers))
+    try:
+        recorder.pytest_configure()
+        for route, status in (("/a", 200), ("/b", 404), ("/c", 101)):
+            logger.info(
+                "hub.request method=GET route=%s kind=plain status=%d ms=1.5 budget=ok statements=1 db_ms=1.0",
+                route,
+                status,
+            )
+    finally:
+        logger.setLevel(before[0])
+        logger.handlers[:] = before[1]
+    found, skipped = measure.times.newest(log.read_text("utf-8").splitlines())
+    assert (sorted(found), skipped) == (["GET /a", "GET /c"], 0)

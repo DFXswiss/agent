@@ -72,8 +72,10 @@ RULE_NAMES = frozenset(
     {"task", "repo", "branch", "app", "registry", "image", "tag", "cpus", "timeout_seconds", "max_bytes"}
 )
 TIMEOUT_DEFAULT = 3600
-TIMEOUT_RANGE = (60, 21600)
-"""The time limit of a build in seconds, within the bounds of a check's `timeout_seconds`."""
+TIMEOUT_RANGE = (60, 5280)
+"""The time limit of a build in seconds, within the bounds of a check's `timeout_seconds`: at most the work time of the
+build's VM, 90 minutes from its allocation less 60 s for the output and 60 s for the deletion
+(`agent_hub.sessions.run_lifetime.TIMEOUT_MAX_SECONDS`, ADR-1849); a larger one is `build_rule_invalid`, never cut."""
 MAX_BYTES_DEFAULT = 8 * 1024**3
 MAX_BYTES_RANGE = (1024**2, 64 * 1024**3)
 """The bound of a build's image archive in bytes."""

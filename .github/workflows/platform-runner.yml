@@ -1,5 +1,6 @@
-# Platform test suite (docs/platform/spec/07-testing.md section 8; ADR-552: the tests of this public repository run on
-# GitHub-hosted runners, never in a work VM). The tests of tests/platform run in shards on ubuntu, each with four xdist
+# Platform test suite (docs/platform/spec/07-testing.md section 8; ADR-552: the required checks of this public
+# repository run on GitHub-hosted runners, and a session runs its own tests in a test VM of `test.run`, #2265).
+# The tests of tests/platform run in shards on ubuntu, each with two xdist
 # workers, except the tests marked `timing`, which run one at a time in the job `timing`, and the tests of
 # tests/platform/tool/realhub, which run in the job `realhub` with two workers per part; the Linux-only guest tests run
 # in the reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
@@ -8,18 +9,43 @@
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
-# them starts a gate job either. On the newest staging head a person starts it through the release suites
-# (platform-release-suites.yml, ADR-1065 section 11).
+# them starts a gate job either. An ordered run of all heavy suites on develop calls this one (heavy-results.yml,
+# ADR-2559); what a pull request runs says
+# "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
 # everything: the shards the whole suite needs, the Linux guest tests and the whole coverage gate.
+#
+# The input `storage_comparison` turns a manual run into a measurement: the test files it names run twice on the same
+# commit, once with the test database on the runner's disk `/mnt` as always and once in memory (the runner's tmpfs
+# `/dev/shm`), and nothing else runs. Of a file with a test marked `timing` only the tests with that mark run, in the job
+# `timing`; its other tests run in no part. Every other file runs in the job `realhub`, whose command and two workers are
+# those of a shard. An input of blanks alone fails in `plan`. Every limit holds in both. Such a run is no result
+# of the suite: `combine` fails in it, because the shards did not run, it posts no commit status, and no run of
+# heavy-results.yml enters its reports. Its red check runs stay on the commit it ran on, so that commit is never a pull
+# request's head.
 name: platform-runner
+# a storage comparison has a title of its own, so nobody takes it for a run of the suite
+run-name: ${{ inputs.storage_comparison && 'platform-runner storage comparison' || 'platform-runner' }}
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
+    inputs:
+      storage_comparison:
+        description: Test files to run once with the database on disk and once in memory (empty - the whole suite)
+        required: false
+        default: ""
+        type: string
+  # heavy-results.yml calls it when a person orders a run of the heavy suites (ADR-2559)
   workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -27,7 +53,7 @@ permissions:
 # one group per branch: a newer manual run of the same branch cancels the older one
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
-  # of the release suites into the caller's group
+  # of heavy-results.yml into the caller's group
   group: platform-runner-${{ github.ref }}
   cancel-in-progress: true
 
@@ -35,6 +61,9 @@ jobs:
   plan:
     # what the suite tests (scripts/ci_plan.py platform): for a manual run everything
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -52,12 +81,12 @@ jobs:
     steps:
       # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
       - name: Report the dispatched run as a commit status
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -85,6 +114,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -94,15 +124,16 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          STORAGE_COMPARISON: ${{ inputs.storage_comparison }}
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -137,17 +168,32 @@ jobs:
     # SHARD_SECONDS, which `plan` computes from the table on every run (scripts/affected_tests.py whole_suite_shards, at
     # most MAX_SHARDS): on 9 December runners differed 1.6 times in speed, and on 14 December a pinned count of
     # twenty-eight shards no longer held the suite, and all of them ran out.
+    # Two xdist workers per shard (scripts/affected_tests.py SHARD_WORKERS), as in the job `realhub`: with four beside
+    # the PostgreSQL service on the four CPUs, the release suites of staging 43e2a805 (run 51277376431) measured
+    # `COMMIT` and the pool's reset at 100 to 600 ms against the 100 ms statement budget, at a load of up to 6.1. A shard
+    # holds half the worker-seconds instead (SHARD_SECONDS 180, 90 per worker as before), so it takes no longer, and
+    # `plan` computes about twice the shards of four workers (133 instead of 67 at develop 5d985088, a figure that grows
+    # with the suite). The budget stays as it is.
+    # A test file above SHARD_SECONDS runs in pieces of its tests in several shards (PYTEST_SHARD_SPLIT below): alone
+    # in a shard of two workers it would give each worker more than 90 worker-seconds (five files of 201 to 302).
     # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages.
     needs: [plan]
+    # no shard only in a storage comparison
+    if: ${{ needs.plan.outputs.shards != '0' }}
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shard_list) }}
     services:
@@ -176,12 +222,16 @@ jobs:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       PYTEST_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
       PYTEST_SHARD_REPORT: shard-times.json
+      # SHARD_SECONDS of scripts/affected_tests.py: a test file above it is dealt out in pieces of its tests
+      # (scripts/pytest_shard.py deal), as `plan` counted them, so no shard holds more than 90 per worker
+      PYTEST_SHARD_SPLIT: "180"
       TARGETS: ${{ needs.plan.outputs.targets }}
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           # test_legacy_untouched compares with origin/develop.
           fetch-depth: 0
           persist-credentials: false
@@ -239,12 +289,12 @@ jobs:
             awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
           done
       # the tests marked `timing` run in the job `timing`, never next to the other workers of a shard; the tests of
-      # tests/platform/tool/realhub run in the job `realhub` (REALHUB), never in a shard
+      # tests/platform/tool/realhub run in the job `realhub` (REALHUB), never in a shard; two workers (SHARD_WORKERS)
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
-          --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
+          --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
           --ignore=tests/platform/tool/realhub
-          -m "not linux and not live and not timing" $TARGETS
+          -m "not linux and not live and not timing" --junitxml=results.xml $TARGETS
       # the measured seconds per test file, also of a shard that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -252,6 +302,13 @@ jobs:
           if [ -f shard-times.json ]; then
             { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-runner-${{ matrix.shard }}
+          path: results.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-runner-${{ matrix.shard }}
@@ -260,12 +317,12 @@ jobs:
           if-no-files-found: error
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -309,12 +366,17 @@ jobs:
     if: ${{ needs.plan.outputs.realhub_count != '0' }}
     name: platform realhub ${{ matrix.part }}/${{ needs.plan.outputs.realhub_count }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.realhub_parts) }}
     services:
@@ -325,9 +387,10 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 127.0.0.1:55432:5432
-        # as the shards (#1643): the data directory, with the WAL in it, on the runner's local resource disk `/mnt`
+        # as the shards (#1643): the data directory, with the WAL in it, on the runner's local resource disk `/mnt`;
+        # only the parts of a storage comparison name a `pgdata` of their own (scripts/ci_plan.py COMPARED)
         volumes:
-          - /mnt/pgdata:/var/lib/postgresql/data
+          - ${{ matrix.pgdata || '/mnt/pgdata' }}:/var/lib/postgresql/data
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -343,6 +406,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -396,7 +460,17 @@ jobs:
         run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
-          -m "not linux and not live and not timing" $REALHUB_TARGETS
+          -m "not linux and not live and not timing" --junitxml=results.xml $REALHUB_TARGETS
+      # observability of a storage comparison only: the file system that held the data, and beside every `hub.statement`
+      # line of the tests the server's own time for the same statement (scripts/slow_statements.py)
+      - name: The storage and the server's time of the hub's slow statements
+        if: ${{ always() && matrix.pgdata }}
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
+          docker logs "$POSTGRES" > postgres.log 2>&1
+          python scripts/slow_statements.py results.xml postgres.log
       # the measured seconds per test file, also of a part that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -404,6 +478,13 @@ jobs:
           if [ -f shard-times.json ]; then
             { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-runner-realhub-${{ matrix.part }}
+          path: results.xml
+          if-no-files-found: warn
       # named like a shard's, so `combine` takes it with the shards' coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -413,12 +494,12 @@ jobs:
           if-no-files-found: error
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -452,7 +533,7 @@ jobs:
     # 4-CPU machine measured 120 to 710 ms, and a seed of a volume test ran past its 180 s. Here they run one at a time
     # (`-n 0`), on a runner of their own, in the parts `plan` computes (`timing_parts`, scripts/affected_tests.py
     # timing_parts): only the test files that hold a test marked `timing`, dealt out by their measured seconds in
-    # tests/platform/timing_seconds.json within TIMING_SECONDS (180 s; the count of parts follows from the table on every run, 21 parts of 165 to 174 s at
+    # the table directory tests/platform/timing_seconds/ within TIMING_SECONDS (180 s; the count of parts follows from the table on every run, 21 parts of 165 to 174 s at
     # develop f25cb661), so a part
     # collects only its own files and stays below 6 minutes with its setup, 3 short of its limit of 9 (unchanged). Every
     # file with a test marked `timing` runs in exactly one part. In run 49664884862 three fixed parts dealt by the shard table each collected a third of the suite
@@ -464,12 +545,17 @@ jobs:
     if: ${{ needs.plan.outputs.timing_count != '0' }}
     name: platform timing ${{ matrix.part }}/${{ needs.plan.outputs.timing_count }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.timing_parts) }}
     services:
@@ -487,8 +573,9 @@ jobs:
         # images/ubuntu/scripts/build/configure-environment.sh); a VM without one leaves `/mnt` on the OS disk, as
         # before. Every durability setting stays as it is (fsync, synchronous_commit, full_page_writes, wal_level): the
         # step "The disks of the test database" prints which disk holds the data and the sync latency of both.
+        # Only the parts of a storage comparison name a `pgdata` of their own (scripts/ci_plan.py COMPARED).
         volumes:
-          - /mnt/pgdata:/var/lib/postgresql/data
+          - ${{ matrix.pgdata || '/mnt/pgdata' }}:/var/lib/postgresql/data
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -504,6 +591,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -559,10 +647,20 @@ jobs:
           set +e
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
             --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 0 --durations=0 \
-            -m "timing and not linux and not live" $TIMING_TARGETS
+            -m "timing and not linux and not live" --junitxml=results.xml $TIMING_TARGETS
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
+      # observability of a storage comparison only: the file system that held the data, and beside every `hub.statement`
+      # line of the tests the server's own time for the same statement (scripts/slow_statements.py)
+      - name: The storage and the server's time of the hub's slow statements
+        if: ${{ always() && matrix.pgdata }}
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
+          docker logs "$POSTGRES" > postgres.log 2>&1
+          python scripts/slow_statements.py results.xml postgres.log
       # whether the runner swapped during the tests (its swap file shares `/mnt` with the service's data directory):
       # the counters against those of the step "The disks of the test database"
       - name: Swap during the tests
@@ -570,13 +668,20 @@ jobs:
         run: |
           swapon --show
           grep -E '^(pswpin|pswpout) ' /proc/vmstat
-      # the measured seconds per test file, also of a part that ran out of time: tests/platform/timing_seconds.json
+      # the measured seconds per test file, also of a part that ran out of time: the table directory tests/platform/timing_seconds/
       - name: Seconds per test file
         if: always()
         run: |
           if [ -f shard-times.json ]; then
             { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-timing-${{ matrix.part }}
+          path: results.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-timing-${{ matrix.part }}
@@ -585,12 +690,12 @@ jobs:
           if-no-files-found: warn
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -626,6 +731,8 @@ jobs:
       contents: read
       statuses: write
     uses: ./.github/workflows/platform-guest-linux.yml
+    with:
+      commit: ${{ inputs.commit }}
 
   combine:
     # The required result of a manual run: every shard, the timing tests and the guest tests with the whole gate. It runs
@@ -633,6 +740,9 @@ jobs:
     needs: [plan, runner, realhub, timing, guest-linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -654,12 +764,13 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: pip install "coverage>=7.10.7"
-      # only this suite's own artifacts: in a run of the release suites (platform-release-suites.yml) every called suite
+      # only this suite's own artifacts: in a run of heavy-results.yml every called suite
       # shares the run's artifacts, and test.yml's `coverage-legacy-<n>` carry `.coverage.shard<n>` as well
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -683,12 +794,57 @@ jobs:
           coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: ${{ job.status }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
+
+  # a run cancelled after the jobs before `combine` ended but before it started leaves no pending status (ADR-2111,
+  # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator did not run to its result
+  cancelled:
+    name: cancelled run
+    needs: [combine]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    timeout-minutes: 2
+    steps:
+      - name: Report the cancelled run as a commit status
+        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-runner (workflow_dispatch)
+          RESULT: cancelled
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in

@@ -10,7 +10,10 @@ test('header:bell', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'header:bell',
     path: orgPath(volume.data),
-    ready: (page) => page.getByTestId('bell.badge'),
+    // the bell's badge from md; below md the bell is hidden (`max-md:hidden`) and the bottom bar's Notifications, which
+    // has no badge, shows that the shell is there
+    ready: (page) =>
+      page.locator('[data-testid="bell.badge"]:visible, [data-testid="shell.bottom.notifications"]:visible').first(),
     // the bell from md; below md the bottom bar's Notifications takes its place (the design's header has no bell there)
     primary: (page) =>
       page.locator('[data-testid="bell.link"]:visible, [data-testid="shell.bottom.notifications"]:visible').first(),

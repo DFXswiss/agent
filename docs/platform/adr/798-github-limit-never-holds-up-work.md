@@ -185,6 +185,8 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   A write of
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
   answer that was on its way during the write is stale).
+  Amended on 2026-12-23 (#2272): a write of content (`quota.CONTENT_WRITES`) leaves the repository's own answer fresh; every other write of the platform to the repository still ends it (`ResponseCache.written` with the write's path).
+  Amended on 2026-12-23 (#2272): the answer of an empty repository (`size` 0) is never fresh (`quota.keeps`), because its first branch pushed becomes its default branch.
   The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask (`UNFRESH_KINDS`).
   Status of 2026-12-21 (WP-29a, RG-04): no device carries out an auto-merge attempt any more, so `auto_merge_attempt` is gone and `UNFRESH_KINDS` holds only `github.merge`.
   A
@@ -446,6 +448,9 @@ route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of
 | `push` | everything of the repository (its own answer changes with every push) | no |
 | `pull_request`, `pull_request_review`, `issue_comment` | nothing (no fresh answer they change) | no |
 
+Amended on 2026-12-23 (#2272): a `push` ends everything of the repository but its own answer (`GET /repos/{r}`), since in a repository that holds a branch a push changes none of the fields its readers take.
+Amended on 2026-12-23 (#2272): an event about the repository's settings (`events.SETTINGS_EVENTS`) ends that answer; the feed brings none today, so for that answer the window is the bound.
+
 The response cache of section 4 keeps an event generation per repository and per commit's checks (`sha:<commit>`); an
 answer is fresh only while neither changed since its request (at most 100 000 scopes are counted; a dropped one counts
 as an event of its repository).
@@ -581,6 +586,8 @@ its `patch`: the session gets the patches with its answer, and git holds the cod
 The owner's decision of 2026-12-14 (rule [E-83](../KONZEPT.md#e-83), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the hub keeps the current state of every pull request of the core repositories of `docs/a38.md` itself.
 For a delivery of such a repository, `POST /v1/github/webhooks` hands its routed fields in memory to the hub's own reader after the checks of A1.1, besides storing it sealed and hinting the platform devices as before.
 The reader writes what it then reads at GitHub in the clear into the tables of ADR-1137 section 4; the stored delivery stays sealed (A1.3a), and option A of 2026-12-09 stays for every other repository.
+Amended 2026-12-22 by decision D-2 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): a linked pull request named into `hub.pr_link_pull` keeps its repository, number and state in the clear for every repository the installation reaches, and a `pull_request` delivery writes that state at once (`agent_hub.pulls.linked.from_delivery`); the stored delivery stays sealed.
+The same decision keeps the names of the repositories the installation reaches in `hub.installation_reach` (no pull request data).
 The event `pull_request_review_comment` is added to the subscribed events (A1.7).
 The webhook of the hub's read-only GitHub App uses the same endpoint; its secret is a new hook of the owner `dfxswiss` (A1.2), a rotation.
 Within the day the older secret stays valid, every webhook of DFXswiss signed with it gets the new secret or is removed at GitHub: the organization webhook of A1.7 step 2, where it still exists, and the webhook of the DFX GitHub App of ADR-681, where A1.7 step 4 was carried out.

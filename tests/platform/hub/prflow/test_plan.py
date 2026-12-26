@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.coordinator import light
 from agent_hub.prflow import plan as planner
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
@@ -87,6 +88,31 @@ def test_agent_budget_allows_the_first_dispatch_but_no_retry_or_recovery() -> No
     assert kinds(current, missing, done=lost) == ["ask", "status"]
     assert kinds(current, assessment(light="failed")) == ["fix_checks", "status"]
     assert kinds(current, assessment(light="pending")) == ["status"]
+
+
+@pytest.mark.parametrize("repo", ["DFXswiss/backend", "dfxswiss/BACKEND"])
+def test_where_the_platform_runs_the_light_checks_no_workflow_is_started_recovered_or_re_run(repo: str) -> None:
+    """#7172 of DFXswiss/backend: the platform runs its light checks itself (`light.PLATFORM`; the CI controller starts
+    them on the clean Review 1 record) and no runner takes its GitHub workflows. The planner plans no dispatch, no
+    recovery and no `ci_lost` for missing light checks, also while the records decide, and a red one is fixed, never
+    re-run on GitHub."""
+    current = view(repo=repo)
+    missing = assessment(light="missing", review2="missing")
+    assert kinds(current, missing) == ["status"]
+    assert kinds(current, missing, done=Done(records=True)) == ["status"]
+    dispatched = Done(dispatched_at=NOW - timedelta(hours=1), records=True)  # a start recorded before this change
+    assert kinds(current, missing, done=dispatched) == ["status"]
+    assert kinds(current, missing, done=replace(dispatched, recovered=True)) == ["status"]
+    assert kinds(current, assessment(light="failed", light_rerunnable=True)) == ["fix_checks", "status"]
+    assert kinds(current, assessment(light="pending")) == ["status"]
+    assert kinds(current, assessment(light="unreadable")) == ["ask", "status"]
+    assert kinds(view(), assessment(light="failed", light_rerunnable=True)) == ["ci_rerun", "status"]  # elsewhere
+
+
+def test_the_platform_runs_the_light_checks_only_of_the_listed_repositories() -> None:
+    assert light.platform_runs("DFXswiss/Backend")
+    assert not light.platform_runs("DFXswiss/agent")  # its light workflows run on GitHub's runners
+    assert not light.platform_runs(REPO)
 
 
 def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:
@@ -411,6 +437,13 @@ def test_planning_twice_is_idempotent() -> None:
     assert second.intents == ()
 
 
+@pytest.mark.parametrize("wait", ["waits_for", "earlier_open"])
+def test_the_status_names_what_a_finished_pull_request_waits_for(wait: str) -> None:
+    held = assessment(ready_allowed=False, merge_allowed=False, waits=wait)
+    for draft in (True, False):
+        assert plan(view(draft=draft), held, FULL, Done(), now=NOW, budget=10).explanation == wait
+
+
 def test_a_changed_explanation_is_a_new_status() -> None:
     first = plan(view(), assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
     done = Done(keys=frozenset(intent.key for intent in first.intents))
@@ -564,3 +597,32 @@ def test_a_chain_names_each_branch_once() -> None:
         Chain.of(["develop", "develop"])
     with pytest.raises(ValueError, match="once"):
         Chain.of([])
+
+
+def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hub_leads() -> None:
+    """ADR-1661, amended 2026-12-24 (switch `hub_leads_pulls`): one `ci_recover` of its own per head and cycle, also
+    where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as before."""
+    current = view(repo="DFXswiss/agent")
+    limited = assessment(light="failed", light_timed_out=True)
+    leading = Done(leads=True, records=True)
+    planned = plan(current, limited, FULL, leading, now=NOW, budget=10).intents
+    [recover] = [intent for intent in planned if intent.kind == "ci_recover"]
+    assert (recover.detail["reason"], recover.detail["records"]) == (planner.TIME_LIMIT, "true")
+    recorded = replace(leading, keys=frozenset({recover.key}))
+    assert kinds(current, limited, done=recorded) == ["status"]  # recorded, not carried out yet
+    waited = replace(recorded, restarted_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS - 1))
+    assert kinds(current, limited, done=waited) == ["status"]
+    over = replace(recorded, restarted_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(current, limited, done=over) == ["fix_checks", "status"]
+    # that start is the head's one retry, also in a repository whose red runs the hub re-runs
+    rerunnable = assessment(light="failed", light_rerunnable=True)
+    assert kinds(view(), rerunnable, done=leading) == ["ci_rerun", "status"]
+    assert kinds(view(), rerunnable, done=over) == ["fix_checks", "status"]
+    # as before: a red check of its own, the switch off, the comments deciding, and the platform's own light checks
+    for verdict, done, repo in (
+        (assessment(light="failed"), leading, "DFXswiss/agent"),
+        (limited, Done(records=True), "DFXswiss/agent"),
+        (limited, Done(leads=True), "DFXswiss/agent"),
+        (limited, leading, "DFXswiss/backend"),
+    ):
+        assert kinds(view(repo=repo), verdict, done=done) == ["fix_checks", "status"]

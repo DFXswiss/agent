@@ -22,7 +22,9 @@
 // 3. `sendTask`: `POST /v1/tasks` without a `placement`: the platform chooses the device (rules E-78 and E-79; only
 //    a platform operator names one, with the agent tool). The answer's rows enter the
 //    `tasks` slice, the sealed events the reader
-//    (title and prompt are readable at once), and the launch is recorded for the countdown.
+//    (title and prompt are readable at once), and the launch is recorded for the countdown. The sealed texts of the
+//    order's to-dos (`todos`, `orderTodos.ts`, only while the hub has `task_todos` on) enter the reader with the
+//    positions of the answer's `todos`.
 //
 // `sendFollowUp` seals another `prompt` of a task (`POST /v1/tasks/{task}/prompts`, section 4.6.3); `retryPrompt` is
 // the countdown's "Retry" after `failed`: the task's newest prompt again as a follow-up. A prompt names the files
@@ -248,6 +250,12 @@ export interface PreparedTask {
     readonly agent_program?: string;
     readonly provider_family?: string;
     readonly access_kind?: string;
+    /** The release request whose canary the task is (ADR-1821 section 13, `core/release/canary.ts`); absent for every
+     *  other task. */
+    readonly release_request?: string;
+    /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
+     *  has `task_todos` on); absent without a list. */
+    readonly todos?: readonly unknown[];
   };
 }
 
@@ -271,6 +279,7 @@ export async function prepareTask(
     readonly handling?: 'session' | 'orchestrator';
     /** Program, family and access kind chosen in the composer (ADR-1027); the model stays `modelId`. */
     readonly agent?: AgentTriple;
+    readonly releaseRequest?: string;
   },
 ): Promise<PreparedTask> {
   const { userId, log } = writer(context.store, input.org);
@@ -302,6 +311,7 @@ export async function prepareTask(
         provider_family: input.agent.provider_family,
         access_kind: input.agent.access_kind,
       }),
+      ...(input.releaseRequest !== undefined && { release_request: input.releaseRequest }),
     },
   };
 }
@@ -527,6 +537,13 @@ async function readOwn(
   for (const [scope, items] of byScope) await context.ingest(org, scope, items);
 }
 
+/** The sealed `events` of a request with the results the answer's list `results` gave them, by position: a result the
+ *  answer lacks is `undefined`, which `readOwn` skips. */
+function ownResults(events: readonly unknown[], results: unknown): { events: unknown[]; results: unknown[] } {
+  const list: readonly unknown[] = Array.isArray(results) ? results : [];
+  return { events: [...events], results: events.map((_, index) => list[index]) };
+}
+
 async function postTask(context: TasksContext, prepared: PreparedTask): Promise<Record<string, unknown>> {
   const answer = await context.client.request('POST', '/v1/tasks', { body: prepared.body });
   if (!isRecord(answer) || !isTaskRow(answer.task) || !isRecord(answer.session)) throw new HubError('unavailable', 200);
@@ -560,7 +577,12 @@ export async function sendTask(
     estimateMs,
     assignedMs,
   });
-  await readOwn(context, prepared.org, prepared.body.events, Array.isArray(answer.events) ? answer.events : []);
+  // the task's own events and the texts of the order's to-dos (`orderTodos.ts`) with the positions of the answer's
+  // `events` and `todos`, in one ingestion under the generation checked above: a sign-out while it runs adds no event
+  // of this session to the next one's store
+  const own = ownResults(prepared.body.events, answer.events);
+  const todos = ownResults(prepared.body.todos ?? [], answer.todos);
+  await readOwn(context, prepared.org, [...own.events, ...todos.events], [...own.results, ...todos.results]);
   return sent;
 }
 

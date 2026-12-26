@@ -17,7 +17,7 @@ Corrected again on 2026-12-21 (decision of the owner, [Correction](#correction-2
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
 the release pull request `staging` -> `main`, every heavy suite (started by hand, ADR-1065 section 11), a release review and the Cloudflare
 security review have passed on its head.
-In `DFXswiss/agent` a person starts those heavy suites as one run of `release suites` on `staging`; no push and no gate starts them ([ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11).
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md), and since 2026-12-24 for every core repository by ADR-1065: no heavy suite has to run on that head; the release into `main` needs fresh results of the heavy tests.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -93,6 +93,10 @@ along `develop` -> `staging` -> `main` only through the two **release pull reque
   identity of the workflow token).
   The check refuses; it blocks a merge only once the branch protection of `staging`
   and `main` requires it, a setting of the repository's administrators (Consequences).
+  It reads the facts of the pull request fresh from GitHub, not from the event.
+  GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number (`actions: write` of the workflow token).
+  The dispatched run fails when the pull request's head is no longer the commit it checks, and marking the draft ready for review starts no run of the check.
+  GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run reports its result as the commit status `release source branch` on that commit (addendum of [ADR-943](943-release-pull-request-within-seconds.md)).
 - The release pull request `develop` -> `main` that the automation opened before this decision is closed with this
   change by a person who may close it; it is no release pull request any more and must never be merged.
 - Merging a release pull request is a person's decision; nobody merges into `main` except the owner.
@@ -356,6 +360,8 @@ Everything else of the correction of 2026-12-14 holds, as the points below resta
 - An operator releases a commit of `main` to production by hand, with the steps of section 5, and starts only after the approval of that commit.
 - Open: no tool for the approval exists yet.
   Until it does, a production release is a manual step of an operator after the approval.
+  Amended by [ADR-2207](2207-one-approved-release-publishes-the-hub-and-its-runner-package.md) (proposed 2026-12-23): the tool is the approval page of agent.dfx.swiss with the device's deploy gate ([production-release-without-ssh.md](../runbooks/production-release-without-ssh.md)); until it is switched on on the device, the manual step stays.
 - Two approvals are to return later, by a new decision of the owner; until then one is enough.
-- Designs that are proposed and not in operation keep their two approval keys ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md), [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
+- The one-step release of this repository ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md)) needs one approval as well (amended on 2026-12-24).
+- The other proposed designs keep their two approval keys ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
 - DEV (`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all environments is planned.

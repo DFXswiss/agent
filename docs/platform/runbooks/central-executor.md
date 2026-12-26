@@ -95,18 +95,20 @@ The operator's secrets stay in their files on the runner devices, and no central
   Then, as the account: `dockerd-rootless-setuptool.sh install` and `systemctl --user enable --now docker`; its socket is `/run/user/<uid>/docker.sock`.
 - The image: as the service account, `docker build --build-arg PLAYWRIGHT_VERSION=<version of the login extra's playwright> src/agent_runner/login/image` in a checkout of the release, so the image lies in its rootless engine; its ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`) is `LOGIN_CONTAINER_IMAGE`.
   The runner never pulls an image and refuses one whose label `agent.login.playwright` is not its own Playwright version.
+  It also refuses an image without the label `agent.login.screen=window` (`image_screen`): since 2026-12-24 the image's browser runs with a window on its own Xvfb, as the login VM's does, because the provider repeated its check for humans after every answer to the headless browser of the images before; rebuild such an image.
 - The service: as root, `agent-runner service install --user <account> --profile platform` with the settings above in the environment; it writes `/etc/systemd/system/agent-runner.service`, which runs the daemon as the account with no capability and no new privilege, and enables and starts it.
   It refuses an account that is root or privileged (`service_user_privileged`), without linger (`service_linger_missing`) or without its rootless engine (`docker_rootless_missing`); on this host the profile installs only the login extra, no browser on the host and no sudo rule of the profiler.
   `agent-runner service uninstall`, as root with at least `AGENT_RUNNER_LOGIN_SANDBOX=container` and `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` in the environment (§13.4), stops and removes the unit.
 - Each login then gets one container in that rootless engine: its own unprivileged user, every capability dropped, `no-new-privileges`, a read-only root file system, no network of its own and no mount but one directory of that login, read-only, with two sockets the executor serves.
   The container dials into one of them only once its browser server listens, and that server answers only on a random path of the login, which the executor's local bridge also requires.
   The bounds are 2 cores, 2 GiB without swap, 512 processes and 512 MiB of shared memory; the executor reads them back from the container's own cgroup, so the controllers `cpu`, `memory` and `pids` must be delegated (above).
-  The browser reaches the internet only through the executor's proxy on one of them, which takes HTTPS only to the provider's sign-in hosts of `login.container.SIGNIN_HOSTS`, refuses every other name before it is resolved and every address that is not public; the login's mailbox is read by the executor over IMAP, not by the browser.
+  The browser reaches the internet only through the executor's proxy on one of them, which takes HTTPS only to the provider's sign-in hosts of `login.container.SIGNIN_HOSTS` and the fixed hosts the sign-in pages embed (`login.container.proxy_host`).
+  It refuses every other name before it is resolved and every address that is not public; the login's mailbox is read by the executor over IMAP, not by the browser.
   The container sees no key, store, setting or socket of the executor and no other login; the executor reads it back after the start and removes it unless every restriction holds.
   It is removed when the login ends, fails or is cancelled, and a container a former process left is removed before the next login.
 - The executor calls Docker only through the account's own rootless socket, and refuses to call it at all as root, in a privileged group, while the host's rootful socket is reachable, with a socket another account owns or may open, or with an engine that does not report `rootless`.
 - Check, as the service account with the unit's environment and interpreter (the hub host's doctor, §13.4): `agent-runner doctor` answers `os` ok `linux-container` and `login_container` ok `ready`, or the reason it refuses.
-  The reasons: `account_root`, `account_privileged`, `rootful_reachable`, `engine_missing`, `engine_unsafe`, `docker_client_unsafe`, `docker_timeout`, `docker_unavailable`, `docker_platform`, `docker_seccomp`, `docker_not_rootless`, `image_missing`, `image_version`, `image_unset`.
+  The reasons: `account_root`, `account_privileged`, `rootful_reachable`, `engine_missing`, `engine_unsafe`, `docker_client_unsafe`, `docker_timeout`, `docker_unavailable`, `docker_platform`, `docker_seccomp`, `docker_not_rootless`, `image_missing`, `image_version`, `image_screen`, `image_unset`.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
@@ -157,6 +159,7 @@ From this moment, once the executor's runner is connected:
   (the credential functions belong here), and `login_cli` must be ok;
 - the hub prefers it for the device requests that need a credential (`GET /v1/me/devices?purpose=`): new subscription
   logins, credential checks and mailbox checks of users of platform organizations go to it;
+- it alone gives the GitHub approval that goes with a release approval of DFXswiss/agent (`github.release_review`, ADR-1821 section 7); while none is online, the person approves at GitHub;
 - the election of the device that measures and renews an owner's subscriptions runs among the central executors
   only, for every owner a central executor is eligible for; the runner devices of the platform are no longer named in
   `quota_poll_owners` for these owners;
@@ -542,10 +545,17 @@ On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of
 - The store is copied with `cp -a --reflink=auto`; `pg_ctl` is found as the runner finds it (`AGENT_PG_BIN`, the unit's `PATH`, `/usr/lib/postgresql/16/bin`, `/usr/lib/postgresql/15/bin`).
 - No image and no work VM: `release.images … state=unchanged`, `workvm=not_installed`.
 - The `login` extra stays, without a Chromium on the host.
-- Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing.
-- The second agent program's login is `program=not_pinned` while `scripts/macos-package/lock.json` pins no Linux build of it.
-- A switch first checks the login container image the release will run with: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra, else `release.red … reason=login_image_stale exit=1` and nothing changed (the line before it names both versions); without an image there is nothing to check.
-- A release that changes that Playwright version names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
+- Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing or another version (doctor `login_cli version_mismatch`), without npm, which the hub host does not have.
+  The script downloads the native package that file pins (`claude_code_native_tarball_url`) and refuses it unless its SHA-256 is the pinned one.
+  The program must answer the pinned version, then it replaces `/usr/local/bin/claude` in one step: that is the first directory of the unit's `PATH`, so the daemon finds it first.
+  Every red before that step keeps the program that was there: `claude_download`, `claude_digest`, `claude_archive`, `claude_pin_unreadable`, and `claude_install` after a line `release.host claude_install_output …`.
+  `claude_install` after a line `release.host claude_found=<path|none> version=<version|none> wanted=<pin>` comes after it: the new program is in place, but the unit's `PATH` finds another one first (platform-release.md, the table of red lines).
+- The second agent program's login program follows the `linux-arm64` build of `scripts/macos-package/lock.json`, the golden's musl tarball of `images/versions.json` (a test keeps both equal).
+  It is downloaded as root, checked against its SHA-256 and installed at `/Library/Application Support/DFXAgentRunner/host/bin/codex`, the runner's fixed login command (`release.host … program=installed_<version>`, then `current`).
+  With it there the runner announces `login.program`, so `agent-platform program login --org` reaches this executor; a release without that build reports `program=not_pinned`.
+- A switch first checks the login container image the release will run with: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra and its label `agent.login.screen` must be `window`, else `release.red … reason=login_image_stale exit=1` and nothing changed.
+  The line before it names both versions, or `login_image_screen=<label|none> wanted=window`; without an image there is nothing to check.
+- A release that changes that Playwright version, or whose host holds an image without the label `agent.login.screen=window` (every image built before 2026-12-24), names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
   The switch writes it into the unit's `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` only after the old daemon stopped and before the new one starts (`release.switch login_image_set=<new> former=<old|none>`).
   Only that assignment changes, also on an `Environment=` line shared with other variables.
   Its way back puts the former image back (`login_image_back=…`): neither release ever runs with an image of another version, which its doctor would refuse (`login_container` fail `image_version`).
@@ -559,8 +569,8 @@ Until that entry exists, an operator runs the steps below by hand with every rel
 
 **By hand, on the hub host** (an administrator's shell; `<commit>` is the release commit, 40 hex):
 
-1. Only when the release changes the `login` extra's Playwright version: build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine.
-   Without it, step 2 ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>`, and nothing changed.
+1. Only when the release changes the `login` extra's Playwright version, or the image the unit names lacks the label `agent.login.screen=window` (every image built before 2026-12-24): build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine.
+   Without it, step 2 ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>` or `release.switch login_image_screen=<label|none> wanted=window`, and nothing changed.
    Take the image's ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`).
    Leave the unit as it is: step 2 writes the ID into it at the right moment.
 2. The update itself, the script of the release commit piped to Python as root as the release command does (never a file in a directory another account can write):

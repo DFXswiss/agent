@@ -3475,6 +3475,126 @@
             "params"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "task.todo_list"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_todo_list"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "task.todo_add"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_todo_add"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "task.todo_done"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_todo_done"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "task.todo_drop"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_todo_drop"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "task.capture"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_capture"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -5129,6 +5249,22 @@
       },
       "required": [
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "body_task_todo": {
+      "type": "object",
+      "description": "The text of a to-do a person adds to a task (pull-request-records.md, The to-do list of a task); header task = the task, ref = the to-do's ID (hub.task_todo_item), sealed under the key of the task's workgroup. The newest verified event of a ref wins. The hub holds the to-do itself - its position, origin, state and pull request - and never the text.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "the text, 1 to 300 characters",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "text"
       ],
       "additionalProperties": false
     },

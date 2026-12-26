@@ -3,6 +3,8 @@
 Status: Proposed (2026-12-14); amends [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (with both amendments), [ADR-084](084-fix-conflicts-by-merge-commit.md) section 3 (the instruction text v2) and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) (the responsible task).
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone - no platform commit lands on a task branch, the conflict notice the context names as `keeper.TEXTS` `CONFLICT` is the conflict watch's `watch.NOTICE`, and where the device's hand-over below holds back "the keeper's nor the watch's" notice,
 only the watch's is left; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
+Amended on 2026-12-24 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addenda "The hub leads every pull request" and "A draft without a change stands still for nobody"):
+while the switch `hub_leads_pulls` is on, a conflict the coordinator orders, or ordered on this head before, gets no order here; every other conflict is ordered as below, and the coordinator waits for an order that stands here instead of giving its own.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -247,12 +249,16 @@ Platform instruction "fix merge conflicts" (v2, priority 1) for pull request {re
 5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.
 6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.
 7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.
-8. Never merge, close or force-push the pull request; if a resolution needs a decision of a person, ask with human.question and wait for the answer.
+8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with human.question and the reason order_conflict only when it would change the core the person decided.
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
 
 `{base_sha}` and `{head_sha}` are the first 12 characters of the commits; `INSTRUCTION_VERSION` becomes 2.
+
+Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): step 8 reads "Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with
+human.question and the reason order_conflict only when it would change the core the person decided." in all copies (`tests/platform/test_fix_instruction_twins.py`); the version stays 2, since only the meaning of step 8 narrows and the protocol between hub, tool and web is unchanged.
+The text block above carries that step 8 since #2542, so the block, which `web/tests/core/pulls/address.test.ts` compares with the web's copy, states the text every copy sends.
 
 ### 10. Visible (point 8)
 

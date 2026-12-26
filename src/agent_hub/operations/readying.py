@@ -42,11 +42,26 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
   trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
   a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it, and
   the draft events of the account the session acts as - `actor` - hold nothing, so a session takes its own pull
-  request out of draft again; a timeline that did not read: `facts_unavailable`), Review 1 not clean `review1_missing`,
+  request out of draft again; a timeline that did not read: `facts_unavailable`), a label `waits-for:<login>`
+  `waits_for`, an earlier pull request of the line `Merge order` that is still open `earlier_open` (both
+  `agent_hub.automerge.holds`, whoever asks), Review 1 not clean `review1_missing`,
   Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
   with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
 - the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
   coordinator role, `prflow.live.WRITER`, ADR-1759 section 7): `hub_writer_unavailable`.
+
+Outside the core repositories (docs/platform/pull-request-records.md, "The hub acts outside the core repositories"):
+while the switch `pull_records_outside_hub` is on with `pull_records` and `pull_records_all_repositories`, a pull
+request of a repository the organization does not list at all whose row the hub keeps (`hub.pull_record_pull`), of the
+organization of the installation the hub reads with and in a repository that installation reaches
+(`outside_ready.reached`, the process's `github_access.Scope` from memory, no statement), is decided from that row,
+its review records and the hub's own read of it (`outside_decision`, `agent_hub.records.outside_ready`) instead of
+`not_coordinated`; its reasons are those of that module, then `hub_writer_unavailable`. An accepted one marks the row
+(`record`, `outside_ready.mark`) instead of recording an intent, and the hub's own writer marks it ready
+(`agent_hub.records.outside_write`); the answer is `{accepted: true}` as for a core repository. With the switch off,
+for a listed repository, for a pull request without a row, of another organization or in a repository the
+installation does not reach, the answer stays `not_coordinated` as before; with the switch off with the same
+statements.
 
 A refusal is `rejected` with `CODE` (`rights_denied`, a code every runner knows) and answers its reason
 (`ready_target: {refused}`), so the session reads `ready_rule=<reason>`. An accepted one records one `ready` intent of
@@ -66,8 +81,9 @@ from typing import Annotated, Any, Final, Literal, cast
 from uuid import UUID
 
 import psycopg
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
+from agent_hub import github_access
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import draft_hold, policy
@@ -77,6 +93,7 @@ from agent_hub.merging.executor import LEASE_SECONDS
 from agent_hub.prflow import live, plan
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
+from agent_hub.records import outside_ready
 
 Connection = psycopg.Connection[Any]
 TYPE = "github.update_pull_request"
@@ -100,14 +117,18 @@ REASONS = (
     "stale_head",
     "facts_unavailable",
     "draft_hold",
+    "waits_for",
+    "earlier_open",
     "review_unreadable",
     "review1_missing",
     "review2_defects",
     "review2_missing",
     "hub_writer_unavailable",
+    *outside_ready.REASONS,
     "replayed",
 )
-"""Every reason of a refusal (module docstring), in the order they are checked; `replayed` only for a repetition."""
+"""Every reason of a refusal (module docstring), in the order they are checked; `replayed` only for a repetition. The
+reasons of a pull request outside the core repositories come from `agent_hub.records.outside_ready`."""
 REPLAYED = "replayed"
 OWNING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts", "asked")
 """The roles by which a task works on a pull request, as H3d takes them (`agent_hub.merging.requests.OWNING_ROLES`;
@@ -218,6 +239,14 @@ class ReadyFacts(Strict):
     head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
     pull: ReadyPull | None = None
 
+    @field_validator("repo")
+    @classmethod
+    def _lowered(cls, repo: str | None) -> str | None:
+        """The repository in lower case, as `hub.core_repo.full_name` keeps it (its CHECK): the runner names it as
+        GitHub writes it (`DFXswiss/agent`), and `OWN` and `COORDINATED` compare it with the column as it is, so the
+        index `core_repo_listed_name` serves them (ADR-1191)."""
+        return None if repo is None else repo.lower()
+
     def complete(self) -> bool:
         """`wanted` names every field of the target; `wanted` false names none."""
         named = (self.repo, self.number, self.head_sha, self.pull)
@@ -244,6 +273,8 @@ class Decision:
     (`MARK`), so a Ready that ends without the write is told and wanted again like auto-merge's own (`failed`)."""
     own: int | None = None
     """The account the session acts as (`ReadyFacts.actor`), kept with the intent for the job's revalidation."""
+    outside: outside_ready.Kept | None = None
+    """The row of an accepted Ready outside the core repositories, which `record` marks instead of an intent."""
 
 
 def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
@@ -253,19 +284,24 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     the rule of ADR-1298 as ADR-1905 left it on the device (who asks is no condition) -, no person's hold as ADR-1905
     reads it (`ready_hold` exactly `none` for the account `own` the session acts as, whose draft events hold nothing:
     a person's `convert_to_draft` newer than a person's Ready is `draft_hold`, and only a person's Ready ends it, never
-    a review comment; a timeline that did not read, or kept facts that do not name it yet, `facts_unavailable`), a
-    Review 2 model the
+    a review comment; a timeline that did not read, or kept facts that do not name it yet, `facts_unavailable`),
+    nothing the pull request waits for (`Assessment.waits`: `waits_for`, `earlier_open`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
-    Review 2 of the head -, never a merge condition."""
+    Review 2 of the head -, never a merge condition. Where Review 2 follows the merge (`Assessment.review2_after`),
+    Review 1 is enough."""
     hold = draft_hold.hold_for(assessment.ready_hold, own)
     if hold == "held":
         return "draft_hold"
     if hold != "none":
         return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
+    if assessment.waits is not None:
+        return assessment.waits  # the label `waits-for:<login>` or an earlier pull request that is still open
     if assessment.review2_model_read is not True:
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":
         return "review1_missing"
+    if assessment.review2_after:
+        return None
     if assessment.review2 == "defects":
         return "review2_defects"
     if assessment.review2 != "clean":
@@ -639,10 +675,14 @@ def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusa
     task_id: UUID,
     announced: Callable[[], bool] = lambda: False,
     version: Callable[[], int | None] = lambda: None,
+    switches: Any = None,
+    now: datetime | None = None,
 ) -> Decision | None:
     """The decision of check H3e (module docstring), None for every other type, for a registration that wants no Ready
     and for one without `ready_target` from a device that did not announce `READY_HUB` (`announced`, read only then)
-    whose runner is of version `policy.GATE_WORK_MINIMUM` or later (`version`, read only then; None: unknown)."""
+    whose runner is of version `policy.GATE_WORK_MINIMUM` or later (`version`, read only then; None: unknown).
+    `switches` are the hub's features and `now` the hub's time: a pull request outside the core repositories is decided
+    only while the hub acts for them (`outside_decision`; None: off)."""
     if operation_type != TYPE or (facts is not None and not facts.wanted):
         return None
     if facts is None or not facts.complete():
@@ -660,7 +700,11 @@ def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusa
         # the hub ties pull requests to tasks only in coordinated repositories (`hub.core_pull_task`): a pull request
         # in a repository the hub does not keep is `not_coordinated`, one in a coordinated repository `not_own`
         coordinated = connection.execute(COORDINATED, (org, repo)).fetchone() is not None
-        return Decision(code=CODE, reason="not_own" if coordinated else "not_coordinated")
+        return (
+            Decision(code=CODE, reason="not_own")
+            if coordinated
+            else outside_decision(connection, facts, org=org, task_id=task_id, switches=switches, now=now)
+        )
     pull = pull_store.read_pull(connection, owned[0], number)
     if pull is not None and not _same(pull, org, repo, number):
         # refused before any fact of the pull request is read (the assessor never runs for a target not the task's)
@@ -669,6 +713,27 @@ def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusa
     if reason is not None or pull is None:
         return Decision(code=CODE, reason=reason or "not_coordinated")
     return Decision(pull=pull, head_sha=head_sha, task=task_id, own=facts.own())
+
+
+def outside_decision(
+    connection: Connection, facts: ReadyFacts, *, org: UUID, task_id: UUID, switches: Any, now: datetime | None
+) -> Decision:
+    """The decision of a pull request in a repository the hub does not coordinate (module docstring): from the row the
+    hub keeps outside the core repositories, its review records and the hub's own read of it (`outside_ready`), while
+    the hub acts for them; `not_coordinated` as before without such a row, with the switches off or without `now`."""
+    repo, number, head_sha = cast(tuple[str, int, str], (facts.repo, facts.number, facts.head_sha))
+    scope = github_access.process_scope()
+    row = None if now is None else outside_ready.kept(connection, org, repo, number, switches, scope=scope)
+    if row is None or now is None:
+        return Decision(code=CODE, reason="not_coordinated")
+    found = outside_ready.reason(row, head_sha=head_sha, task=task_id, own=facts.own(), now=now)
+    # a refusal a newer read may change makes the row due for the reader's next pass (`outside_ready.DUE_NOW`)
+    outside_ready.due_now(connection, row, found, now)
+    if found is None and not writes_for(org):
+        found = "hub_writer_unavailable"
+    if found is not None:
+        return Decision(code=CODE, reason=found)
+    return Decision(head_sha=head_sha, task=task_id, own=facts.own(), outside=row)
 
 
 def _same(pull: pull_store.Pull, org: UUID, repo: str, number: int) -> bool:
@@ -699,7 +764,10 @@ def refusal(decision: Decision | None) -> tuple[str, str] | None:
 
 def record(connection: Connection, decision: Decision | None, operation: UUID, now: datetime) -> bool:
     """The `ready` intent of an accepted decision (module docstring), once per operation; whether it was recorded now
-    (`answer` is sent only then)."""
+    (`answer` is sent only then); outside the core repositories the mark of the row (`outside_ready.mark`) instead."""
+    if decision is not None and decision.outside is not None and decision.head_sha is not None:
+        row, head = decision.outside, decision.head_sha
+        return outside_ready.mark(connection, row, head=head, operation=operation, actor=decision.own, now=now)
     if decision is None or decision.pull is None or decision.head_sha is None:
         return False
     pull = decision.pull
@@ -894,13 +962,15 @@ def replayed_reason(
     org: UUID,
     wg_id: UUID,
     task_id: UUID,
+    switches: Any = None,
+    now: datetime | None = None,
 ) -> Decision | None:
     """The reason of a repeated registration H3e refused (`rejected` with `CODE` for a registration that wanted
     Ready): the facts as they are now give it; when they would pass now it is `REPLAYED` - a refusal is never turned
-    into an acceptance by a repetition. None for every other registration."""
+    into an acceptance by a repetition. None for every other registration. `switches` and `now` as for `decide`."""
     if operation_type != TYPE or facts is None or not facts.wanted or stored != ("rejected", CODE):
         return None
-    found = decide(connection, operation_type, facts, org=org, wg_id=wg_id, task_id=task_id)
+    found = decide(connection, operation_type, facts, org=org, wg_id=wg_id, task_id=task_id, switches=switches, now=now)
     if found is not None and found.reason is not None:
         return found
     return Decision(code=CODE, reason=REPLAYED)

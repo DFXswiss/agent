@@ -1,0 +1,1426 @@
+{
+  "about": "Status texts of the release target with step records (ADR-1821 section 11) and what every reader says of the release $ID in them at `now`; hand-maintained data (no generator). A text is `dfx-deploy-status-v1`, `head` (changed by the case's own) and `lines`: a text stands as it is, an object changes `record`, whose `n` is the line's place from 1 unless it names one. $ID and $OTHER stand for `request` and `other`. `steps` is each number with whether its record is readable; `flow` null: the text is refused as a status of the target.",
+  "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "other": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "now": "2026-12-19T10:00:00Z",
+  "head": {
+    "target": "agent-core/agent-hub",
+    "time": "2026-12-19T09:30:00Z",
+    "deployed": "none",
+    "request": "none"
+  },
+  "record": {
+    "v": 1,
+    "request": "$ID",
+    "n": 1,
+    "step": "pause",
+    "device": null,
+    "state": "done",
+    "started": "2026-12-19T09:10:00.000Z",
+    "ended": "2026-12-19T09:10:05.250Z",
+    "cause": null
+  },
+  "cases": [
+    {
+      "name": "a step runs",
+      "lines": [
+        {},
+        {
+          "step": "hub",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "running",
+      "why": null
+    },
+    {
+      "name": "the last step ended",
+      "lines": [
+        {},
+        {
+          "step": "hub"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "between",
+      "why": null
+    },
+    {
+      "name": "a step failed and the next one runs",
+      "lines": [
+        {
+          "state": "failed",
+          "cause": "x"
+        },
+        {
+          "step": "reopen",
+          "device": "runner-1",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "running_faulty",
+      "why": null
+    },
+    {
+      "name": "the hub is updated and every step has ended",
+      "lines": [
+        {},
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          3,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "finished",
+      "why": null
+    },
+    {
+      "name": "a step was skipped and the rollout is finished",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "reopen",
+          "state": "skipped",
+          "cause": "no device was paused"
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          3,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "finished",
+      "why": null
+    },
+    {
+      "name": "the end without the step hub",
+      "lines": [
+        {},
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the end with a skipped step hub",
+      "lines": [
+        {
+          "step": "hub",
+          "state": "skipped",
+          "cause": "x"
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the end alone",
+      "lines": [
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the end while an earlier step still runs",
+      "lines": [
+        {
+          "state": "running",
+          "ended": null
+        },
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          3,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the end while a step still runs after a fault",
+      "lines": [
+        {
+          "state": "not_permitted",
+          "cause": "Not available: x"
+        },
+        {
+          "step": "hub",
+          "state": "running",
+          "ended": null
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          3,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the end after a step that was not permitted",
+      "lines": [
+        {
+          "state": "not_permitted",
+          "cause": "Not available: x"
+        },
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          3,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "ended_faulty",
+      "why": null
+    },
+    {
+      "name": "an incomplete end",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done",
+          "state": "not_permitted",
+          "cause": "Incomplete: the devices are not updated yet"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "incomplete",
+      "why": null
+    },
+    {
+      "name": "the word Incomplete at another step",
+      "lines": [
+        {
+          "step": "hub",
+          "state": "not_permitted",
+          "cause": "Incomplete: x"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "running_faulty",
+      "why": null
+    },
+    {
+      "name": "a single failed end",
+      "lines": [
+        {
+          "step": "done",
+          "state": "failed",
+          "cause": "x"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "refused",
+      "why": null
+    },
+    {
+      "name": "a single end that was not permitted",
+      "lines": [
+        {
+          "step": "done",
+          "state": "not_permitted",
+          "cause": "Not available: x"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "stopped",
+      "why": null
+    },
+    {
+      "name": "a failed end after another step",
+      "lines": [
+        {},
+        {
+          "step": "done",
+          "state": "failed",
+          "cause": "x"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "stopped",
+      "why": null
+    },
+    {
+      "name": "a failed end beside a record that is not readable",
+      "lines": [
+        {
+          "v": 2
+        },
+        {
+          "step": "done",
+          "state": "failed",
+          "cause": "x"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "stopped",
+      "why": null
+    },
+    {
+      "name": "a done end beside a record that is not readable",
+      "lines": [
+        {
+          "step": "hub",
+          "v": 2
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a gap in the numbers",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done",
+          "n": 3
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          3,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a step after the end",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done"
+        },
+        {}
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          3,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the first device twice",
+      "lines": [
+        {
+          "step": "canary",
+          "device": "runner-1"
+        },
+        {
+          "step": "device",
+          "device": "runner-1"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "two devices",
+      "lines": [
+        {
+          "step": "canary",
+          "device": "runner-1"
+        },
+        {
+          "step": "device",
+          "device": "runner-2"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "between",
+      "why": null
+    },
+    {
+      "name": "a reopen without a device that runs",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "reopen",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "running",
+      "why": null
+    },
+    {
+      "name": "a reopen without a device that is done",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "reopen"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the marker of steps left out",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        "{\"cut\":3}"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the marker of steps left out before a done end",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done"
+        },
+        "{\"cut\":3}"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the marker of steps left out before a failed end",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done",
+          "state": "failed",
+          "cause": "x"
+        },
+        "{\"cut\":3}"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "stopped",
+      "why": null
+    },
+    {
+      "name": "the marker of steps that cannot be read",
+      "lines": [
+        "running $ID no new step for 4 hours",
+        "{\"unreadable\":true}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "stuck",
+      "why": "no new step for 4 hours"
+    },
+    {
+      "name": "a line that begins like a record and is none",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        "{"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a line that does not begin like a record",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        "[1]",
+        " {}",
+        "note x"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "between",
+      "why": null
+    },
+    {
+      "name": "a version written as a float",
+      "lines": [
+        "{\"v\":1.0,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a number written with an exponent",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1e0,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a number beyond the safe range",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":9007199254740992,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a further key with a number that is no finite float",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null,\"x\":1e999}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a further key with a fraction",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null,\"x\":1.5}"
+      ],
+      "steps": [
+        [
+          1,
+          false
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a key twice",
+      "lines": [
+        "{\"v\":1,\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a lone surrogate in a cause",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"failed\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":\"\\ud800\"}"
+      ],
+      "steps": [
+        [
+          1,
+          false
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "a pair of surrogates in a cause",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"failed\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":\"\\ud83d\\ude00\"}"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "running_faulty",
+      "why": null
+    },
+    {
+      "name": "a control character in a cause",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"failed\",\"started\":\"2026-12-19T09:10:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":\"\\u0085\"}"
+      ],
+      "steps": [
+        [
+          1,
+          false
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the year 0 in a record",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"0000-01-01T00:00:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null}"
+      ],
+      "steps": [
+        [
+          1,
+          false
+        ]
+      ],
+      "lost": 0,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "the year 1 in a record",
+      "lines": [
+        "{\"v\":1,\"request\":\"$ID\",\"n\":1,\"step\":\"pause\",\"device\":null,\"state\":\"done\",\"started\":\"0001-01-01T00:00:00.000Z\",\"ended\":\"2026-12-19T09:10:05.250Z\",\"cause\":null}"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "between",
+      "why": null
+    },
+    {
+      "name": "spaces around the members",
+      "lines": [
+        "{\"v\":1 , \"request\":\"$ID\" , \"n\":1 , \"step\":\"pause\" , \"device\":null , \"state\":\"done\" , \"started\":\"2026-12-19T09:10:00.000Z\" , \"ended\":\"2026-12-19T09:10:05.250Z\" , \"cause\":null}"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "between",
+      "why": null
+    },
+    {
+      "name": "the year 0 in the head",
+      "head": {
+        "time": "0000-01-01T00:00:00Z"
+      },
+      "lines": [
+        {}
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": null,
+      "why": null
+    },
+    {
+      "name": "a day that does not exist in the head",
+      "head": {
+        "time": "2026-02-30T09:30:00Z"
+      },
+      "lines": [
+        {}
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": null,
+      "why": null
+    },
+    {
+      "name": "a deployed commit of another form",
+      "head": {
+        "deployed": "x"
+      },
+      "lines": [
+        {}
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": null,
+      "why": null
+    },
+    {
+      "name": "a request of another form in the head",
+      "head": {
+        "request": "x"
+      },
+      "lines": [
+        {}
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": null,
+      "why": null
+    },
+    {
+      "name": "a report that does not name the release",
+      "lines": [],
+      "steps": [],
+      "lost": 0,
+      "flow": "unnamed",
+      "why": null
+    },
+    {
+      "name": "result lines of another request",
+      "lines": [
+        "failed $OTHER x",
+        "rejected $OTHER y"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "unnamed",
+      "why": null
+    },
+    {
+      "name": "the steps of another release only",
+      "lines": [
+        {
+          "request": "$OTHER"
+        },
+        {
+          "request": "$OTHER",
+          "v": 2
+        }
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "other_release",
+      "why": null
+    },
+    {
+      "name": "the head names the release",
+      "head": {
+        "deployed": "cccccccccccccccccccccccccccccccccccccccc",
+        "request": "$ID"
+      },
+      "lines": [],
+      "steps": [],
+      "lost": 0,
+      "flow": "deployed",
+      "why": null
+    },
+    {
+      "name": "the head names the release and the steps are of another one",
+      "head": {
+        "deployed": "cccccccccccccccccccccccccccccccccccccccc",
+        "request": "$ID"
+      },
+      "lines": [
+        {
+          "request": "$OTHER"
+        },
+        "rejected $ID r x: nonce already used"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "deployed",
+      "why": null
+    },
+    {
+      "name": "a failed run with its reason",
+      "lines": [
+        "failed $ID the hook ended with 79"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "failed",
+      "why": "the hook ended with 79"
+    },
+    {
+      "name": "a failed run without a reason",
+      "lines": [
+        "approved $ID x ops=SHA256:x",
+        "failed $ID"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "failed",
+      "why": null
+    },
+    {
+      "name": "a refusal before storage",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
+    },
+    {
+      "name": "a release waits for signatures",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 1 of 2 keys [ops=SHA256:x] (no other signature)"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "waiting",
+      "why": "agent-core/agent-hub pull 1 head x: 1 of 2 keys [ops=SHA256:x] (no other signature)"
+    },
+    {
+      "name": "a release waits for signatures without their list",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 0 of 1 keys"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "waiting",
+      "why": "agent-core/agent-hub pull 1 head x: 0 of 1 keys"
+    },
+    {
+      "name": "a release waits for its merge",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: approved, waiting for the merge of pull 1 into main"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "waiting",
+      "why": "agent-core/agent-hub pull 1 head x: approved, waiting for the merge of pull 1 into main"
+    },
+    {
+      "name": "a release waits in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 1 of 2 keys"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "stale",
+      "why": "agent-core/agent-hub pull 1 head x: 1 of 2 keys"
+    },
+    {
+      "name": "a refusal that only names keys",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: certificate keys do not count"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: certificate keys do not count"
+    },
+    {
+      "name": "a refusal that goes on after the words of a wait",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 1 of 2 keys x"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: 1 of 2 keys x"
+    },
+    {
+      "name": "a refusal without a reason",
+      "lines": [
+        "rejected $ID"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": null
+    },
+    {
+      "name": "a release waits for the end of another rollout",
+      "lines": [
+        {
+          "request": "$OTHER"
+        },
+        "rejected $ID agent-core/agent-hub pull 1 head x: the rollout of request $OTHER still runs"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "waiting",
+      "why": "agent-core/agent-hub pull 1 head x: the rollout of request $OTHER still runs"
+    },
+    {
+      "name": "a refusal beside the steps of another release",
+      "lines": [
+        {
+          "request": "$OTHER"
+        },
+        "rejected $ID agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
+    },
+    {
+      "name": "a release that ran once",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: nonce already used"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "used",
+      "why": null
+    },
+    {
+      "name": "an approved release",
+      "lines": [
+        "approved $ID x ops=SHA256:x"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "begun",
+      "why": null
+    },
+    {
+      "name": "a running release",
+      "lines": [
+        "rejected $ID r x: nonce already used",
+        "running $ID"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "begun",
+      "why": null
+    },
+    {
+      "name": "a running release with a reason",
+      "lines": [
+        "running $ID the steps are not there yet"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "begun",
+      "why": "the steps are not there yet"
+    },
+    {
+      "name": "no new step for four hours",
+      "lines": [
+        "running $ID no new step since 2026-12-19T05:20:00Z",
+        "{\"unreadable\":true}",
+        {
+          "n": 1
+        },
+        {
+          "n": 2,
+          "step": "hub",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "stuck",
+      "why": "no new step since 2026-12-19T05:20:00Z"
+    },
+    {
+      "name": "a stop beside the reason of a rollout that hangs",
+      "lines": [
+        "running $ID no new step since 2026-12-19T05:20:00Z",
+        "{\"unreadable\":true}",
+        {
+          "n": 1,
+          "step": "done",
+          "state": "failed",
+          "cause": "x"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "stopped",
+      "why": null
+    },
+    {
+      "name": "a mark without a reason",
+      "lines": [
+        "running $ID",
+        "{\"unreadable\":true}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
+    },
+    {
+      "name": "records decide before result lines",
+      "lines": [
+        {
+          "step": "hub"
+        },
+        "failed $ID x"
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "between",
+      "why": null
+    },
+    {
+      "name": "a step runs in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        {
+          "step": "hub",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "stale",
+      "why": null
+    },
+    {
+      "name": "a step runs in a report just young enough",
+      "head": {
+        "time": "2026-12-19T05:00:00Z"
+      },
+      "lines": [
+        {
+          "step": "hub",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "running",
+      "why": null
+    },
+    {
+      "name": "a step runs after a fault in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        {
+          "state": "failed",
+          "cause": "x"
+        },
+        {
+          "step": "hub",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "stale",
+      "why": null
+    },
+    {
+      "name": "the last step ended in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        {
+          "step": "hub"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "stale",
+      "why": null
+    },
+    {
+      "name": "a running release in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        "running $ID x"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "stale",
+      "why": "x"
+    },
+    {
+      "name": "a finished rollout in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        {
+          "step": "hub"
+        },
+        {
+          "step": "done"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 0,
+      "flow": "finished",
+      "why": null
+    },
+    {
+      "name": "a refusal in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        "rejected $ID x"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "x"
+    }
+  ]
+}

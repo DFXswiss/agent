@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 import pytest
 
 from agent_hub.tasks import days as hub_days
+from agent_hub.tasks import kept as hub_kept
 from agent_hub.tasks import query as hub_query
 from agent_hub.tasks import read as hub_read
 from agent_platform import customfields, querydays, queryplan, sessions, tasksearch, tickets
@@ -535,6 +536,28 @@ def test_a_cut_scan_says_that_it_is_cut(real: RealHub, monkeypatch: pytest.Monke
         "locked": 0,
         "complete": False,
     }
+
+
+def test_a_search_while_the_hub_counts_again_keeps_its_rows_and_names_no_figure(
+    real: RealHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2239 at 3168418, finding 3: an empty or order-only query is what the hub's kept counts serve, and
+    while they cannot answer exactly over workgroups of more tasks than a request reads (`kept.PRESENT_MAX`, here 0) the
+    counters answer `{"counting": {"reason": ...}}` without `total`. The search took that for an answer out of form and
+    refused with `response_invalid`, losing the rows it had read; it now answers them with the hub's `counting` as its
+    count, and no figure."""
+    ada, org, _wg, _tasks = _scene(real)
+    monkeypatch.setattr(hub_kept, "PRESENT_MAX", 0)
+    for query in ("", "ORDER BY priority DESC, number ASC"):
+        found = _search(ada, org, query)
+        assert found["count"] == {"source": "hub", "counting": {"reason": "building"}}, query
+        assert len(found["tasks"]) == 5, query
+        assert (found["complete"], found["read"]) == (True, 5), query
+    # a grouped count reads every task at the hub: it keeps its figure and its groups
+    grouped = _search(ada, org, "ORDER BY priority DESC", "--group-by", "Status")
+    assert grouped["count"]["total"] == 5
+    monkeypatch.setattr(hub_kept, "PRESENT_MAX", 5000)
+    assert _search(ada, org, "")["count"] == {"source": "hub", "total": 5}
 
 
 def test_an_answer_of_the_counters_out_of_form_is_not_taken() -> None:

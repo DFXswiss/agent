@@ -43,7 +43,7 @@ The hub's automatic paths enter the same queue through `enqueue_automatic` (`act
 
 A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5): the one insert of every path
 (`_insert`) refuses it `403 forbidden` with the reason `release_approval_required` for every origin but `release`, and
-`create` refuses it before it looks for a grant; only the second of two release approvals orders it (`insert_release`,
+`create` refuses it before it looks for a grant; only its release approval orders it (`insert_release`,
 `agent_hub.release.approvals`).
 """
 
@@ -59,6 +59,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -71,7 +72,10 @@ from agent_hub.release import text as release_text
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.merge_request"
 READ_AUDIT = "read.workgroup.merge_requests"
-AUTOMATIC = frozenset({"auto_merge", "merge_order", "coordinator"})
+OUTSIDE = policy.OUTSIDE
+"""The origin of the hub's merge of a pull request outside the core repositories (`agent_hub.records.outside_merge`,
+switch `pull_records_outside_hub`): its facts are the row of `hub.pull_record_pull` (`OUTSIDE_PULL`), not `PULL`."""
+AUTOMATIC = frozenset({"auto_merge", "merge_order", "coordinator", OUTSIDE})
 LIVE_SHOWN = 500
 """The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
 COLUMNS = (
@@ -103,6 +107,23 @@ REASON_TEXTS: dict[str, str] = {
     "facts_pending": "The hub had no fresh facts of this head within 30 minutes.",
     "checks_not_green": "Not every check of exactly this head is green.",
     "approvals_missing": "Fewer approving GitHub reviews of this head than the workgroup asks for.",
+    "github_approval_pending": "The release waits for the GitHub approval of its commit.",
+    "review_not_connected": "The approving person has no own GitHub account connected; connect it, then approve again.",
+    "review_no_access": "The approving person's GitHub account has no write access; grant it, then approve again.",
+    "review_refused": "GitHub refused the approving review; another person with write access approves again.",
+    "review_stale": "The release pull request moved before its GitHub approval; approve the new release.",
+    "review_invalid": "The device could not verify the release approval; approve this release again.",
+    "review_unreachable": "GitHub did not answer the approving review; approve this release again.",
+    "review_facts_missing": "The hub had no fresh facts of the pull request in time; approve this release again.",
+    "review_unanswered": "No device gave the GitHub approval in time; approve this release again.",
+    "exception_mismatch": "The checks that did not pass are other or worse than the approval excepted.",
+    "exception_not_admin": "The person who excepted the open checks is no admin of the organization now.",
+    "github_rules_unread": "The hub has no fresh read of what GitHub requires on this base.",
+    "github_requires_checks": "GitHub itself requires a check of this head that did not pass.",
+    "github_unclear": "GitHub did not say whether it merges this head.",
+    "github_blocked": "A rule of GitHub holds the merge.",
+    "github_behind": "GitHub wants the head brought up to date with its base first.",
+    "review_missing": "The approving GitHub review of this head is missing.",
     "github_refused": "GitHub refused the merge.",
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
@@ -121,7 +142,15 @@ def blocker_lines(codes: object) -> list[dict[str, str]] | None:
     """`blockers` as the routes answer it: per code `{code, text}`, one line per blocker; None without blockers."""
     if not isinstance(codes, (list, tuple)) or not codes:
         return None
-    return [{"code": str(code), "text": BLOCKER_TEXTS.get(str(code), UNKNOWN_TEXT)} for code in codes]
+    return [{"code": str(code), "text": _text(str(code))} for code in codes]
+
+
+def _text(code: str) -> str:
+    """The sentence of one code; a rule of the base the hub does not know (`release_hold.RULE`) is named."""
+    if code.startswith(release_hold.RULE):
+        kind = code.removeprefix(release_hold.RULE)
+        return f"The base has a protection rule the hub does not know ({kind}); it does not merge past it."
+    return BLOCKER_TEXTS.get(code, UNKNOWN_TEXT)
 
 
 _LIST = (
@@ -143,6 +172,19 @@ PULL = (
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137): state, base, head and whether
 a task of the workgroup is linked to it; no row for a repository of another organization, one the hub reads only for
 the overview (`coordinated` false, ADR-1516 section 2) or an unknown number."""
+OUTSIDE_PULL = (
+    "SELECT p.state, CASE WHEN p.facts ->> 'base_ref' = p.merge_base THEN p.merge_base ELSE '' END, p.head_sha,"
+    " p.wg_id = %(wg)s FROM hub.pull_record_pull p"
+    " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_base IS NOT NULL"
+)
+"""`PULL` of a pull request outside the core repositories (origin `OUTSIDE`): the state the hub's own read keeps, the
+base of its last build of the facts (`agent_hub.records.outside_merge`) while the hub's newest read names the same base
+(`facts.base_ref`), else no base (empty, which differs from every request's base: a pull request retargeted after its
+build is refused `base_mismatch`, the review findings of #2558), the head and whether the row's workgroup is the
+request's (`pull_record_pull_key`). `pull` reads it only for a repository the organization does not list, decided as
+every module of the records outside the core decides it (`agent_hub.records.outside.listed`, `core_repo_listed_name`):
+a listed coordinated repository is `PULL`'s, and one listed for the overview only (`coordinated` false, ADR-1516
+section 2) is neither's, as the read, the Ready, the light checks and the build outside the core leave it out too."""
 
 
 @dataclass(frozen=True)
@@ -155,10 +197,17 @@ class Pull:
     linked: bool
 
 
-def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> Pull | None:
-    """The facts of `repo#number` as the hub's reader keeps them; None when the organization has no such pull
-    request."""
-    row = connection.execute(PULL, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
+def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, outside: bool = False) -> Pull | None:
+    """The facts of `repo#number` as the hub's reader keeps them (`OUTSIDE_PULL` for a request of origin `OUTSIDE`);
+    None when the organization has no such pull request. A request of origin `OUTSIDE` has none once the organization
+    lists the repository, coordinated or for the overview (`OUTSIDE_PULL`), so `PULL` and `OUTSIDE_PULL` never both
+    answer for one repository."""
+    from agent_hub.records import outside as records_outside  # noqa: PLC0415 - the records area imports this module
+
+    if outside and records_outside.listed(connection, org, repo) is not None:
+        return None
+    statement = OUTSIDE_PULL if outside else PULL
+    row = connection.execute(statement, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     return None if row is None else Pull(str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
 
 
@@ -270,9 +319,11 @@ def _same(row: tuple[Any, ...], repo: str, number: int, base: str, head: str) ->
     return (row[3], row[4], row[5], row[6]) == (repo, number, base, head)
 
 
-def _checked_pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, base: str, head: str) -> None:
+def _checked_pull(
+    connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, base: str, head: str, outside: bool = False
+) -> None:
     """The pull request's facts admit the request (module docstring), else the refusal."""
-    found = pull(connection, org=org, wg=wg, repo=repo, number=number)
+    found = pull(connection, org=org, wg=wg, repo=repo, number=number, outside=outside)
     if found is None or not found.linked:
         raise HubError("not_found")
     if found.state != "open":
@@ -339,8 +390,8 @@ def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
 
 
 lock_pull = _lock
-"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose second approval inserts
-the merge request of the pull request."""
+"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose completing approval
+inserts the merge request of the pull request."""
 
 
 def insert_release(
@@ -357,7 +408,7 @@ def insert_release(
     key: str,
     now: datetime,
 ) -> tuple[Any, ...]:
-    """The one merge request the second release approval orders (ADR-1821 section 5, origin `release`): the approving
+    """The one merge request the release approval orders (ADR-1821 section 5, origin `release`): the approving
     person under their release grant, pinned like a person's request; the caller holds `lock_pull` and checked the
     pull request, the release's facts and the freeze. A live request of the pull request refuses (`duplicate`)."""
     return _insert(
@@ -709,7 +760,8 @@ def enqueue_automatic(
         if not _same(again, name, number, base, head_sha):
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         return view(again)
-    _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
+    outside = origin == OUTSIDE
+    _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha, outside=outside)
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
     row = _insert(

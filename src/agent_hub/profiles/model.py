@@ -87,6 +87,12 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "milestone.link_task": WRITE,
         "milestone.list": READ,
         "milestone.show": READ,
+        # pull-request-records.md, "The to-do list of a task": every session of the task lists and adds (a review
+        # too, so adding is `ask` like a question to the person), a session that writes marks one done
+        "task.todo_list": READ,
+        "task.todo_add": ASK,
+        "task.todo_done": WRITE,
+        "task.todo_drop": WRITE,
         "monitor.configure": WRITE,
         "monitor.mute": WRITE,
         "monitor.result": READ,
@@ -97,6 +103,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "subagent.instruct": DELEGATE,
         "subagent.request": DELEGATE,
         "subagent.stop": DELEGATE,
+        "task.capture": ASK,
         "task.complete": ASK,
         "task.mode": WRITE,
         "task.set_title": WRITE,

@@ -12,7 +12,8 @@ The placement now asks the same facts the access decision reads, per candidate d
 - **Whether the session may run on a subscription** (`preference`): its access preference walks one - `auto` or
   `subscription`, also as the access kind of a task's pinned combination of the first program's family
   (`agent_hub.models.access.plan`); a session on an API key or DFX access needs none, and neither does a task pinned to
-  another family.
+  another family - except a session of an admin's private organization pinned to the second program's subscription
+  (section "An admin's private organization" below).
 - **What it may run on** (`subscriptions`): the organization's further subscriptions the one rule releases for it
   (`agent_hub.subscriptions.shared.released_in`, named by the organization), the owner's own subscription (the primary
   `claude_subscription` record) and, for `auto`, the owner's own API key (the primary `anthropic_api_key` record): the
@@ -37,6 +38,48 @@ The placement now asks the same facts the access decision reads, per candidate d
   files of the operator (`hub.operator_quota`) counts as one that opens a subscription: the access decision may serve
   it from them, and from the operator's pool, which this check does not judge.
 
+**An admin's private organization** (ADR-1907, #2397; `admin_subscriptions`). The access decision of a session of an
+admin's private organization takes the subscriptions of the organizations its owner is an admin of only on a device
+that acts in such an organization with an assigned workgroup and announced `model.admin_private`
+(`agent_hub.subscriptions.shared.ON_DEVICE`, read per device by `admin_served`). The placement judged the organization
+alone, so for an owner without an own subscription it found nothing to open, ruled no device out, and could place the
+session on a device of the private organization only, where the decision then found no access (the production
+incident on main 1d4513e: `combination_unavailable`, detail `credential`). Now, while the switch
+`admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+decision reads it) and the workgroup's organization is private (`agent_hub.scheduler.load`, read with the workgroup's
+organization in one statement), the placement asks the same one
+rule for every candidate at once (`shared.admin_orgs_by_device`, `ON_DEVICE` in one statement; the volume bound counted
+once over the union of the devices' sets, `shared.withheld_sets`, fail closed: a union above it leaves every device with
+the private organization's own accesses). Each device then opens what the decision there may take:
+
+- for a walk of the first program, the further subscriptions the rule releases for the private organization and for
+  the organizations served on that device (one `released_in` with `private` over all of them, which holds the volume
+  bound again and fails closed to the private organization's own releases), and the owner's own records as above;
+- for a task pinned to the second program's subscription (`Walk.further`) - which the placement does not judge for any
+  other organization -, the private organization's own record of the pinned kind, the record of each organization
+  served on that device (`shared.admin_records`, bound and fail closed) and the owner's own record
+  (`agent_hub.models.access._program_order`), without the operator's token files; on a device whose runner opens
+  further records (`model.program_records`, ADR-1882) also the further records of the private organization and of each
+  organization served there (`shared.org_further`, `shared.admin_further`), as the decision walks them there.
+
+Whether the device opens one is judged by the same rule (`lacking`). When the rule serves no organization on any
+candidate - an owner who is no admin, a lost admin role, no candidate that acts in an admin organization - the session
+is judged as one of any organization (the first program as above, the second program not at all); with the union of the
+sets withheld it is judged with the private organization's own accesses on every device. Only while the switch is off
+are the statements the ones before (`load.ORG_OF`). While it is on, a session of any organization with an owner and two
+or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it is private
+(`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF` (V6); a session pinned to the second program's
+subscription in an organization that is not private makes one statement more than before (`PRIVATE_ORG_OF`, where
+before `preference` stopped after `_PREFERENCE`);
+and a session of a private organization on whose candidates the rule serves no organization also reads
+`ADMIN_ORGS_BY_DEVICE` (and the one count of `shared.withheld_sets` when it finds a set) before it is judged as before.
+
+The served records are read once over the private organization and the union of the organizations served on any
+candidate (`released_in` with `private`, `shared.admin_records`), which hold the volume bound over that union: when each
+device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the union is over it, the placement falls back to the private
+organization's own releases (fail closed, the former placement), while the decision on a device whose own set is under
+the bound would serve them.
+
 A device that opens none is not taken while another candidate that the scheduler could choose (online, with the keys,
 at the minimum runner version, paid, running the task's model) opens one; when none does, every candidate stays as it
 is. So a session may now wait for room on the devices that open a subscription where it would have been placed on one
@@ -46,20 +89,24 @@ is never judged by it.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.scheduler.health import DEVICE_REFUSALS
 
+if TYPE_CHECKING:
+    from agent_hub.agents.combinations import Combination
+
 Connection = psycopg.Connection[Any]
 
 AUTO = "auto"
-SUBSCRIPTION_KINDS = (AUTO, "subscription")
+SUBSCRIPTION = "subscription"
+SUBSCRIPTION_KINDS = (AUTO, SUBSCRIPTION)
 """The access preferences whose walk reaches a subscription (`agent_hub.models.access.plan`)."""
 CLAUDE = "claude"
 """The provider family of the first program, the family of every subscription the hub orders
@@ -140,11 +187,39 @@ _FILES = (
 a platform device reports one)."""
 
 
-def preference(connection: Connection, task: UUID | str | None, owner: UUID | str) -> str | None:
-    """The access preference of a session of `task` (or, before the task is stored, of `owner`) when its walk reaches
-    a subscription (`SUBSCRIPTION_KINDS`), else None (module docstring). The task's pinned combination holds as the
-    access decision holds it (`agent_hub.models.access.facts_of`: `pinning.effective` under the hub's switches - its
-    access kind and family replace the owner's setting only while the pin is in effect)."""
+@dataclass(frozen=True)
+class Walk:
+    """The access a new session walks (`walked`): `kind` the owner's access preference or the access kind of the
+    task's pinned combination, `pinned` that combination while the pin is in effect (None without one)."""
+
+    kind: str
+    pinned: Combination | None = None
+
+    @property
+    def family(self) -> str | None:
+        """The provider family of the pinned combination, None without one (the first program's)."""
+        return None if self.pinned is None else self.pinned.family
+
+    def first(self) -> str | None:
+        """The access preference when the walk reaches a subscription of the first program's family
+        (`SUBSCRIPTION_KINDS`), else None (`preference`)."""
+        return self.kind if self.kind in SUBSCRIPTION_KINDS and self.family in (None, CLAUDE) else None
+
+    def further(self) -> Combination | None:
+        """The pinned combination when it is the subscription of the second program's family that the decision walks
+        (`agent_hub.models.access._program_order`: a further family that is not relayed), else None. Judged only for a
+        session of an admin's private organization (`admin_subscriptions`, module docstring)."""
+        pinned = self.pinned
+        if pinned is None or not pinned.further or pinned.relayed or pinned.kind != SUBSCRIPTION:
+            return None
+        return pinned
+
+
+def walked(connection: Connection, task: UUID | str | None, owner: UUID | str) -> Walk:
+    """The access a session of `task` (or, before the task is stored, of `owner`) walks (`Walk`). The task's pinned
+    combination holds as the access decision holds it (`agent_hub.models.access.facts_of`: `pinning.effective` under
+    the hub's switches - its access kind and family replace the owner's setting only while the pin is in effect). One
+    statement, two for a task the hub does not know (yet)."""
     from agent_hub.agents import combinations, pinning  # noqa: PLC0415 - the agents area reaches the scheduler
     from agent_hub.features import OFF  # noqa: PLC0415 - kept beside the other lazy imports
     from agent_hub.scheduler import settings  # noqa: PLC0415 - the settings module imports this area's core
@@ -156,10 +231,15 @@ def preference(connection: Connection, task: UUID | str | None, owner: UUID | st
             pinned = pinning.effective(
                 combinations.find(row[1], row[2], row[3]), OFF if known is None else known.features
             ).combination
-            kind, family = (str(row[0]), None) if pinned is None else (pinned.kind, pinned.family)
-            return kind if kind in SUBSCRIPTION_KINDS and family in (None, CLAUDE) else None
+            return Walk(str(row[0])) if pinned is None else Walk(pinned.kind, pinned)
     found = connection.execute(_OWNER_PREFERENCE, (owner,)).fetchone()
-    return str(found[0]) if found is not None and found[0] in SUBSCRIPTION_KINDS else None
+    return Walk("" if found is None else str(found[0]))
+
+
+def preference(connection: Connection, task: UUID | str | None, owner: UUID | str) -> str | None:
+    """The access preference of a session of `task` (or, before the task is stored, of `owner`) when its walk reaches
+    a subscription of the first program's family (`SUBSCRIPTION_KINDS`), else None (module docstring, `walked`)."""
+    return walked(connection, task, owner).first()
 
 
 @dataclass(frozen=True)
@@ -174,17 +254,38 @@ class Subscriptions:
     """The session owner's ID when the owner holds an own subscription."""
     api_key: str | None = None
     """The session owner's ID when the owner holds an own API key and the session walks `auto`."""
+    served: Mapping[str, frozenset[str]] | None = None
+    """For a session of an admin's private organization (`admin_subscriptions`): by device, the records of `released`
+    the session may run on there - those of the private organization itself and of the organizations the one rule
+    serves on that device (`agent_hub.subscriptions.shared.admin_orgs_by_device`); a device it does not name takes
+    `alone`. None for every other session: every released record counts on every device."""
+    alone: frozenset[str] = frozenset()
+    """With `served`: the records of `released` of the private organization itself, the ones of a device that serves
+    no organization of its admin reading."""
+    family: str | None = None
+    """The family of the owner's own record (`own`): None for the first program's, the pinned further family for a
+    session of the second program (`admin_subscriptions`), whose own record's limits are kept under the family's key
+    (`agent_hub.models.limits.own_key`)."""
+    own_kind: str = OWN_SUBSCRIPTION
+    """The credential kind of the owner's own record (`own`)."""
+    files: bool = True
+    """The operator's token files serve the session (`_FILES`): only the first program's; False for a session of the
+    second program."""
 
     def owners(self) -> set[str]:
         found = {owner for _record, owner in self.released}
         return found | {owner for owner in (self.own, self.api_key) if owner is not None}
+
+    def counts(self, device: str, record: str) -> bool:
+        """The released record `record` may serve the session on `device` (`served`)."""
+        return self.served is None or record in self.served.get(device, self.alone)
 
     def own_keys(self) -> list[tuple[str, str, str]]:
         """`(key, owner, kind)` of the owner's own accesses: the key their limits are kept under
         (`agent_hub.models.limits.own_key`, `own_api_key`) and the credential kind of the record."""
         from agent_hub.models import limits  # noqa: PLC0415 - the models area imports the scheduler
 
-        found = [] if self.own is None else [(limits.own_key(self.own), self.own, OWN_SUBSCRIPTION)]
+        found = [] if self.own is None else [(limits.own_key(self.own, self.family), self.own, self.own_kind)]
         if self.api_key is not None:
             found.append((limits.own_api_key(self.api_key), self.api_key, OWN_API_KEY))
         return found
@@ -201,6 +302,126 @@ def subscriptions(connection: Connection, org: UUID | str, owner: UUID | str, *,
         released,
         str(owner) if OWN_SUBSCRIPTION in kinds else None,
         str(owner) if auto and OWN_API_KEY in kinds else None,
+    )
+
+
+_PRIMARY = (
+    "SELECT id::text, owner_id::text FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = %s AND is_primary"
+)
+"""The primary records of one kind of the private organization and of the session's owner (`_further_admin`): two
+probes of the unique index `credential_owner_primary`, at most one record each - the organization's own record of the
+second program (`agent_hub.models.access.ORG_RECORD`) and the owner's own one (`agent_hub.models.access.has_record`)."""
+_TAKES_FURTHER = "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""The devices among the candidates whose runner announced that it opens further records of the second program
+(`agent_hub.device.features.PROGRAM_RECORDS`): the condition of the decision's `Facts.takes_further`
+(`agent_hub.models.access.SESSION`), read by the primary key of `hub.device` (`_further_admin`)."""
+
+
+def _taking_further(connection: Connection, devices: Sequence[str]) -> set[str]:
+    """The devices of `devices` that open further records of the second program (`_TAKES_FURTHER`)."""
+    from agent_hub.device.features import PROGRAM_RECORDS  # noqa: PLC0415 - kept beside the other lazy imports
+
+    return {str(row[0]) for row in connection.execute(_TAKES_FURTHER, (list(devices), PROGRAM_RECORDS)).fetchall()}
+
+
+def admin_subscriptions(
+    connection: Connection, org: UUID | str, owner: UUID | str, devices: Sequence[str], walk: Walk
+) -> Subscriptions | None:
+    """What a session of `owner` in the admin's private organization `org` may run on, by device (module docstring,
+    "An admin's private organization"), for a walk of the first program (`Walk.first`) or of the second program's
+    subscription (`Walk.further`); None when the one rule serves no organization on any of `devices`
+    (`agent_hub.subscriptions.shared.admin_orgs_by_device`: an owner who is no admin, a lost admin role, or no
+    candidate that acts in an admin organization) - the session is then judged as one of any organization; with the
+    union of the devices' sets withheld by the volume bound every device serves no organization, so the session is
+    judged with the private organization's own accesses. The caller asks it only while the switch
+    `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+    decision reads it), never by the configuration of the route or job that places, and only for a private
+    organization."""
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+
+    private = str(org)
+    served = shared.admin_orgs_by_device(connection, private, owner, devices, on=True)
+    if not served:
+        return None
+    union = sorted({admin for orgs in served.values() for admin in orgs})
+    program = walk.further()
+    if program is not None:
+        return _further_admin(connection, private, owner, served, devices=devices, union=union, program=program)
+    releases = shared.released_in(connection, [private, *union], None, private=private)
+    # each release's organizations once, and each distinct set of the devices once: the candidates share few sets
+    released_for = [(str(release.id), frozenset(release.orgs())) for release in releases]
+    alone = frozenset(record for record, orgs in released_for if private in orgs)
+    by_set = {
+        orgs: frozenset(record for record, released in released_for if not released.isdisjoint((private, *orgs)))
+        for orgs in set(served.values())
+    }
+    by_device = {device: by_set[orgs] for device, orgs in served.items()}
+    kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [OWN_SUBSCRIPTION, OWN_API_KEY])).fetchall()}
+    return Subscriptions(
+        tuple((str(release.id), str(release.owner)) for release in releases),
+        str(owner) if OWN_SUBSCRIPTION in kinds else None,
+        str(owner) if walk.first() == AUTO and OWN_API_KEY in kinds else None,
+        served=by_device,
+        alone=alone,
+    )
+
+
+def _further_admin(
+    connection: Connection,
+    private: str,
+    owner: UUID | str,
+    served: Mapping[str, tuple[str, ...]],
+    *,
+    devices: Sequence[str],
+    union: Sequence[str],
+    program: Combination,
+) -> Subscriptions:
+    """`admin_subscriptions` of a session pinned to the second program's subscription: the records of the pinned kind
+    the decision walks (`agent_hub.models.access._program_order`) - the private organization's own record on every
+    device, the record of each organization served on a device there (`shared.admin_records`, which holds the volume
+    bound again in its own statement and fails closed), and the owner's own record - each released by the rule of
+    `lacking` (the device holds its owner's key: an organization's credential key, the owner's `CK`). The operator's
+    token files serve no such session (`Subscriptions.files`).
+
+    On a device whose runner opens further records of the second program (`model.program_records`, ADR-1882; the
+    decision's `Facts.takes_further`), the decision also walks the further records of the private organization and of
+    each organization served there (`access._further_steps`: `shared.org_further`, `shared.admin_further`, bound and
+    fail closed like the primary ones), so they count on such a device as well, and an organization that holds only
+    further records is judged there too (Review 2 of #2397 at 008f614). The devices that open them are read only when
+    there is a further record (`_TAKES_FURTHER`)."""
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+
+    kind = program.credential_kind
+    records = {admin: str(record) for admin, record in shared.admin_records(connection, private, union, kind).items()}
+    mine = {str(holder): str(record) for record, holder in connection.execute(_PRIMARY, ([private, str(owner)], kind))}
+    own_further = [str(record) for record in shared.org_further(connection, private, kind)]
+    further = {
+        admin: [str(record) for record in held]
+        for admin, held in (shared.admin_further(connection, private, union, kind) if union else {}).items()
+    }
+    alone = frozenset([mine[private]] if private in mine else [])
+    released = [(mine[private], private)] if private in mine else []
+    released += [(record, private) for record in own_further]
+    released += [(records[admin], admin) for admin in sorted(records)]
+    released += [(record, admin) for admin in sorted(further) for record in further[admin]]
+    wanted = sorted({str(device) for device in devices})
+    taking = _taking_further(connection, wanted) if own_further or further else set()
+
+    def opens(device: str, orgs: Sequence[str]) -> frozenset[str]:
+        found = alone | {records[admin] for admin in orgs if admin in records}
+        if device in taking:
+            found |= {*own_further, *(record for admin in orgs for record in further.get(admin, ()))}
+        return found
+
+    by_device = {device: opens(device, served.get(device, ())) for device in {*wanted, *served}}
+    return Subscriptions(
+        tuple(released),
+        str(owner) if str(owner) in mine else None,
+        served=by_device,
+        alone=alone,
+        family=program.family,
+        own_kind=kind,
+        files=False,
     )
 
 
@@ -223,7 +444,7 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     if not wanted or (not found.released and not own):
         return set()
     opens = owners_by_device(connection, wanted, found.owners())
-    files = {str(row[0]) for row in connection.execute(_FILES, (wanted,)).fetchall()}
+    files = {str(row[0]) for row in connection.execute(_FILES, (wanted,)).fetchall()} if found.files else set()
     records = [record for record, _owner in found.released]
     since = now - timedelta(seconds=REJECTED_SECONDS)
     refused: set[tuple[str, str]] = set()
@@ -248,7 +469,10 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     def reaches(device: str) -> bool:
         if device in files:
             return True
-        if any(opened(device, owner) and (device, record) not in refused for record, owner in found.released):
+        if any(
+            found.counts(device, record) and opened(device, owner) and (device, record) not in refused
+            for record, owner in found.released
+        ):
             return True
         return any(opened(device, owner) and (device, key) not in refused for key, owner, _kind in own)
 

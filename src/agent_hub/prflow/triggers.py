@@ -199,10 +199,13 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "agent-core-prd.yaml",
                 "auto-release-pr.yaml",
                 "ci-after-review-1.yml",
+                "heavy-results.yml",
                 "platform-guest-linux.yml",
+                "platform-heavy-results-check.yml",
+                "platform-hub-volume.yml",
                 "platform-pr-check.yml",
                 "platform-release-gate.yml",
-                "platform-release-suites.yml",
+                "platform-release-source.yml",
                 "platform-runner.yml",
                 "platform-static.yml",
                 "platform-web-e2e.yml",
@@ -210,7 +213,8 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "test.yml",
             )
         ),
-        "a person, the CI gate, the release suites or the CI controller starts a workflow by hand (ADR-902, ADR-1145)",
+        "a person, the CI gate, the release automation or the CI controller starts a workflow by hand"
+        " (ADR-902, ADR-1145, ADR-758)",
         "hub",
     ),
     Trigger(

@@ -1,0 +1,153 @@
+"""U-HUB-merging (timing, ADR-1191): the tree of the merge conditions answers each call within 100 ms in the hub's
+process, on a real PostgreSQL, and every statement it runs stays below 100 ms.
+
+Volume: 20,000 pull requests of the repository, each linked to a task, with facts and a stored decision; 200,000 check
+runs, among them 20,000 successful runs of each of the measured head's running checks; 60 checks of the measured head,
+ten of them running; 20,000 merge requests of the repository, 200 of them of the measured pull request; both review
+records of the head with 50 merge blockers each, and 20,000 links of the workgroup with extra conditions, 20 of them of
+the measured pull request. The coordinator leads the measured pull request as the last of 20 kept ones of its task.
+
+The calls are measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
+stack, the statements one by one on a connection of the hub's pool; the printed 99th percentile and median are an aid
+for reports only."""
+
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.http import limits
+from agent_hub.merging import conditions
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
+from tests.platform.hub.automerge.test_opt_out_timing import TAG
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.merging.support import HEAD, pull, repo_id
+from tests.platform.hub.merging.test_merge_conditions import (
+    NUMBER,
+    decided,
+    facts,
+    leads,
+    path,
+    review,
+    rules,
+    started,
+)
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
+from tests.platform.hub.quiet import quiet
+
+ROUTE = "GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions"
+VOLUME = f"""
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, %(org)s, %(repo)s, 1000 + n, 'Invented change', 'dev-one', false, 'open', 'develop', 'feature-' || n,
+  md5(n::text) || repeat('0', 8), %(now)s, %(now)s, 'waiting', true, false, false, %(now)s, 'reconcile'
+  FROM generate_series(1, 20000) n;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT {V7}, %(org)s, %(repo)s, 1000 + n, %(task)s, 'title', %(now)s FROM generate_series(1, 20000) n;
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT repo_id, number, org_id, head_sha, 'develop', '{{}}'::jsonb, true, %(now)s, %(now)s FROM hub.core_pull
+  WHERE number > 1000;
+INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
+  assessed_at, rules)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, 'wait', d.blockers, d.rule_version, d.assessed_at, d.rules
+  FROM hub.core_pull p JOIN hub.core_pull_decision d ON d.number = %(number)s WHERE p.number > 1000;
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at,
+  started_at, completed_at)
+SELECT {V7}, %(org)s, %(repo)s, md5(n::text) || repeat('0', 8), 'check_run', 'CI', 'check-' || c, 'completed',
+  'success', n * 100 + c, %(now)s, %(now)s - n * interval '1 minute' - interval '5 minutes',
+  %(now)s - n * interval '1 minute'
+  FROM generate_series(1, 20000) n CROSS JOIN generate_series(1, 10) c;
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at,
+  started_at, completed_at)
+SELECT {V7}, %(org)s, %(repo)s, %(head)s, 'check_run', 'CI', 'check-' || c,
+  CASE WHEN c <= 10 THEN 'in_progress' ELSE 'completed' END, CASE WHEN c <= 10 THEN NULL ELSE 'success' END,
+  c, %(now)s, %(now)s - interval '4 minutes', CASE WHEN c <= 10 THEN NULL ELSE %(now)s::timestamptz END
+  FROM generate_series(1, 60) c;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, created_at, updated_at, ended_at, reason)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', CASE WHEN n <= 200 THEN %(number)s ELSE 1000 + n END, 'develop',
+  %(head)s, 'hub', 'auto_merge', 'v1', 'seeded-key-' || n, 'refused', %(now)s, %(now)s, %(now)s, 'assessment_failed'
+  FROM generate_series(1, 20000) n;
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)
+SELECT %(wg)s, 1, {TAG.format(i="n")}, %(task)s, {V7}, %(now)s FROM generate_series(1, 20000) n;
+INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, repo_id, number)
+SELECT %(wg)s, 1, {TAG.format(i="n")}, 'on', '{{"github_approvals": 1, "quiet_minutes": 10}}'::jsonb, %(user)s, %(now)s,
+  %(repo)s, CASE WHEN n <= 20 THEN %(number)s ELSE 1000 + n END FROM generate_series(1, 20000) n
+"""
+SEEDED = (
+    "hub.core_pull",
+    "hub.core_pull_task",
+    "hub.core_pull_facts",
+    "hub.core_pull_decision",
+    "hub.core_check",
+    "hub.merge_request",
+    "hub.pr_link",
+    "hub.pr_link_auto_merge",
+    "hub.task_mode",
+)
+STATEMENT_CALLS = 200
+
+
+@pytest.mark.timing
+def test_the_tree_and_each_of_its_statements_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    task = pull(checkpoints, NUMBER)
+    facts(checkpoints, not_started=[["report", False]])
+    decided(checkpoints, rules(checks=("fail", "pending"), merge_blockers=("fail", None)), blockers=("checks",))
+    for run in (1, 2):
+        review(checkpoints, run, ("regression",) * 50)
+    started(checkpoints, "done")
+    leads(checkpoints, task, older=20)
+    repo, now = repo_id(checkpoints), hub.clock()
+    values = {"org": desk.org, "wg": desk.wg, "repo": repo, "task": task, "head": HEAD, "number": NUMBER, "now": now}
+    values["user"] = checkpoints.scene.writer.id
+    for statement in VOLUME.split(";"):
+        owner.execute(statement, values)
+    quiet(migrated_db, *SEEDED)
+
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    bench = Bench(checkpoints, timer)
+
+    def call() -> None:
+        hub.clock.advance(timedelta(seconds=1).total_seconds())  # no two signed requests carry the same time
+        response = checkpoints.scene.reader.browser.get(path(checkpoints))
+        assert response.status_code == 200, response.text
+        assert len(response.json()["points"]) == 10
+        assert "driver_waits_review_running" in response.text
+
+    bench.routes = {ROUTE: call}
+    measured = {ROUTE: bench.measure(ROUTE)}
+    keys = {"wg": desk.wg, "org": desk.org, "repo": "dfxswiss/agent", "repo_id": repo, "number": NUMBER}
+    keys["base"] = "develop"
+    statements: dict[str, tuple[str, Any]] = {
+        "PULL": (conditions.PULL, keys),
+        "CHECKS": (conditions.CHECKS, (repo, [HEAD])),
+        "REVIEWS": (conditions.REVIEWS, (repo, NUMBER, HEAD)),
+        "WORKGROUP": (conditions.WORKGROUP, {**keys, "created": now}),
+        "REQUESTS": (conditions.REQUESTS, keys),
+    }
+    with hub.pool.connection() as connection:
+        for name, (statement, params) in statements.items():
+            durations = []
+            for _ in range(STATEMENT_CALLS):
+                begun = time.perf_counter()
+                assert connection.execute(statement, params).fetchall()
+                durations.append(time.perf_counter() - begun)
+            measured[name] = durations
+        plan = connection.execute(f"EXPLAIN {conditions.CHECKS}", (repo, [HEAD])).fetchall()
+        assert "core_check_usual" in " ".join(str(row[0]) for row in plan)
+    for name, found in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(found)])
+    over = {name: max(found) for name, found in measured.items() if max(found) >= BOUND_SECONDS}
+    assert not over, over

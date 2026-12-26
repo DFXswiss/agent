@@ -43,9 +43,10 @@ time the transitions were received (`received_at`), as `hub.operation.created_at
 5. **The answer**: where a mode on for the task answers no turn end (the hub's turn rule `answer_turn_end` false of
    `agent_hub.coordinator.turns`, the coordinator mode; ADR-1417 addendum of 2026-12-21, which the runner's check
    carried out before P9b), `final` `unanswered`: the case is counted and audited, and the mode's next job continues
-   the session; read in step 1's statement, so it costs none of its own. A coordinator task that keeps a hand-back
-   while the machine drives no open pull request of it gets no turn rules (ADR-1417 addendum "The hand-back",
-   `coordinator.store.normal_turns`), so its case is answered as for every task. Else `ordered` with the rows of the
+   the session; read in step 1's statement, so it costs none of its own. A coordinator task for
+   which the machine drives no open pull request with a change gets no turn rules (ADR-1417 addenda "The hand-back"
+   and "An early stop no job continues", `coordinator.store.normal_turns`), so its case is answered as for every
+   task. Else `ordered` with the rows of the
    open pull requests (`heads`) and the count, listed to the session's device by the notices of kind `moved_target`
    (`agent_hub.notices.moved_target`), which name them by repository and number; the device gets the hint
    `notice_now` after the commit.
@@ -90,7 +91,8 @@ FINISHED = ("task.complete", "review.verdict")
 REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
 TEST_OPEN = ("received", "accepted", "executing")
 TEST_WINDOW = timedelta(days=1)
-"""The longest `test.run` (`timeout_seconds` up to 86 400): an older one that never ended is no running test."""
+"""The longest a `test.run` was ever allowed to ask for (`timeout_seconds` up to 86 400 before the addendum of
+2026-12-24 to ADR-1849, 5280 since): an older one that never ended is no running test."""
 SUBAGENT_WORKING = (
     "requested",
     "vm_assigning",
@@ -177,13 +179,13 @@ _SESSION = (
     "SELECT s.state, s.device_id, s.depth, t.state, (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id"
     " AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1), EXISTS (SELECT 1 FROM hub.task_mode m"
     " WHERE m.task_id = s.task_id AND m.mode = ANY(%s) AND m.state = 'on'"
-    " AND NOT (m.mode = %s AND " + coordinator.normal_turns("m.task_id", "m.driver_state") + "))"
+    " AND NOT (m.mode = %s AND " + coordinator.normal_turns("m.task_id") + "))"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
 )
 """Step 1 in one statement: the session, its task's state, the task's newest main session, and whether a mode on for
-the task answers no turn end (`UNANSWERED_MODES`, step 5) - but not a coordinator task that keeps a hand-back while the
-machine drives no open pull request of it, which the hub gives the turn rules of a task without the mode
-(`coordinator.store.normal_turns`, ADR-1417 addendum "The hand-back"), so its case is answered."""
+the task answers no turn end (`UNANSWERED_MODES`, step 5) - but not a coordinator task for which the machine drives no
+open pull request with a change, which the hub gives the turn rules of a task without the mode
+(`coordinator.store.normal_turns`, ADR-1417 addendum "An early stop no job continues"), so its case is answered."""
 UNANSWERED_MODES = tuple(mode for mode in (turns.MODE,) if (turns.of(mode) or {}).get("answer_turn_end") is False)
 """The modes whose hub turn rules say no turn end of the task is answered (`agent_hub.coordinator.turns`,
 `answer_turn_end` false, ADR-1417 addendum of 2026-12-21): the coordinator mode, whose next job continues the session,
@@ -408,11 +410,17 @@ def _session_reason(connection: Connection, case: Case) -> _Session:
     return _Session(None, device, bool(unanswered))
 
 
-def legitimate(connection: Connection, case: Case, turn_start: datetime | None, now: datetime) -> bool:
+def legitimate(
+    connection: Connection, case: Case, turn_start: datetime | None, now: datetime, person: datetime | None = None
+) -> bool:
     """Step 2: the turn ended for a legitimate reason. Every bound of the operations is the hub's time: the reception of
-    the person's prompt and of the turn's start (`turn_start`), or the case's own record (`case.at`) without one."""
-    person = connection.execute(_PERSON_AT, (case.session_id, case.turn_seq)).fetchone()
-    since_person = person[0] if person is not None else case.at - TEST_WINDOW
+    the person's prompt and of the turn's start (`turn_start`), or the case's own record (`case.at`) without one.
+    `person`: the reception of the person's last instruction when the caller read it with its own rule (the early-stop
+    check counts text typed into the pane as well, `agent_hub.earlystop.store.person_at`); else read here."""
+    if person is None:
+        found = connection.execute(_PERSON_AT, (case.session_id, case.turn_seq)).fetchone()
+        person = None if found is None else found[0]
+    since_person = person if person is not None else case.at - TEST_WINDOW
     if connection.execute(_ASKED, (case.session_id, since_person, list(ASKED), list(REFUSED))).fetchone():
         return True
     began = turn_start if turn_start is not None else case.at

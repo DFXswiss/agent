@@ -19,11 +19,7 @@ docs`), a command that cannot be split (an open quote) is none. `refusal` is the
 `params_invalid` that `WorkVms` answers before any VM is used or started, so the development VM is neither started
 nor enlarged for it.
 
-A test the rule names is refused only where `test.run` would take it: a command of a public repository stays in the
-development VM (`public_ci.decide` answers a refusal for it), because `test.run` refuses that repository
-(`repo_not_allowed`, ADR-552) and a targeted test of it may still be debugged there. That exemption is the existing
-decision WV-38 of the device (`docs/platform/runner-logic-inventory.md`, verdict `moves`), used here as `test.run`
-uses it; it moves with WV-38 and adds no rule.
+The rule holds for every repository, public or private (ADR-552, addendum of 2026-12-23).
 """
 
 from __future__ import annotations
@@ -39,7 +35,7 @@ MESSAGE = (
     " the operation test.run with this command, its cwd relative to the workspace and kind unit (or integration),"
     " and install what it needs in the same command; it tests your session workspace with its uncommitted edits."
     " Files you changed only inside the work VM are not in it: bring them back with workvm_sync direction from_vm"
-    " first. Building, formatting, lint and everything else stay in the work VM."
+    " first. Lint (kind lint) and formatting checks (kind format) run there too. Building stays in the work VM."
 )
 """The sentence of the refusal (printable ASCII, at most `resources.MESSAGE_LIMIT` characters with any program)."""
 PROGRAM_CHARS = 120

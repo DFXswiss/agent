@@ -33,6 +33,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
+import { ownProgramAddress, programAddress } from './addresses';
 import {
   byName,
   need,
@@ -248,6 +249,8 @@ export interface Variant {
   readonly ahead: Preview | null;
   /** The course of the range asked for (x the start of each step in Unix seconds, a series per line), null without. */
   readonly history: ChartData | null;
+  /** How far the pages of `history` reach (`Summary.coursePage`): with `next` set the course is incomplete. */
+  readonly historyPage: CoursePage | null;
 }
 
 export interface Summary {
@@ -263,7 +266,23 @@ export interface Summary {
   /** How many tasks the pause by urgency holds now per organization, with its thresholds (`urgency_holds`, ADR-1148
    *  section 7.3, `core/urgency/hold.ts`); null while the feature is off (the hub names none) or malformed. */
   readonly urgencyHolds: UrgencyHolds | null;
+  /** How far the pages of the course reach (`history_page`, SUB-COURSE-PAGED); null without a course and from an
+   *  older hub, whose course is complete. */
+  readonly coursePage: CoursePage | null;
 }
+
+/** The pages of the course (SUB-COURSE-PAGED, ADR-2469): the hub sums the course of its subscriptions page by page, so
+ *  the `history` of an answer is the course of the `counted` subscriptions of the pages so far, of `total`; `next` the
+ *  cursor of the next page, null once it is complete. The page never shows a course with `next` as complete. */
+export interface CoursePage {
+  readonly next: string | null;
+  readonly counted: number;
+  readonly total: number;
+}
+
+/** Whether the course of `summary` is still being read (more pages to come). */
+export const courseIncomplete = (summary: Summary): boolean =>
+  summary.coursePage !== null && summary.coursePage.next !== null;
 
 /** The one variant of the switch "Fable" a read asks for (SUB-VARIANT): the page shows one at a time, and the hub then
  *  computes and sends only that one (06-web.md section 12.2a); null asks for both. */
@@ -287,6 +306,7 @@ export async function summaryTarget(
   withNames: boolean,
   ahead: number | null = null,
   only: VariantName | null = null,
+  cursor: string | null = null,
 ): Promise<string> {
   const records = rows.filter((row) => row.source === 'record');
   const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
@@ -298,6 +318,7 @@ export async function summaryTarget(
     query.set('until', formatTime(window.to));
     query.set('step', String(window.step));
     if (ahead !== null) query.set('ahead', String(ahead));
+    if (cursor !== null) query.set('cursor', cursor);
   }
   if (only !== null) query.set('variant', only);
   const text = query.toString();
@@ -311,25 +332,61 @@ export async function summaryTarget(
 export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, seconds: range.seconds + range.step });
 
 /** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given: read
- *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). */
+ *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). The course comes in pages
+ *  (SUB-COURSE-PAGED): the pages are read one after the other with the cursor of the one before, each answer handed to
+ *  `onPage` while more follow (its course that of the pages so far, `courseIncomplete`), and the answer of the last
+ *  page returned; `live` false stops after the page in flight (the read was replaced). */
 export async function loadSummary(
   context: RequestsContext,
   rows: readonly SubscriptionRow[],
   range: HistoryRange | null,
   now: number,
   only: VariantName | null = null,
+  onPage: (partial: Summary) => void = () => undefined,
+  live: () => boolean = () => true,
 ): Promise<Summary> {
-  const target = await summaryTarget(
-    rows,
-    range === null ? null : historyWindow(leadRange(range), now),
-    operatorOrgs(context).length > 0,
-    range === null ? null : range.seconds,
-    only,
+  const window = range === null ? null : historyWindow(leadRange(range), now);
+  const named = operatorOrgs(context).length > 0;
+  // the address of the second program's own login, opened once for every page of this read
+  let opened: Promise<Awaited<ReturnType<typeof ownProgramAddress>>> | null = null;
+  const address = () => (opened ??= ownProgramAddress(context));
+  let cursor: string | null = null;
+  for (;;) {
+    const target = await summaryTarget(rows, window, named, range === null ? null : range.seconds, only, cursor);
+    const found = parseSummary(await context.client.request('GET', target));
+    // the variant asked for must be there (the other one is null only when one was asked for)
+    if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
+    const shown = await withProgramAddress(found, address);
+    if (!courseIncomplete(shown) || !live()) return shown;
+    onPage(shown);
+    cursor = shown.coursePage!.next;
+  }
+}
+
+/** `summary` with the address of the owner's own login of the second program, opened from its record at this read
+ *  (`ownProgramAddress` through `address`, one more read only when the summary names that login; nothing is kept for a
+ *  later read). */
+async function withProgramAddress(
+  summary: Summary,
+  address: () => ReturnType<typeof ownProgramAddress>,
+): Promise<Summary> {
+  const named = [summary.general, summary.fable].some(
+    (item) => item?.accounts.some((account) => account.program !== null) === true,
   );
-  const found = parseSummary(await context.client.request('GET', target));
-  // the variant asked for must be there (the other one is null only when one was asked for)
-  if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
-  return found;
+  if (!named) return summary;
+  const opened = await address();
+  const variant = (item: Variant | null): Variant | null =>
+    item === null
+      ? null
+      : {
+          ...item,
+          accounts: item.accounts.map((account) =>
+            account.program === null
+              ? account
+              : { ...account, program: { ...account.program, address: programAddress(opened, account.program.key) } },
+          ),
+        };
+  return { ...summary, general: variant(summary.general), fable: variant(summary.fable) };
 }
 
 // --- the answer ---
@@ -589,7 +646,7 @@ function course(value: unknown): ChartData | null {
   };
 }
 
-function variant(value: unknown): Variant {
+function variant(value: unknown, page: CoursePage | null): Variant {
   if (!isRecord(value) || !isRecord(value.orders)) return unavailable();
   return {
     accounts: each(value.subscriptions, parseAccount),
@@ -598,6 +655,7 @@ function variant(value: unknown): Variant {
     preview: preview(value.preview),
     ahead: value.ahead === null ? null : preview(value.ahead),
     history: course(value.history),
+    historyPage: page,
   };
 }
 
@@ -610,16 +668,35 @@ function asking(value: unknown): string[] | null {
   return keys.every((key): key is string => typeof key === 'string') ? keys : null;
 }
 
+const count = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+
+/** `history_page`: absent (no course, an older hub) is null; a malformed one makes the answer `unavailable`, so a
+ *  course of only some pages is never taken for a complete one. */
+function coursePage(value: unknown): CoursePage | null {
+  if (value === undefined) return null;
+  if (
+    !isRecord(value) ||
+    !(value.next === null || typeof value.next === 'string') ||
+    !count(value.counted) ||
+    !count(value.total) ||
+    value.counted > value.total
+  )
+    return unavailable();
+  return { next: value.next, counted: value.counted, total: value.total };
+}
+
 /** The answer of `GET /v1/me/subscriptions/summary` (module comment). */
 export function parseSummary(body: unknown): Summary {
   const at = isRecord(body) ? time(body.at) : null;
   if (!isRecord(body) || at === null) return unavailable();
+  const page = coursePage(body.history_page);
   return {
     at,
     asking: asking(body.owner_requests),
-    general: body.general === null ? null : variant(body.general),
-    fable: body.fable === null ? null : variant(body.fable),
+    general: body.general === null ? null : variant(body.general, page),
+    fable: body.fable === null ? null : variant(body.fable, page),
     urgencyHolds: urgencyHolds(body.urgency_holds),
+    coursePage: page,
   };
 }
 

@@ -6,16 +6,19 @@ The hub sends `program.login` to the device that runs logins - the central execu
 device, as for `claude.login` - and every such device runs it here, a central executor too: the result is always the
 owner's record under the owner's key, never a central record (the central store answers `404` for this kind). An
 active admin's request may name an organization (`owner` in the sealed body, ADR-1882 as amended on 2026-12-21,
-`requests.service.ORG_KINDS`): the hub sends it only to a central executor that holds the organization's credential
-key (KONZEPT E-95, `agent_hub.requests.store.ORG_CENTRAL_KINDS`), the request service checks the
+`requests.service.ORG_KINDS`): the hub sends it to a device that holds the organization's credential key, as the
+organization's `claude.login` (ADR-1882 amendment of 2026-12-23, `agent_hub.requests.store.org_device`), the request
+service checks the
 admin and hands the handler the request as the organization's, without `owner` (`Flow.user` is the organization), and
 the login is stored as the organization's `openai_subscription` record under the organization's key. `model.login`
 stays only the central executor's (`central_models.handlers.model_login`, the held relay-only family). The login
 follows the sandbox rule of `claude.login`: the first program's login command runs as a process of the device in a
 directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`, `login.requests._sandbox`)
 only drives the browser of its mailbox automation - a device-code login has no browser part, so the program's command
-runs the same way, never with the device's own home or settings. The root body is exactly `{kind:
-"openai_subscription"}`; any other body fails `upstream_error` before anything starts. `program_login`:
+runs the same way, never with the device's own home or settings. The root body is `{kind:
+"openai_subscription"}`, for an organization optionally with the record it logs in (`subscription_id`) and that record's
+`name` and `note` (ADR-1882 as amended on 2026-12-24, `wanted`); any other body fails `upstream_error` before anything
+starts. `program_login`:
 
 1. **Start.** `config.PROGRAM_LOGIN_ARGV` (fixed in the code, no device setting: `<payload>/host/bin/codex -c
    cli_auth_credentials_store="file" login --device-auth`, the absolute path of the pinned build the installation puts
@@ -33,7 +36,8 @@ runs the same way, never with the device's own home or settings. The root body i
    the login (`PROGRAM_REFRESH_AGE`, `codex-rs/login/src/auth/manager.rs` lines 221 and 3349).
 3. **Store.** The body is written as the owner's `openai_subscription` record under the owner's key - the user's
    `CK`, or the organization's credential key for a request naming the organization (`flow.user`) -
-   (`credentials.cache.put` with the request, lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
+   (`credentials.program_records.store_login` with the request: as the record `subscription_id`, a further one or the
+   primary one, without it as the primary one; lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
    then `{step: "done"}`.
 
 Failures end with `{step: "failed", code}`: `timeout` (no address in time, or no end of the program before the request
@@ -53,15 +57,18 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from agent_runner import config as runner_config
-from agent_runner.credentials.cache import CredentialUnavailable, put
+from agent_runner.credentials import program_records
+from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, login_env, options, resolve
 from agent_runner.model.provision import ACCOUNT_FIELD, CREDENTIAL_KINDS, OPENAI
+from agent_runner.reconcile import wire
 from agent_runner.requests.service import RESPOND_DELAYS, Flow
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -79,6 +86,8 @@ PROGRAM_REFRESH_AGE = 8 * 86400
 """The age at which the pinned program renews its own login (`TOKEN_REFRESH_INTERVAL`, 8 days): the expiry assumed for
 an access token without `exp`."""
 AUTH_FILE = "auth.json"
+NAMED = {"name": 64, "note": 500}
+"""The fields of a record a login may name, with their longest text (`program.login.request.json`)."""
 
 
 class Failed(Exception):
@@ -90,6 +99,26 @@ class Failed(Exception):
 def _line(flow: Flow, text: str) -> None:
     flow.context.log.write(f"runner.login {text} request_id={flow.id}\n")
     flow.context.log.flush()
+
+
+def wanted(body: Mapping[str, Any]) -> tuple[str | None, dict[str, object]]:
+    """`(record ID, named fields)` of a root body (module docstring); `ValueError` for any other form."""
+    if body.get("kind") != KIND or not set(body) <= {"kind", "subscription_id", *NAMED}:
+        raise ValueError("body")
+    fields: dict[str, object] = {}
+    for name, longest in NAMED.items():
+        if name not in body:
+            continue
+        text = body[name]
+        if not isinstance(text, str) or not 1 <= len(text) <= longest or any(ord(c) < 32 for c in text):
+            raise ValueError(name)
+        fields[name] = text
+    if "subscription_id" not in body:
+        return None, fields
+    try:
+        return wire.uuid_text(body["subscription_id"], "subscription_id"), fields
+    except wire.ResponseInvalid:
+        raise ValueError("subscription_id") from None
 
 
 def prompt(lines: list[str]) -> tuple[str, str] | None:
@@ -217,9 +246,11 @@ class ProgramLogin:
             self.left = True
 
 
-async def _store(flow: Flow, body: dict[str, Any]) -> None:
+async def _store(flow: Flow, body: dict[str, Any], record_id: str | None = None) -> None:
     try:
-        await put(flow.context, flow.user, KIND, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep)
+        await program_records.store_login(
+            flow.context, flow.user, record_id, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep
+        )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")
         raise Failed("credential_missing" if unavailable.reason == "key_missing" else "upstream_error") from None
@@ -240,7 +271,11 @@ async def _fail(flow: Flow, code: str) -> None:
 
 async def program_login(flow: Flow) -> None:
     """`program.login {kind: "openai_subscription"}` (module docstring)."""
-    if set(flow.body) != {"kind"} or flow.body.get("kind") != KIND:
+    try:
+        record_id, named = wanted(flow.body)
+        if (record_id is not None or named) and not await program_records.is_org(flow.context, flow.user):
+            raise ValueError("owner")  # only an organization's request names a record: a person holds one
+    except ValueError:
         await _fail(flow, "upstream_error")
         return
     context = flow.context
@@ -253,7 +288,8 @@ async def program_login(flow: Flow) -> None:
         _line(flow, "started kind=openai_subscription")
         await flow.respond({"step": "authorize", "url": url, "user_code": code})
         body = await session.finish(flow.remaining() - opts.code_margin, time.time())
-        await _store(flow, body)
+        body.update(named)
+        await _store(flow, body, record_id)
     except LoginFailed as failed:
         await _fail(flow, failed.code)
         return

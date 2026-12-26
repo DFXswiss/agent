@@ -86,6 +86,9 @@ they differ (CON-04).
 - Path: `tasks/analysis.json`
   - Content: the fixed title and prompt of an analysis task per language (ADR-097 sections 1 and 6) and their vectors; hand-maintained data, consumed by the web core and the agent tool
   - Owner: KOR-53
+- Path: `release/rollout-status.json`
+  - Content: status texts of the release target with the step records of a rollout and what a reader says of them (ADR-1821 section 11); hand-maintained data (no generator), consumed by the tests of the web core and of the agent tool
+  - Owner: ADR-1821
 - Path: `query/fields.json`
   - Content: the field lists and functions of the query language (ADR-906 section 6): what the hub evaluates (equal to its registry), what only a client evaluates, which names resolve through which sealed profiles; hand-maintained data, consumed by the tests of the hub and of the agent tool and, with work package WM-11, by the web core
   - Owner: WM-10

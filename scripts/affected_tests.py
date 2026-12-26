@@ -1,9 +1,8 @@
 """The platform tests a change touches (HOT-43; `make platform-test-affected`, docs/platform/spec/07-testing.md
 section 3).
 
-After the base was merged into a pull request's branch, the merge lane runs these tests first and the full suite
-(`make platform-ci`) only before the merge into the base: on 2026-12-01 every develop merge into #320 was followed by
-the full suite (about 20 minutes), and the base moved again meanwhile.
+What a pull request has to run says `images/harness/RULES.md`, "What a pull request tests and measures"; this selection
+follows every import and names more than that.
 
 `affected(paths)` maps changed paths to pytest targets:
 
@@ -44,7 +43,8 @@ unknown revision the selection is the whole of `tests/platform`.
 the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
 changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
 which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds/`, a file it lacks at the
-plugin's default) keeps each within `SHARD_SECONDS`, at most `MAX_SHARDS`; also for the whole suite, whose count
+plugin's default) keeps each within `SHARD_SECONDS`, a file above it dealt out in pieces by its tests (`split`, the
+plugin's `PYTEST_SHARD_SPLIT`), at most `MAX_SHARDS`; also for the whole suite, whose count
 `whole_suite_shards` computes on every run instead of a constant. The test files of `tests/platform/tool/realhub` are
 no shard's: they run in the parts of the job `realhub` (`realhub_parts`, two workers each within `REALHUB_SECONDS`),
 and the shards' count leaves them out. A manual run (`workflow_dispatch`, ADR-854) does
@@ -103,20 +103,28 @@ WHOLE_READ = ("contracts", "images")
 DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
 """Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
 DATA_LIMIT = 1_000_000
-SHARD_SECONDS = 360.0
+SHARD_SECONDS = 180.0
 """The measured worker-seconds of `tests/platform/shard_seconds/` (under coverage, `scripts/pytest_shard.py`) one
-platform shard may hold. GitHub's runners differ in speed by up to 1.6 times: in the pull request run of 9 December
+platform shard may hold: 90 per worker of `SHARD_WORKERS`, as many as each of the four workers of a shard held when the
+figures below were measured (360 per shard of four), so a shard of two workers takes no longer than one of four did on
+the same runner. GitHub's runners differ in speed by up to 1.6 times: in the pull request run of 9 December
 (48185335087, nineteen shards dealt by the table of 8 December) a shard of 627 worker-seconds (by the table renewed that
 day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. On 14 December the
 runners were slower still: in the manual run 49291998056 on staging, thirty-nine shards of 484 worker-seconds each (490
 held 0.745 s per worker-second within the 390 s the job leaves after its setup) took 419 to 441 s of tests where they
 finished, 0.87 to 0.91 s per worker-second, and thirty-three ran out of their 9 minutes, most of them past 95 % of their
-tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 take at most 360 s at that rate,
+tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 took at most 360 s at that rate,
 504 s with the longest setup seen, 7 % below the 9 minutes; on the 8 December fit (112 s + 0.313 s per worker-second)
-they take about 225 s."""
-SHARD_WORKERS = 4
-"""The xdist workers of a shard (`-n 4` in the job `runner` of `platform-runner.yml`), whose worker-seconds
-`SHARD_SECONDS` bounds."""
+they took about 225 s. Those figures are of four workers; two workers with half the worker-seconds each hold the same
+90 per worker, so the same bounds hold for them at most."""
+SHARD_WORKERS = 2
+"""The xdist workers of a shard (`-n 2` in the job `runner` of `platform-runner.yml`), whose worker-seconds
+`SHARD_SECONDS` bounds. Four workers beside the PostgreSQL service on a runner's four CPUs made the hub's statements
+wait for a CPU and the disk, as in the job `realhub` (`REALHUB_WORKERS`): in the release suites of staging 43e2a805
+(run 51277376431) `COMMIT`, the pool's reset (`RESET ALL; SET ROLE NONE`) and an `INSERT INTO hub.audit` took 100 to
+600 ms in the shards at a load of up to 6.1, a CPU stall of up to 32 % and an I/O stall of up to 44 %, and four shards
+ran out of their 9 minutes. The 100 ms statement budget stays as it is; the shards run half the workers each
+instead."""
 REALHUB_WORKERS = 2
 """The xdist workers of a part of the job `realhub` (`-n 2`): the tests of `tests/platform/tool/realhub` serve a hub,
 the agent tool and device doubles in one test process each, and four of them beside the PostgreSQL service on a
@@ -153,14 +161,19 @@ TIMING_MARK = re.compile(r"^[ \t]*@?pytest\.mark\.timing\b|^pytestmark\b.*\btimi
 """A test file with a test marked `timing`: a line that starts with the decorator `@pytest.mark.timing`, with the mark
 as an item of a `pytestmark` list, or is a one-line `pytestmark` that names it (a mention inside a string or a comment
 is none)."""
-MAX_SHARDS = 128
-"""The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): half of
-the 256 jobs GitHub allows in one matrix, and about seven rounds of the organization's 20 concurrent GitHub jobs; the
-rest wait for a runner, which no job's time limit counts (ADR-552). No constant names the count of the whole suite:
-`plan` computes it from the committed table on every run (`shard_count`), so a new test file raises it by itself. A
-pinned count goes stale as test files are added: on 14 December the table renewed from 10 December lacked 388 test
-files, which put each of twenty-eight shards at up to 672 worker-seconds, and every shard of the manual run 49248094058
-on develop ran out of its 9 minutes."""
+MAX_SHARDS = 192
+"""The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): three
+quarters of the 256 jobs GitHub allows in one matrix, and about ten rounds of the organization's 20 concurrent GitHub
+jobs; the rest wait for a runner, which no job's time limit counts (ADR-552). It was 128 while a shard ran four workers;
+with two (`SHARD_WORKERS`) the whole suite needs about twice as many (develop 5d985088: 133 instead of 67). No
+constant names the count of the whole suite: `plan` computes it from the committed table on every run
+(`shard_count`), so a new test file raises it by itself. A pinned count goes stale as test files are added: on 14
+December the table renewed from 10 December lacked 388 test files, which put each of twenty-eight shards at up to 672
+worker-seconds, and every shard of the manual run 49248094058 on develop ran out of its 9 minutes."""
+SPLIT_TOLERANCE = 1e-9
+"""The relative rounding a shard of pieces may exceed its limit by (`fits` with `split`): the pieces of a file are its
+seconds divided, and their sums may land a few units of the last place above the limit. `shard_count` starts at the
+bound of the same tolerated limit, so it never skips a count `fits` accepts (Review 2 of #2201 at 16fd001e)."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (
@@ -596,45 +609,60 @@ def _measured(name: str, seconds: dict[str, float]) -> float:
 
 
 def oversized(files: list[str], seconds: dict[str, float], limit: float = SHARD_SECONDS) -> list[str]:
-    """The test files that alone hold more than `limit` (`SHARD_SECONDS`; `TIMING_SECONDS` for the parts of the tests
-    marked `timing`): no shard count splits a file, so each runs in a shard of its own (`fits`). `SHARD_SECONDS` keeps
-    about 7 % to the 9 minutes on the slowest runner seen and far more on a typical one, so a file a little above it
-    still passes alone; a file far above it runs out of time in its own shard, whose job summary names its seconds.
-    `ci_plan.py` names every such file in the log of `plan`: split it."""
+    """The test files that alone hold more than `limit` (`SHARD_SECONDS`; `REALHUB_SECONDS` or `TIMING_SECONDS` for
+    the parts of the jobs `realhub` and `timing`). The shards deal such a file out in pieces of its tests (`fits` with
+    `split`, `pytest_shard.deal`), so no shard holds more than `SHARD_SECONDS`; a part of the jobs `realhub` and
+    `timing` names its files as whole paths and cannot split one, so there such a file runs in a part of its own.
+    `ci_plan.py` names every such file in the log of `plan`."""
     return sorted(name for name in set(files) if _measured(name, seconds) > limit)
 
 
-def fits(files: list[str], count: int, seconds: dict[str, float], limit: float = SHARD_SECONDS) -> bool:
-    """Whether `pytest_shard.assign` among `count` shards keeps every shard within `limit` (`SHARD_SECONDS`), a shard
-    that holds one file above it alone excepted (`oversized`)."""
+def fits(
+    files: list[str], count: int, seconds: dict[str, float], limit: float = SHARD_SECONDS, split: bool = False
+) -> bool:
+    """Whether the shard plugin's assignment among `count` shards keeps every shard within `limit` (`SHARD_SECONDS`).
+    With `split` (the shards, `PYTEST_SHARD_SPLIT` set to `limit`) a file above `limit` is dealt out in pieces of at
+    most `limit` (`pytest_shard.deal`) and every shard must keep the limit; without (the parts of the jobs `realhub` and
+    `timing`) files stay whole (`pytest_shard.assign`), and a part that holds one file above it alone is excepted
+    (`oversized`)."""
     loads = [0.0] * count
     held = [0] * count
+    if split:
+        for name, shards in SHARD_PLUGIN.deal(files, count, seconds, limit).items():
+            for shard in shards:
+                loads[shard - 1] += _measured(name, seconds) / len(shards)
+        return all(load <= limit * (1 + SPLIT_TOLERANCE) for load in loads)
     for name, shard in SHARD_PLUGIN.assign(files, count, seconds).items():
         loads[shard - 1] += _measured(name, seconds)
         held[shard - 1] += 1
     return all(load <= limit or files_held == 1 for load, files_held in zip(loads, held, strict=True))
 
 
-def shard_count(files: list[str], seconds: dict[str, float], limit: float = SHARD_SECONDS) -> int:
+def shard_count(files: list[str], seconds: dict[str, float], limit: float = SHARD_SECONDS, split: bool = False) -> int:
     """The fewest shards, at most `MAX_SHARDS`, that `fits` within `limit` (`SHARD_SECONDS`; a file the table lacks
-    counts the plugin's default); `MAX_SHARDS` when none up to it does, which `budget_notes` names. It starts at the
-    bound no count below can meet: one shard per oversized file and the seconds of the other files over `limit`."""
-    alone = oversized(files, seconds, limit)
+    counts the plugin's default), with `split` as `fits` takes it; `MAX_SHARDS` when none up to it does, which
+    `budget_notes` names. It starts at the bound no count below can meet: with `split` the seconds of all files over
+    `limit` as `fits` tolerates it (`SPLIT_TOLERANCE`), else one shard per oversized file and the seconds of the other
+    files over `limit`. The bound is capped at `MAX_SHARDS` before it is rounded, so seconds of any size count without
+    an overflow."""
+    alone = [] if split else oversized(files, seconds, limit)
     rest = sum(_measured(name, seconds) for name in set(files) - set(alone))
-    for count in range(max(1, min(MAX_SHARDS, len(alone) + math.ceil(rest / limit))), MAX_SHARDS + 1):
-        if fits(files, count, seconds, limit):
+    bound = rest / (limit * (1 + SPLIT_TOLERANCE) if split else limit)
+    for count in range(max(1, min(MAX_SHARDS, len(alone) + math.ceil(min(bound, MAX_SHARDS)))), MAX_SHARDS + 1):
+        if fits(files, count, seconds, limit, split):
             return count
     return MAX_SHARDS
 
 
 def budget_notes(targets: list[str], root: Path = REPO_ROOT) -> list[str]:
     """What the log of `plan` says about the shards of `targets` (`ci_plan.py platform`, on stderr): every test file
-    that runs in a shard of its own because it alone holds more than `SHARD_SECONDS`, and a suite that needs more than
-    `MAX_SHARDS`; nothing while every shard keeps the limit."""
+    the shards deal out in pieces because it alone holds more than `SHARD_SECONDS`, every file of the job `realhub`
+    above `REALHUB_SECONDS`, and a suite that needs more than `MAX_SHARDS`; nothing while every file fits whole."""
     files, seconds = _shard_files(root, targets), _seconds(root)
     notes = [
         f"{TESTS}/{name} holds {_measured(name, seconds):g} measured worker-seconds, more than the {SHARD_SECONDS:g} "
-        "one shard may hold: it runs in a shard of its own and may run out of its 9 minutes; split it"
+        f"one shard may hold: its tests run in {SHARD_PLUGIN.pieces(_measured(name, seconds), SHARD_SECONDS)} pieces "
+        "in separate shards (PYTEST_SHARD_SPLIT), each paying its module fixtures; split it where they are costly"
         for name in oversized(files, seconds)
     ]
     realhub = [name for name in _test_files(root, targets) if _realhub(name)]
@@ -644,7 +672,7 @@ def budget_notes(targets: list[str], root: Path = REPO_ROOT) -> list[str]:
         " minutes; split it (test_affected_tests.py fails for such a file of this repository)"
         for name in oversized(realhub, seconds, REALHUB_SECONDS)
     ]
-    if not fits(files, shard_count(files, seconds), seconds):
+    if not fits(files, shard_count(files, seconds, split=True), seconds, split=True):
         notes.append(
             f"the selected tests need more than {MAX_SHARDS} shards of at most {SHARD_SECONDS:g} worker-seconds: "
             f"they run in {MAX_SHARDS}, some above the limit; raise MAX_SHARDS or make the tests faster"
@@ -663,7 +691,7 @@ def whole_suite_shards(root: Path = REPO_ROOT) -> int:
     narrow): `shard_count` of every test file of `tests/platform` in the committed table of `root`, computed on every
     run, so it grows with the suite (`MAX_SHARDS`); the files of the job `realhub` are not the shards'
     (`_shard_files`)."""
-    return shard_count(_shard_files(root, [TESTS]), _seconds(root))
+    return shard_count(_shard_files(root, [TESTS]), _seconds(root), split=True)
 
 
 def timing_files(root: Path, targets: list[str]) -> list[str]:
@@ -737,7 +765,7 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     if paths is None:
         return {"targets": [TESTS], "shards": whole_suite_shards(root), "cover": [], "guest_linux": True}
     targets = affected(paths, root)
-    shards = shard_count(_shard_files(root, targets), _seconds(root))
+    shards = shard_count(_shard_files(root, targets), _seconds(root), split=True)
     cover = [] if targets == [TESTS] else _cover(paths, root)
     used = dependents(paths, root)
     linux = "tests/platform/guest_linux"

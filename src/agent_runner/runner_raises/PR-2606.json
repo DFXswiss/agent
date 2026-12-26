@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner records a placed test.run twice when its target offers the result a second time without the files it had named"}

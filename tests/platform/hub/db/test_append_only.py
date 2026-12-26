@@ -118,9 +118,20 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["device_id"] = _device(connection)
     if table == "milestone_transition":
         row["milestone_id"] = _milestone(connection)
-    if table in ("core_pull_change", "core_pull_task", "core_pull_revert"):
+    if table in ("core_pull_change", "core_pull_task", "core_pull_revert", "pull_record"):
         row["repo_id"] = _core_repo(connection)
-    if table == "release_approval":
+    if table == "pull_finding":
+        record = _row("pull_record")
+        record["repo_id"] = _core_repo(connection)
+        connection.execute(
+            sql.SQL("INSERT INTO hub.pull_record ({}) VALUES ({})").format(
+                sql.SQL(", ").join(sql.Identifier(column) for column in record),
+                sql.SQL(", ").join(sql.Placeholder() for _ in record),
+            ),
+            list(record.values()),
+        )
+        row["record_id"] = record["id"]
+    if table in ("release_approval", "release_approval_again", "release_exception"):
         row["release_id"] = _release_request(connection)
     if table == "core_pull_open_person":
         snapshot = _row("core_pull_open_snapshot")
@@ -142,15 +153,18 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     )
 
 
-TRUNCATED_WITH = {"core_pull_open_snapshot": "core_pull_open_person"}
-"""An append-only table another one references: PostgreSQL refuses its TRUNCATE for the foreign key before any trigger
-runs, so the TRUNCATE names the referencing table too, after it - the table's own truncate guard fires first."""
+TRUNCATED_WITH = {
+    "core_pull_open_snapshot": ("core_pull_open_person",),
+    "pull_record": ("pull_finding", "task_todo_item", "core_review"),
+}
+"""An append-only table others reference: PostgreSQL refuses its TRUNCATE for the foreign key before any trigger runs,
+so the TRUNCATE names the referencing tables too, after it - the table's own truncate guard fires first."""
 
 
 def _changes(table: str) -> list[sql.Composed]:
     first = next(iter(_row(table)))
     name = sql.Identifier("hub", table)
-    truncated = [name, *(sql.Identifier("hub", other) for other in [TRUNCATED_WITH.get(table)] if other)]
+    truncated = [name, *(sql.Identifier("hub", other) for other in TRUNCATED_WITH.get(table, ()))]
     return [
         sql.SQL("UPDATE {} SET {} = {}").format(name, sql.Identifier(first), sql.Identifier(first)),
         sql.SQL("DELETE FROM {}").format(name),

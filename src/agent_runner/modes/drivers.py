@@ -39,7 +39,7 @@ driver and a live main session of its task on this device, one step each when it
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -59,9 +59,10 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import speaker
 from agent_runner.prompts.deliver import deliverer_for
-from agent_runner.prompts.wake import instruction_waits, wake_vm
+from agent_runner.prompts.wake import instruction_waits, running_vm, wake_vm
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, time_text
+from agent_runner.subagents.guest_features import CONTINUATION_AGAIN, CONTINUATION_TURN, current_guest
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -219,6 +220,15 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     return await deliver(context, session_id, wake_id(ref), WAKE.format(ref=ref), line=WAKE_LINE, actor=actor)
 
 
+async def _may_go_on(deliverer: Any, session_id: str, still: Callable[[], Awaitable[bool]] | None) -> bool:
+    """Before the session's lock (`deliver`): with `still` the prompt goes on only while no instruction of a person
+    waits (it is not handed first, the prompt waits instead), else after a waiting instruction was handed first
+    (`_instruction_first`)."""
+    if still is not None:
+        return not await instruction_waits(deliverer, session_id)
+    return await _instruction_first(deliverer, session_id)
+
+
 async def deliver(
     context: Any,
     session_id: str,
@@ -228,24 +238,53 @@ async def deliver(
     line: str,
     actor: str | None = None,
     cause: str = CAUSE,
+    still: Callable[[], Awaitable[bool]] | None = None,
+    turn: int | None = None,
+    attempt: str | None = None,
+    bind: Callable[[AsyncConnection[Any], str], Awaitable[bool]] | None = None,
+    again: bool = False,
+    retry: bool = False,
+    registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
-    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`)."""
+    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`).
+
+    With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
+    end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
+    it is stored and handed only while `still()` answers True under the session's lock, and a session that is not
+    running is never resumed for it. With `turn` as well, a guest of `guest_features.CONTINUATION_TURN` gets the turn
+    with the registration and accepts the prompt only while that turn is still the session's newest (#2335), and the
+    identity of this attempt (`attempt`) the caller bound, which the guest names in its refusal. `bind`
+    runs when the turn goes with it, in the transaction that checked the guest and before the registration is sent, so
+    the caller keeps what it needs to learn the outcome from the acceptance, not from the registration (#2335,
+    Review 2 of #2335 finding 4), or checks that what it keeps is still undecided; when it answers False nothing is
+    sent (Review 2 of #2335 at 80407f6, finding 6). With `bind`, a registration whose answer is unknown - the guest
+    unreachable, a lost answer, a server error - counts as handed: the guest may hold it, and its acceptance decides;
+    only a definitive answer of the guest below `500` (`_refused`, also `401`) is no hand-over. With `again` (a
+    registration again of a bound continuation the guest confirmed, `notices.delivery.again`) it goes only to a
+    guest of `guest_features.CONTINUATION_AGAIN`, marked `again`, and nothing is sent to any other guest (Review 1 of
+    #2335 at 820195a, finding 3). With `retry` (a registration once more that is not marked,
+    `notices.delivery.again` while the guest of the session's VM never confirmed it) it goes only with its turn to a
+    guest of `guest_features.CONTINUATION_TURN`. `bind` and `registered` get the ID of the VM the registration goes
+    to; `registered` runs once its guest answered the registration with its turn with `2xx`, in a transaction of its
+    own: the caller keeps which guest took it (Review 2 of #2335 at 4872965, finding 2; Review 1 of #2335 at 50aa2f6,
+    finding 1)."""
     deliverer = deliverer_for(context)
-    if deliverer is None:
+    if deliverer is None or not await _may_go_on(deliverer, session_id, still):
         return False
     env = deliverer.env
-    if not await _instruction_first(deliverer, session_id):
-        return False
     async with deliverer.lock(session_id):
+        if still is not None and not await still():
+            return False  # a newer turn, a waiting instruction or a pause came after the turn end it answers
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
             await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause)
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
-        row = await wake_vm(deliverer, session_id)
-        if row is None:
+        row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
+        goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
+        if not goes:
             return False
         try:
             async with await env.client(row) as guest:
@@ -257,10 +296,54 @@ async def deliver(
                     prompt_id=prompt_id,
                     text=text,
                     line=line,
+                    turn=turn,
+                    again=again,
+                    attempt=None if turn is None else attempt,
                 )
-        except (GuestError, RunnerError):
-            return False
+        except (GuestError, RunnerError) as failed:
+            # unknown unless refused: the guest may hold the registration, its acceptance decides (`notices.delivery`)
+            return not (bind is None or turn is None or _refused(failed))
+        if registered is not None and turn is not None:
+            async with env.transaction() as conn:
+                await registered(conn, row.id)
     return True
+
+
+async def _with_turn(
+    env: Any,
+    row: Any,
+    turn: int | None,
+    bind: Callable[[AsyncConnection[Any], str], Awaitable[bool]] | None,
+    *,
+    again: bool = False,
+    retry: bool = False,
+) -> tuple[bool, int | None]:
+    """Whether the registration goes to the session's VM `row` (`deliver`; never without a VM), and the turn it carries:
+    only for a guest of `CONTINUATION_TURN` - an older guest's registration is the outcome, as before
+    (`notices.delivery`) - after `bind`, asked with the VM's ID, answered True in the transaction that checked the
+    guest. A registration `again` goes only to a guest of `CONTINUATION_AGAIN`, never without its turn and its mark,
+    and one `retry` only to a guest of `CONTINUATION_TURN`, never without its turn: to any other guest nothing is sent
+    and `bind` is not asked, so the binding is left for the acceptance or a newer turn."""
+    once_more = again or retry
+    if row is None:
+        return False, turn
+    if turn is None:
+        return not once_more, None
+    async with env.transaction() as conn:
+        if not await current_guest(conn, row.id, CONTINUATION_AGAIN if again else CONTINUATION_TURN):
+            return not once_more, None
+        if bind is not None and not await bind(conn, row.id):
+            return False, turn  # decided meanwhile (`notices.delivery.again`): nothing is sent
+    return True, turn
+
+
+def _refused(failed: RunnerError) -> bool:
+    """The guest answered the registration definitively (`deliver`): any HTTP answer below `500`, whatever class the
+    client raises for it - `GuestRefused`, and `GuestUnauthorized` for `401` (`guestlink.errors`) -, so it holds nothing
+    of it. Every failure without such a status - unreachable, a server error, an answer out of form - leaves the answer
+    unknown (Review 2 of #2335 at 80407f6, finding 5)."""
+    status = failed.status if isinstance(failed, GuestError) else None
+    return status is not None and status < 500
 
 
 async def _instruction_first(deliverer: Any, session_id: str) -> bool:

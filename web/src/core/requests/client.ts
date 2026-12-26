@@ -16,10 +16,11 @@
 //   subscription a `claude.login` fills, KOR-73 – so roots of different slots run side by side). The browser connects
 //   no company account (ADR-681, the agent tool stores a GitHub App); it names an organization (`org_id`) only for a
 //   request about that organization's subscription (ADR-1892, `org` of `prepareRequest`).
-// - ADR-1892: a request with `org` (`claude.login`, `mailbox.check`, `vnc.open` of an organization's subscription, by
-//   an active admin) goes to a device that reads the organization's key in its verified log (`orgDeviceKeys`), its
-//   sealed body names the organization (`owner`) and the hub gets `org_id`; a follow-up takes the organization of its
-//   root, so the code, the click into a check for humans and the relay of an admin's login reach the same device.
+// - ADR-1892: a request with `org` (`claude.login`, `program.login`, `mailbox.check`, `vnc.open` of an organization's
+//   subscription, by an active admin) goes to a device that reads the organization's key in its verified log
+//   (`orgDeviceKeys`), its sealed body names the organization (`owner`) and the hub gets `org_id`; a follow-up takes
+//   the organization of its root, so the code, the click into a check for humans and the relay of an admin's login
+//   reach the same device.
 // - `readRequest`: `GET /v1/device-requests/{id}` – state and responses. Every response must be signed by the device
 //   of the request, name this request (`in_reply_to`), this user, device and kind, carry the `seq` it is listed under,
 //   open with the user's X25519 key and hold a body that the contracts allow for the kind. A response that fails any
@@ -103,7 +104,9 @@ export type Capability =
   | 'subscription_parallel'
   | 'subscription_screen'
   /** The second agent program's subscription login (`program.login`): the device announced `login.program`. */
-  | 'program_login';
+  | 'program_login'
+  /** The GitHub approval of a release (`github.release_review`, ADR-1821 section 7). */
+  | 'release_review';
 
 /**
  * What the hub chooses a device for (`purpose` of `GET /v1/me/devices`); `credential_check` for `credential.check` and
@@ -218,7 +221,7 @@ export interface RequestInput {
 }
 
 /** The kinds a request may name an organization's subscription for (ADR-1892, `agent_hub.requests.store.ORG_KINDS`). */
-export const ORG_REQUEST_KINDS: readonly RequestKind[] = ['claude.login', 'mailbox.check', 'vnc.open'];
+export const ORG_REQUEST_KINDS: readonly RequestKind[] = ['claude.login', 'program.login', 'mailbox.check', 'vnc.open'];
 
 /** Seals a request (module comment); `params_invalid` for a body the kind does not allow. */
 export async function prepareRequest(context: RequestsContext, input: RequestInput): Promise<PreparedRequest> {

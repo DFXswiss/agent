@@ -55,6 +55,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
+from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
@@ -65,6 +66,8 @@ from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
+from agent_hub.scheduler import load as scheduler_load
+from agent_hub.scheduler import occupancy as scheduler_occupancy
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
@@ -560,6 +563,38 @@ work-management-work-packages.md, from ADR-906 section 11 and invariants 10 and 
 is the test hub's own state, and with this mark the `404`, the refused fields and the unchanged old behaviour."""
 
 
+_LIVE_BINDINGS: list[bool] = []
+"""The binding of `records_decide` of each test hub `start_hub` built and that still runs, innermost last."""
+
+
+@pytest.fixture(autouse=True)
+def records_switch_unbound() -> Iterator[None]:
+    """The process switch `records_decide` (`agent_hub.automerge.review_columns.bind`) starts every hub test as the
+    innermost running test hub bound it - a module's or session's hub that outlives one test keeps its own (`start_hub`,
+    `_LIVE_BINDINGS`) - and off without one, as for code that runs without an app: a test hub built by the test binds
+    its own switches when the app is built. After the test the binding from before it is restored, so no test inherits
+    the binding of a hub an earlier test built."""
+    before = review_columns._BOUND[0]
+    review_columns._BOUND[0] = _LIVE_BINDINGS[-1] if _LIVE_BINDINGS else False
+    yield
+    review_columns._BOUND[0] = before
+
+
+_LIVE_IMAGES: list[bool] = []
+"""The binding of `central_images` of each test hub `start_hub` built and that still runs, innermost last."""
+
+
+@pytest.fixture(autouse=True)
+def images_switch_unbound() -> Iterator[None]:
+    """The process switch `central_images` (`agent_hub.scheduler.occupancy.bind`), handled as `records_switch_unbound`
+    handles its own: a test without an app counts as a hub with the switch off, whatever hub an earlier test of the
+    same worker built (the statements of `diskroom.reservations` and `occupancy.counts` depend on it)."""
+    before = scheduler_occupancy._bound["central_images"]
+    scheduler_occupancy._bound["central_images"] = _LIVE_IMAGES[-1] if _LIVE_IMAGES else False
+    yield
+    scheduler_occupancy._bound["central_images"] = before
+
+
 @pytest.fixture
 def switches() -> Switches | None:
     """The feature switches of the test hub. None: those of the test feature file for the test hub's environment
@@ -953,15 +988,24 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
-    with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
-        base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
-        yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+    # the process switch `hub_self_merge` is off in every test hub: the suites state the rules of a link one by one, the
+    # class among them; a test of the switch pins it on itself (`tests/platform/hub/automerge/test_selfmerge.py`)
+    selfmerge._BOUND[0] = False
+    _LIVE_BINDINGS.append(review_columns.records())
+    _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
+    try:
+        with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
+            base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
+            yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+    finally:
+        _LIVE_BINDINGS.pop()
+        _LIVE_IMAGES.pop()
 
 
 class _Inline:
-    """The notification worker of `agent_hub.models.pending` in a test: a queued drain runs at once, on the thread
-    that sent the signal, with the test hub's context - after the commit of the call that left the open rows, as the
-    worker runs it, so the call's caller reads the decisions when the call returned."""
+    """The notification worker of `agent_hub.models.pending` and `agent_hub.usage.frames` in a test: queued work runs
+    at once, on the thread that sent the signal, with the test hub's context - after the commit of the call that left
+    it, as the worker runs it, so the call's caller reads the decisions and the frames when the call returned."""
 
     def __init__(self, context: Any) -> None:
         self.context = context
@@ -971,35 +1015,44 @@ class _Inline:
 
 
 @contextlib.contextmanager
-def inline_decisions(context: Any) -> Iterator[None]:
-    """Decide the open rows of `hub.access_pending` right after each call in the test's thread (`_Inline`), unless a
-    test binds the real notification worker (`real_decisions`, the timing tests: every statement of the worker is
-    measured there on its own thread)."""
+def _worker_of_the_areas(worker: Any) -> Iterator[None]:
+    """`worker` as the notification worker of the areas that leave work for after an answer, until the block ends."""
     from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.usage import frames  # noqa: PLC0415 - imported with the app's areas
 
-    kept = getattr(pending, "worker")  # noqa: B009 - the module's worker, swapped for the test
-    setattr(pending, "worker", _Inline(context))  # noqa: B010
+    areas = (pending, frames)
+    kept = [getattr(area, "worker") for area in areas]  # noqa: B009 - the modules' worker, swapped for the test
+    for area in areas:
+        setattr(area, "worker", worker)  # noqa: B010
     try:
         yield
     finally:
-        setattr(pending, "worker", kept)  # noqa: B010
+        for area, before in zip(areas, kept, strict=True):
+            setattr(area, "worker", before)  # noqa: B010
+
+
+@contextlib.contextmanager
+def inline_decisions(context: Any) -> Iterator[None]:
+    """Decide the open rows of `hub.access_pending` and send the `session` frames of `usage` items right after each
+    call in the test's thread (`_Inline`), unless a test binds the real notification worker (`real_decisions`, the
+    timing tests: every statement of the worker is measured there on its own thread)."""
+    with _worker_of_the_areas(_Inline(context)):
+        yield
 
 
 @contextlib.contextmanager
 def real_decisions(context: Any) -> Iterator[None]:
-    """The real notification worker for `access.pending`, bound to `context` and drained at the end (`signals.wait`)."""
-    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    """The real notification worker for `access.pending` and the `session` frames of `usage` items, bound to `context`
+    and drained at the end (`signals.wait`)."""
     from agent_hub.notifications import signals as worker  # noqa: PLC0415 - imported with the app's areas
 
-    kept = getattr(pending, "worker")  # noqa: B009 - the inline worker of `inline_decisions`
-    setattr(pending, "worker", worker)  # noqa: B010
-    worker.bind(context)
-    try:
-        yield
-    finally:
-        worker.wait()
-        worker.bind(None)
-        setattr(pending, "worker", kept)  # noqa: B010
+    with _worker_of_the_areas(worker):
+        worker.bind(context)
+        try:
+            yield
+        finally:
+            worker.wait()
+            worker.bind(None)
 
 
 @pytest.fixture
@@ -1008,3 +1061,12 @@ def hub(
 ) -> Iterator[HubHarness]:
     """The running hub with every discovered extension point, the fixed clock and the test keys."""
     yield from start_hub(hub_config, hub_pool, clock)
+
+
+@pytest.fixture
+def child_anywhere_off(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub switch `child_anywhere` off for one test (`agent_hub.scheduler.load.child_anywhere`): the child placement
+    before ML-17. Set after the test's hub bound its switches, which the test feature file has all on, and only for a
+    test that asks for it: a test of the placement while the switch is off."""
+    del hub
+    monkeypatch.setitem(scheduler_load._bound, "child_anywhere", False)

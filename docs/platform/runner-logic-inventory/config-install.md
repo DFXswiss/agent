@@ -305,17 +305,19 @@
 - risk: low
 
 ### MI-16  Verification of inbound events and the device's own stop of an organization
-- where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175)
+- where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175), `Inbox._note`
 - names: `agent_runner.inbox.pull:Inbox._check`, `agent_runner.inbox.pull:Inbox._check_event`, `agent_runner.inbox.pull:Inbox._refresh_log`, `agent_runner.inbox.pull:Inbox._verify`, `agent_runner.inbox.pull:Inbox.remember`, `agent_runner.inbox.pull:MAX_SEEN`
 - kind: policy-check, admit, local-state
-- decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`).
+- decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked for again for a missing key.
 - inputs: The event, the device's verified platform and organization logs, its held scope keys, and an in-memory set of handled event IDs (cleared at 100 000 and at every restart).
+  For the wraps request, the in-memory memo `Inbox.missing` of slots whose key a finished wraps refresh missed, with the `generation` (moved by the hub's `wraps` and `reconcile` hints, a reconnect and a stored key) and the verified log heads `asked` that refresh began at (bounded by `MAX_SEEN`, cleared at every restart).
 - hub knows today: The outcome of a rejection and of a stop (audit `runner.inbound_rejected`, alert `log_fork`); not a held or skipped event (log lines only).
 - two devices differ: An event skipped for a missing key is consumed by one device and dropped by another; a stopped organization runs on other devices but not here until a person clears the marker (MI-41).
 - verdict: stays
 - why: This is the cryptographic check that protects the device from the hub (zero trust): only the device can verify signatures and rights against its own verified log before it acts.
   The held and skipped cases should be reported to the hub, not only logged.
   The pull period, page size and round bound are transport mechanics.
+  The memo of missing slots (`Inbox.missing`, `generation`, `asked`) is local state (ADR-820 section 2) of reaching the hub: it decides only whether the wraps are asked for again, from the hub's hints and the verified log, so it stays as well.
 - adr538: P7 (the runner drops its organization and workgroup keys, so decryption and the key cases leave; the header and log checks stay)
 - risk: medium
 
@@ -428,7 +430,7 @@
 - where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d
 - names: `agent_runner.orchestrator.work:TAKEOVER_SECONDS` (listed in `tests/platform/runner_decisions/WP-13.json`, `ceiling` 4)
 - kind: threshold, schedule, local-state
-- decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long, then ends the guest's orchestrator and forgets the row; `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+- decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (30 days): `work.sweep` keeps them that long, then ends the guest's orchestrator and forgets the row; `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
 - inputs: the session's `ended_at`, the device's clock, `runner.orchestrator`, `runner.orchestrator_state`.
 - hub knows today: its own bound `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), which the device's constant copies; it orders the takeover (`adopt`) within that bound.
 - two devices differ: Only when the constants of the hub and the device differ between releases: the device forgets a state the hub still offers for a takeover, or keeps one the hub has revoked.

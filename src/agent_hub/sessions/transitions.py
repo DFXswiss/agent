@@ -226,6 +226,16 @@ def lock_session(connection: Connection, session_id: UUID | str) -> SessionRow |
     return None if row is None else SessionRow(*row)
 
 
+def try_lock_session(connection: Connection, session_id: UUID | str) -> SessionRow | None:
+    """`lock_session` without waiting (`NOWAIT`; lock its task first, `taskstate.try_lock_task`), for a job that waits
+    for no row another transaction holds (ADR-1191): None for an unknown session; `psycopg.errors.LockNotAvailable`
+    while another transaction holds the row, which aborts the caller's transaction."""
+    row = connection.execute(
+        "SELECT id, task_id, device_id, state FROM hub.session WHERE id = %s FOR NO KEY UPDATE NOWAIT", (session_id,)
+    ).fetchone()
+    return None if row is None else SessionRow(*row)
+
+
 def check_reason(state: str, reason: object) -> str | None:
     """The reason of a reported state (`request_invalid` when it does not fit the state)."""
     if state == FAILED:
@@ -350,6 +360,12 @@ def record_all(
         effects.org_frame(each.task.org_id, "session", frames[each.session.id])
     for each, ending in zip(steps, ends, strict=True):
         _after(connection, each, ending=ending, effects=effects)
+    # ADR-1106: a session that ends holds no booked Mac any more; the booking goes on without a holder (no statement
+    # while none of the steps ends a session)
+    from agent_hub.macbooking import store as mac_store  # noqa: PLC0415 - the booking modules read session rows
+
+    ended = [each.session.id for each, ending in zip(steps, ends, strict=True) if ending]
+    mac_store.end_holds(connection, sessions=ended, reason=mac_store.SESSION_ENDED, at=steps[-1].received_at)
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]

@@ -27,8 +27,12 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    → the current record decides: does it still hold the refresh token the renewal replaced (an owner changed its
    name, note or use), or was it refused meanwhile (`relogin`, a renewal of another device that lost the race), the
    new tokens are merged into it (its other fields win) and the row is kept for the next try; otherwise a newer login
-   won and the row goes. A gone record (`404`) drops the row; a transport error, `forbidden` (the device no longer
-   measures the owner and did not write the stored version) or a missing key keep it for the next tick.
+   won and the row goes. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
+   rotated refresh token, and the hub answers a write `forbidden` and a read by ID `404` both for a record it does not
+   hold and to a device that lost the owner's key. So after `forbidden` or `not_found` the owner's list decides
+   (`subscriptions.held_at_hub`): a list without the record drops the row; a record it names (the device no longer
+   measures the owner and did not write the stored version), a list that was not read, a transport error or a missing
+   key keep it for the next tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"` means the login is dead: the record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
    again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
@@ -187,7 +191,7 @@ async def flush(context: Any, item: Pending) -> bool:
                 return True
             rebased = await _rebase(context, item, body)
         except (CredentialUnavailable, HubTransportError, HubRefusal, RecordRefused) as exc:
-            return await _failed(context, item.id, exc)
+            return await _failed(context, item, exc)
         finally:
             body.clear()
         if rebased is None:
@@ -197,20 +201,28 @@ async def flush(context: Any, item: Pending) -> bool:
     return False
 
 
-async def _failed(context: Any, record_id: str, exc: Exception) -> bool:
-    """A write that failed: a gone record drops the row (True), anything else keeps it (False)."""
-    if isinstance(exc, CredentialUnavailable) and exc.code == "not_found":
-        await _drop(context, record_id, "gone")
-        return True
-    detail = f"reason={exc.reason} code={exc.code}" if isinstance(exc, CredentialUnavailable) else ""
-    _line(context, f"pending_kept id={record_id} error={type(exc).__name__} {detail}".rstrip())
+async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
+    """A write that failed: a record that is provably gone drops the row (True), anything else keeps it (False;
+    module docstring, step 4)."""
+    detail = ""
+    if isinstance(exc, CredentialUnavailable):
+        detail = f" reason={exc.reason} code={exc.code}"
+        if exc.code in subscriptions.NOT_HELD:
+            held = await subscriptions.held_at_hub(context, item.owner, item.id)
+            if held is None:
+                await _drop(context, item.id, "gone")
+                return True
+            detail += f" record={held}"
+    _line(context, f"pending_kept id={item.id} error={type(exc).__name__}{detail}")
     return False
 
 
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
     """After a `version_conflict`: the row merged into the current record (kept), or None (dropped)."""
     current = await subscriptions.fetch(context, item.id)
-    if current is None or current.primary or current.owner != item.owner:
+    if current is None:
+        raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
+    if current.primary or current.owner != item.owner:
         await _drop(context, item.id, "gone")
         return None
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
@@ -304,7 +316,7 @@ class Renewer:
                 self.retry_at[current.id] = now + RETRY_S
                 return False
             fields.setdefault("refresh_token", body["refresh_token"])
-            token = fields["token"]
+            token, expires_at = fields["token"], fields["expires_at"]
             new_body = _merge(body, fields)
             fields.clear()
             try:  # the epoch the body was just opened with exists: sealing cannot miss a key
@@ -314,16 +326,17 @@ class Renewer:
             item = Pending(current.id, current.owner, current.version, current.record, sealed)
             await _keep(self.context, item)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
-            await self._hand_over(current, token)
+            await self._hand_over(current, token, expires_at)
             return await self._flush(item, now)
         finally:
             answer.clear()
 
-    async def _hand_over(self, current: Subscription, token: str) -> None:
-        """The new token to this device's sessions on the record first (module docstring, step 3a); a failure only
+    async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
+        """The new token to this device's sessions on the record first (module docstring, step 3a), with its end
+        (`expires_at`), so the pool hands out no token within its margin (`model.operator.renewed`); a failure only
         logs: the pool takes the record once the hub has it."""
         try:
-            await gateways.hand_over(self.context, current.id, current.version + 1, token)
+            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at)
         except Exception as exc:
             _line(self.context, f"hand_over_failed id={current.id} error={type(exc).__name__}")
 

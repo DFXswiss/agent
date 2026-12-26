@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner asks the hub for its wraps on every pull while a scope waits for an epoch key the hub holds no wrap of, and wakes no held scope when a wraps run stores its key"}

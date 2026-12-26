@@ -94,6 +94,9 @@
     "agent_guest.sandbox.selftest": {
       "TIMEOUT": "transport"
     },
+    "agent_guest.run_timeout": {
+      "MAX_SECONDS": "format"
+    },
     "agent_guest.schema": {
       "_Walk.choice": "format"
     },
@@ -139,6 +142,7 @@
       "BACKOFF_MAX_S": "format",
       "FETCH_SECONDS": "transport",
       "IMAGE_COPY_TIMEOUT": "transport",
+      "ORDER_TIMEOUT_MAX": "transport",
       "schedule_of": "format"
     },
     "agent_runner.ci.budgets": {
@@ -165,6 +169,9 @@
       "TIMEOUT_S": "transport",
       "TOKEN_KEEP_S": "transport",
       "TOKEN_MARGIN_S": "transport"
+    },
+    "agent_runner.ci.starts": {
+      "OFF_S": "transport"
     },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
@@ -208,6 +215,12 @@
     "agent_runner.github.quota": {
       "Meter.fallback": "format",
       "ResponseCache.fallback": "format"
+    },
+    "agent_runner.github.release_review": {
+      "GRANT_S": "transport",
+      "LIMIT_S": "transport",
+      "PAUSE_S": "transport",
+      "WRITE_S": "transport"
     },
     "agent_runner.github.watch": {
       "Link.candidate_key": "format"
@@ -314,6 +327,9 @@
     "agent_runner.metrics.workvm": {
       "LIST_TIMEOUT_S": "transport"
     },
+    "agent_runner.model.gateways": {
+      "retry_purges": "transport"
+    },
     "agent_runner.model.ordered": {
       "POLL_S": "transport"
     },
@@ -321,8 +337,14 @@
       "PERIOD_S": "transport",
       "STORE_ATTEMPTS": "transport"
     },
+    "agent_runner.operations.record_kinds": {
+      "decides": "format"
+    },
     "agent_runner.operations.register": {
       "parse_decision": "format"
+    },
+    "agent_runner.operations.review_record": {
+      "decides": "format"
     },
     "agent_runner.operations.tasks": {
       "LISTEN_RETRY_S": "transport"
@@ -445,6 +467,9 @@
       "POLL_MARGIN_S": "transport",
       "TIMEOUT_S": "transport"
     },
+    "agent_runner.telegram.inbound": {
+      "KEPT_MAX_S": "physics"
+    },
     "agent_runner.telegram.mirror": {
       "TYPING_SHOWN_S": "transport"
     },
@@ -530,19 +555,28 @@
       "CALL_MARGIN": "transport",
       "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
+      "LINK_PHASE_SECONDS": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SYNC_TIMEOUT": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
+    "agent_runner.workvm.calls": {
+      "BUSY_SECONDS": "transport",
+      "KEY_SECONDS": "transport"
+    },
     "agent_runner.workvm.remote": {
       "ATTEMPTS": "transport",
+      "IDLE_SECONDS": "transport",
       "MARGIN": "transport",
       "TIMEOUT_MAX": "transport"
     },
     "agent_runner.workvm.sshagent": {
       "READY_SECONDS": "transport"
+    },
+    "agent_runner.workvm.resultfiles": {
+      "COLLECT_SECONDS": "transport"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",

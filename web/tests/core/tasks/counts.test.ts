@@ -7,6 +7,9 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
+  COUNTING,
+  COUNTING_RETRY_MS,
+  countingOfError,
   countsPending,
   countsScope,
   countsTarget,
@@ -14,6 +17,7 @@ import {
   loadCounts,
   NO_COUNTS,
   selectCountsSignature,
+  throwIfCounting,
   WG_MAX,
 } from '../../../src/core/tasks/counts';
 
@@ -55,6 +59,23 @@ describe('counters', () => {
     ]) {
       await expect(loadCounts(client(bad), ['o'], null, [])).rejects.toBeInstanceOf(HubError);
     }
+  });
+
+  it('names a counting answer as such and never as figures (KEPT-COUNTS)', async () => {
+    for (const reason of ['building', 'marked'] as const) {
+      const failed = await loadCounts(client({ counting: { reason } }), ['o'], null, []).catch((error) => error);
+      expect(failed).toBeInstanceOf(HubError);
+      expect((failed as HubError).code).toBe(COUNTING);
+      expect(countingOfError(failed)).toBe(reason);
+      expect(() => throwIfCounting({ counting: { reason } })).toThrow(HubError);
+    }
+    const odd = await loadCounts(client({ counting: { reason: 'later' } }), ['o'], null, []).catch((error) => error);
+    expect(odd).toBeInstanceOf(HubError);
+    expect(countingOfError(odd)).toBeNull();
+    expect(countingOfError(new Error('x'))).toBeNull();
+    expect(countingOfError(new HubError('unavailable', 503, null))).toBeNull();
+    expect(() => throwIfCounting(ANSWER)).not.toThrow();
+    expect(COUNTING_RETRY_MS).toBeGreaterThan(0);
   });
 
   it('asks the hub for the counters over the shown organizations (HOME-TOTALS): it counts them', async () => {

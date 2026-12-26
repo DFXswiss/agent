@@ -46,9 +46,14 @@ agents, none is replaced). The flow at the hub:
    (`take_over`, at its first `working`/`idle`): the agent is rebound to it, and the restore of step 6 puts the state
    into its VM - without a new browser approval, as a VM switch does. Never another task or owner, never a revoked
    or replaced pairing, never one the owner paired anew (`drop_parked` at the registration of new keys), never on
-   another device (`dropped`, revoked), never after its task was closed (`drop_parked_of_tasks_sent`); a parked one
-   nobody takes over within `TAKEOVER_BOUND_SECONDS` is revoked (`expire_restores`). Each step is audited
-   `agent.takeover` (`parked`, `taken`, `dropped`).
+   another device (its state is not there: the orchestrator stays parked for a later main session on its device),
+   never after its task was closed or a person stopped a main session of it, also one on another device
+   (`drop_parked_of_tasks_sent`); a parked one nobody takes over within `TAKEOVER_BOUND_SECONDS` is revoked
+   (`expire_restores`). Every placement of the task's next main session prefers the device that keeps the state
+   (`parked_device`, `agent_hub.scheduler.load.preference`). A pairing revoked in any way (by the owner, a person's
+   stop, the task's close, a new pairing) is listed to its device once its session runs or has ended (`pending`, step
+   `revoked`), so the device deletes the kept state at its next reconcile. Each step is audited `agent.takeover`
+   (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
 created by the owner and with no other active user member (`not_private`), of a task that is no analysis
@@ -64,7 +69,7 @@ expired unconfirmed open it anew, a pairing confirmed but not claimed by its dea
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -79,6 +84,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.stream.publish import hint as publish_hint
@@ -92,21 +98,28 @@ REASONS = ("not_main", "analysis", "program", "not_private", "not_platform", "no
 HINT = "session.orchestrator"
 _SERVED = ", ".join(f"'{program}'" for program in sorted(combinations.FULL_PROGRAMS))
 """The programs whose sessions may become the main orchestrator, as an SQL list of the module's own constants."""
-_FACTS = (
-    "SELECT s.id, s.owner_id, s.org_id, s.wg_id, s.task_id, s.device_id, s.depth, s.state, s.orchestrator_at,"
+_FACT_COLUMNS = (
+    "s.id, s.owner_id, s.org_id, s.wg_id, s.task_id, s.device_id, s.depth, s.state, s.orchestrator_at,"
     " o.private AND o.created_by = s.owner_id AND NOT EXISTS (SELECT 1 FROM hub.org_member m"
     " WHERE m.org_id = s.org_id AND m.kind = 'user' AND m.removed_seq IS NULL AND m.principal_id <> s.owner_id),"
     " COALESCE(d.kind = 'platform' AND d.state = 'active', false),"
     " EXISTS (SELECT 1 FROM hub.task t WHERE t.id = s.task_id AND t.analysis IS NOT NULL),"
     " EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id"
     f" AND c.agent_program NOT IN ({_SERVED}))"
-    " FROM hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
-    " WHERE s.id = %s"
 )
-_PAIRING = (
-    "SELECT id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
-    " FROM hub.agent WHERE session_id = %s ORDER BY created_at DESC, id DESC LIMIT 1"
+_FACT_TABLES = "hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
+_FACTS = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = %s"
+_PAIRING_COLUMNS = (
+    "id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
 )
+_PAIRING = f"SELECT {_PAIRING_COLUMNS} FROM hub.agent WHERE session_id = %s ORDER BY created_at DESC, id DESC LIMIT 1"
+_NEWEST_COLUMNS = ", ".join(f"a.{name}" for name in _PAIRING_COLUMNS.split(", "))
+_FACTS_AND_NEWEST = (
+    f"SELECT {_FACT_COLUMNS}, {_NEWEST_COLUMNS} FROM {_FACT_TABLES} LEFT JOIN LATERAL"
+    f" (SELECT {_PAIRING_COLUMNS} FROM hub.agent WHERE session_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) a"
+    " ON true WHERE s.id = ANY(%s::uuid[])"
+)
+"""`_FACTS` and `_PAIRING` of many sessions in one statement (`_facts_and_newest`)."""
 CLAIMED = "claimed"
 MISSING = "missing"
 LOST = "lost"
@@ -154,6 +167,17 @@ def facts(connection: Connection, session_id: UUID, *, lock: bool = False) -> Se
     if row is None:
         raise HubError("not_found")
     return SessionFacts(*row)
+
+
+def _facts_and_newest(
+    connection: Connection, sessions: list[UUID]
+) -> dict[UUID, tuple[SessionFacts, tuple[Any, ...] | None]]:
+    """`facts` and `_newest` of many sessions in one statement (`pending`); none without a session."""
+    if not sessions:
+        return {}
+    rows = connection.execute(_FACTS_AND_NEWEST, (uuid_array(sessions),)).fetchall()
+    width = len(fields(SessionFacts))
+    return {row[0]: (SessionFacts(*row[:width]), None if row[width] is None else tuple(row[width:])) for row in rows}
 
 
 def reason(found: SessionFacts) -> str | None:
@@ -501,31 +525,53 @@ def store_handover(
     return answer, found.device
 
 
+WITHDRAWN_LISTED = 200
+"""How many revoked pairings of a device `pending` lists at most, the newest: the list has no end in time, since a
+device that was away longer than any bound still keeps their state, and the response stays bounded."""
+_WORK = (
+    "SELECT id, withdrawn FROM (SELECT id, NULL::uuid AS withdrawn, created_at AS since FROM hub.session"
+    " WHERE device_id = %(device)s AND orchestrator_at IS NOT NULL AND depth = 0 AND state IN ('working', 'idle')"
+    " UNION ALL SELECT a.session_id, a.id, a.revoked_at FROM (SELECT session_id, id, revoked_at FROM hub.agent"
+    " WHERE device_id = %(device)s AND state = 'revoked' AND session_id IS NOT NULL"
+    f" ORDER BY revoked_at DESC, id DESC LIMIT {WITHDRAWN_LISTED}) a JOIN hub.session s ON s.id = a.session_id"
+    " WHERE s.state IN ('working', 'idle', 'stopped', 'failed')) w"
+    " ORDER BY withdrawn IS NULL, since, id, withdrawn"
+)
+"""What `pending` looks at, in one statement: the device's revoked session pairings (`withdrawn`, partial index
+`agent_revoked_device`) whose session runs or has ended, then its running main sessions with a request (`withdrawn`
+NULL). The bound comes before the state of the session, so the cost never follows the device's history."""
+
+
 def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[str, Any]]:
     """The orchestrator work of the device's sessions for `GET /v1/device/state` (`orchestrators`, the reconcile of a
-    missed hint): every running main session whose request waits for keys (`step` `keys`), whose confirmed pairing has
-    a stored handover (`step` `handover`), whose newest pairing the hub revoked (`step` `revoked`: the guest ends the
-    orchestrator and deletes its keys; repeated while the session runs, the runner treats it as done once done) or
-    whose active orchestrator the device reported `missing` in the session's VM (`step` `restore`: the device puts the
-    state it keeps into the VM; repeated until the device reports it `claimed` again, a repeat of a done restore
-    changes nothing in the guest), oldest session first."""
-    sessions = connection.execute(
-        "SELECT id FROM hub.session WHERE device_id = %s AND orchestrator_at IS NOT NULL AND depth = 0"
-        " AND state IN ('working', 'idle') ORDER BY created_at, id",
-        (device,),
-    ).fetchall()
+    missed hint). First the pairings the hub revoked on this device, oldest first, whose session runs or has ended
+    (`step` `revoked`: the guest ends the orchestrator, and the device deletes the sealed state it keeps of it; of the
+    newest `WITHDRAWN_LISTED`, a repeat changes nothing). One whose session is paused or starting waits for its next
+    run: its guest could not be told, and would keep the claim and refuse new keys afterwards. The newest pairing of a
+    running session is listed right before its other work when it is revoked and no longer among those. Then every
+    running main session, oldest first, whose request waits for keys (`step` `keys`), whose confirmed pairing has a
+    stored handover (`step` `handover`) or whose active orchestrator the device reported `missing` in the session's VM
+    (`step` `restore`: the device puts the state it keeps into the VM; repeated until the device reports it `claimed`
+    again, a repeat of a done restore changes nothing in the guest)."""
     work: list[dict[str, Any]] = []
-    for (session_id,) in sessions:
-        found = facts(connection, session_id)
-        newest = _newest(connection, session_id)
+    listed: set[UUID] = set()
+    rows = connection.execute(_WORK, {"device": device}).fetchall()
+    read = _facts_and_newest(connection, [session_id for session_id, withdrawn in rows if withdrawn is None])
+    for session_id, withdrawn in rows:
+        if withdrawn is not None:
+            # listed also when the session has asked anew or a newer pairing: the device may not have read it before
+            work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(withdrawn)})
+            listed.add(withdrawn)
+            continue
+        found, newest = read[session_id]
         live = _live(newest, now)
+        if newest is not None and newest[3] == "revoked" and newest[0] not in listed:
+            # pushed out of the newest `WITHDRAWN_LISTED` during a long pause: the guest has to be told all the same
+            work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(newest[0])})
         if _requested(found, newest):
             work.append({"session_id": str(session_id), "step": "keys", "pairing_id": None})
         elif live is not None and live[3] == "confirmed" and live[6] is not None:
             work.append({"session_id": str(session_id), "step": "handover", "pairing_id": str(live[0])})
-        elif newest is not None and newest[3] == "revoked":
-            # revoked while the session runs (replaced, by the user, on suspend, unfit): the guest ends it
-            work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(newest[0])})
         elif live is not None and live[3] == "active" and live[9] == MISSING:
             # the device measured the claim missing in the session's VM and keeps the state: it restores it
             work.append({"session_id": str(session_id), "step": "restore", "pairing_id": str(live[0])})
@@ -642,10 +688,12 @@ def end_session(
     return revoked
 
 
-TAKEOVER_BOUND_SECONDS = 86400
+TAKEOVER_BOUND_SECONDS = 30 * 86400
 """How long a parked orchestrator waits for the next main session of its task (step 7 of the module docstring; the
 runner keeps the sealed state of the ended session as long, `agent_runner.orchestrator.work.TAKEOVER_SECONDS`): after
-it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrator" connects the next session anew."""
+it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrator" connects the next session anew.
+30 days, not one (ADR-940 section 7, amendment of 2026-12-24): with one day an outage of the model access of 40 hours
+ended the connection the platform itself had interrupted, and the hosted orchestrator never ends by time (ADR-320)."""
 TAKEOVER = "agent.takeover"
 """The audit action of the takeover (detail `agent`, `step` `parked`, `taken` or `dropped`, and the other session)."""
 _PARKED = (
@@ -701,18 +749,22 @@ def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[
     decision of 2026-12-22) when it has no pairing of its own and runs on the device that keeps the parked state - the
     agent is rebound to it with its claim `missing`, so `pending` orders the device's restore into the new VM, and the
     session inherits the ended session's request (`orchestrator_at`, so no new keys are asked). On another device the
-    state is not there: the parked orchestrator is revoked (`session_ended`, `dropped`) and the page "Orchestrator"
-    connects the session anew. `(taken, (user, agent) pairs revoked now)`; the caller hints the device of a rebind."""
+    state is not there: the orchestrator stays parked within its bound for a later main session on its device, and
+    this session waits for the page "Orchestrator", whose new keys end the parked one (`drop_parked`). One beside the
+    taken one is revoked (`dropped`). `(taken, (user, agent) pairs revoked now)`; the caller hints the device of a
+    rebind."""
     found = facts(connection, session_id)
     if found.depth != 0 or found.device is None:
         return False, []
     if connection.execute("SELECT 1 FROM hub.agent WHERE session_id = %s LIMIT 1", (session_id,)).fetchone():
         return False, []  # a pairing of its own (or a takeover done already)
     parked = connection.execute(_PARKED, _parked_of(found.task, session_id, found.owner, now)).fetchall()
+    here = next((agent_id for agent_id, _user, device, _ended in parked if device == found.device), None)
+    if here is None:
+        return False, []  # nothing of it on this device: what another device keeps stays parked there
     revoked: list[tuple[UUID, UUID]] = []
-    taken = False
-    for agent_id, user, device, ended in parked:
-        if not taken and device == found.device:
+    for agent_id, user, _device, ended in parked:
+        if agent_id == here:
             connection.execute(
                 "UPDATE hub.agent SET session_id = %s, vm_claim_missing_since = %s WHERE id = %s",
                 (session_id, now, agent_id),
@@ -723,13 +775,12 @@ def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[
                 (ended, session_id),
             )
             _takeover_audit(connection, agent_id, "taken", session_id, other=ended, now=now)
-            taken = True
             continue
-        # on another device (its state is not there), or an older one beside the taken one: never served again
+        # another one beside the taken one: never served again
         store.revoke(connection, user, agent_id, now, reason="session_ended")
         _takeover_audit(connection, agent_id, "dropped", session_id, other=ended, now=now)
         revoked.append((user, agent_id))
-    return taken, revoked
+    return True, revoked
 
 
 def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict[str, Any]:
@@ -740,9 +791,10 @@ def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict
 
 
 def parked_device(connection: Connection, task: UUID, owner: UUID, now: datetime) -> UUID | None:
-    """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: the monitor
-    sweep prefers it for the next main session (`agent_hub.monitorops.orchestrator.place`), so the takeover finds the
-    state there. Read without a lock (`_PARKED` without `FOR UPDATE`)."""
+    """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: every
+    placement of the task's next main session prefers it (`agent_hub.scheduler.load.preference`,
+    `agent_hub.monitorops.orchestrator.place`), so the takeover finds the state there. Read without a lock (`_PARKED`
+    without `FOR UPDATE`)."""
     sql = _PARKED.replace(" FOR UPDATE OF a", " LIMIT 1")
     row = connection.execute(sql, _parked_of(task, task, owner, now)).fetchone()
     return None if row is None or row[2] is None else cast(UUID, row[2])
@@ -769,13 +821,15 @@ _PARKED_OF_TASKS = (
 def drop_parked_of_tasks_sent(
     connection: Connection, task_ids: list[UUID], now: datetime
 ) -> Callable[[], list[tuple[UUID, UUID]]]:
-    """The tasks (at least one) are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction): the parked
-    orchestrators of their ended main sessions are revoked (`session_ended`, audited `agent.takeover` `dropped`), so a
-    reopen of a closed hosted orchestrator (ADR-763) never takes one over (step 7). The read is sent now and the
-    revocation made by the returned function, which answers the `(user, agent)` pairs revoked: in a pipeline the read
-    then costs no wait of its own when the caller runs the function after a read it waits for anyway (ADR-1191: the
-    closes of a completing page, `completion._close_all`); the read locks the agent rows when the server runs it, in
-    the order it was sent."""
+    """The tasks (at least one) are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction), or a person
+    stops a main session of the task (`agent_hub.tasks.service.control`, at the order: also of a session without a
+    device or already ended, and before an end is reported): the parked orchestrators of their ended main sessions are
+    revoked (`session_ended`, audited `agent.takeover` `dropped`), so a reopen of a closed hosted orchestrator (ADR-763)
+    or a start after the stop never takes one over (step 7). The read is sent now and the revocation made by the
+    returned function,
+    which answers the `(user, agent)` pairs revoked: in a pipeline the read then costs no wait of its own when
+    the caller runs the function after a read it waits for anyway (ADR-1191: the closes of a completing page,
+    `completion._close_all`); the read locks the agent rows when the server runs it, in the order it was sent."""
     sent = connection.execute(_PARKED_OF_TASKS, (task_ids,))
 
     def revoke() -> list[tuple[UUID, UUID]]:

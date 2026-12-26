@@ -18,9 +18,9 @@
 //    The subscriptions of other owners the user's sessions may use (ADR-703, `source` `shared`) follow the own ones
 //    apart, under "Used by your tasks, owned by others", every one (never cut, ADR-788 section 2 l), grouped by the
 //    organization they are usable through and the operator's pool last (ADR-754, `sharedGroups`), each group a
-//    windowed list (`WindowedList`, ADR-086 section 1): one shared with an organization is "Subscription of <owner>" with
-//    the owner's member name of that organization, one of the pool "Shared subscription", each with the copy control
-//    of its ID beside the name (`NameWithId`: no ID on the page, ADR-796 C9); they offer
+//    windowed list (`WindowedList`, ADR-086 section 1): every one is titled with its e-mail address like every own one
+//    (`title` of `texts.ts`: owner order of 2026-12-23, the address sealed for the organization's members), each with
+//    the copy control of its ID beside the title (`NameWithId`: no ID on the page, ADR-796 C9); they offer
 //    no change (no login, no link to "Manage subscriptions"); their third level links to "Who used how much", the one
 //    place of the user's own use and tasks on them (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
@@ -33,7 +33,7 @@
 // Nothing missing is shown as 0 %. Used by the full list `/subscriptions/all` only (`SectionList`; rule E-61, ADR-642:
 // the card of the home page that repeated it is a link now). The search of that page (`Shown.query`) narrows the lines
 // of level 2 by the name they show and holds the levels open; no total and no (i) changes with it.
-import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   asksOwner,
@@ -42,15 +42,10 @@ import {
   ownerAsks,
   providerName,
   sharedGroups,
-  sharedOrg,
   startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
-import { orgEntry } from '../../core/store/slices/orgs';
-import { PROFILE_KINDS, selectDirectory } from '../../core/tasks/directory';
-import { pullOnce } from '../../core/tasks/pull';
-import { useStore } from '../hooks/useStore';
 import {
   type Entry,
   type Factor,
@@ -64,9 +59,8 @@ import { searchMatches } from '../../core/calm/query';
 import { NameWithId } from '../calm/NameWithId';
 import { useI18n } from '../i18n';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
-import { personName } from '../names/names';
-import { useAppEnv } from '../shell/context';
-import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
+import { AddressNote } from './AddressOutcomes';
+import { OLD_MS, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
@@ -336,7 +330,7 @@ function Account({
   /** `li` in a plain list; `div` inside the `<li>` of a windowed list (`SharedRow`). */
   readonly as?: 'li' | 'div';
 }) {
-  const { t, age, rowName, rowTitle, emailText, sharedText, netText, statusText } = useTexts();
+  const { t, age, title, detail, netText, statusText } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -344,11 +338,9 @@ function Account({
   const windows = account.factors;
   // the reading the hub computed the figure from (a record measured by a token file of its name: the file's)
   const read = account.measuredAt;
-  // the accessible name of its bars (with the ID of another owner's subscription) and the name its line shows
-  const name = rowName(row);
-  const shownName = rowTitle(row);
-  // the address its own record names, nothing without one (`shownEmail`)
-  const email = emailText(row);
+  // the one name of a subscription, its address (`title`), and its second line: the own name or use (`detail`)
+  const name = title(row);
+  const more = detail(row);
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets; its category says so
@@ -368,12 +360,14 @@ function Account({
     <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
       <Triangle open={open} />
       <span className="min-w-0">
-        <span className="font-medium">{shownName}</span>
-        {/* the address once: an unnamed subscription is named by it already */}
-        {email !== null && email !== name && (
-          <span className="text-gray-600" data-testid="subscriptions.account.email">
+        <span className="font-medium" data-testid="subscriptions.account.title">
+          {name}
+        </span>
+        {/* the own name or use once, never the address again */}
+        {more !== null && more !== name && (
+          <span className="text-gray-600" data-testid="subscriptions.account.detail">
             {' '}
-            {email}
+            {more}
           </span>
         )}
       </span>
@@ -397,10 +391,10 @@ function Account({
         >
           <span className="flex min-w-0 flex-col pl-6 text-sm [overflow-wrap:anywhere]">
             <span className="flex min-w-0 flex-wrap items-center gap-x-1">
-              {/* another owner's subscription: its owner or a sentence (ADR-073, ADR-703, ADR-754); its ID, which
-                  tells several of them apart, is not on the page but behind the copy control (ADR-796, C9) */}
+              {/* another owner's subscription: its address like every row; its ID is behind the copy control
+                  (ADR-796, C9) */}
               {row.source === 'shared' ? (
-                <NameWithId name={sharedText(row)} id={row.key} testId="subscriptions.account.shared">
+                <NameWithId name={name} id={row.key} testId="subscriptions.account.shared">
                   {toggle}
                 </NameWithId>
               ) : (
@@ -413,6 +407,8 @@ function Account({
                 </span>
               )}
             </span>
+            {/* why its address was not stored for the members by this page's writes (`AddressNote`) */}
+            <AddressNote id={row.key} testId="subscriptions.account.address" />
             <span className="flex min-w-0 flex-col pl-6">
               {figure !== null && only && (
                 <span className="text-gray-700" data-testid="subscriptions.account.when">
@@ -544,17 +540,17 @@ export interface Shown extends Ordering {
 }
 
 /** The entries of `keys` in the order of "Sort by" (`sorted`), narrowed by the search of the page (`Shown.query`): by
- *  the name the line shows and by its address. The full list's three levels and its list of the waiting ones
- *  (`WaitingBody` of `SubscriptionsScreen.tsx`) search and order alike. */
+ *  the address the line shows and its second line (`fullName` of `useTexts`). The full list's three levels and its list
+ *  of the waiting ones (`WaitingBody` of `SubscriptionsScreen.tsx`) search and order alike. */
 export function shownEntries(
   shown: Shown,
   keys: readonly string[],
-  rowTitle: (row: SubscriptionRow) => string,
+  named: (row: SubscriptionRow) => string,
   locale: Parameters<typeof searchMatches>[2],
 ): Entry[] {
   const { query } = shown;
   return sorted(shown.entries, keys, shown.order, shown.orders).filter(
-    (entry) => query === '' || searchMatches(`${rowTitle(entry.row)} ${entry.row.email ?? ''}`, query, locale),
+    (entry) => query === '' || searchMatches(named(entry.row), query, locale),
   );
 }
 
@@ -578,12 +574,12 @@ function Accounts({
   readonly id: string;
   readonly testId: string;
 }) {
-  const { t, locale, rowTitle } = useTexts();
+  const { t, locale, fullName } = useTexts();
   const label = useId();
   const keys = totals.parts.map((part) => part.key);
   const { query } = shown;
-  // the search of the page: by the name the line shows and by its address
-  const found = shownEntries(shown, keys, rowTitle, locale);
+  // the search of the page: by the address the line shows and its second line
+  const found = shownEntries(shown, keys, fullName, locale);
   const items = (entries: readonly Entry[]) =>
     entries.map((entry) => <Account key={entry.row.key} entry={entry} now={now} fable={fable} onLogin={onLogin} />);
   const own = found.filter((entry) => entry.row.source !== 'shared');
@@ -697,39 +693,6 @@ function SharedGroup({
       />
     </div>
   );
-}
-
-/**
- * The owners of the shared subscriptions of `rows` by record ID (ADR-754): of one shared with an organization the
- * member name that organization's member list shows (`personName` over its verified names, `selectDirectory`); the
- * names of those organizations are pulled as `useDirectory` pulls them, once their log is verified. One name per row,
- * so its line, its bars and every (i) of the page name it alike (`OwnerNames`, `useTexts`); the landing page of "My
- * subscriptions" names the rows of its overview by them as well.
- */
-export function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, string> {
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const owned = rows.flatMap((row) => {
-    const org = sharedOrg(row);
-    const owner = row.shared?.owner ?? null;
-    return org === null || owner === null ? [] : [{ key: row.key, org, owner }];
-  });
-  const verified = useStore(
-    (state) =>
-      [...new Set(owned.map((item) => item.org))].filter((org) => orgEntry(state.orgs, org).log !== null).join(' '),
-    app.store,
-  );
-  useEffect(() => {
-    for (const org of verified.split(' ').filter((found) => found !== ''))
-      pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
-  }, [app, verified]);
-  // one text, so the store's equality check keeps it while nothing changes
-  const named = useStore(
-    (state) =>
-      JSON.stringify(owned.map((item) => [item.key, personName(t, selectDirectory(item.org)(state), item.owner)])),
-    app.store,
-  );
-  return useMemo(() => new Map(JSON.parse(named) as [string, string][]), [named]);
 }
 
 /** The subscriptions of a total that the page lists (a key the browser has not listed yet is left out). */
@@ -1004,21 +967,18 @@ export function SectionList({
   readonly fable: boolean;
   readonly onLogin: OnLogin;
 }) {
-  const owners = useOwnerNames([...shown.entries.values()].map((entry) => entry.row));
   return (
-    <OwnerNames.Provider value={owners}>
-      <div className="flex min-w-0 flex-col gap-4" data-testid="subscriptions.sections">
-        {sections.map((section) => (
-          <SectionBlock
-            key={section.category}
-            section={section}
-            shown={shown}
-            now={now}
-            fable={fable}
-            onLogin={onLogin}
-          />
-        ))}
-      </div>
-    </OwnerNames.Provider>
+    <div className="flex min-w-0 flex-col gap-4" data-testid="subscriptions.sections">
+      {sections.map((section) => (
+        <SectionBlock
+          key={section.category}
+          section={section}
+          shown={shown}
+          now={now}
+          fable={fable}
+          onLogin={onLogin}
+        />
+      ))}
+    </div>
   );
 }

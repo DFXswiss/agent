@@ -187,7 +187,7 @@ KIND_RULES: tuple[KindRule, ...] = (
         (DEVICE,),
         DEVICE_ASSIGNED_WG,
         _WG_TASK,
-        "only as result of the operation task.set_title or person.request",
+        "only as result of the operation task.set_title, person.request or task.capture",
     ),
     # the custom field values and labels of a task (ADR-455 section 2), written by people with the right of the title
     KindRule("task.fields", "wg", (USER,), WG_WRITE, _WG_TASK),
@@ -195,6 +195,10 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
     # the note of a work log (ADR-906 section 9): ref = the log's ID, written by people with the right of the title
     KindRule("task.worklog", "wg", (USER,), WG_WRITE, _WG_WORKLOG),
+    # the text of a to-do a person adds to a task (pull-request-records.md, "The to-do list of a task"): ref = the
+    # to-do's ID (hub.task_todo_item), written by people with the right of the title; a session's to-do carries its
+    # text in the sealed `operation.params` of its `task.todo_add`
+    KindRule("task.todo", "wg", (USER,), WG_WRITE, _WG_WORKLOG),
     KindRule("prompt", "wg", (USER,), WG_WRITE, _WG_TASK),
     # keys the starter types into a local session (ADR-308 section 6)
     KindRule("session.input", "wg", (USER,), WG_WRITE, _SESSION_INPUT),

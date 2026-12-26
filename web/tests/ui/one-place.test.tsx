@@ -40,6 +40,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
   '/o/:org/t/:task/worklogs':
     'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
+  '/o/:org/t/:task/rule-runs':
+    'the full list of the runs of the rules on a task (work management, WM-15b), below its task page: "Show all runs"',
+  '/o/:org/t/:task/todos':
+    'the full to-do list of a task (switch task_todos, pull-request-records.md), below its task page: "Show all {n}"',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
@@ -48,6 +52,12 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/github/:owner/:repo/pull/:number/ci-starts/:wg':
+    'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+  '/deploy/:target/:request':
+    'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
+  '/deploy/:target/:request/keys':
+    'every approval key of the person, below the approval page: "Show all {n}" of its key list',
 };
 
 /** Each view and the one module that renders it. */
@@ -65,6 +75,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  // the subscriptions of one organization of both agent programs, for its admins (ADR-1882 as amended on 2026-12-25):
+  // below the own ones on "Manage subscriptions", with the one form that adds one; the full list is its sub-page
+  OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
@@ -103,9 +117,13 @@ const VIEWS: Readonly<Record<string, string>> = {
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
-  // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
+  // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
   // merge freeze and the merge managers (the owner's decision of 2026-12-18) in the settings of a workgroup only
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  // docs/platform/pull-request-records.md, "The comments end": starting checks of one pull request head and its newest
+  // starts, on that pull request's page only; every start is its sub-page (`CiStartsAllScreen`)
+  CiStartSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  CiStartsAllScreen: 'src/ui/screens/github-pull/routes.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
@@ -161,6 +179,13 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the owner decision of 2026-12-14: the second agent program's subscription login, a record under CK in the section
   // "Credentials" like the first program's
   ProgramSubscription: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the KAS login of each organization the user is an active admin of (a row that
+  // opens its card, `OrgKasCard`), only in the section "Credentials", below the list; every organization on the full
+  // list `/subscriptions/access/kas` (`SUB_PAGES`)
+  OrgKasLogins: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the notice and the move of the user's own KAS login from before, only in its row
+  // of the credentials list
+  KasMove: 'src/ui/settings/sections/credentials/CredentialList.tsx',
   // a task's monitor (ADR-940 P4): its block on the task's tab "Details"; the monitors of the user on the page
   // "Monitors" and its full list (their rows, `MonitorRow`, are rendered by these two pages of one module only); the
   // task list shows at most the chip with the state word
@@ -192,6 +217,14 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
+  TodoList: {
+    modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],
+    reason:
+      'the compact to-do list of one task: canonical on the task page (the card "To-dos" of the tab "Details"), and ' +
+      'on the page of a pull request the same list of each task that links it, presented with the to-dos that pull ' +
+      'request left marked; both show the first ten and lead to the one full list, the sub-page /o/:org/t/:task/todos',
+  },
   TaskTable: {
     modules: [
       'src/ui/screens/home/HomeCards.tsx',
@@ -305,6 +338,19 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
       'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
   },
+  // the open deploy requests that wait for the user (ADR-849 section 7, `screens/home/DeployApprovals.tsx`)
+  DeployApprovalList: {
+    modules: [
+      'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/home/NetFreeScreen.tsx',
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+    ],
+    reason:
+      'the first ten open deploy requests of the user, shown like a decision of a task: on Home (in either form the ' +
+      'hub switch `start_net_free` chooses) and at the head of ' +
+      'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
+      'of the one full list `/o/:org/deploys`, never a second form of it',
+  },
   // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
   OrgCard: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
@@ -336,14 +382,20 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
-  // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
+  // ADR-1821 section 2: the person's approval key, set up inline where the release is approved
   ApprovalKeys: {
-    modules: ['src/ui/release/ReleaseCard.tsx', 'src/ui/release/ReleaseSection.tsx'],
+    modules: [
+      'src/ui/release/ReleaseCard.tsx',
+      'src/ui/release/ReleaseSection.tsx',
+      'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+    ],
     reason:
-      "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "the key step of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
-      'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page',
+      'action of the release pull request, open without a registered key and closed for a further one after that - ' +
+      'one component, the ' +
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
+      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -540,6 +592,14 @@ const VIEW_NAME =
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
+  // the approval page of a production deploy request (ADR-849 section 7): from the open request of a deploy target in
+  // the workgroup's settings, the way back from its sub-page /deploy/:target/:request/keys, and the notification
+  // `deploy.attention` of an open request, which carries the link to the page (`notificationTarget`)
+  '/deploy/:target/:request': [
+    'src/ui/release/DeployTargetsSection.tsx',
+    'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+    'src/ui/screens/notifications/useOpen.ts',
+  ],
   '/subscriptions': [
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
@@ -582,6 +642,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the way back of the full list of the organizations' KAS logins
+    'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
   // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
   // section "Telegram" (through the settings pages' `pagePath` and `sectionAnchor`, resolved by `pageLinks`)
@@ -606,6 +668,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
   ],
+  // the full to-do list of a task: "Show all" of the compact list, on the task page and on the page of a pull request
+  '/o/:org/t/:task/todos': ['src/ui/records/TodoList.tsx'],
   // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
   // one pull request to the list of its workgroup
   '/o/:org/w/:wg/pulls': [
@@ -720,6 +784,12 @@ const SUB_PAGES: Readonly<
     landing: '/subscriptions/manage',
     module: 'src/ui/subscriptions/SubscriptionManager.tsx',
   },
+  // the KAS login of every organization the user is an active admin of (ADR-418 as amended on 2026-12-23); the section
+  // "Credentials" of the landing page shows the first ten
+  '/subscriptions/access/kas': {
+    landing: '/subscriptions/access',
+    module: 'src/ui/settings/sections/credentials/OrgKas.tsx',
+  },
   // the full list of a collection of the agent vault (`?collection=`), below the address of the category's pages; it
   // shares its address with the vault's page, the tab "Vault"
   '/settings/connections/vault': {
@@ -796,6 +866,16 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   },
+  // every run of the rules on a task (WM-15b): the detail column shows the newest five
+  '/o/:org/t/:task/rule-runs': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/RuleRunsScreen.tsx',
+  },
+  // every to-do of a task, page by page (switch task_todos): the card "To-dos" and the page of a pull request show ten
+  '/o/:org/t/:task/todos': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/todos/TodosScreen.tsx',
+  },
   // every topic of the organization by name (WM-18): the landing page and the sidebar show the first ones
   '/o/:org/topics/all': {
     landing: '/o/:org/topics',
@@ -806,6 +886,27 @@ const SUB_PAGES: Readonly<
   '/o/:org/topics/:topic/timeline/all': {
     landing: '/o/:org/topics/:topic',
     module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
+  },
+  // every card of one column of a topic's status board, and every lane of its swimlane (WM-20): the board - the view
+  // `board` of the topic's shell (`screens/board/topic-views.ts`), a child of this route - shows the first ten of each
+  '/o/:org/topics/:topic/board/columns/:column': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardColumnScreen.tsx',
+  },
+  '/o/:org/topics/:topic/board/lanes': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardLanesScreen.tsx',
+  },
+  // every task of one sprint of a topic's board, and every task of its backlog proper (WM-21): the backlog - the view
+  // `backlog` of the topic's shell (`screens/backlog/topic-views.ts`), a child of this route - shows the first three of a
+  // sprint and the first ten of the backlog proper
+  '/o/:org/topics/:topic/backlog/sprints/:sprint': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/backlog/BacklogPartScreen.tsx',
+  },
+  '/o/:org/topics/:topic/backlog/tasks': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/backlog/BacklogPartScreen.tsx',
   },
   // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
   // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten
@@ -823,6 +924,22 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/settings/resolutions',
     module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
   },
+  // every automation rule of the organization, the archived ones too, and every run of a rule on the tasks of one
+  // workgroup (WM-15a): the organization's page and the rule's page show the first ten
+  '/o/:org/settings/automation/all': {
+    landing: '/o/:org/settings/automation',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
+  },
+  '/o/:org/settings/automation/rules/:rule/runs': {
+    landing: '/o/:org/settings/automation/rules/:rule',
+    module: 'src/ui/screens/automation/RuleScreen.tsx',
+  },
+  // every rule that acts on a topic's tasks, the archived ones too (WM-15a): the view `automation` of the topic's shell
+  // (`screens/automation/topic-views.ts`), a child of this route, shows the first ten
+  '/o/:org/topics/:topic/automation/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',
@@ -830,6 +947,11 @@ const SUB_PAGES: Readonly<
     // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
     // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
+  },
+  '/o/:org/deploys': {
+    landing: '/o/:org',
+    // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
+    module: 'src/ui/screens/home/DeploysScreen.tsx',
   },
   '/o/:org/people': {
     landing: '/o/:org',
@@ -885,6 +1007,17 @@ const SUB_PAGES: Readonly<
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   },
+  // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md, "The comments
+  // end"): its section "Heavy checks" on the overview shows the newest five
+  '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/cistart/CiStartsAll.tsx',
+  },
+  // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
+  '/deploy/:target/:request/keys': {
+    landing: '/deploy/:target/:request',
+    module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+  },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
@@ -919,6 +1052,7 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
   startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
+  approvalPath: 'src/core/deploy/openRequest.ts',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

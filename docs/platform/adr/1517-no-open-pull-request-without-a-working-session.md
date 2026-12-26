@@ -5,6 +5,8 @@ Amended by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) ย
 Amended on 2026-12-19 (section 6): orders repeat hourly, blockers are counted, and the urgency hold never pauses a task working on an open pull request; this amends [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) ยง2.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back" (sections 2 and 3): a task in the working mode `coordinator` that handed a pull request back counts as a task without the mode for it.
 Amended on 2026-12-21 (section 7): a head whose Review 2 names another model than the hub decides for its base is ordered at once, once per head, with a notice that names the model ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) decision 8).
+Amended by the ADR-1882 amendment of 2026-12-23: a head whose Review 2 names the base's `review2_model` is not ordered for it when a task of the pull request fell back to that model (`openpulls.store.review2_due`).
+Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a task of the pull request cannot start the preferred model at all, and a Review 2 due for such a pull request names the base's `review2_model` (`openpulls.store._unstartable`).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -44,6 +46,7 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 - A pull request is left alone while it waits for a named person: one of its labels is `waits-for:<GitHub login>`, set by a person or by the task's session, and the reason is a comment on it.
 - It is left alone while the task is in the working mode `coordinator` (its hub drives it), while an agent of the task works (a session of any depth in a running state, or an operation the session waits for), while the newest main session is `stopping`, and for ten minutes after it ended its turn or ended.
 - Amended by the ADR-1417 addendum "The hand-back": a task in the working mode `coordinator` that handed this pull request back counts as a task without the mode for it.
+  The same holds while its head adds nothing to its base (addendum "A draft without a change stands still for nobody"), here and in section 3.
 - These rules hold for an open and a closed task alike.
 - Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`); since section 6 a notice and a start follow again an hour after the last one:
   - `notice`: the newest main session of the open task has ended its turn (`idle`, `suspended`); the device hands the hub's notice to it, which starts its next turn.

@@ -50,6 +50,8 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     `success` - also `none`, a head without any check;
   - `approvals_missing`: fewer approving GitHub reviews of exactly the head than `github_approvals`; the hub counts
     only approvers who may write the repository and no App (`hubfacts._approvals`), so never more than the device.
+  The page and the approval route of a release ask the same judgement before the order (`hold_before_order`, ADR-1821
+  section 12).
 - **Judged** (`judged`): the workgroups among a set whose merges the check can pass at all - kept, current, undisputed
   constraints without passed verdicts and without separate duties -, in one statement for all of them
   (`JUDGED`). Auto-merge hands an ordered attempt to the hub's executor only for a link of such a workgroup
@@ -128,6 +130,13 @@ KEPT = (
 """A merge request's base, the kept constraints of its workgroup and the newest settings event of the workgroup. The
 kept row must be of the request's own organization as well as its workgroup, so no organization's constraints ever
 stand for a request of another organization (a workgroup belongs to one organization, and `publish` keeps that one)."""
+KEPT_BEFORE = (
+    "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
+    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = %(wg)s AND e.kind = 'settings.workgroup'"
+    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties"
+    " FROM (SELECT 1) one LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = %(wg)s AND c.org_id = %(org)s"
+)
+"""The row of `KEPT` for a merge the workgroup has not ordered yet (`hold_before_order`)."""
 JUDGED = (
     "SELECT c.wg_id FROM hub.wg_merge_constraints c WHERE c.wg_id = ANY(%s::uuid[])"
     " AND c.disputed_at IS NULL AND c.passed_verdicts = 0 AND NOT c.separate_duties"
@@ -136,11 +145,13 @@ JUDGED = (
 )
 """The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary key of
 `hub.wg_merge_constraints` and one probe of `event_wg_settings` per kept row."""
-FACTS = (
+_FACTS = (
     "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(k.kind, k.name, k.status, k.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check k WHERE k.repo_id = r.id AND k.head_sha = p.head_sha AND k.kind IN ('check_run', 'status'))"
+)
+FACTS = _FACTS + (
     " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
@@ -149,6 +160,12 @@ FACTS = (
 )
 """The hub's kept facts of a merge request's pull request and the check runs and statuses of its current head
 (`hub.core_check`, the unique key `(repo_id, head_sha, kind, workflow, name)`)."""
+FACTS_BEFORE = _FACTS + (
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The row of `FACTS` for a pull request without a merge request (`hold_before_order`)."""
 
 
 @dataclass(frozen=True)
@@ -414,23 +431,57 @@ def checks_state(found: Sequence[Sequence[Any]]) -> str:
     return checks.checks_state(runs, statuses)
 
 
+State = tuple[str, bool | None]
+"""One constraint by its reason: whether it holds, None while the hub cannot tell."""
+
+
+def fact_states(
+    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime
+) -> tuple[State, ...]:
+    """Each constraint on the checks and approvals of exactly the head `head_sha` by itself, on the hub's kept facts
+    (a row of `FACTS`; module docstring), in the order it is checked. A constraint the workgroup does not ask for
+    holds."""
+    if not green and approvals <= 0:
+        return ((UNREAD, True), (NOT_GREEN, True), (APPROVALS, True))
+    if row is None or row[0] != head_sha or not hubfacts.fresh(tuple(row[:10]), now):
+        return ((UNREAD, False), (NOT_GREEN, None if green else True), (APPROVALS, None if approvals > 0 else True))
+    facts = row[2] if isinstance(row[2], dict) else {}
+    read = not green or row[10] is True
+    passed = (checks_state(row[11]) == "success" if read else None) if green else True
+    counted = facts.get("approvals")
+    enough = approvals <= 0 or (type(counted) is int and counted >= approvals)
+    return ((UNREAD, read), (NOT_GREEN, passed), (APPROVALS, enough))
+
+
+def refusal(states: Sequence[State]) -> str | None:
+    """The reason of the first constraint that is known not to hold, None when there is none. A constraint that is None
+    stands behind the one that says why the hub cannot tell, which does not hold."""
+    return next((reason for reason, holds in states if holds is False), None)
+
+
 def _facts_refusal(
     row: Sequence[Any] | None, request: Pinned, green: bool, approvals: int, now: datetime
 ) -> str | None:
     """The refusal of the checks and approvals of exactly the pinned head on the hub's kept facts (module docstring)."""
-    if row is None or row[0] != request.head_sha or not hubfacts.fresh(tuple(row[:10]), now):
-        return UNREAD
-    facts = row[2] if isinstance(row[2], dict) else {}
-    if green:
-        if row[10] is not True:
-            return UNREAD
-        if checks_state(row[11]) != "success":
-            return NOT_GREEN
-    if approvals > 0:
-        counted = facts.get("approvals")
-        if type(counted) is not int or counted < approvals:
-            return APPROVALS
-    return None
+    return refusal(fact_states(row, request.head_sha, green, approvals, now))
+
+
+def _hold(
+    kept: Sequence[Any] | None,
+    facts: Callable[[], Sequence[Any] | None],
+    request: Pinned,
+    now: datetime,
+    *,
+    green: bool,
+) -> str | None:
+    """The one judgement of the kept constraints for exactly the pinned head (module docstring, "Check"), before the
+    order and at the merge alike: None when they hold, else the reason. `kept` is a row of `KEPT`, `facts` reads one of
+    `FACTS` and is asked only when checks or approvals are; without `green` the checks are left out."""
+    refused = _kept_refusal(kept)
+    asked = green and kept is not None and bool(kept[3])
+    if refused is not None or kept is None or (not asked and int(kept[4]) == 0):
+        return refused  # refused on the kept constraints, or neither checks nor approvals asked for: no facts read
+    return _facts_refusal(facts(), request, asked, int(kept[4]), now)
 
 
 class KeptCriteria:
@@ -450,27 +501,47 @@ class KeptCriteria:
         return datetime.now(UTC) if self.clock is None else self.clock()
 
     def __call__(self, connection: Connection, request: Pinned) -> str | None:
-        row = connection.execute(KEPT, (request.id,)).fetchone()
-        refused = _kept_refusal(row)
-        if refused is not None or row is None or (not row[3] and int(row[4]) == 0):
-            return refused  # refused on the kept constraints, or neither checks nor approvals asked for: no facts read
-        facts = connection.execute(FACTS, (request.id,)).fetchone()
-        return _facts_refusal(facts, request, bool(row[3]), int(row[4]), self.now())
+        return hold_but_checks(connection, request, self.now(), green=True)
+
+
+def hold_but_checks(connection: Connection, request: Pinned, now: datetime, *, green: bool) -> str | None:
+    """`KeptCriteria` for a release (ADR-1821 section 12, `agent_hub.release.exception.excepted`): None when the kept
+    constraints of the workgroup hold for exactly the pinned head, else the reason. Its checks are asked only with
+    `green`, for a release that excepts none; the logged exception judges the open ones itself."""
+    kept = connection.execute(KEPT, (request.id,)).fetchone()
+    return _hold(kept, lambda: connection.execute(FACTS, (request.id,)).fetchone(), request, now, green=green)
+
+
+def hold_before_order(connection: Connection, wg: UUID, request: Pinned, now: datetime, *, green: bool) -> str | None:
+    """`hold_but_checks` for a merge the workgroup `wg` has not ordered yet, so that the release page and the approval
+    route name before the click what the executor would refuse the order for (ADR-1821 section 12): `request` pins the
+    organization, repository, number, base and head, and its ID is not read."""
+    named = {"wg": wg, "org": request.org, "base": request.base, "repo": request.repo, "number": request.number}
+    kept = connection.execute(KEPT_BEFORE, named).fetchone()
+    return _hold(kept, lambda: connection.execute(FACTS_BEFORE, named).fetchone(), request, now, green=green)
+
+
+def kept_states(row: Sequence[Any] | None) -> tuple[State, ...]:
+    """Each of a workgroup's kept constraints that needs no fact of the head by itself (a row of `KEPT`), in the order
+    it is checked: kept, current and undisputed at all, the base not protected, no passed verdicts and no separate
+    duties. While the first does not hold, the hub does not know the others."""
+    if row is None or row[1] is None:
+        return ((CRITERIA, False), (PROTECTED, None), (VERDICTS, None), (DUTIES, None))
+    base, seq, verdicts, _green, _approvals, patterns, newest_seq, disputed, separate = row
+    if int(seq) != (0 if newest_seq is None else int(newest_seq)) or disputed:
+        return ((CRITERIA, False), (PROTECTED, None), (VERDICTS, None), (DUTIES, None))
+    return (
+        (CRITERIA, True),
+        (PROTECTED, not protected(str(base), list(patterns))),
+        (VERDICTS, int(verdicts) <= 0),
+        (DUTIES, not separate),
+    )
 
 
 def _kept_refusal(row: Sequence[Any] | None) -> str | None:
     """The refusal of a request on its workgroup's kept constraints alone (`KEPT`, module docstring), before any fact
     of the head: none kept, stale or disputed, a protected base, passed verdicts or separate duties."""
-    if row is None or row[1] is None:
-        return CRITERIA
-    base, seq, verdicts, _green, _approvals, patterns, newest_seq, disputed, separate = row
-    if int(seq) != (0 if newest_seq is None else int(newest_seq)) or disputed:
-        return CRITERIA
-    if protected(str(base), list(patterns)):
-        return PROTECTED
-    if int(verdicts) > 0:
-        return VERDICTS
-    return DUTIES if separate else None
+    return refusal(kept_states(row))
 
 
 def judged(connection: Connection, wgs: Iterable[UUID]) -> set[UUID]:

@@ -39,8 +39,10 @@ import psycopg
 
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.device import decisions
-from agent_hub.device.access import DeviceView, device_view
+from agent_hub.device import row as device_row
+from agent_hub.device.access import DeviceView, device_view_read
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
 Connection = psycopg.Connection[Any]
@@ -89,19 +91,34 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "default_cpus": lambda: OMIT,  # KONZEPT E-84 point 2: always provided by the sessions area (`vm_size`)
     "session_vm_order": lambda: OMIT,  # ADR-1872: always provided by the sessions area (`placement.density`)
     "test_rule": lambda: OMIT,  # ADR-1594: always provided by the sessions area (`sessions.test_rule`)
+    "question_rule": lambda: OMIT,  # ADR-2194: always provided by the sessions area (`sessions.question_rule`)
     "warm_pool": lambda: False,  # ADR-1824: always provided by the sessions area (the switch `warm_vm_pool`)
     "work_max_cpus": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "work_cap_scopes": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
+    "report_vm_assignment": lambda: OMIT,  # FLEET-ASSIGNMENT: always provided by the sessions area (`work_cap`)
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
+    "test_run_files": lambda: OMIT,  # ADR-2488: always provided by the sessions area (`sessions.run_files`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
+    "review2_fallbacks": lambda: OMIT,  # ADR-1882 amendment of 2026-12-23: by the sessions area (`sessions.review2`)
+    "review2_task_models": lambda: OMIT,  # ADR-1882 second amendment of 2026-12-23: by `sessions.review2`
     "moved_target_rule_version": lambda: OMIT,  # ADR-1316 P9b: always provided by `agent_hub.movedtarget`
+    "early_stop_rule_version": lambda: OMIT,  # #2194: `agent_hub.earlystop`, only while `work_through` is on
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "ci_placements": lambda: OMIT,  # ML-20: a runner of `ci.placed_check`, switch on or placements open (`ciplace`)
     "ci_place": lambda: OMIT,  # ML-20: with `ci_placements`, true only while `ci_check_anywhere` is on (`ciplace`)
+    "guest_links": lambda: OMIT,  # ML-06: true to a platform device while `guest_hub_link` is on (`guestlink`)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
 }
 """The fields sections provide, with the value of a field no area provides."""
+
+
+LIVE_SQL = (
+    "SELECT s.id, s.wg_id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+    " ORDER BY s.created_at, s.id"
+)
+"""The device's sessions that have not ended (`StateRequest.live_sessions`), by the partial index
+`session_device_open`."""
 
 
 @dataclass(frozen=True)
@@ -113,6 +130,37 @@ class StateRequest:
     view: DeviceView
     now: datetime
     config: HubConfig
+    device_kind: str | None = None
+    """The device's kind (`platform` or `org`) as the signature gate read it with the device's key
+    (`keys.resolve_device`), so a section needs no statement for it; None where the caller did not pass it."""
+
+    def device(self) -> device_row.DeviceRow | None:
+        """The requesting device's row: the one `active_state` read once and keeps for the request
+        (`agent_hub.device.row`, ADR-1191, V1), read again only for a section called on its own. None for a device
+        without a row (the signature gate admits none)."""
+        return device_row.of(self.connection, self.device_id)
+
+    def announced(self, feature: str) -> bool:
+        """The device announced `feature` on its last connection (`agent_hub.device.features.announced`), from the kept
+        row: no statement of its own."""
+        found = self.device()
+        return found is not None and feature in found.features
+
+    def live_sessions(self) -> list[tuple[UUID, UUID]]:
+        """The device's sessions that have not ended, `(session, workgroup)`, oldest first: read once for the sections
+        that need them (`agent_hub.db.kept`)."""
+        return kept.once(
+            self.connection,
+            (LIVE_SQL, self.device_id),
+            lambda: [(row[0], row[1]) for row in self.connection.execute(LIVE_SQL, (self.device_id,)).fetchall()],
+        )
+
+    def runner_below(self) -> bool:
+        """Its stored runner is below the minimum or unknown (`agent_hub.device.runner_version.device_below`, from the
+        kept row)."""
+        from agent_hub.device import runner_version  # noqa: PLC0415 - the runner rule imports this module's area
+
+        return runner_version.device_below(self.connection, self.device_id)
 
 
 @dataclass(frozen=True)
@@ -169,9 +217,22 @@ def pending_state(now: datetime) -> dict[str, Any]:
     return {"state": "pending_certification", "hub_time": format_time(now)}
 
 
-def active_state(connection: Connection, device: UUID, config: HubConfig, now: datetime) -> dict[str, Any]:
-    """The desired state of an active device (module docstring)."""
-    view = device_view(connection, device, config.platform_root_key)
+def active_state(
+    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
+) -> dict[str, Any]:
+    """The desired state of an active device (module docstring); `device_kind` is the kind its key names (None for a
+    key without one), required, so no caller leaves a section such as `guest_links` without it. The device's own row is
+    read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before,
+    #2290), and so is what several sections read alike (`agent_hub.db.kept`). The transaction is a repeatable-read one
+    without JIT compilation (`agent_hub.device.routes.STATE_SNAPSHOT`)."""
+    with kept.snapshot(connection), device_row.kept(device_row.read(connection, device)):
+        return _active_state(connection, device, config, now, device_kind=device_kind)
+
+
+def _active_state(
+    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
+) -> dict[str, Any]:
+    view = device_view_read(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
         "state": "active",
         "last_origin_seq": last_origin_seq(connection, device),
@@ -183,7 +244,9 @@ def active_state(connection: Connection, device: UUID, config: HubConfig, now: d
         "rotation_pending": sorted({scope_id for item in view.orgs for scope_id in item.rotation_pending()}),
     }
     answer.update({name: empty() for name, empty in SECTION_FIELDS.items()})
-    request = StateRequest(connection=connection, device_id=device, view=view, now=now, config=config)
+    request = StateRequest(
+        connection=connection, device_id=device, view=view, now=now, config=config, device_kind=device_kind
+    )
     for section in sections():
         provided = dict(section.provide(request))
         if set(provided) != set(section.fields):

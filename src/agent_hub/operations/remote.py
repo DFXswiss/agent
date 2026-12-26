@@ -57,6 +57,7 @@ from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
+from agent_hub.scheduler import load
 from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
@@ -146,24 +147,87 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
     return found
 
 
+_CHILD_COLUMNS = (
+    "id, parent_session_id, state, subagent_setting_model, state_reason, retry_of, origin_operation_id, device_id,"
+    " created_at"
+)
+_REMOTE_CHILD = (
+    "parent_device_id = d.device AND parent_device_id IS NOT NULL AND parent_device_id IS DISTINCT FROM device_id"
+)
+"""SQL over a session: a child whose parent runs on the device `d.device` and that itself runs elsewhere, by its own
+columns - with the literal predicate of the partial index `session_remote_child`, so every plan matches it."""
+_LISTING_COLUMNS = (
+    "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
+    " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
+    f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
+    " LIMIT %(max)s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
+    " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
+    f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %(max)s),"
+    " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
+)
+_LISTING_FROM = (
+    " FROM (SELECT %(device)s::uuid AS device OFFSET 0) d"
+    f" CROSS JOIN LATERAL ((SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD} AND ended_at IS NULL)"
+    f" UNION ALL (SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD}"
+    " AND ended_at > %(since)s AND ended_at <= %(until)s::timestamptz)) c"
+    " CROSS JOIN LATERAL (SELECT p.device_id FROM hub.session p WHERE p.id = c.parent_session_id LIMIT 1) p"
+    f" WHERE p.device_id = d.device AND {ELSEWHERE}"
+    " ORDER BY c.created_at, c.id"
+)
+LISTING_SQL = _LISTING_COLUMNS + _LISTING_FROM
+"""`remote_children` of a device (`listing`): the children whose parent runs on the device and that run elsewhere
+and have not ended or ended within `RECENT` (ADR-1191, V1 of `docs/platform/hub-call-inventory.md`). They come from
+two ranges of the partial index `session_remote_child` (`parent_device_id`, `ended_at`) WHERE the child runs on
+another device than its parent (hub migrations `20261224133000_session_parent_device_kept` and
+`20261224133001_session_remote_child`): the device's children without an end and those that ended within the window.
+`parent_device_id` (#2046) is the parent's `device_id`, kept by the triggers of the first migration; each child's
+parent is still read by its primary key and held to the device and `ELSEWHERE`, so the answer never rests on the copy
+alone. The cost follows the device's own remote children of the hour, never the sessions the device ran before (the
+join over `p.device_id` read every one of them: two parallel sequential scans of `hub.session` and a hash join, 35.7
+ms at 300,000 ended sessions of the device) and never the other devices' children (the index of 3be63086 over every
+child's end read all of the hub's running and recent children, about 26 ms at 4,000).
+
+The device comes from a subquery of one row that the planner keeps (`d`, `OFFSET 0`), and the children are a lateral
+subquery over it: their index scans take the device as a parameter of a nested loop, which never runs in parallel.
+With the device as a constant the planner multiplied the device's share of the column with the share of running
+sessions, guessed about 2,000 rows for 1 and chose a Gather Merge of two workers, about 43 ms of worker start for
+0.3 ms of work (the custom plans of the first ten calls of a connection). For the generic plan a prepared statement
+keeps after its first runs: the window is a range with two parameters, the upper one `infinity` (`UNTIL`), which
+excludes nothing - with a lower bound alone a generic plan takes a third of the index for it
+(`agent_hub.central.device_state.ROUTED`); and the parent is a lateral subquery with `LIMIT 1`, one probe of
+`session_pkey` per child, which the planner can neither pull up nor turn into a join that starts from the device's
+sessions (`session_device`). The rows, their order and their fields are those of the join before."""
+UNTIL = "infinity"
+"""The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
+WAITS_SQL = (
+    ", CASE WHEN c.device_id IS NULL AND c.retry_of IS NULL THEN (SELECT t.reason FROM hub.session_transition t"
+    " WHERE t.session_id = c.id AND t.seq = 1) END"
+)
+"""The eleventh column of `listing` while the hub switch `child_anywhere` is on: the typed reason of a first child that
+waits since its registration (`agent_hub.operations.placement.Waits`, rule E-92), from its first transition. The
+registration admits such a child only while fewer of them wait for the sessions of its parent's device than the hub
+setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (`agent_hub.operations.placement.device_full`), so `listing` holds at
+most that many of them, at most a tenth of its contract's entries (`agent_hub.config.MAX_SUBAGENT_DEVICE_WAITING`),
+and never cuts the list."""
+LISTING_WAITS_SQL = _LISTING_COLUMNS + WAITS_SQL + _LISTING_FROM
+"""`LISTING_SQL` with `WAITS_SQL` as its eleventh column, while `child_anywhere` is on."""
+
+
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`remote_children` of the device (module docstring), oldest first."""
+    """`remote_children` of the device (module docstring, `LISTING_SQL`), oldest first. Only while the hub switch
+    `child_anywhere` is on does the statement read the reason of a first child that waits since its registration
+    (`LISTING_WAITS_SQL`); off, it is `LISTING_SQL`, and such a child left from a time the switch was on is listed
+    without `reason` until the sweep ends it (`agent_hub.scheduler.reschedule`)."""
+    anywhere = load.child_anywhere()
     rows = connection.execute(
-        "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
-        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
-        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
-        " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
-        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
-        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s),"
-        " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
-        " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
-        f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
-        " ORDER BY c.created_at, c.id",
-        (INSTRUCT, LIST_MAX, INSTRUCT, LIST_MAX, device_id, now - RECENT),
+        LISTING_WAITS_SQL if anywhere else LISTING_SQL,
+        {"instruct": INSTRUCT, "max": LIST_MAX, "since": now - RECENT, "until": UNTIL, "device": device_id},
     ).fetchall()
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
-    for child, parent, state, accepted, refused, from_setting, reason, first, request, waiting in rows:
+    for row in rows:
+        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting = row[:10]
+        waits = row[10] if anywhere else None
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
@@ -173,7 +237,7 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
             # no access serves the model of the owner's setting for subagents: the parent's device says so
             item["setting_failure"] = {"model_id": from_setting, "reason": reason}
         if retries:
-            item |= _retry_fields(first, request, state, reason, waiting=bool(waiting))
+            item |= _retry_fields(first, request, state, reason, waiting=bool(waiting), waits=waits)
         found.append(item)
     return found
 
@@ -214,10 +278,13 @@ def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def _retry_fields(first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool) -> dict[str, Any]:
+def _retry_fields(
+    first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool, waits: str | None
+) -> dict[str, Any]:
     """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
     of the hub's next attempt of a refused child (`agent_hub.sessions.child_retry`), and why a child failed or waits
-    without a device."""
+    without a device - an attempt with `capacity_exhausted`, a first child that waits since its registration
+    (`agent_hub.operations.placement.Waits`, rule E-92) with the typed reason of its first transition (`waits`)."""
     out: dict[str, Any] = {}
     if first is not None and operation is not None:
         out["retry_of"], out["operation_id"] = str(first), str(operation)
@@ -225,6 +292,8 @@ def _retry_fields(first: Any, operation: Any, state: str, reason: str | None, *,
         out["reason"] = reason
     elif state == "requested" and waiting and first is not None:
         out["reason"] = RETRY_REASON
+    elif state == "requested" and waiting and waits is not None:
+        out["reason"] = waits
     return out
 
 

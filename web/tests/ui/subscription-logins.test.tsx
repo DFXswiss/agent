@@ -16,6 +16,7 @@ import { actor } from '../core/log/world';
 import type { CredWorld } from '../core/credentials/world';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
+import { adminPrivateTexts, configured } from './admin-private';
 
 interface Sent {
   id: string;
@@ -76,7 +77,9 @@ function device(t: CredWorld) {
   return { sent, respond, refuse: (error: HubError | null) => (refuse = error) };
 }
 
-async function page(options: { features?: string[]; seed?: (hub: SubHub, t: CredWorld) => Promise<void> } = {}) {
+async function page(
+  options: { features?: string[]; seed?: (hub: SubHub, t: CredWorld) => Promise<void>; locale?: 'en' | 'de' } = {},
+) {
   const { t, hub } = await world();
   await options.seed?.(hub, t);
   t.client.on('GET /v1/me/devices', () => ({
@@ -93,7 +96,7 @@ async function page(options: { features?: string[]; seed?: (hub: SubHub, t: Cred
     ],
   }));
   const d = device(t);
-  mount(t, [{ path: '/s', element: <SubscriptionManager /> }], '/s');
+  mount(t, [{ path: '/s', element: <SubscriptionManager /> }], '/s', options.locale);
   return { t, hub, d };
 }
 
@@ -226,7 +229,10 @@ describe('SubscriptionCard', () => {
     expect(login.className).toContain('bg-blue-700');
     expect(within(card).queryByTestId('subcard.remove')).toBeNull();
     openMenu(card);
-    const menu = within(card).getByRole('menu', { name: 'Actions for Out' });
+    // named by its title (a setup token names no address: the sentence with its ID), never by a placeholder
+    const menu = within(card).getByRole('menu', {
+      name: `Actions for No address stored (subscription ${A}) – log the subscription in again, which stores its account's address.`,
+    });
     expect(
       within(menu)
         .getAllByRole('menuitem')
@@ -358,15 +364,19 @@ describe('SubscriptionCard', () => {
       },
     });
     const primary = await screen.findByTestId(`subcard.${A}`);
-    expect(primary).toHaveTextContent('Own sessions');
+    // titled with the address of its account (owner order of 2026-12-23), "own sessions" its second line
+    expect(within(primary).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
+    expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
     expect(within(primary).queryByTestId('subcard.actions')).toBeNull();
     expect(within(primary).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
-    // the address of its account; one that does not open says nothing of it
-    expect(within(primary).getByTestId('subcard.email')).toHaveTextContent('team@example.com');
+    // one that does not open says nothing of what it claims: the sentence with its ID and the repair, no placeholder
     const broken = screen.getByTestId(`subcard.${other}`);
-    expect(within(broken).queryByTestId('subcard.email')).toBeNull();
-    expect(broken).toHaveTextContent('Subscription');
+    expect(within(broken).getByTestId('subcard.title')).toHaveTextContent(
+      `Address cannot be read: the subscription does not verify (subscription ${other}) – log it in again.`,
+    );
+    expect(broken).not.toHaveTextContent('team@example.com');
+    expect(within(broken).queryByTestId('subcard.detail')).toBeNull();
     expect(within(broken).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unverifiable');
     // the state in a word; its long explanation, its code and the catalog's text of it are a detail on request
     expect(within(broken).getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
@@ -398,12 +408,14 @@ describe('SubscriptionCard', () => {
     });
     const card = await screen.findByTestId(`subcard.${A}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'login_needed');
-    expect(within(card).queryByTestId('subcard.email')).toBeNull();
+    expect(within(card).getByTestId('subcard.title')).toHaveTextContent(
+      `No address stored (subscription ${A}) – log the subscription in again, which stores its account's address.`,
+    );
     expect(card).not.toHaveTextContent('team@example.com');
     expect(card).not.toHaveTextContent(/e-mail unknown/i);
-    expect(within(screen.getByTestId(`subcard.${other}`)).getByTestId('subcard.email')).toHaveTextContent(
-      'team@example.com',
-    );
+    const spare = screen.getByTestId(`subcard.${other}`);
+    expect(within(spare).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
+    expect(within(spare).getByTestId('subcard.detail')).toHaveTextContent(/^Spare$/);
   });
 
   it('keeps the address of a subscription whose login expired or was refused', async () => {
@@ -423,12 +435,12 @@ describe('SubscriptionCard', () => {
     });
     const card = await screen.findByTestId(`subcard.${A}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'login_needed');
-    expect(within(card).getByTestId('subcard.email')).toHaveTextContent('team@example.com');
+    expect(within(card).getByTestId('subcard.title')).toHaveTextContent('team@example.com');
     // the login stays offered
     expect(within(card).getByTestId('subcard.login')).toBeVisible();
     const refused = screen.getByTestId(`subcard.${expired}`);
     expect(within(refused).getByTestId('subcard.status')).toHaveAttribute('data-status', 'not_logged_in');
-    expect(within(refused).getByTestId('subcard.email')).toHaveTextContent('night@example.com');
+    expect(within(refused).getByTestId('subcard.title')).toHaveTextContent('night@example.com');
   });
 
   it('offers nothing for a subscription not checked yet', async () => {
@@ -443,7 +455,10 @@ describe('SubscriptionCard', () => {
     const card = await screen.findByTestId(`subcard.${ghost}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unchecked');
     expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/);
-    expect(within(card).queryByTestId('subcard.email')).toBeNull();
+    expect(within(card).getByTestId('subcard.title')).toHaveTextContent(
+      `Address not loaded (subscription ${ghost}) – reload the page.`,
+    );
+    expect(card).not.toHaveTextContent('team@example.com');
     expect(within(card).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'neutral');
     fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
     expect(within(card).getByTestId('subcard.status.long')).toHaveTextContent('look again later');
@@ -579,3 +594,29 @@ describe('the login dialog', () => {
     expect(within(card).getByTestId('subuse.pool')).toBeChecked();
   });
 });
+
+describe("the note on a release for an admin's private organization (ADR-1907)", () => {
+  for (const [locale, text] of adminPrivateTexts) {
+    it(`editing the use shows it only while the hub has the switch on (${locale})`, async () => {
+      const { t } = await withCardIn(locale);
+      const card = await screen.findByTestId(`subcard.${A}`);
+      choose(card, 'use');
+      fireEvent.click(within(card).getByTestId('subuse.shared'));
+      expect(within(card).getByTestId(`subuse.org.${t.org}`)).toBeVisible();
+      // an older hub's configuration names no such switch, and a hub with it off: no note
+      for (const on of [undefined, false] as const) {
+        configured(t, on);
+        expect(within(card).queryByTestId('subuse.admin-private')).toBeNull();
+      }
+      configured(t, true);
+      expect(within(card).getByTestId('subuse.admin-private')).toHaveTextContent(text);
+      configured(t, false);
+      expect(within(card).queryByTestId('subuse.admin-private')).toBeNull();
+    });
+  }
+});
+
+/** `withCard` in the locale `locale`. */
+function withCardIn(locale: 'en' | 'de') {
+  return page({ seed: (hub) => hub.add(A, body({ name: 'Team' }), { reading: reading(10) }), locale });
+}

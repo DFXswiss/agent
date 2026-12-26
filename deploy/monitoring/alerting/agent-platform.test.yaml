@@ -789,6 +789,23 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: failing-hub }
 
+  # Late facts of an open head (follow-up of #2576): late-hub's oldest change waits 30 s for 5 minutes, then 150 s, so
+  # the rule fires at once; prompt-hub's waits stay at 120 s and below and never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_pull_facts_wait_seconds{server="late-hub"}'
+        values: '30x20 150x20'
+      - series: 'agent_hub_pull_facts_wait_seconds{server="prompt-hub"}'
+        values: '0x20 120x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-pull-facts-late
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: agent-hub-pull-facts-late
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
+
   # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
   # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
   - interval: 15s
@@ -902,6 +919,73 @@ tests:
         alertname: agent-hub-github-deliveries-lost
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", closed_by: expired }
+
+  # A redelivery GitHub refuses after minute 5 fires at the next evaluation, each of the five answers of GitHub that
+  # refuse; redeliveries GitHub takes never do, and neither does an answer of the hub's side, which the next rule takes.
+  # The series start at 0 as the hub writes them: every outcome of a compared hook from its first textfile on (ADR-2032
+  # S1c).
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="refused"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="unauthorized"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="forbidden"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="rate_limited"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="server_error"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="asked"}'
+        values: '0+1x80'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="gone"}'
+        values: '0+1x80'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:2", outcome="no_answer"}'
+        values: '0x21 1x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-github-redelivery-refused
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: agent-hub-github-redelivery-refused
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: refused }
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: unauthorized }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: forbidden }
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: rate_limited }
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: server_error }
+
+  # A redelivery without GitHub's answer after minute 5 fires at the next evaluation, each of the four outcomes of the
+  # hub's side; GitHub's own answers never do. Every series starts at 0 (ADR-2032 S1c).
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="no_answer"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="unrecorded"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="not_sent"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:1", outcome="error"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:2", outcome="refused"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_redeliveries_total{server="hub-host", hook="app:2", outcome="asked"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-github-redelivery-failing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: agent-hub-github-redelivery-failing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: no_answer }
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: unrecorded }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: not_sent }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", outcome: error }
 
   # Memory inside a VM (08-monitoring.md section 1.1): a work VM in alarm from the start fires at minute 5; a workgroup
   # VM whose alarm lasts 2 minutes and one without an alarm never fire, checked after the window.

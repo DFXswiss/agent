@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["user_id", "uuid"],
+    ["rotation_id", "uuid"],
+    ["credential_id", "uuid"],
+    ["kind", "text"],
+    ["version", "integer"],
+    ["epoch", "integer"],
+    ["header_text", "text"],
+    ["ct", "bytea"],
+    ["sig", "bytea"],
+    ["author_key", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "user_id", "rotation_id", "credential_id"],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "the records of a rotation of an organization's credential key uploaded in parts, sealed as credential stores them",
+      "(ADR-1882, migration 20261225014115_org_rotation_record)"
+    ],
+    "primary_key": [
+      "one row per person, rotation and record: a record given twice in a rotation is refused"
+    ],
+    "writer": [
+      "never changed; removed by the job subscriptions.prune_rotations and by the person's next rotation"
+    ]
+  }
+}

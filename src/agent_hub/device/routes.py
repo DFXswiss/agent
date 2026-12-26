@@ -21,8 +21,11 @@ logged by the pipeline (`read.device.*`).
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import copy
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -83,12 +86,25 @@ def _path_id(value: str) -> UUID:
     return UUID(value)
 
 
-async def _read[T](context: HubContext, work: Callable[[Any], T]) -> T:
-    """`work(connection)` in a worker thread inside one repeatable-read transaction."""
+SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+STATE_SNAPSHOT = f"{SNAPSHOT}; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan"
+"""The first command of the device state's transaction (`agent_hub.device.state`), one round trip for all settings, each
+of which ends with the transaction:
+
+- no compilation (`jit`): its reads name the rows they want by ID and take a few milliseconds, compiling one takes 80 to
+  165 ms (`agent_hub.subscriptions.shared.released_in`, which so needs no savepoint and no setting of its own there);
+- one plan per statement for all values (`plan_cache_mode`): by itself PostgreSQL plans the first five uses of a
+  prepared statement for their values, a few that stay dearer in its estimate at every use, and planning these about
+  sixty statements takes longer than running them. No statement of the state reads worse with it
+  (`tests/platform/hub/device/test_state_plans.py`)."""
+
+
+async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = SNAPSHOT) -> T:
+    """`work(connection)` in a worker thread inside one repeatable-read transaction (`begin`)."""
 
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
-            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            connection.execute(begin, prepare=False)  # `STATE_SNAPSHOT` holds two commands, which nothing prepares
             return work(connection)
 
     return await asyncio.to_thread(run)
@@ -123,13 +139,103 @@ async def post_enroll(request: Request, context: Context, body: enroll.EnrollReq
     return enrolled.answer
 
 
+@dataclass
+class _Batch:
+    """The requests of one device that wait for the same next read of its state (`_StateFlight`)."""
+
+    answer: asyncio.Future[dict[str, Any]]
+    origin: contextvars.Context
+    """The context of the batch's first request: its read's statements count under that request (ADR-1191)."""
+
+
+@dataclass
+class _StateFlight:
+    """The reads of one active device's state in this process (`_coalesced_state`): the batch being read and the batch
+    that waits for the next read."""
+
+    reading: bool = False
+    waiting: _Batch | None = None
+    task: asyncio.Task[None] | None = None
+    """The running read, kept while it runs."""
+
+
+_FLIGHTS: dict[tuple[int, UUID], _StateFlight] = {}
+"""The flights of this process by event loop and device; an entry lives only while a read of that device runs."""
+
+
+async def _coalesced_state(context: HubContext, device: UUID, kind: str | None = None) -> dict[str, Any]:
+    """The state of an active device, read for this request (ADR-1191, V1).
+
+    A request that arrives while no read of the device runs starts one at once. A request that arrives while one runs
+    waits for the next read, which starts as soon as the running one ends, in a new repeatable-read snapshot and with
+    the hub clock of its start - after the arrival of every request it answers, as if they had waited for a worker
+    thread; no answer is ever given from a read that started before the request arrived, and nothing is kept after the
+    read. Only requests of the same device of this process and event loop share a read: each was authenticated and
+    checked by the pipeline (signature, nonce, the right `device:any`, the device's active state) and is read-logged on
+    its own; the state depends on nothing but the device, the hub's configuration and the clock. Each request gets its
+    own copy of the answer. A request that is cancelled leaves the read for the others; a read that fails fails the
+    requests of its batch alike. `kind` is the device's kind its key names (`keys.resolve_device`), the same for every
+    request of the device."""
+    loop = asyncio.get_running_loop()
+    key = (id(loop), device)
+    flight = _FLIGHTS.setdefault(key, _StateFlight())
+    batch = flight.waiting
+    first = batch is None
+    if batch is None:
+        batch = _Batch(loop.create_future(), contextvars.copy_context())
+        batch.answer.add_done_callback(_consume)
+        flight.waiting = batch
+    if not flight.reading:
+        _start(context, device, key, flight, kind)
+    found = await asyncio.shield(batch.answer)
+    return found if first else copy.deepcopy(found)
+
+
+def _consume(answer: asyncio.Future[dict[str, Any]]) -> None:
+    """Retrieve a batch's outcome, so a failure whose requests were all cancelled is not reported as never retrieved."""
+    if not answer.cancelled():
+        answer.exception()
+
+
+def _start(
+    context: HubContext, device: UUID, key: tuple[int, UUID], flight: _StateFlight, kind: str | None = None
+) -> None:
+    """Read the waiting batch of the flight now, in the context of its first request."""
+    batch = flight.waiting
+    if batch is None:
+        del _FLIGHTS[key]
+        return
+    flight.waiting, flight.reading = None, True
+
+    async def read() -> None:
+        try:
+            now = context.clock()
+            found = await _read(
+                context,
+                lambda connection: state.active_state(connection, device, context.config, now, device_kind=kind),
+                STATE_SNAPSHOT,
+            )
+        except Exception as error:  # every failure reaches the requests of the batch alike
+            batch.answer.set_exception(error)
+        except BaseException:  # the read was cancelled (the hub stops): its requests end cancelled too
+            batch.answer.cancel()
+            raise
+        else:
+            batch.answer.set_result(found)
+        finally:
+            # only this read completes the batch's answer, and every request waits through `asyncio.shield`
+            flight.reading, flight.task = False, None
+            _start(context, device, key, flight, kind)
+
+    flight.task = asyncio.get_running_loop().create_task(read(), context=batch.origin)
+
+
 @router.get("/v1/device/state", auth="device", right="device:any", read_resource="device.state")
 async def get_state(context: Context, principal: AnyDevice) -> dict[str, Any]:
-    now = context.clock()
     if principal.attributes.get("state") != ACTIVE:
-        return state.pending_state(now)
-    device = device_id(principal)
-    return await _read(context, lambda connection: state.active_state(connection, device, context.config, now))
+        return state.pending_state(context.clock())
+    kind = principal.attributes.get("kind")  # read with the key: no further statement (`keys.resolve_device`)
+    return await _coalesced_state(context, device_id(principal), kind)
 
 
 @router.get("/v1/device/logs", auth="device", right="device", read_resource="device.logs")

@@ -22,7 +22,10 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal
   for production logs (`logs_read`, ADR-775 section 3), a fact of the task that keeps no limit: the decision leaves
-  DFX access out for that task by itself - and decides again for that session at once ("Deciding again" below); a
+  every access outside the permitted provider families (DFX access) out for that task by itself - and decides again for
+  that session at once ("Deciding again" below). A refusal of the session's model (`model_not_served`) is kept as well,
+  but it holds for that session alone (`limits.MODEL_NOT_SERVED`, `limits.refuses`): the device's catalog lacks that
+  model, and the credential stays an access for every other session on the device; a
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
@@ -114,7 +117,7 @@ from agent_hub.errors import HubError
 from agent_hub.github_budgets import defects
 from agent_hub.models import access, dfx, limits, pending, quotas
 from agent_hub.notifications import rules
-from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
+from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts, session_on_device
 from agent_hub.outbox.bodies import (
     AccessObservationBody,
     AccessRefusedBody,
@@ -347,14 +350,18 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
 
 
 LOGS_READ = "logs_read"
-"""The refusal of an order of DFX access for a task that has read production logs (ADR-775 section 3): a fact of the
-task, not of the access - it keeps no limit, which would bar DFX access for every task on the device."""
+"""The refusal of an order outside the permitted provider families (DFX access; and, from a runner older than the
+amendment of ADR-775 section 3 of 2026-12-23, an own access of the second program's family) for a task that has read
+production logs: a fact of the task, not of the access - it keeps no limit, which would bar DFX access for every task on
+the device."""
 
 
 def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     """Keep that the runner's own check refused an access order and decide again for the session (module
     docstring). A refusal for production logs (`LOGS_READ`) is only decided again: the decision leaves DFX access out
-    for that task by itself (`access.Facts.logs`), and no other task on the device loses it."""
+    for that task by itself (`access.Facts.logs`), and no other task on the device loses it. An older runner may still
+    refuse an order of the second program's family for it; the hub decides again and gives the same order, so such a
+    session fails at its start as before the amendment (fail closed on the older side) until its runner is updated."""
     org, _wg, _task, session = session_of(item, body.session_id)
     if body.reason == LOGS_READ:
         if limits.ordered(item.connection, session, body.seq) is None:
@@ -380,6 +387,7 @@ def usage_item(item: ItemContext, body: UsageBody) -> None:
     record = None if body.subscription_id is None else str(UUID(body.subscription_id))
     key = limits.worked(item.connection, session, min(moment(body.at), item.now), record, now=item.now)
     if key is not None:
+        item.push.took_shared_row()  # the limit of an access, and the pending decisions below
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
         _serve(item, [key], trigger=access.OBSERVATION)
 
@@ -401,10 +409,9 @@ def key_cost(item: ItemContext, body: UsageBody) -> None:
     """The weight of an org device's session on its key (module docstring)."""
     if body.access_origin != dfx.PLATFORM or body.delta.cost_micro_usd == 0:
         return
-    if dfx.platform_device(item.connection, item.device):
+    if item.push.platform_device():  # the device's row, read once per push
         return
-    row = item.connection.execute("SELECT org_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
-    org = cast(tuple[UUID], row)[0]  # the base handler checked that the session runs on this device
+    org = session_facts(item, body.session_id).org_id  # the row the base handler read for this item
     dfx.record_cost(item.connection, org, item.device, UUID(body.session_id), body.delta.cost_micro_usd)
 
 

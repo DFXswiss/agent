@@ -6,15 +6,20 @@ Done by the release operator on an administrator's Mac with the repository check
 
 ## 1. The release keys
 
-Two keys are listed in `src/agent_runner/install/release_keys.py`, and a package signed with either one installs:
+`src/agent_runner/install/release_keys.py` lists the public release keys, and a package signed with any listed key
+installs.
+Today it lists one key:
 
 - Key: `8AJLm3FUBZ5LTMxP8Ener4JeDhFYkCbV0lm_FRtXNjo`
-  - Holder: TaprootFreakAI (KOR-66)
-- Key: the second entry
-  - Holder: DFX, held by David May; the private key lives in his macOS login keychain (generic password, account
-    `dfx-runner-release`, service `DFX Agent runner release key`) with a copy in the DFX Vaultwarden
+  - Holder: the platform's first release operator (KOR-66)
 
-Each holder builds, notarises and publishes alone; nobody needs the other's key.
+A second key, held by DFX, is planned so that DFX builds, notarises and publishes without the holder of the first key.
+Its holder creates it with the steps below; its private key then lives in the holder's macOS login keychain (generic
+password, account `dfx-runner-release`, service `DFX Agent runner release key`) with a copy in the DFX Vaultwarden.
+Its public half becomes the second entry of `release_keys.py` in its own reviewed pull request once its holder has sent
+that line; until then only the holder of the first key can publish a package that devices install.
+
+Each holder of a listed key builds, notarises and publishes alone; nobody needs the other's key.
 A private key never goes into a task, a pull request, a log, the hub or the agent vault of the platform.
 
 A new key, once, offline on the holder's Mac with the repository checked out at its newest `develop` and its
@@ -36,8 +41,9 @@ virtual environment (`.venv`):
 
 3. The copy for the DFX Vaultwarden: open the keychain item in Keychain Access ("Show password"), copy the value into
    a new secure note of the DFX collection the holder keeps there, and name its service and account.
-4. Add the public half to `src/agent_runner/install/release_keys.py` (`KEYS: tuple[str, ...] = ("<b64u>", "<b64u>")`,
-   on one line: the build reads it from there) in a reviewed commit.
+4. The holder sends only the printed public line; it is added to `src/agent_runner/install/release_keys.py`
+   (`KEYS: tuple[str, ...] = ("<b64u>", "<b64u>")`, on one line: the build reads it from there) in a reviewed commit.
+   The new key signs nothing that devices install before that commit is in a release.
    Without any key listed, `agent-platform device add`
    refuses with `release_unavailable` (`release_key_missing`) and own devices do not update.
    The first key is listed
@@ -137,14 +143,14 @@ download for people stays closed.
 Copy `<out>/DFX-Agent-Runner-<version>.pkg`, `latest.json` and `latest.json.sig` into `<AGENT_HUB_DOWNLOADS_DIR>/runner/`
 of the hub (package first, the feed last, so no device sees a feed whose package is missing).
 
-For production (`agent.dfx.swiss`, VM `agent-core` on the host `dfxstuff`, downloads directory
+For production (`agent.dfx.swiss`, VM `agent-core`, downloads directory
 `/mnt/lima-agent-core-data/agent-hub/downloads/runner`, mounted read-only into the hub), from a Mac whose SSH access
-to `dfxstuff` the operations rules allow for deployments, each file written under a temporary name and renamed, so a
-reader never sees half a file:
+to the host of `agent-core` the operations rules allow for deployments, each file written under a temporary name and
+renamed, so a reader never sees half a file:
 
 ```sh
-V=<version>; OUT=<out>; DIR=/mnt/lima-agent-core-data/agent-hub/downloads/runner
-put() { ssh dfxstuff "/opt/homebrew/bin/limactl shell agent-core -- sudo sh -c 'install -d -m 0755 $DIR && cat > $DIR/.$1.tmp && chmod 0644 $DIR/.$1.tmp && mv $DIR/.$1.tmp $DIR/$1'" < "$OUT/$1"; }
+V=<version>; OUT=<out>; HOST=<host of agent-core>; DIR=/mnt/lima-agent-core-data/agent-hub/downloads/runner
+put() { ssh "$HOST" "/opt/homebrew/bin/limactl shell agent-core -- sudo sh -c 'install -d -m 0755 $DIR && cat > $DIR/.$1.tmp && chmod 0644 $DIR/.$1.tmp && mv $DIR/.$1.tmp $DIR/$1'" < "$OUT/$1"; }
 put "DFX-Agent-Runner-$V.pkg" && put latest.json.sig && put latest.json
 ```
 
@@ -169,8 +175,8 @@ version through the hub.
 ### 5.1 A device on a release that does not list the signing key
 
 Such a device refuses the new feed and keeps its version (§1 step 6).
-Its owner installs the published package once by hand on the device; from then on it trusts both keys and updates by
-itself:
+Its owner installs the published package once by hand on the device; from then on it trusts every key of that release
+and updates by itself:
 
 ```sh
 V=<version>

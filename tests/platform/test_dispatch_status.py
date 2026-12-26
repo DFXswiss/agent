@@ -3,9 +3,11 @@
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so the gate
 `ci-after-review-1.yml` posts `pending` right before each dispatch, every light job posts `pending` right after its
 fail-closed head check and its result last, and every heavy suite posts one status per suite (`platform-web`: one per
-job) without a new job. These tests read the workflow files and run the status script under bash with a fake `gh`;
-tests/platform/dispatch_status.py pins every step, and tests/platform/test_ci_start_rule.py pins the gate's script and
-lets the light jobs' last step run after a failure only in exactly its pinned form.
+job) in its existing jobs; a suite with an aggregator gains the one job `cancelled`, which ends that status after a run
+cancelled before the aggregator started (ADR-2111, amendment of 2026-12-23). These tests read the workflow files and
+run the status script under bash with a fake `gh`; tests/platform/dispatch_status.py pins every step, and
+tests/platform/test_ci_start_rule.py pins the gate's script and lets the light jobs' last step run after a failure only
+in exactly its pinned form.
 """
 
 from __future__ import annotations
@@ -25,33 +27,26 @@ from tests.platform import dispatch_status as ds
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 LIGHT_FILES = sorted({name for name, _job in ds.LIGHT_CONTEXTS})
-SUITES = "platform-release-suites.yml"
+CALLER = "heavy-results.yml"
 GATE = "ci-after-review-1.yml"
 RELEASE_GATE = "platform-release-gate.yml"
 HEAD = "a" * 40
 COMMIT = "c" * 40
 
 JOBS = {
-    "platform-pr-check.yml": ["check"],
+    "platform-pr-check.yml": ["platform", "web", "check"],
     "platform-static.yml": ["static"],
-    "test.yml": ["shard", "timing", "pytest"],
-    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine"],
-    "platform-guest-linux.yml": ["guest-linux"],
+    "test.yml": ["shard", "timing", "pytest", "cancelled"],
+    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
+    "platform-guest-linux.yml": ["guest-linux", "linux-root"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
-    "platform-web-e2e.yml": ["vitest", "shard", "merge"],
-    SUITES: [
-        "test",
-        "platform-runner",
-        "platform-web",
-        "platform-web-e2e",
-        "report-test",
-        "report-platform-runner",
-        "report-platform-web",
-        "report-platform-web-e2e",
-    ],
+    "platform-web-e2e.yml": ["vitest", "shard", "merge", "cancelled"],
 }
-"""The jobs of every workflow this change touches, unchanged: the statuses are steps of the existing jobs, so no job and
-no runner minute is added (CONTRIBUTING.md, "Default CI budget")."""
+"""The jobs of every workflow this change touches: the statuses are steps of the existing jobs, except the job
+`cancelled` after the aggregator of a suite (ADR-2111, amendment of 2026-12-23), one short job of a heavy suite, which
+only a person starts (CONTRIBUTING.md, "Default CI budget"). platform-pr-check runs its parts on runners of their own
+and posts its one status from its first part (`pending`) and its last job `check` (the result) (ADR-1998, amendment on
+runners of their own)."""
 
 
 def load(name: str) -> dict[Any, Any]:
@@ -64,22 +59,29 @@ def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for step in job.get("steps") or [] if "/statuses/" in str(step.get("run") or "")]
 
 
-def test_no_job_is_added() -> None:
+def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
     for name, jobs in JOBS.items():
         assert list(load(name)["jobs"]) == jobs, name
 
 
 @pytest.mark.parametrize(("name", "job_name"), sorted(ds.LIGHT_CONTEXTS))
 def test_a_light_job_posts_pending_after_its_head_check_and_its_result_last(name: str, job_name: str) -> None:
-    job = load(name)["jobs"][job_name]
-    steps = job["steps"]
-    assert steps[0]["name"] == "The event, branch and head are the ones this job may run for"
-    assert steps[1] == ds.light_start(name, job_name)
-    assert steps[-1] == ds.light_final(name, job_name)
-    assert status_steps(job) == [steps[1], steps[-1]]
+    """The first job of a light workflow posts `pending` right after its head check and before the checkout, and the
+    job of `LIGHT_CONTEXTS` posts the result last; in platform-static both are the one job `static`. Every other job
+    of the workflow, a part of platform-pr-check, starts with the same head check and posts nothing."""
+    jobs = load(name)["jobs"]
+    first = jobs[ds.LIGHT_START_JOBS[name]]
+    last = jobs[job_name]
+    assert first["steps"][1] == ds.light_start(name, job_name)
+    assert last["steps"][-1] == ds.light_final(name, job_name)
+    posted = [step for job in jobs.values() for step in status_steps(job)]
+    assert posted == [first["steps"][1], last["steps"][-1]]
     # the checkout comes after the pending post: nothing of the head runs before it
-    assert str(steps[2].get("uses") or "").startswith("actions/checkout@")
-    assert job["permissions"] == ds.PERMISSIONS
+    assert str(first["steps"][2].get("uses") or "").startswith("actions/checkout@")
+    for job_id, job in jobs.items():
+        assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for", job_id
+        posts = job is first or job is last
+        assert job["permissions"] == (ds.LIGHT_PERMISSIONS if posts else ds.PART_PERMISSIONS), job_id
     assert load(name)["permissions"] == {"contents": "read"}
 
 
@@ -89,9 +91,9 @@ HEAVY = [(name, job_name) for name, jobs in sorted(ds.HEAVY_STEPS.items()) for j
 @pytest.mark.parametrize(("name", "job_name"), HEAVY)
 def test_a_heavy_job_posts_its_suite_s_status_first_and_last(name: str, job_name: str) -> None:
     job = load(name)["jobs"][job_name]
-    context, kinds = ds.HEAVY_STEPS[name][job_name]
+    _context, kinds = ds.HEAVY_STEPS[name][job_name]
     workdir = ds.needs_workdir(job)
-    expected = {kind: ds.status_step(kind, context, workdir=workdir) for kind in kinds}
+    expected = {kind: ds.heavy_step(name, job_name, kind, workdir=workdir) for kind in kinds}
     steps = job["steps"]
     if "start" in expected:
         assert steps[0] == expected["start"]
@@ -114,18 +116,40 @@ def test_every_job_of_a_heavy_suite_takes_part_and_its_aggregator_decides(name: 
     if len(contexts) == 1 and len(jobs) > 1:
         # one context per suite: its aggregator posts the result, needs every other job and runs unless cancelled
         (aggregator,) = finals
+        assert aggregator == ds.AGGREGATORS[name]
         assert jobs[aggregator]["if"] == "${{ !cancelled() }}"
-        assert set(jobs[aggregator]["needs"]) == set(jobs) - {aggregator}
+        assert set(jobs[aggregator]["needs"]) == set(jobs) - {aggregator, ds.CANCELLED_JOB}
+        # a run cancelled before the aggregator started skips it: the job after it posts `error` then (ADR-2111,
+        # amendment of 2026-12-23); it runs in every dispatched run, so it never stands skipped next to a passed suite
+        assert jobs[ds.CANCELLED_JOB] == ds.cancelled_job(name)
         # every job without `needs` posts pending, so the status shows as soon as the suite starts
         assert {job for job, body in jobs.items() if "needs" not in body} <= set(starts)
         # every other job posts `error` when the run is cancelled, so a cancelled run leaves no pending status where a
         # job ran
         others = set(ds.HEAVY_STEPS[name]) - {aggregator}
-        assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others)
+        assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others - {ds.CANCELLED_JOB})
+        assert ds.HEAVY_STEPS[name][ds.CANCELLED_JOB][1] == ("not_run",)
+        # the step reads the aggregator's result: `cancelled()` in a job that starts after the cancel is false
+        ended = f"(needs.{aggregator}.result == 'skipped' || needs.{aggregator}.result == 'cancelled')"
+        whole = "inputs.storage_comparison == '' && " if name == "platform-runner.yml" else ""
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == f"{ended} && {whole}{ds.DISPATCH}"
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["env"]["RESULT"] == "cancelled"
     else:
         # one context per job: each posts pending first and its own result last
         assert all(set(kinds) == {"start", "final"} for _context, kinds in ds.HEAVY_STEPS[name].values())
         assert len(contexts) == len(ds.HEAVY_STEPS[name])
+
+
+def test_a_storage_comparison_posts_no_status_of_the_suite() -> None:
+    """It runs a few named files and always ends red: its status would stand on the commit as the suite's result. Every
+    status step of the workflow asks for a run without the input, and no other workflow has the input."""
+    steps = [step for job in load("platform-runner.yml")["jobs"].values() for step in status_steps(job)]
+    assert len(steps) == 7
+    for step in steps:
+        assert step["if"].endswith("inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'")
+    assert ds.suite_condition("test.yml", ds.DISPATCH) == ds.DISPATCH
+    for path in WORKFLOWS.glob("*.y*ml"):
+        assert ("storage_comparison" in path.read_text(encoding="utf-8")) is (path.name == "platform-runner.yml")
 
 
 def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
@@ -135,37 +159,69 @@ def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
         job = load(name)["jobs"][job_name]
         assert job["uses"] == uses
         assert job["permissions"] == ds.PERMISSIONS
-    suites = load(SUITES)
-    assert suites["permissions"] == {"contents": "read"}
-    for job_name, job in suites["jobs"].items():
-        if "uses" in job:
-            assert job["permissions"] == ds.PERMISSIONS, job_name
-            assert Path(job["uses"]).name in ds.HEAVY_STEPS, job_name
-        else:
-            assert job["permissions"] == {"actions": "write", "contents": "read"}, job_name
+    caller = load(CALLER)
+    assert caller["permissions"] == {"contents": "read"}
+    posting = {name for name, job in caller["jobs"].items() if Path(str(job.get("uses"))).name in ds.HEAVY_STEPS}
+    assert {f"{name}.yml" for name in posting} == ds.HEAVY_STEPS.keys() - {"platform-guest-linux.yml"}
+    for job_name in posting:
+        assert caller["jobs"][job_name]["permissions"] == ds.PERMISSIONS, job_name
 
 
 def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispatch() -> None:
     """A push or merge queue run posts nothing: every status step holds the dispatch condition (in a called run the
-    event is the caller's, the release suites' dispatch)."""
+    event is the caller's, the dispatch of `heavy-results.yml`). The heavy results check starts by hand alone and posts
+    a verdict, not its own result: exactly one step, which tests/platform/test_release_gate.py runs."""
+    file, only = ds.RESULTS_CHECK
+    check = load(file)
+    assert list(check[True] if True in check else check["on"]) == ["workflow_dispatch"]
+    assert list(check["jobs"]) == [only]
+    assert status_steps(check["jobs"][only]) == [check["jobs"][only]["steps"][-1]]
     found = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        if path.name in (GATE, RELEASE_GATE):
+        if path.name in (GATE, RELEASE_GATE, file):
             continue
         for job in (load(path.name).get("jobs") or {}).values():
             for step in status_steps(job):
                 found += 1
-                assert step["run"] == ds.STATUS_RUN, path.name
-                assert step["if"] in {condition for _name, condition, _result in ds.STEPS.values()}, path.name
+                light = path.name in LIGHT_FILES
+                assert step["run"] == (ds.LIGHT_RUN if light else ds.STATUS_RUN), path.name
+                conditions = {ds.suite_condition(path.name, condition) for _n, condition, _r in ds.STEPS.values()}
+                conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS if name == path.name}
+                assert step["if"] in conditions, path.name
                 assert step["if"].endswith(ds.DISPATCH), path.name
     expected = 2 * len(ds.LIGHT_CONTEXTS) + sum(
         len(kinds) for jobs in ds.HEAVY_STEPS.values() for _c, kinds in jobs.values()
     )
-    assert found == expected
+    # and the one last step of the release source check
+    assert found == expected + 1
+
+
+def test_the_dispatched_release_source_check_posts_its_result_as_the_required_status() -> None:
+    """GitHub does not evaluate the check run of a `workflow_dispatch` run for a required check, so the release source
+    check, which the release automation dispatches, posts its result last as the status of the required check itself; a
+    `pull_request` run posts nothing and reports through its check run."""
+    name, job_name = ds.RELEASE_SOURCE
+    data = load(name)
+    job = data["jobs"][job_name]
+    assert job["name"] == ds.RELEASE_SOURCE_CONTEXT
+    assert job["steps"][-1] == ds.release_source_final()
+    assert status_steps(job) == [job["steps"][-1]]
+    assert job["steps"][-1]["if"] == ds.STEPS["final"][1]
+    assert job["steps"][-1]["env"]["RESULT"] == "${{ job.status }}"
+    assert job["permissions"] == ds.RELEASE_SOURCE_PERMISSIONS
+    assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
+    # YAML 1.1 reads the key `on` as True
+    on: dict[str, Any] = data[True] if True in data else data["on"]
+    assert "workflow_dispatch" in on
+    staging = json.loads((ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "staging.json").read_text("utf-8"))
+    required = staging["rules"][0]["parameters"]["required_status_checks"]
+    assert {"context": ds.RELEASE_SOURCE_CONTEXT, "integration_id": 15368} in required
+    assert ds.RELEASE_SOURCE_CONTEXT not in ds.all_contexts()
 
 
 def test_the_status_script_takes_every_value_from_env() -> None:
     assert "${{" not in ds.STATUS_RUN
+    assert "${{" not in ds.LIGHT_RUN
     for name, _condition, result in ds.STEPS.values():
         assert "${{" not in name
         assert result in ("pending", "cancelled", "${{ job.status }}")
@@ -344,6 +400,232 @@ def test_a_result_that_is_not_posted_fails_the_step(tmp_path: Path, result: str)
     assert code == 1
     assert len(calls) == 3
     assert "::error::the commit status" in output
+
+
+# --- the light jobs' script under bash with a fake `gh` that answers each read --------------------------------------
+
+FAKE_LIGHT_GH = """#!/bin/bash
+if [ "$2" = -X ]; then
+  printf '%s\\n' "$*" >> "$FAKE_LOG"
+  if [ -n "$FAKE_FAIL" ]; then exit 1; fi
+  exit 0
+fi
+printf 'read %s\\n' "$2" >> "$FAKE_LOG"
+if [ -n "$FAKE_READ_FAIL" ]; then exit 1; fi
+case "$2" in
+  */jobs)
+    case "$4" in
+      *started_at*) echo "$FAKE_START ${FAKE_IDS-77}" ;;
+      *) if [ "$JOB_ID" = 77 ]; then echo "$FAKE_PART"; fi ;;
+    esac ;;
+  */check-runs/*/annotations)
+    want="repos/DFXswiss/agent/check-runs/${FAKE_LIMIT_JOB:-77}/annotations"
+    if [ "$2" = "$want" ]; then echo "$FAKE_LIMIT"; else echo 0; fi
+    ;;
+  */runs\\?*) echo "$FAKE_USUAL" ;;
+  */git/ref/*) echo "$FAKE_TIP" ;;
+esac
+"""
+"""The reads answer with the value the step's `--jq` filter would give: the earliest start of the attempt's jobs
+(epoch seconds, or `none`) and the IDs of all its jobs (`FAKE_IDS`), the first failed step of the job whose ID the step
+hands over in `JOB_ID` (none for another job; the step takes this job's own ID from `OWN_JOB`, 77 unless a test says
+otherwise), the count of a job's time limit annotations
+(`FAKE_LIMIT` for the job `FAKE_LIMIT_JOB`, 0 for every other), the usual minutes and the branch's tip; the jq filters
+themselves run on GitHub's runner, shown on #2526."""
+
+
+def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(FAKE_LIGHT_GH, encoding="utf-8")
+    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for tool in ("gh", "sleep"):
+        (bin_dir / tool).chmod(0o755)
+    log = tmp_path / "log"
+    full = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "FAKE_LOG": str(log),
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "DFXswiss/agent",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "BRANCH": "feature",
+        "GITHUB_WORKFLOW_REF": "DFXswiss/agent/.github/workflows/platform-static.yml@refs/heads/feature",
+        "CONTEXT": "platform-static / static (workflow_dispatch)",
+        "COMMIT": COMMIT,
+        "HEAD_INPUT": HEAD,
+        "FAKE_TIP": HEAD,
+        "FAKE_START": _ago(0),
+        "OWN_JOB": "77",
+    } | env
+    if "AGO" in full:
+        full["FAKE_START"] = _ago(int(full.pop("AGO")))
+    done = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", ds.LIGHT_RUN], env=full, capture_output=True, text=True, check=False
+    )
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return done.returncode, calls, done.stdout + done.stderr
+
+
+def _posted(calls: list[str]) -> list[str]:
+    return [call for call in calls if call.startswith("api -X POST")]
+
+
+def _ago(seconds: int) -> str:
+    return str(int(subprocess.run(["date", "-u", "+%s"], capture_output=True, text=True, check=True).stdout) - seconds)
+
+
+@pytest.mark.parametrize(
+    ("env", "state", "description"),
+    [
+        ({"RESULT": "success", "AGO": "308"}, "success", "passed in 5:0"),
+        ({"RESULT": "failure", "FAKE_PART": "Static checks for this branch"}, "failure", "failed: Static checks for"),
+        ({"RESULT": "failure", "FAKE_PART": ""}, "failure", "failed"),
+        ({"RESULT": "cancelled", "FAKE_TIP": "b" * 40}, "error", "cancelled by a newer commit"),
+        ({"RESULT": "cancelled", "FAKE_LIMIT": "1"}, "error", "cancelled by the time limit"),
+        ({"RESULT": "cancelled", "FAKE_LIMIT": "0"}, "error", "cancelled"),
+        ({"RESULT": "skipped"}, "error", "unknown result"),
+    ],
+    ids=["passed", "failed-step", "failed", "newer-commit", "time-limit", "cancelled", "unknown"],
+)
+def test_the_light_script_says_what_happened(tmp_path: Path, env: dict[str, str], state: str, description: str) -> None:
+    code, calls, _output = run_light(tmp_path, env)
+    assert code == 0
+    (post,) = _posted(calls)
+    assert post.startswith(f"api -X POST repos/DFXswiss/agent/statuses/{HEAD} -f state={state} ")
+    assert f"-f description={description}" in post
+    assert post.endswith(" -f target_url=https://github.com/DFXswiss/agent/actions/runs/42")
+    if description == "cancelled":
+        assert "-f description=cancelled -f target_url" in post
+
+
+def test_a_running_light_job_says_since_when_and_how_long_it_usually_takes(tmp_path: Path) -> None:
+    start = _ago(10)
+    clock = subprocess.run(["date", "-u", "-d", f"@{start}", "+%H:%M"], capture_output=True, text=True, check=True)
+    code, calls, _output = run_light(tmp_path, {"RESULT": "pending", "FAKE_START": start, "FAKE_USUAL": "5"})
+    assert code == 0
+    assert f"-f description=running since {clock.stdout.strip()} UTC, usually about 5 min -f" in _posted(calls)[0]
+    reads = [call for call in calls if call.startswith("read ")]
+    assert reads == [
+        "read repos/DFXswiss/agent/actions/runs/42/attempts/1/jobs",
+        "read repos/DFXswiss/agent/actions/workflows/platform-static.yml/runs?event=workflow_dispatch&status=success"
+        "&per_page=10",
+    ]
+
+
+@pytest.mark.parametrize("result", ["pending", "success", "failure", "cancelled"])
+def test_a_failed_read_only_shortens_the_light_text(tmp_path: Path, result: str) -> None:
+    code, calls, _output = run_light(tmp_path, {"RESULT": result, "FAKE_READ_FAIL": "1"})
+    assert code == 0
+    (post,) = _posted(calls)
+    # never a time it could not read (#2526, Review 2): no `running since <now>`, no `passed in 0:00`
+    short = {"pending": "running", "success": "passed", "failure": "failed", "cancelled": "cancelled"}
+    assert f"-f description={short[result]} -f target_url=" in post
+
+
+def test_a_branch_name_with_an_at_sign_keeps_the_usual_duration(tmp_path: Path) -> None:
+    ref = "DFXswiss/agent/.github/workflows/platform-static.yml@refs/heads/fix@2"
+    code, calls, _output = run_light(tmp_path, {"RESULT": "pending", "GITHUB_WORKFLOW_REF": ref, "FAKE_USUAL": "4"})
+    assert code == 0
+    assert ", usually about 4 min -f" in _posted(calls)[0]
+    assert "read repos/DFXswiss/agent/actions/workflows/platform-static.yml/runs?" in "\n".join(calls)
+
+
+@pytest.mark.parametrize("own", ["78", "", "none", "77x", "$(touch y)"])
+def test_a_failed_step_is_named_only_from_the_own_job(tmp_path: Path, own: str) -> None:
+    """The step hands its own job's ID to the filter; the fake has a failed step only in job 77, and this job is
+    another one, or its ID is no number: then no step is named and nothing is run."""
+    assert "select((.id | tostring) == $ENV.JOB_ID)" in ds.LIGHT_RUN
+    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "Lint", "OWN_JOB": own})
+    assert code == 0
+    assert "-f description=failed -f target_url=" in _posted(calls)[0]
+    assert not (tmp_path / "y").exists()
+
+
+def test_the_own_job_is_the_job_context_s_check_run_id_not_a_runner_match() -> None:
+    """Review 2 of #2602: a match by `runner_name` named the job by a value two jobs of an attempt could share in
+    principle; the job context's `check_run_id` is this job's own ID in the jobs API (ADR-2111, amendment of
+    2026-12-24), so the script reads no runner or job name at all."""
+    assert ds.light_final("platform-static.yml", "static")["env"]["OWN_JOB"] == "${{ job.check_run_id }}"
+    assert 'job="${OWN_JOB:-}"\n' in ds.LIGHT_RUN
+    for word in ("runner_name", "RUNNER_NAME", ".name =="):
+        assert word not in ds.LIGHT_RUN, word
+
+
+def test_the_own_job_names_the_failed_step_of_exactly_that_job(tmp_path: Path) -> None:
+    """With `OWN_JOB` 77, the job of the fake that has the failed step, the description names it."""
+    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "Lint"})
+    assert code == 0
+    assert "-f description=failed: Lint -f target_url=" in _posted(calls)[0]
+
+
+@pytest.mark.parametrize(("result", "word"), [("pending", "running"), ("success", "passed")])
+@pytest.mark.parametrize("start", ["none", "12x", "9999999999"])
+def test_a_start_that_was_not_read_gives_no_time(tmp_path: Path, result: str, word: str, start: str) -> None:
+    """No job of the attempt has started, the read gave no number or a time after now: the word alone."""
+    code, calls, _output = run_light(tmp_path, {"RESULT": result, "FAKE_START": start})
+    assert code == 0
+    (post,) = _posted(calls)
+    assert f"-f description={word} -f target_url" in post
+
+
+def test_the_failed_part_the_job_check_names_comes_first(tmp_path: Path) -> None:
+    """The job `check` of platform-pr-check names the part that failed (`FAILED_PART`, fixed words); the step then
+    reads no failed step."""
+    env = {
+        "RESULT": "failure",
+        "FAILED_PART": "web checks and release build",
+        "FAKE_PART": "Every part that had to run passed",
+    }
+    code, calls, _output = run_light(tmp_path, env)
+    assert code == 0
+    assert "-f description=failed: web checks and release build -f" in _posted(calls)[0]
+    assert [call for call in calls if call.startswith("read ")] == [
+        "read repos/DFXswiss/agent/actions/runs/42/attempts/1/jobs"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("ids", "job", "description"),
+    [
+        # the time limit of a part, not of the job that posts
+        ("77 78 79", "78", "cancelled by the time limit"),
+        ("77 78 79", "79", "cancelled by the time limit"),
+        ("77 78 79", "80", "cancelled"),
+        # no job IDs read, or text that is no ID: no annotation is read for it, and nothing of it runs
+        ("", "77", "cancelled"),
+        ("$(touch y) 78", "78", "cancelled by the time limit"),
+    ],
+)
+def test_the_time_limit_of_any_job_of_the_attempt_counts(tmp_path: Path, ids: str, job: str, description: str) -> None:
+    env = {"RESULT": "cancelled", "FAKE_IDS": ids, "FAKE_LIMIT_JOB": job, "FAKE_LIMIT": "1"}
+    code, calls, _output = run_light(tmp_path, env)
+    assert code == 0
+    assert f"-f description={description} -f target_url" in _posted(calls)[0]
+    assert not (tmp_path / "y").exists()
+    reads = [call for call in calls if call.startswith("read ") and "/check-runs/" in call]
+    assert all(re.fullmatch(r"read repos/DFXswiss/agent/check-runs/\d+/annotations", read) for read in reads)
+
+
+def test_a_light_text_from_the_reads_is_cut_to_what_github_keeps(tmp_path: Path) -> None:
+    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "x" * 300})
+    assert code == 0
+    description = _posted(calls)[0].split(" -f description=")[1].split(" -f target_url=")[0]
+    assert description == ("failed: " + "x" * 300)[:140]
+
+
+def test_a_light_result_that_is_not_posted_fails_the_step(tmp_path: Path) -> None:
+    code, calls, output = run_light(tmp_path, {"RESULT": "success", "FAKE_FAIL": "1"})
+    assert code == 1
+    assert len(_posted(calls)) == 3
+    assert "::error::the commit status" in output
+
+
+def test_the_light_head_input_counts_only_as_a_full_lower_case_sha(tmp_path: Path) -> None:
+    code, calls, _output = run_light(tmp_path, {"RESULT": "success", "HEAD_INPUT": "$(touch x)"})
+    assert code == 0
+    assert _posted(calls)[0].startswith(f"api -X POST repos/DFXswiss/agent/statuses/{COMMIT} ")
+    assert not (tmp_path / "x").exists()
 
 
 def test_the_descriptions_are_short_fixed_words() -> None:

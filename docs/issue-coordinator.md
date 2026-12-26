@@ -642,7 +642,7 @@ One head follows this order:
 
 This order still runs the complete suite (step 3) before the first review comment (step 5).
 Since ADR-655
-([Full suite after Review 1](a38.md#full-suite-after-review-1)) the full suite of a pull request runs only after the
+([Full suite after Review 1](a38.md#full-suite-after-review-1)) a full suite counts only after the
 defect-free Review 1 comment of the same head, so step 3 belongs after step 5; the coordinator does not follow that
 order yet.
 Until it does, the A38 guard refuses the report that step 3 publishes before the first review comment of the
@@ -2655,9 +2655,10 @@ With `a38_second_review: "model"`, the route after the first comment is
 The script runs the second-slot quality and logic lanes, renders their comment
 through the same guard renderer without a reviewer line, and posts it as the
 pull-request author.
-A rejected pair posts a blocking second comment with
-`blocks_merge: true` and defects equal to the number of rejecting dimensions;
-all rejecting findings return to the implementer.
+A rejected pair posts a blocking second comment with defects equal to the number of rejecting dimensions; all rejecting findings return to the implementer.
+Its merge signal follows the hub's switch finding_classes (ADR-2294), which `agent coordinate` reads each round from the switch file the guard reads (`a38_guard.finding_classes_of`): off, the block names `blocks_merge: true`; on, it names `merge_blockers` equal to `defects` and no `blocks_merge`, since the hub refuses a Review 2 block that names `blocks_merge` then.
+The external route publishes a reviewer's mail the same way: on, a mail with `blocks_merge: true` becomes a block with `merge_blockers` equal to its `defects`, and a mail with `blocks_merge: false` counts none (`defects` and `merge_blockers` 0), because defects that do not block the merge are to-dos of the review; its findings stay in the details.
+The mail schema `a38.second-review/v1` and the coordinator's own checkpoint keep `blocks_merge`.
 The `review_2_*` checklist
 keys close from the gate rows.
 Readiness requires the report, the first comment,

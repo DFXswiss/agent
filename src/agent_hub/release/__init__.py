@@ -1,5 +1,5 @@
-"""The release gate of DFXswiss/agent (ADR-1821): two approvals with distinct approval keys on the release pull request
-`staging` -> `main` are the single merge order.
+"""The release gate of DFXswiss/agent (ADR-1821): one approval with an allowlisted approval key on the release pull
+request `staging` -> `main` is the single merge order.
 
 - `text`: the strict parser of the release text `dfx-agent-release-v1` and its request ID.
 - `targets`: the reads of the sealed mailbox of ADR-849 (`agent_hub.deploy.targets`, `hub.deploy_entry`): the device
@@ -9,4 +9,7 @@
 - `gate`: the verification of an approval and the merge executor's check right before its write.
 - `approvals`, `routes`, `models`, `jobs`: the routes `/v1/workgroups/{wg}/release-approvals` (feature
   `merge_requests`) and the job (feature `merge_requests`, with the shared credential provider of DFX Agent's App).
+- `rollout`, `cli`: the runner devices in the rollout of a release (ADR-075 addendum 12), `agent-hub release ...`.
+- `canary`: the canary task of a rollout on one closed device (section 13); its hold in the scheduler is
+  `agent_hub.scheduler.canary`.
 """

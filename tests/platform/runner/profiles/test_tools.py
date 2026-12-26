@@ -141,7 +141,8 @@ def test_the_browser_tools_that_act_in_a_page_need_the_right_browser_input(store
                 refused = await check.tool(conn, local(), tool)
                 assert refused == (
                     f"This session works with the profile orchestrator, which does not allow {tool} (it needs"
-                    " browser.input). A person can change the task's profile."
+                    " browser.input). A person can change the task's profile. Do the work that needs none of it first,"
+                    " then ask the person with human.question and the reason missing_access."
                 ), tool
             refused = await check.tool(conn, local(), "workvm_exec")
             assert refused is not None
@@ -252,7 +253,8 @@ def test_the_session_start_carries_the_profile(store_dsn: str) -> None:
         assert request["profile"] == NARROW
         line = request["harness"]["context_markdown"].splitlines()[-1]
         assert line.startswith("Rights profile: narrow. Operation types this session may request: github.get_issue.")
-        assert "ask the person who gave the instruction" in line
+        assert "then ask the person with human.question and the reason missing_access" in line
+        assert "report this refusal" not in line
         async with pool.connection() as conn:
             await _session(conn, MAIN, None, 0)
             await conn.execute(
@@ -266,7 +268,10 @@ def test_the_session_start_carries_the_profile(store_dsn: str) -> None:
         older: dict[str, Any] = {"harness": {"context_markdown": "x"}}
         await session_request.amend(context, local(vm_id="vm-00000001", depth=1), older)
         assert "profile" not in older
-        assert "ask the session that started you" in older["harness"]["context_markdown"]
+        child_line = older["harness"]["context_markdown"].splitlines()[-1]
+        assert "report this refusal and the work you completed to the session that started you" in child_line
+        assert "never ask a person" in child_line
+        assert "human.question" not in child_line
 
     with_pool(store_dsn, body)
 
@@ -323,7 +328,8 @@ def test_guest_versions() -> None:
     assert not session_request.knows_profiles("0.3.9")
     assert not session_request.knows_profiles("0.4")
     assert not session_request.knows_profiles(None)
-    assert session_request.harness_line(model.Profile("none", frozenset(), "task"), 0).count("none") == 2
+    line = session_request.harness_line(model.Profile("none", frozenset(), "task"), 0)
+    assert line.startswith("Rights profile: none. Operation types this session may request: none. Reads: task. ")
 
 
 def test_the_harness_line_names_a_right_apart_from_the_types() -> None:

@@ -13,7 +13,9 @@ core repository to its task from three sources, the first that applies:
    without it) is refused `400 request_invalid` at `/pull` (`check_pull`), so a device that breaks another
    organization's opaque tag is visible. The device learns the organization and the repositories from
    `GET /v1/device/core-repos` (`device_list`): the hub decides (E-76), the device only adds the field for a row of that
-   organization and a repository on that list.
+   organization and a repository on that list. The list also names every repository the organization's installation
+   reaches (ADR-1316 D-2): the `pull` of such a row writes no task link here, the hub only keeps the pull request with
+   the row's tag (`agent_hub.pulls.linked.name`), so a link of it leaves the open list once it ended.
 2. **Title** (`link_title`, `title_task`): a title that starts with the first 8 hex digits of a task ID of the
    organization and ` - ` (the convention of the organization's pull requests) names that task when exactly one task of
    the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation),
@@ -45,14 +47,15 @@ name a task (`hub.core_pull.claimed`, kept by the database) always has one, so i
 others.
 
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other
-repository the link stays sealed as before (ADR-1137 section 8).
+repository the hub keeps, by ADR-1316 D-2, only the pull request of a tag (`hub.pr_link_pull`, `agent_hub.pulls.linked`)
+and writes no task link (ADR-1137 section 8).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -78,20 +81,56 @@ def _bounds(prefix: str) -> tuple[str, str]:
     return f"{prefix}-0000-0000-0000-000000000000", f"{prefix}-ffff-ffff-ffff-ffffffffffff"
 
 
-def device_list(connection: Connection, view: DeviceView, core_org: str | None) -> dict[str, Any]:
+DEVICE_LIST_MAX = 1000
+"""The most repositories `device_list` names (the contract's bound, as many as the installation's scope reads)."""
+NAMED_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}")
+"""A repository as the hub names and keeps it: `owner/name` in lower case (`hub.pr_link_pull.repo`)."""
+
+
+INSTALLED_FRESH_S = 3600
+"""How long the installation's list of repositories (`hub.installation_reach`) counts as fresh after GitHub's last
+answer: the synchronizer asks again every `github_access.INSTALLED_SECONDS`, so an older list means it failed or has
+not run for an hour."""
+
+
+def device_list(
+    connection: Connection, view: DeviceView, core_org: str | None, now: datetime, *, all_repositories: bool = False
+) -> dict[str, Any]:
     """`GET /v1/device/core-repos`: the organization of `AGENT_HUB_CORE_REPOS_ORG` (`org_id`) and its listed core
     repositories (`owner/name`, lower case, sorted) for a device assigned to a workgroup of it - the device names a pull
     request in the clear only for a row of that organization; `org_id` null and an empty list for every other device
-    or a hub without that organization. An alias without its mapping is no entry (no name to compare)."""
+    or a hub without that organization. An alias without its mapping is no entry (no name to compare). The list adds
+    every repository the organization's installation reaches (ADR-1316 D-2) as the hub's synchronizer last kept it
+    (`hub.installation_reach`, `agent_hub.pulls.linked.keep_installed`), only while that answer is fresher than
+    `INSTALLED_FRESH_S`: while it is stale or missing the device gets the core repositories alone, as before D-2, so it
+    names no other pull request until the hub knows again what its installation reaches. The list stays at most
+    `DEVICE_LIST_MAX` names (beyond that the core repositories are kept first), sorted. Those of the installation that
+    are no core repository the answer names again in `reached` (sorted; absent while there is none), so the device
+    treats them as outside the core repositories for `all_repositories` and names their head as for any other.
+    `all_repositories` (switch `pull_records_all_repositories` with `pull_records`, `agent_hub.records.outside`): the
+    answer adds `all_repositories: true` for every device, so the device names `pull {repo, number, head_sha}` also for
+    the creation of and the push to a pull request outside that list; without it the field is absent, as an older hub
+    answers."""
+    extra: dict[str, Any] = {"all_repositories": True} if all_repositories else {}
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
-        return {"org_id": None, "repositories": []}
+        return {"org_id": None, "repositories": [], **extra}
     rows = connection.execute(
         "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
         " AND coordinated ORDER BY full_name",
         (core_org,),
     ).fetchall()
-    return {"org_id": core_org, "repositories": [str(row[0]) for row in rows]}
+    core = [str(row[0]) for row in rows]
+    kept = connection.execute(
+        "SELECT repos FROM hub.installation_reach WHERE org_id = %s AND read_at >= %s",
+        (core_org, now - timedelta(seconds=INSTALLED_FRESH_S)),
+    ).fetchone()
+    installed: list[str] = [] if kept is None else [str(name) for name in kept[0]]
+    reached = {name for name in installed if NAMED_RE.fullmatch(name)} - set(core)
+    more = sorted(reached)[: max(0, DEVICE_LIST_MAX - len(core))]
+    if more:
+        extra["reached"] = more
+    return {"org_id": core_org, "repositories": sorted(core + more), **extra}
 
 
 def check_pull(core_org: str | None, org_id: UUID) -> None:

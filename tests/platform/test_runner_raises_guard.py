@@ -313,6 +313,24 @@ def test_a_partial_shallow_clone_fetches_a_bounded_number_of_times(
     assert git(clone, "rev-parse", "--is-shallow-repository") == "false"
 
 
+def test_a_partial_clone_reads_a_blob_of_a_commit_it_has(repo: Path, tmp_path: Path) -> None:
+    """The clone has the commit and its tree, not the blob: a server with a bitmap index takes every file of a commit
+    the fetch names for present and leaves the blob out. A blob the server does not have stays missing history
+    (exit 2)."""
+    git(repo, "repack", "-adbq")
+    assert list((repo / ".git/objects/pack").glob("*.bitmap"))
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "-q", "--filter=blob:none", "--no-checkout", "--branch=change", f"file://{repo}", str(clone)],
+        check=True,
+    )
+    wanted = git(clone, "rev-parse", f"HEAD:{GUARD.HUB_FILE}")
+    assert f"?{wanted}" in git(clone, "rev-list", "--objects", "--missing=print", "HEAD").split()
+    assert GUARD.read_blobs(clone, [wanted]) == {wanted: source(OLD)}
+    with pytest.raises(GUARD.Missing, match="not our ref"):
+        GUARD.read_blobs(clone, ["1" * 40])
+
+
 def test_a_full_clone_without_a_freeze_reads_no_raise_file(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -348,3 +366,38 @@ def test_the_source_of_runner_version_is_read_strictly() -> None:
         "vm",
         "a runner of version 5 ignores work_max_cpus and starts a work VM above the cap",
     )
+
+
+GATES = {
+    "PR-1970.json": (
+        "agent_hub.notices.moved_target",
+        "MOVED_TARGET_RUNNER",
+    ),
+}
+"""The runner version gates of the hub's notices and the raise file each one names (ADR-1299, amendment of
+2026-12-22). The kind `early_stop` (#2194) has none: it is listed only to the device that reported its case, whose
+runner carries the change (`agent_hub.notices.early_stop`)."""
+
+
+def merge_versions(root: Path) -> dict[str, int]:
+    """The version each raise file of the checkout `root` gives, in merge order as the guard derives it (`run_check`):
+    the raise files develop added up to the merge base with `origin/develop`, then the tree's new ones by name."""
+    base = GUARD.git(root, "merge-base", GUARD.BASE_REF, "HEAD").decode().strip()
+    order = GUARD.merge_order(root, base)
+    head = GUARD.raises_here(root)
+    here = GUARD.blobs_here(root, sorted(head.files))
+    new = GUARD.new_files(head, GUARD.base_files(root, base), order, here)
+    return {added.name: GUARD.FROZEN_BASE + index for index, added in enumerate([*order, *new], 1)}
+
+
+def test_each_gate_names_the_version_its_raise_file_gives_in_merge_order() -> None:
+    """Review 1 of #2194 at 9318e82: a gate written as a number goes stale when another raise file merges first, which
+    moves the version its raise file gives. The guard's own merge order decides; a later shift fails here instead of
+    leaving an older runner a notice kind it drops. It needs develop's history, which the light check fetches before
+    its tests (`scripts/light_consistency.py platform`, `runner_raises.py --fetch`); a checkout without it skips."""
+    try:
+        versions = merge_versions(REPO_ROOT)
+    except GUARD.Missing as missing:
+        pytest.skip(f"no history of {GUARD.BASE_REF} in this checkout: {missing}")
+    for name, (module, gate) in GATES.items():
+        assert getattr(importlib.import_module(module), gate) == versions[name], (name, gate, versions)

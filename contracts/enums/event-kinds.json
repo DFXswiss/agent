@@ -460,7 +460,7 @@
         "session": "empty",
         "ref": "empty"
       },
-      "note": "only as result of the operation task.set_title or person.request"
+      "note": "only as result of the operation task.set_title, person.request or task.capture"
     },
     {
       "kind": "task.fields",
@@ -492,6 +492,20 @@
     },
     {
       "kind": "task.worklog",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "task.todo",
       "scope": "wg",
       "authors": [
         "user"

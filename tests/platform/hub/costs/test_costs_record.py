@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -21,7 +22,7 @@ from agent_hub.costs import record
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring import rollup
-from agent_hub.sessions import rows as session_rows
+from agent_hub.usage import outbox as usage_outbox
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
 from tests.platform.hub.monitoring.support import insert_sample
@@ -200,10 +201,17 @@ def test_a_zero_interval_runtime_goes_to_its_hour(bill: Bill) -> None:
     _task, session = costs.session()
     at = costs.now() - timedelta(minutes=1)
     whole = _hour(at) - timedelta(hours=1)
+    assert record.hour_parts(5, at, at) == [(_hour(at), 5)]
+    assert record.hour_parts(0, at, at + timedelta(hours=1)) == []
+    [scope] = costs.rows("SELECT org_id, wg_id, task_id FROM hub.session WHERE id = %s", session)
+    rows = {
+        record.Reserved(hour, UUID(session), scope, source, 0): part
+        for source, quantity, moment in (("held", 5, at), ("vcpu", 7, whole))
+        for hour, part in record.hour_parts(quantity, moment, moment)
+    }
     with costs.hub.pool.connection() as connection, connection.transaction():
-        record.reserved(connection, session, "held", price_id=0, quantity=5, start=at, end=at)
-        record.reserved(connection, session, "held", price_id=0, quantity=0, start=at, end=at + timedelta(hours=1))
-        record.reserved(connection, session, "vcpu", price_id=0, quantity=7, start=whole, end=whole)
+        record.add_reserved(connection, rows)
+        record.add_reserved(connection, {})
     assert costs.cost_rows(session) == [
         (whole, "vcpu", "", 0, 7, 0, False),
         (_hour(at), "held", "", 0, 5, 0, False),
@@ -356,7 +364,7 @@ def test_a_failed_item_leaves_neither_the_counters_nor_the_hours(costs: Costs, m
     def failing(*_args: Any) -> Any:
         raise HubError("forbidden")  # a step after the counters refuses the item
 
-    monkeypatch.setattr(session_rows, "session_frame", failing)
+    monkeypatch.setattr(usage_outbox, "frame_later", failing)  # the handler's last step, after the counters
     assert costs.bill.usage(session) == ("rejected", "forbidden")
     assert costs.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
     assert costs.cost_rows(session) == []

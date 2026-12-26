@@ -17,6 +17,7 @@ from agent_platform import (
     billing,
     boards,
     browser,
+    cistart,
     community,
     connector,
     consumption,
@@ -55,10 +56,15 @@ from agent_platform import (
     ownmac,
     prassign,
     prmerge,
+    prname,
     procprofile,
     profiles,
+    prsame,
     prwho,
     pulls,
+    release_overview,
+    release_rollout,
+    reports,
     repos,
     rules,
     security,
@@ -79,6 +85,8 @@ from agent_platform import (
     telegrambot,
     telegramprompt,
     testruns,
+    todos,
+    topicmove,
     vault,
     vmswitch,
     vnc,
@@ -101,8 +109,10 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     inbox.register,
     security.register,
     deploy.register,  # after `security`: `release request` joins the group of `release keys`
+    release_rollout.register,
     creds.register,
     identities.register,
+    release_overview.register,  # after `deploy`: the group `release`
     githubhooks.register,
     githubcapacity.register,  # after `githubhooks`: `github capacity` joins the group `github`
     keywraps.register,
@@ -130,9 +140,13 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     automerge.register,
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,
+    prname.register,  # after `pulls`: `pr name` joins its group
+    prsame.register,
     milestones.register,
+    todos.register,
     subscriptions.register,
     subhours.register,
     subhistory.register,
@@ -158,6 +172,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     workflows.register,
     issuetypes.register,
     follow.register,
+    topicmove.register,  # after `workflows`: `topic move` joins the group `topic`
     boards.register,
     tasksearch.register,
     taskimport.register,
@@ -169,6 +184,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     watchers.register,
     worklogs.register,
     sprints.register,
+    reports.register,
     dates.register,
     automation.register,
 )

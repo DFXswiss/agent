@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_platform import subscriptions
+from agent_platform import subaddresses, subscriptions
 
 from .conftest import Tool
 from .fakes.sessions import add_session
@@ -29,6 +29,8 @@ from .seeding import default_wg, new_task
 WEB = Path(__file__).resolve().parents[3] / "web"
 I18N = WEB / "src" / "core" / "i18n"
 SERVED: dict[str, Any] = {"access": "subscription", "current": None, "served": [], "unattributed_tokens": 0}
+TOOL_STEPS = {"admins", "owner", "admins_login", "owner_login", "outside", "absent", "unopened", "unloaded"}
+"""The reasons of a missing address whose repair the tool names with its own command instead of the page's step."""
 NOT_SAID = {"decision.others", "decision.decided"}
 """The sentences of the page's line the tool does not say: it shows the candidates and `decided_at` themselves. The
 page's link is no sentence of this line: it is the link the home screen has (`shell.link.subscriptions`)."""
@@ -59,9 +61,23 @@ def test_the_tool_keeps_the_sentences_of_the_clients_catalogs() -> None:
         assert errors[reason]["body"] == text, reason
     named = _read(I18N / "lazy" / "subscriptions.en.json")
     assert named["free"] == subscriptions.FREE_TEXT
-    # an own record with the address of its account (`fullName`, `emailText` of the page); no placeholder without one
-    assert named["name.email"] == subscriptions.NAME_EMAIL_TEXT
+    # every subscription by its address with its second line (`fullName` of the page, owner order of 2026-12-23); no
+    # placeholder without one: the same sentences of a missing address as the page (`agent_platform.subaddresses`)
+    assert named["title.detail"] == subscriptions.TITLE_DETAIL
     assert "email.unknown" not in named
+    # every reason of the page, and the page's statement word for word; where the page names a step of the page (its
+    # visit or its reload) the tool names its own command (ADR-1892 section 6c as amended)
+    assert {key.removeprefix("address.missing.") for key in named if key.startswith("address.missing.")} == set(
+        subaddresses.MISSING
+    )
+    for reason, text in subaddresses.MISSING.items():
+        page = named[f"address.missing.{reason}"].replace(" \N{EN DASH} ", " - ")
+        page = page if reason == "file" else page.replace("{label}", "ChatGPT")
+        if reason in TOOL_STEPS:
+            assert text.split(" - ")[0] == page.split(" - ")[0], reason
+            assert "agent-platform subscriptions addresses" in text or "run the command again" in text, reason
+        else:
+            assert page == text, reason
 
 
 def test_the_tool_says_the_line_of_the_page_in_every_branch(tool: Tool, hub: HubFake, account: User) -> None:

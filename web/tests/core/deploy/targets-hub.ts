@@ -3,7 +3,7 @@
 // ID), list (`?before=&limit=` -> `{targets, more}`, newest first), get (`{target}`), change the people to ask
 // (`{ask, expected_version}` -> `{version}`, `409 version_conflict`), retire (`{}`), the mailbox reads (`GET .../entries`)
 // and `POST .../signatures` (the same entry ID with the same bytes answers the same `seq`, other bytes
-// `409 event_conflict`), and the release approvals of ADR-1821. Nothing is verified here: the hub's own tests do that.
+// `409 event_conflict`), and the release approvals and overview of ADR-1821. Nothing is verified here: the hub's own tests do that.
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { FakeClient } from '../tasks/world';
 
@@ -29,13 +29,43 @@ export interface Listed {
   seq: number;
 }
 
+/** The hub's overview of the release `releaseText` (`world.ts`) proposes, green and with nothing that holds it. */
+export const releaseOverview = (change: Record<string, unknown> = {}): Record<string, unknown> => ({
+  pull: 2274,
+  head: '2'.repeat(40),
+  base: '1'.repeat(40),
+  read_at: '2026-12-19T09:59:00.000Z',
+  pulls: [
+    { number: 2273, title: 'The page shows the release' },
+    { number: 2270, title: null },
+  ],
+  pulls_total: 2,
+  migrations: [
+    { series: 'hub', names: ['20261219080000_release'] },
+    { series: 'runner', names: [] },
+  ],
+  switches: ['merge_requests'],
+  checks: [{ name: 'platform / unit', state: 'passed', run: 11 }],
+  checks_state: 'green',
+  open: [],
+  exception: null,
+  lock: null,
+  ...change,
+});
+
 export class TargetsHub {
   readonly rows: TargetRow[] = [];
   readonly entries = new Map<string, Listed[]>();
   readonly signatures: { target: string; body: unknown }[] = [];
   readonly approvals: unknown[] = [];
+  /** What `GET release-overview` answers (`releaseOverview`; set by a test). */
+  overview: () => unknown = () => releaseOverview();
+  /** The target an operator bound, as `GET release-approvals` names it; undefined: the newest target in use. */
+  bound: string | null | undefined = undefined;
   /** The requests that created a target, by ID (a repeat with the same bytes answers the same ID). */
   readonly created = new Map<string, string>();
+  /** What the hub says of the canary tasks (ADR-1821 section 13); undefined: an older hub, which says nothing. */
+  canary: unknown = undefined;
   /** What `POST release-approvals` answers to each body (set by a test). */
   approve: (body: Record<string, unknown>) => unknown = () => {
     throw new Error('no approval route');
@@ -81,7 +111,12 @@ export class TargetsHub {
       this.serve(id);
       return { id };
     });
-    client.on(`GET /v1/workgroups/${wg}/release-approvals`, () => ({ requests: this.approvals }));
+    client.on(`GET /v1/workgroups/${wg}/release-approvals`, () => ({
+      requests: this.approvals,
+      target: this.bound === undefined ? (this.rows.find((row) => row.retired_at === null)?.id ?? null) : this.bound,
+      ...(this.canary !== undefined && { canary: this.canary }),
+    }));
+    client.on(`GET /v1/workgroups/${wg}/release-overview`, () => this.overview());
     client.on(`POST /v1/workgroups/${wg}/release-approvals`, (body) => this.approve(body as Record<string, unknown>));
   }
 

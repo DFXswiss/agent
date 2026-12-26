@@ -7,22 +7,67 @@ configuration binding of the budget hook must never be missing while requests ar
 is logged (no exception text that could carry values is returned anywhere) and the job continues with its next
 interval. `JobRunner.stop` ends the loops and waits for running jobs
 up to the grace period, so the process shuts down cleanly.
+
+**Threads of their own** (inventory F-PR2196, ADR-1191 section 3): every pass runs on the runner's own pool of
+`job_workers()` threads (`agent-hub-job`), never on the event loop's default executor, whose threads serve the
+requests (`agent_hub.http.timing.TimedExecutor`). Measured before: while 35 passes of 5 ms or more began within
+150 ms of each other, a request of 13 ms in the database waited 155.6 ms for a thread. The pass runs
+in a copy of the caller's context, as `asyncio.to_thread` runs it, so `timing.attributed` still names the job as the
+owner of its statements. The jobs share the general pool of connections with the requests
+(`agent_hub.db.pool.GENERAL_POOL_MAX`), so the runner has at most `JOB_WORKERS_MAX` threads, half of that pool: with
+one connection per pass the jobs never hold every connection, as the 12 threads of a host of 8 cores did. The bound
+counts every pass that still runs, also one a stop left behind after its grace period, and no job runs two passes at
+once (`JobRunner._admit`, which reserves the pass's slot in the same hold of the lock, also for callers on several
+event loops). A stopped runner keeps no thread, also after a direct `run_once` that a stop left waiting, and ending
+threads never cancels a pass they accepted (`JobRunner._end_threads`). A pass that
+holds two connections at once can take more; the bound does not count that, and whether a job does it is not measured.
+
+**Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
+(`start_offsets`, by default `spread_offsets`: each job at the free place below `min(interval_seconds,
+OFFSET_MAX_SECONDS)` farthest from the passes of the jobs placed before it, the places `OFFSET_STEP_SECONDS` apart), so
+no two loops begin together, whatever their intervals. With the 102 registered jobs no two first passes, and no two
+passes of one interval in phase, are within 76 ms, and never more than two first passes within 150 ms (halving the
+widest gap instead cut gaps to 62 ms while wider ones stood elsewhere: three within 150 ms from the 90th job on). The
+cadence after the first pass is the one before, the interval after
+each pass, so a one-second job starts within its first second and then runs about every second; passes of different
+durations move the loops against each other over time as before. Tests that need the first pass at once pass
+`start_offsets=no_offsets`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
+import itertools
 import logging
 import re
-from collections.abc import Callable, Iterable
+import threading
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+from agent_hub.db.pool import GENERAL_POOL_MAX
 from agent_hub.http import timing
 
 LOG = logging.getLogger("agent_hub.jobs")
 STOP_GRACE_SECONDS = 10.0
+OFFSET_MAX_SECONDS = 5.0
+"""The widest window of a start offset (`spread_offsets`): every job starts its first pass within 5 s of its delay."""
+THREAD_PREFIX = "agent-hub-job"
+JOB_WORKERS_MAX = GENERAL_POOL_MAX // 2
+"""The most threads of the job runner (`job_workers`): half of the general pool's connections, so that the passes,
+one connection each, never hold more than half of them and the other half stays for the requests and the threads of
+the process (ADR-1191 section 3)."""
+
+
+def job_workers() -> int:
+    """The threads of the job runner: as many as Python's default executor would have (`timing.default_workers`), at
+    most `JOB_WORKERS_MAX`."""
+    return max(1, min(timing.default_workers(), JOB_WORKERS_MAX))
+
+
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 
 
@@ -55,25 +100,185 @@ def check_jobs(jobs: Iterable[object]) -> list[Job]:
     return found
 
 
-class JobRunner:
-    """Runs every job in its own loop on the running event loop."""
+OFFSET_STEP_SECONDS = 1 / 13
+"""The distance of the places of `spread_offsets`, 76.9 ms: more than half of 150 ms, so never three first passes
+begin within 150 ms while a place is free; the 5 s of `OFFSET_MAX_SECONDS` hold 65 places."""
 
-    def __init__(self, jobs: Iterable[Job], context: Any) -> None:
+
+def _placing_order(job: Job) -> tuple[float, float, str]:
+    """The order in which `spread_offsets` places the jobs: the narrowest window first, then interval and name."""
+    return (min(job.interval_seconds, OFFSET_MAX_SECONDS), job.interval_seconds, job.name)
+
+
+def spread_offsets(jobs: Sequence[Job]) -> dict[str, float]:
+    """The start offset of each job (module docstring), below `min(interval_seconds, OFFSET_MAX_SECONDS)`, its window.
+    The jobs are placed one after the other (`_placing_order`); each takes the place of its window, a multiple of
+    `OFFSET_STEP_SECONDS`, farthest from the jobs placed before it: from their first passes (`initial_delay_seconds`
+    plus offset) and, for a job of the same interval, also from their later passes (the first pass plus whole
+    intervals). A place nearer than one step to such a pass is taken; when every place of the window is taken, the job
+    goes to the middle of the widest gap. So no two jobs share a first pass, whatever their intervals, and the jobs of
+    one interval keep apart after it. The same jobs get the same offsets in every process."""
+    placed: list[tuple[float, float]] = []  # (interval, first pass) of the jobs placed so far
+    offsets: dict[str, float] = {}
+    for job in sorted(jobs, key=_placing_order):
+        interval, delay = job.interval_seconds, job.initial_delay_seconds
+        points: list[float] = []  # the passes of the placed jobs, relative to this job's delay
+        for other, first in placed:
+            if other == interval:
+                phase = (first - delay) % interval
+                points += [phase - interval, phase, phase + interval]
+            else:
+                points.append(first - delay)
+        edge = min(interval, OFFSET_MAX_SECONDS) * (1 - 1 / 4096)  # the last point of the window
+        places = [number * OFFSET_STEP_SECONDS for number in range(int(edge / OFFSET_STEP_SECONDS) + 1)]
+        candidates = [c for c in places if all(abs(c - p) > OFFSET_STEP_SECONDS - 1e-9 for p in points)]
+        if not candidates:  # every place is taken: halve the widest gap
+            inside = sorted(point for point in points if 0 <= point <= edge)
+            candidates = [0.0, edge, *((a + b) / 2 for a, b in itertools.pairwise([0.0, *inside, edge]))]
+        offset = max(candidates, key=lambda c: (round(min((abs(c - p) for p in points), default=0.0), 9), -c))
+        placed.append((interval, delay + offset))
+        offsets[job.name] = offset
+    return offsets
+
+
+def no_offsets(jobs: Sequence[Job]) -> dict[str, float]:
+    """No start offset: each first pass after `initial_delay_seconds` alone (tests)."""
+    return dict.fromkeys((job.name for job in jobs), 0.0)
+
+
+class JobRunner:
+    """Runs every job in its own loop on the running event loop, each pass on the runner's own threads."""
+
+    def __init__(
+        self,
+        jobs: Iterable[Job],
+        context: Any,
+        *,
+        workers: int | None = None,
+        start_offsets: Callable[[Sequence[Job]], Mapping[str, float]] = spread_offsets,
+    ) -> None:
         self.jobs = list(jobs)
         self._context = context
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
+        self.workers = job_workers() if workers is None else workers
+        self.offsets = dict(start_offsets(self.jobs))
+        self._executor: ThreadPoolExecutor | None = None
+        self._passes: dict[Future[object], str] = {}
+        """Every pass handed to the threads that has not ended, of a loop or of a direct `run_once`, with its job's
+        name; it outlives the threads that run it (`_end_threads`), so `_admits` counts it across generations."""
+        self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+        """The passes that wait to be admitted (`_admit`), woken when a pass ends or the runner stops."""
+        self._passes_lock = threading.Lock()  # a pass leaves the set on its own thread
+        self._stopped = False
+        """True from the end of a `stop` until the next `start` (under `_passes_lock`): threads made meanwhile (for a
+        direct `run_once`) are ended by the last direct pass (`_direct_ended`)."""
+        self._direct = 0
+        """The direct passes (`run_once`) from their call to their end, waiting for admission included (under
+        `_passes_lock`)."""
+
+    @property
+    def executor(self) -> ThreadPoolExecutor:
+        """The runner's threads, made at the first pass (and again after a stop)."""
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix=THREAD_PREFIX)
+        return self._executor
 
     async def run_once(self, job: Job) -> bool:
-        """One pass of `job` in a worker thread, the owner of its statements (`agent_hub.http.timing.attributed`);
-        False when it failed (logged)."""
+        """One pass of `job` on the runner's threads, in a copy of this context with the job as the owner of its
+        statements (`agent_hub.http.timing.attributed`), once `_admit` lets it in; False when it failed (logged)."""
+        return await self._pass(job, stoppable=False)
+
+    async def _pass(self, job: Job, *, stoppable: bool) -> bool:
+        """`run_once`; a loop's pass (`stoppable`) that waits to be admitted gives up when the runner stops (False).
+        The last direct pass that ends after a stop, with no start since, ends the threads made after the stop
+        (`_direct_ended`), so a stopped runner keeps no thread."""
+        if not stoppable:
+            with self._passes_lock:
+                self._direct += 1
         try:
+            slot = await self._admit(job, stoppable=stoppable)
+            if slot is None:
+                return False
             with timing.attributed(job.name):
-                await asyncio.to_thread(job.run, self._context)
+                context = contextvars.copy_context()
+                future = self._submit(slot, job, context)
+                future.add_done_callback(self._ended)
+                await asyncio.wrap_future(future)
         except Exception:
             LOG.error("job %s failed", job.name, exc_info=True)
             return False
+        finally:
+            if not stoppable:
+                self._direct_ended()
         return True
+
+    def _direct_ended(self) -> None:
+        """A direct pass ended: the last one after a stop ends the runner's threads. An earlier one never does, since
+        a direct pass it woke may have handed its pass to those threads already (`_ended` wakes it first)."""
+        with self._passes_lock:
+            self._direct -= 1
+            last = self._direct == 0 and self._stopped
+        if last:
+            self._end_threads(wait=True)  # joins only when no pass runs, so never behind a running pass
+
+    def _submit(self, slot: Future[object], job: Job, context: contextvars.Context) -> Future[object]:
+        """Hand the admitted pass to the threads; under the lock its pass's future takes the place of the slot
+        `_admit` reserved, so no other caller is admitted in between, also not one of another event loop's thread,
+        and the threads it is handed to are the runner's current ones, never ones `_end_threads` took meanwhile. A
+        hand-over the threads refuse frees the slot and wakes the waiters."""
+        try:
+            with self._passes_lock:
+                future: Future[object] = self.executor.submit(context.run, job.run, self._context)
+                del self._passes[slot]
+                self._passes[future] = job.name
+        except BaseException:
+            self._ended(slot)
+            raise
+        return future
+
+    def _admits(self, name: str) -> bool:
+        """True when a pass of job `name` may begin (under `_passes_lock`): fewer passes run than the runner has
+        workers, and no pass of that job runs, counted over every generation of threads. A stop whose grace period
+        expired leaves its passes running beside the threads of the next start; without this count the next start
+        would run a second pass of a stuck job and more passes at once than `workers`, each with its connection."""
+        running = [job for future, job in self._passes.items() if not future.done()]
+        return len(running) < self.workers and name not in running
+
+    async def _admit(self, job: Job, *, stoppable: bool) -> Future[object] | None:
+        """Wait, without blocking the event loop, until `_admits` lets a pass of `job` in, and reserve its slot in
+        `_passes` in the same hold of the lock (a future that is not done until `_submit` replaces it); None when
+        `stoppable` and the runner stopped meanwhile. A pass that ends on its thread wakes the waiters (`_ended`)."""
+        loop = asyncio.get_running_loop()
+        while True:
+            if stoppable and self._stop.is_set():
+                return None
+            woken = asyncio.Event()
+            with self._passes_lock:
+                if self._admits(job.name):
+                    slot: Future[object] = Future()
+                    self._passes[slot] = job.name
+                    return slot
+                waiter = (loop, woken)
+                self._waiters.append(waiter)
+            try:
+                await woken.wait()
+            finally:
+                with self._passes_lock, contextlib.suppress(ValueError):
+                    self._waiters.remove(waiter)
+
+    def _wake(self) -> None:
+        """Wake every waiting pass (`_admit`) on its own event loop; called on any thread."""
+        with self._passes_lock:
+            waiters = list(self._waiters)
+        for loop, woken in waiters:
+            with contextlib.suppress(RuntimeError):  # a closed loop has no waiter left to wake
+                loop.call_soon_threadsafe(woken.set)
+
+    def _ended(self, future: Future[object]) -> None:
+        with self._passes_lock:
+            self._passes.pop(future, None)
+        self._wake()
 
     async def _wait(self, seconds: float) -> bool:
         """Sleep up to `seconds`; True when the runner was stopped meanwhile."""
@@ -82,32 +287,69 @@ class JobRunner:
         return self._stop.is_set()
 
     async def _loop(self, job: Job) -> None:
-        if await self._wait(job.initial_delay_seconds):
+        if await self._wait(job.initial_delay_seconds + self.offsets.get(job.name, 0.0)):
             return
         while True:
-            await self.run_once(job)
+            await self._pass(job, stoppable=True)
             if await self._wait(job.interval_seconds):
                 return
 
     async def prepare(self) -> None:
-        """Run every `at_start` job once, before the process serves requests; a failed one stops the start."""
-        for job in self.jobs:
-            if job.at_start and not await self.run_once(job):
-                raise RuntimeError(f"job {job.name} failed at start")
+        """Run every `at_start` job once, before the process serves requests; a failed one stops the start. Its threads
+        end with it (`start` makes new ones), so a start that fails or serves without the periodic jobs leaves none."""
+        try:
+            for job in self.jobs:
+                if job.at_start and not await self.run_once(job):
+                    raise RuntimeError(f"job {job.name} failed at start")
+        except asyncio.CancelledError:
+            self._end_threads(wait=False)  # a cancelled start does not wait for the pass it left
+            raise
+        finally:
+            self._end_threads(wait=True)  # every pass of `prepare` has ended here
+
+    def _end_threads(self, *, wait: bool) -> None:
+        """End the runner's threads: `wait` until they ended, but only when no pass is handed over and not ended, so
+        the event loop is never blocked by a join (a pass of a cancelled loop or of a direct `run_once` still runs, or
+        waits in the threads' queue until a thread takes it); else each thread ends after the passes handed to it.
+        Never cancels a pass it accepted (`cancel_futures` stays off): admitted up to `workers` does not mean taken by
+        a thread. A loop the stop cancelled cancels its own pass that no thread took (`asyncio.wrap_future`). The
+        threads are taken under the lock, so no pass is handed to them afterwards (`_submit`). The passes that still
+        run stay counted in `_passes`, so the threads of a later `start` admit no pass beside them beyond `workers` or
+        of the same job."""
+        with self._passes_lock:
+            executor, self._executor = self._executor, None
+            running = any(not future.done() for future in self._passes)
+        if executor is not None:
+            executor.shutdown(wait=wait and not running)
 
     def start(self) -> None:
-        """Start one loop per job (on the running loop)."""
+        """Start one loop per job (on the running loop). The hub starts its runner once per process (`app` lifespan:
+        `prepare`, `start`, `stop` at shutdown); a start after a stop whose grace period expired is allowed and safe:
+        each new pass waits (`_admit`) until the stuck pass of its job ended and a worker of the bound is free."""
+        with self._passes_lock:
+            self._stopped = False
         self._stop.clear()
         self._tasks = [asyncio.create_task(self._loop(job), name=f"agent-hub-job-{job.name}") for job in self.jobs]
 
     async def stop(self, grace_seconds: float = STOP_GRACE_SECONDS) -> None:
-        """Stop the loops; a job still running after the grace period is cancelled (its thread finishes alone)."""
+        """Stop the loops: a loop that waits to be admitted ends at once, and a loop still running after the grace
+        period is cancelled (a pass it handed over and no thread took is cancelled with it, one already on its thread
+        finishes alone). Then the runner's threads end (`_end_threads`): joined at once when no handed-over pass is
+        left, else each after the passes handed to it, without a wait here; no pass they accepted is cancelled, so a
+        direct `run_once` handed over before the stop and still in their queue runs. A direct `run_once` that still
+        waits for admission is not cancelled either: its caller gets its pass once a worker is free, on threads that
+        the last outstanding direct pass after the stop ends again (`_direct_ended`; `_stopped` is set before the
+        threads end, so a direct pass that ends meanwhile ends any threads made after them itself)."""
         self._stop.set()
+        self._wake()  # a loop that waits to be admitted ends at once
         tasks, self._tasks = self._tasks, []
-        if not tasks:
-            return
-        _, pending = await asyncio.wait(tasks, timeout=grace_seconds)
-        for task in pending:
-            LOG.error("job loop %s did not stop in time", task.get_name())
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        pending: set[asyncio.Task[None]] = set()
+        if tasks:
+            _, pending = await asyncio.wait(tasks, timeout=grace_seconds)
+            for task in pending:
+                LOG.error("job loop %s did not stop in time", task.get_name())
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        with self._passes_lock:
+            self._stopped = True
+        self._end_threads(wait=not pending)

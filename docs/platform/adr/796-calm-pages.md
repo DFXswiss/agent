@@ -242,6 +242,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   An ID is available on demand behind a copy control ("ID kopieren" / "Copy ID").
   *Reason:* a person
   recognises names; an ID is for pasting into a tool, and for that copying beats reading.
+  *Exception ([ADR-1892 section 6c](1892-subscriptions-owned-by-an-organization.md#6c-amended-2026-12-23-second-amendment-the-address-travels-sealed-in-the-record)):* the title of a subscription without an address is a sentence that says why and shows the subscription's full ID once.
 - **C10 – One language.**
   German addresses the person as "du" (proposed, open decision D-796-1) and uses one term per
   thing: Task, Session, Subagent, Workgroup, Organisation, Abo, Gerät, KI-Agent (D-796-2).
@@ -299,6 +300,8 @@ closed values or IDs stand in the query.
 On the way through the sign-in the fragment of the page is carried as the
 fragment of the login address (`/login?next=<path and query>#q=…`), never inside `next`, and put back after the
 sign-in.
+The subscription pages are the exception: they keep the search text in the state of the page only (`localSearch`).
+There it stands in no part of the address and does not survive a reload.
 See open decision D-796-4.
 
 ### 3. The building blocks
@@ -312,6 +315,7 @@ extends the building block, it does not copy it (REVIEW.md "Use what already exi
   - Criteria: C3, C14
 - Building block: Sub-page shell
   - What it does: heading, back link, search, sort and the filter bar around the shared `WindowedList` – or around a body of the page's own where the full list is not one flat list of rows –; reads and writes its state in the address
+  - Exception: a page with `localSearch` (the subscription pages) keeps its search text in its own state only
   - Criteria: C4
 - Building block: Filter bar
   - What it does: at most three visible controls, "More filters" with its count, chips of the active filters, "Reset"
@@ -344,6 +348,8 @@ They use the design of 06-web.md §12.3a as it is and the accessibility rules of
 A Playwright spec of the volume suite (`web/e2e/volume/`, the suite of ADR-086 §4 with its large data set) opens every
 route at both sizes of C1 and checks C2, C3, C7, C8, C9 and C12 on what is visible; C2 not for the landing pages of
 `C2_ACCEPTED` in `web/e2e/volume/calm.ts` (`/subscriptions`, section 8 point 6).
+For C9 it accepts one full UUID in the sentences of `C9_ACCEPTED` in the same file, the catalogs' `subscriptions.address.missing.*` in both languages ([ADR-1892 section 6c](1892-subscriptions-owned-by-an-organization.md#6c-amended-2026-12-23-second-amendment-the-address-travels-sealed-in-the-record)).
+The whole text of the element has to be such a sentence: a UUID alone, a shortened one, a second one or one in another text fails on every route.
 It runs with the large data set
 because the defects of the review appeared only with real amounts: with five rows every page is calm.
 
@@ -630,6 +636,8 @@ The workgroup pages `/o/:org/w/:wg/pulls` and their sub-pages lead there, so no 
   text stands in the fragment (`#q=`), everything else in the query.
   Alternatives: the search text only in the page's
   state (lost on reload, as the task table does today), or in the query for lists whose names the hub knows anyway.
+  Applied as well, for the subscription pages: the search text only in the page's state (`localSearch` of
+  `FullListPage`).
 - **D-796-5 – Controls for what is a command today (C11).**
   Registering a company GitHub account, adding an own
   device and comparing the delivered build are commands today.

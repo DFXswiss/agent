@@ -89,15 +89,27 @@ OPERATION_TYPES = frozenset(
         "milestone.show",
         "milestone.link_pr",
         "milestone.link_task",
+        # pull-request-records.md, "The to-do list of a task": only while the feature `task_todos` is on
+        # (`agent_hub.records.operations`)
+        "task.todo_list",
+        "task.todo_add",
+        "task.todo_done",
+        "task.todo_drop",
+        "task.capture",
     }
 )
 FEATURE_TYPES: Mapping[str, str] = MappingProxyType(
-    dict.fromkeys(("milestone.list", "milestone.show", "milestone.link_pr", "milestone.link_task"), "milestones")
+    {
+        **dict.fromkeys(("milestone.list", "milestone.show", "milestone.link_pr", "milestone.link_task"), "milestones"),
+        **dict.fromkeys(("task.todo_list", "task.todo_add", "task.todo_done", "task.todo_drop"), "task_todos"),
+    }
 )
 """The types of a feature (`agent_hub.features`): unknown while the feature is off (ADR-1049 section 10)."""
 SUBAGENT_REQUEST = "subagent.request"
 PERSON_REQUEST = "person.request"
 """A session reaches another person: the hub captures a task for that person (ADR-351)."""
+TASK_CAPTURE = "task.capture"
+"""A session captures the task that repairs an ignored entry of a repository's lists (ADR-2778)."""
 HUMAN_TYPES = frozenset({"human.question", "human.approval", PERSON_REQUEST})
 """Operations that ask a person (KOR-39, ADR-351): only a main session may request them (check H4)."""
 TASK_COMPLETE = "task.complete"

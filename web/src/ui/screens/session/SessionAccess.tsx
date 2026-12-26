@@ -10,9 +10,10 @@
 // reason, not a second wording. A session that waits never says that it runs on the access it waits on: also not
 // on its owner's own subscription or on DFX access. The other subscriptions are only counted: their list is the page
 // "My subscriptions", which the line links to with the link the home screen and the settings already have
-// (`shell.link.subscriptions`; E-61: no second view). A subscription is named as the reader may read
-// it: a token file by its label, a record as "My subscriptions" names it with the address of its account in brackets
-// (`fullName`), one the hub sent without a name by none.
+// (`shell.link.subscriptions`; E-61: no second view). A subscription is named as "My subscriptions" names it: a token
+// file by its label, every subscription by its e-mail address with its second line in brackets (`fullName`, owner
+// order of 2026-12-23), one no longer in the reader's list by that fact and its ID, one the hub sent without an ID by
+// none.
 // Nothing is shown for a session the hub never decided for (an older hub).
 import { logTime } from '../../../core/calm/time';
 import { Link } from 'react-router-dom';
@@ -23,7 +24,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useSubscriptionRows } from '../../subscriptions/served';
+import { absentReason, useSubscriptionRows } from '../../subscriptions/served';
 import { useTexts } from '../../subscriptions/texts';
 
 /** The reasons a session waits on the subscription its order names that have a sentence of their own (the hub's
@@ -69,9 +70,10 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const { app } = useAppEnv();
   const texts = useTexts();
   const { error } = useI18n();
-  const { t, locale, fullName, sharedName } = texts;
+  const { t, locale, fullName, missingText } = texts;
   const found = useStore((state) => state.sessions.details[session]?.subscriptions?.decision ?? null, app.store);
-  // a record is named as "My subscriptions" names it: its rows are read once, only when the chosen one is a record
+  // a subscription is named as "My subscriptions" names it (its address, `fullName`): its rows - the own and those of
+  // other owners the reader's sessions may use - are read once, only when the chosen one is a subscription
   const rows = useSubscriptionRows(found?.chosen?.subscriptionId != null);
   const now = useNow(true, 60_000);
   if (found === null) return null;
@@ -79,8 +81,10 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const name = (chosen: AccessCandidate): string => {
     if (chosen.label !== null) return chosen.label;
     if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');
-    const row = rows?.get(chosen.subscriptionId);
-    return row === undefined ? sharedName(chosen.subscriptionId) : fullName(row);
+    const row = rows === null || rows === 'failed' ? undefined : rows.get(chosen.subscriptionId);
+    if (row !== undefined) return fullName(row);
+    // still read, not loaded, or no longer in the reader's list (removed, or no longer shared with the reader)
+    return missingText(absentReason(rows), chosen.subscriptionId);
   };
   const eligible = found.candidates.filter((candidate) => candidate.eligible).length;
   const lines = [accessText(texts, error, found, name)];

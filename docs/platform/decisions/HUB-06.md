@@ -86,6 +86,9 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
     of HUB-10: the `event` items of a push in one call before the audit rows of other items; HUB-09/HUB-12: events
     before `task.create`/operation audit rows); otherwise a concurrent `POST /v1/events` holding a scope head and
     waiting for the audit lock can deadlock with them.
+    Amended by #2742: an outbox push may check its events first (`check_events`: the org rows) and take the scope heads later, together with the insert of the events (`send_events`).
+    It then holds no lock that comes after the scope heads in this order (HUB-10 decision 7).
+    There is no second look for a concurrent identical event on that way: the unique ID refuses it, and the push runs once more through `append_events`.
     11b.
     **Post-processors inside the transaction.**
     Effects that must commit with the event (whiteboard projection and

@@ -3,28 +3,36 @@
 # longer than the ten minutes an automatic run may take (ADR-552, ADR-854), so it runs only by hand, on any branch:
 # `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions -> platform-web-e2e -> Run workflow; never on a
 # pull request, a push or a schedule. The quick web checks of a pull request that touches the web client are in
-# platform-web.yml. On the newest staging head a person starts it through the release suites
-# (platform-release-suites.yml, ADR-1065 section 11).
+# platform-web.yml. An ordered run of all heavy suites on develop calls this one (heavy-results.yml, ADR-2559); what a
+# pull request runs says "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 #
 # The suite runs in shards (web/e2e/shards/plan.ts): one job per shard, each on a runner of its own with its own
 # PostgreSQL and its own hubs, so no lane shares the runner's four cores with a lane of another shard (in one job all
 # lanes, the hubs, PostgreSQL and the instrumented build shared four cores: run 50335808712 ended at 90 minutes with 78
 # failures). The job `merge` proves that the shards ran every test of the whole suite exactly once and runs the gates
 # of a whole run over the merged data: the volume gate, the calm-page guard and the merged coverage gate with the raw
-# Vitest coverage of the job `vitest`. The release gate counts the suite only when every job of the run succeeded.
+# Vitest coverage of the job `vitest`. The tests of the shards are heavy test runs with a row each; `merge` has none
+# (ADR-2663).
 name: platform-web-e2e
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
+  # heavy-results.yml calls it when a person orders a run of the heavy suites (ADR-2559)
   workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
-  # of the release suites into the caller's group
+  # of heavy-results.yml into the caller's group
   group: platform-web-e2e-${{ github.ref }}
   cancel-in-progress: true
 
@@ -33,6 +41,9 @@ jobs:
     # the raw Vitest coverage for the merged gate of the job `merge` (and Vitest's own thresholds)
     name: e2e unit coverage
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -49,7 +60,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -77,6 +88,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -100,7 +112,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -132,12 +144,17 @@ jobs:
     # shard of the plan without output, and a Vitest test compares both lists).
     name: e2e ${{ matrix.shard }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         shard:
           - volume-1
@@ -168,7 +185,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -196,6 +213,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       # Throwaway test server; the password is a constant of this container only. In the host network, listening on
       # 127.0.0.1:55432 only: a service container's published port is served by Docker's userland proxy, which copies
@@ -252,7 +270,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -287,6 +305,9 @@ jobs:
     needs: [vitest, shard]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -297,6 +318,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -329,7 +351,52 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: ${{ job.status }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
+
+  # a run cancelled after the jobs before `merge` ended but before it started leaves no pending status (ADR-2111,
+  # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator did not run to its result
+  cancelled:
+    name: cancelled run
+    needs: [merge]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    timeout-minutes: 2
+    steps:
+      - name: Report the cancelled run as a commit status
+        if: (needs.merge.result == 'skipped' || needs.merge.result == 'cancelled') && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-web-e2e (workflow_dispatch)
+          RESULT: cancelled
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in

@@ -29,12 +29,14 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and `readying.SEEN_READY` (`revert`) - the set-based ones for
   the `REPORT_LINKS` heads of one report (`readying.Looks`, #1939), and the report's Ready reads as a whole;
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), its read of stuck claims
-  (`prflow.ready.STUCK`), the node ID it hands the writer
+  (`prflow.ready.WINDOW`, `prflow.ready.STUCK` of one full slice), the node ID it hands the writer
   (`prflow.ready.NODE`), the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`), and the
   evidence reads of every compensation (`prflow.ready.RUN_TIMES`, `prflow.ready.OTHER_READY`,
   `prflow.ready.RECORDED_KEYS`, `prflow.ready.WRITTEN_BACK`);
 - the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
-  and the assessor as a whole (`FactsAssessor.assess`).
+  its form with the review columns while the switch `records_decide` is on (`prflow.facts._FACTS_RECORDED`, the test
+  hub's state), and the assessor as a whole (`FactsAssessor.assess`, which reads that form here: the measured pull
+  request's reviews are review records of its head, `RECORDED`).
 
 Every statement above, and `readying.revert`, is measured once more with `plan_cache_mode = force_generic_plan`
 (prepared, its generic plan; Review 1 of ed870a6), with `OLD_HISTORY` older draft changes and hub Ready intents of the
@@ -244,12 +246,32 @@ def feed(ops: Ops, repo: UUID) -> None:
 
 FACTS = 200_000
 """Kept facts of other pull requests of the repository beside the measured one's (`hub.core_pull_facts`)."""
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+RECORDED = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+    f" passes, models, blockers, todos, hints) SELECT {V7}, %s, %s, %s, 7, 'review', %s, {V7}, {V7}, now(), k, 1,"
+    " ARRAY['model-a'], 0, 0, 0 FROM generate_series(1, 2) k",
+    "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,"
+    f" read_at) SELECT {V7}, x.org_id, x.repo_id, x.number, x.id, x.run, x.head_sha, 'no_defect', 0, 'dev-one', x.at,"
+    " x.at FROM hub.pull_record x WHERE x.repo_id = %s AND x.number = 7 AND x.kind = 'review'",
+    "UPDATE hub.core_pull SET review1_count = 1, review1_result = 'no_defect', review1_head_sha = head_sha,"
+    " review1_on_head = true, review2_count = 1, review2_result = 'no_defect', review2_head_sha = head_sha,"
+    " review2_on_head = true WHERE repo_id = %s AND number = 7",
+)
+"""A defect-free review record of each run at exactly `HEAD` of the measured pull request #7 with its review row and the
+pull request's review columns, as `agent_hub.records.store.decide_review` and the reader write them: the test hub has
+the switch `records_decide` on, so the real assessor (`FactsAssessor`, `facts._FACTS_RECORDED`) counts a review of
+the coordinated repository only by such a record, and without them it refuses Ready `review1_missing`."""
 
 
 def fresh(ops: Ops, repo: UUID) -> None:
     """`FACTS` kept facts of other pull requests and the fresh facts of the measured pull request #7 at `HEAD`, built
-    after the reader's newest change, which allow Ready (Review 1 and Review 2 clean, no person's hold, the Review 2
-    model decided)."""
+    after the reader's newest change, which allow Ready (Review 1 and Review 2 clean by their records, `RECORDED`, no
+    person's hold, the Review 2 model decided)."""
+    records, rows, columns = RECORDED
+    ops.desk.execute(records, ops.desk.org, ops.desk.org, repo, HEAD)
+    ops.desk.execute(rows, repo)
+    ops.desk.execute(columns, repo)
     kept = {
         **facts_kept(),
         hubfacts.READY_HOLD: {"state": "none", "holder": None, "else": "none"},
@@ -268,7 +290,7 @@ def fresh(ops: Ops, repo: UUID) -> None:
         " now() + interval '1 second')",
         repo, ops.desk.org, HEAD, json.dumps(kept),
     )  # fmt: skip
-    ops.desk.execute("ANALYZE hub.core_pull_facts")
+    ops.desk.execute("ANALYZE hub.core_pull_facts, hub.pull_record, hub.core_review, hub.core_pull")
 
 
 def plan(connection: Any, statement: str, params: tuple[Any, ...]) -> str:
@@ -290,7 +312,7 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
         wg = ops.scene.sessions[session][1]
         volume(ops, repo, wg, other, other_session)
         fresh(ops, repo)
-        quiet(migrated_db, *SEEDED, "hub.core_pull_facts")
+        quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.pull_record", "hub.core_review")
         # the seed's dirty pages are written out before anything is measured (Review 1 of #1939): otherwise the
         # kernel's writeback of hundreds of megabytes runs under the measured statements, and a durable COMMIT of
         # the route waits behind it (the flush stall of V17, #1959); the route's own COMMIT stays measured
@@ -408,6 +430,17 @@ def outdated_route(ops: Ops, session: str, hub_time: HubTime) -> None:
     print(f"route runner_outdated over {BOUND_S * 1000:.0f} ms: {len(over)} of {len(found['all_ms'])}")
 
 
+def stuck_slice(ops: Ops) -> tuple[tuple[Any, ...], list[list[Any]]]:
+    """The parameters of `ready_job.WINDOW` for the first slice of the window of stuck claims, and that slice, full at
+    this volume, as `ready._stuck` hands it to `ready_job.STUCK`."""
+    start = ops.hub.clock() - pull_store.LIVE_WINDOW - readying.CLAIM_WINDOW
+    window = (start, start, UUID(int=0), ready_job.SLICE)
+    with ops.hub.pool.connection() as connection:
+        rows = connection.execute(ready_job.WINDOW, window).fetchall()
+    assert len(rows) == ready_job.SLICE
+    return window, [list(column) for column in zip(*rows, strict=True)]
+
+
 @pytest.mark.timing
 def test_the_hubs_ready_holds_the_bound_at_production_volume(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
@@ -419,6 +452,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link")[0][0] >= ROWS
     task, session, repo, wg = seeded
     since = ops.hub.clock() - timedelta(hours=SINCE_HOURS)
+    window, sliced = stuck_slice(ops)
     try:
         statements: dict[str, tuple[str, Any]] = {
             "OWN": (readying.OWN, {"org": UUID(ops.desk.org), "repo": REPO, "number": 7, "task": UUID(task)}),
@@ -433,6 +467,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
             "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),
             "FACTS": (prflow_facts._FACTS, (repo, 7)),
+            "FACTS_RECORDED": (prflow_facts._FACTS_RECORDED, (repo, 7)),
             "READIED_BEFORE": (
                 readying.READIED_BEFORE,
                 (
@@ -477,14 +512,8 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 ready_job.WRITTEN_BACK,
                 (since, repo, 7, since - pull_store.LIVE_WINDOW, ready_job.compensation(REPO, 7, HEAD, READIED_KEY)[0]),
             ),
-            "STUCK": (
-                ready_job.STUCK,
-                (
-                    ops.hub.clock() - pull_store.LIVE_WINDOW - readying.CLAIM_WINDOW,
-                    ops.hub.clock() - readying.CLAIM_WINDOW,
-                    ready_job.LIMIT,
-                ),
-            ),
+            "WINDOW": (ready_job.WINDOW, window),
+            "STUCK": (ready_job.STUCK, (*sliced, ops.hub.clock() - readying.CLAIM_WINDOW, ready_job.LIMIT)),
         }
         over: list[str] = []
         with ops.hub.pool.connection() as connection:

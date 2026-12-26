@@ -85,10 +85,23 @@ class DeviceView:
 def device_view(connection: Connection, device_id: UUID | str, root_key: bytes) -> DeviceView:
     """The view of a device (module docstring)."""
     device = str(device_id)
-    platform = logs.platform_state(connection, root_key)
+    return _view(connection, device, logs.platform_state(connection, root_key), logs.member_orgs(connection, device))
+
+
+def device_view_read(connection: Connection, device_id: UUID | str, root_key: bytes) -> DeviceView:
+    """`device_view` from one statement (`logs.member_orgs_at_head`: the platform log's head and the device's
+    organizations), for the device's reads of the pull request records (ADR-1191); the same view."""
+    device = str(device_id)
+    head, orgs = logs.member_orgs_at_head(connection, device)
+    return _view(connection, device, logs.platform_state_at(connection, root_key, head), orgs)
+
+
+def _view(connection: Connection, device: str, platform: Any, orgs: list[logs.OrgRow]) -> DeviceView:
+    """The view of `device` in its organizations `orgs` under the verified platform state `platform`."""
     found: list[OrgView] = []
-    for org in logs.member_orgs(connection, device):
-        log = logs.verified_log(connection, org, platform)
+    verified = logs.verified_logs(connection, orgs, platform)
+    for org in orgs:
+        log = verified[org.id]
         excluded = frozenset() if platform is None else platform.excluded(log.state)
         if log.state.member(device) is None or device in excluded:
             continue

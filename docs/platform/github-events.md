@@ -59,13 +59,14 @@ The Review 1 and Review 2 comments of a pull request and a person's command `/ag
 
 Three parts of the platform take the deliveries.
 
-- **The hub's pull reader** (`agent_hub.pulls.handoff`, ADR-1137 section 3) keeps the state of the pull requests of the core repositories; a delivery of another repository changes nothing there.
+- **The hub's pull reader** (`agent_hub.pulls.handoff`, ADR-1137 section 3) keeps the state of the pull requests of the core repositories; a `pull_request` delivery of any repository the installation reaches also writes its state on the named links of that pull request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2), and changes nothing else for another repository.
+  A delivery that came through an `app` hook is not handed to the reader while `agent_hub.webhooks.relay.APP_HOOK_HANDOFF` is off (ADR-2032 S2), so it writes neither.
 - **The central executor** (`agent_runner.github.events`, ADR-798 A1.4) ends the kept answers an event can change and wakes the sessions that wait for the checks of a commit.
 - **The conflict watch** (`agent_runner.github.watch`, task `github_pr_watch`) starts its next tick early after an event, at least `KEEPER_MIN_S` (15 s) after the last one; the branch keeper that did so before left the runner with ADR-1316 P9a.
 
 | Event | Hub's pull reader | Central executor | Conflict watch |
 |---|---|---|---|
-| `pull_request` | writes the pull request's fields at once, queues a read of it | nothing | early round |
+| `pull_request` | writes the pull request's fields at once, queues a read of it (not for an `app` hook, above) | nothing | early round |
 | `pull_request_review` | queues a read of the pull request | nothing | nothing |
 | `pull_request_review_comment` | queues a read of the pull request | nothing | nothing |
 | `issue_comment` | queues a read of the pull request | nothing | nothing |
@@ -77,6 +78,8 @@ Three parts of the platform take the deliveries.
 | `workflow_run` | nothing | ends the checks of the commit, wakes their waits | nothing |
 | `issues` | queues a read of the repository's open issues | nothing | nothing |
 | `ping` | nothing | nothing | nothing |
+
+Since 2026-12-23 (#2272) the central executor's `push` no longer ends the repository's own kept answer (`GET /repos/{r}`).
 
 The hub's alarm `github_app_events` names the events of `EVENTS` a GitHub App's webhook does not send (`agent_hub.github_budgets.view.WANTED_EVENTS`, ADR-1051 section 5).
 The fold of [ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) takes `pull_request`, `issue_comment`, `check_run`, `check_suite`, `workflow_run`, `status` and `push` into its view of a pull request (`agent_hub.prflow.events.KINDS`).

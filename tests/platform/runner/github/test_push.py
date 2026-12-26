@@ -59,8 +59,9 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             "commits": [{"sha": first, "verification": valid}],
         }
         assert SCHEMAS.errors("ops/github.push.result.json", created.result) == []
+        # the repository's answer the checkout read is still fresh: the commit's writes are writes of content (#2272,
+        # `quota.CONTENT_WRITES`), so no push of this test reads `GET /repos/{r}` again
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}",
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"POST /repos/{REPO}/git/refs",
             f"GET /repos/{REPO}/commits/{first}",
@@ -71,7 +72,6 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         forward = await r.run(sid, "github.push", {"repo": REPO, "branch": "refs/heads/work", "commit_sha": second})
         assert forward.state == "succeeded", forward.answer
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}",
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"GET /repos/{REPO}/compare/{first}...{second}",
             f"PATCH /repos/{REPO}/git/refs/heads/work",
@@ -93,7 +93,6 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         ]
         # two brought commits, one compare and no read of a commit: before, each commit was read once more
         assert [line for line in r.journal()[start:] if line.startswith("GET")] == [
-            f"GET /repos/{REPO}",
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"GET /repos/{REPO}/compare/{second}...{fourth}",
         ]
@@ -101,7 +100,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         start = len(r.journal())
         same = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": second})
         assert same.state == "succeeded"
-        assert r.journal()[start:] == [f"GET /repos/{REPO}", f"GET /repos/{REPO}/git/ref/heads/work"]
+        assert r.journal()[start:] == [f"GET /repos/{REPO}/git/ref/heads/work"]
         start = len(r.journal())
         back = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": first})
         assert (back.state, back.error_code) == ("failed", "non_fast_forward")

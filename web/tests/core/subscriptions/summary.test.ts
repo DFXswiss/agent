@@ -12,6 +12,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { programRow, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
   centred,
+  courseIncomplete,
   entries,
   historyRange,
   HISTORY_RANGES,
@@ -184,6 +185,80 @@ describe('the query', () => {
     await expect(loadSummary(context, [], null, NOW, 'fable')).rejects.toMatchObject({ code: 'unavailable' });
     await expect(loadSummary(context, [], null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
     expect(parseSummary({ ...one, general: null, fable: one.general }).general).toBeNull();
+  });
+});
+
+describe('the course in pages (SUB-COURSE-PAGED)', () => {
+  const CURSOR = 'Qm9vdGgtY3Vyc29yLXRlc3';
+  const context = (client: FakeClient) =>
+    ({ client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } }) as never;
+  const paged = (next: string | null, counted: number, total = 3) => ({
+    ...(answer(NOW, variant(NOW, [])) as Record<string, unknown>),
+    history_page: { next, counted, total, restarted: false },
+  });
+
+  it('reads the pages one after the other with the cursor of the one before and hands on the incomplete ones', async () => {
+    const client = new FakeClient();
+    client.on(`GET ${SUMMARY}`, (_body, target) => {
+      const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
+      if (cursor === null) return paged(`${CURSOR}.1`, 1);
+      return cursor === `${CURSOR}.1` ? paged(`${CURSOR}.2`, 2) : paged(null, 3);
+    });
+    const partial: number[] = [];
+    const found = await loadSummary(context(client), [], historyRange('24h'), NOW, null, (summary) => {
+      expect(courseIncomplete(summary)).toBe(true);
+      partial.push(summary.coursePage!.counted);
+    });
+    expect(partial).toEqual([1, 2]);
+    expect(found.coursePage).toEqual({ next: null, counted: 3, total: 3 });
+    expect(courseIncomplete(found)).toBe(false);
+    const queries = client.calls.map((call) => new URLSearchParams(call.target.split('?')[1]));
+    expect(queries.map((query) => query.get('cursor'))).toEqual([null, `${CURSOR}.1`, `${CURSOR}.2`]);
+    // every page with the same window
+    for (const name of ['since', 'until', 'step', 'ahead']) {
+      expect(new Set(queries.map((query) => query.get(name))).size).toBe(1);
+    }
+  });
+
+  it('stops after the page in flight once the read was replaced, and needs no page without a course', async () => {
+    const client = new FakeClient();
+    client.on(`GET ${SUMMARY}`, () => paged(`${CURSOR}.1`, 1));
+    let live = true;
+    const found = await loadSummary(
+      context(client),
+      [],
+      historyRange('24h'),
+      NOW,
+      null,
+      () => (live = false),
+      () => live,
+    );
+    expect(client.calls).toHaveLength(2);
+    expect(courseIncomplete(found)).toBe(true);
+    const whole = new FakeClient();
+    whole.on(`GET ${SUMMARY}`, () => answer(NOW, variant(NOW, [])));
+    const one = await loadSummary(context(whole), [], null, NOW);
+    expect(one.coursePage).toBeNull();
+    expect(courseIncomplete(one)).toBe(false);
+    expect(await summaryTarget([], null, false, null, null, `${CURSOR}.1`)).toBe(SUMMARY);
+  });
+
+  it('refuses a malformed page, so a part of the course is never taken for all of it', () => {
+    const base = answer(NOW, variant(NOW, [])) as Record<string, unknown>;
+    for (const page of [
+      'x',
+      null,
+      { next: 5, counted: 1, total: 3 },
+      { next: null, counted: -1, total: 3 },
+      { next: null, counted: 1.5, total: 3 },
+      { next: null, counted: 1, total: 'all' },
+      { next: null, counted: 4, total: 3 },
+    ]) {
+      expect(codeOf(() => parseSummary({ ...base, history_page: page }))).toBe('unavailable');
+    }
+    expect(
+      parseSummary({ ...base, history_page: { next: null, counted: 3, total: 3, restarted: true } }).coursePage,
+    ).toEqual({ next: null, counted: 3, total: 3 });
   });
 });
 
@@ -784,6 +859,8 @@ describe('what the page shows', () => {
       name: null,
       note: null,
       email: null,
+      // the summary alone names no address: it is opened from the owner's record afterwards (`loadSummary`)
+      program: { status: 'missing', reason: 'loading' },
       status: 'measured',
       code: null,
       use: 'own',

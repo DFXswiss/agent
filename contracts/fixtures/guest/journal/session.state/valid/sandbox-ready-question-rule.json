@@ -1,0 +1,10 @@
+{
+  "state": "sandbox_ready",
+  "question_rule": {
+    "reasons": [
+      "sign_in",
+      "missing_access"
+    ]
+  },
+  "at": "2026-12-23T10:00:00.000Z"
+}

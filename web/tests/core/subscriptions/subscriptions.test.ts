@@ -429,12 +429,20 @@ describe('loadSubscriptions', () => {
     });
     expect(row!.reading!.deviceId).toBeNull();
     // the hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61)
-    expect(row!.shared).toEqual({ owner: null });
+    // the item names no `address` (ADR-1892 section 6c): an older hub, nothing to open (#2312)
+    const noAddress = { owner: null, hub: null, address: { status: 'missing', reason: 'unloaded' } };
+    expect(row!.shared).toEqual(noAddress);
     // the hub cuts none (ADR-788 section 2 l): an older hub's `shared_truncated` is not read
-    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared).toEqual({ owner: null });
+    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared).toEqual(noAddress);
     // their figures are the hub's (`summary.ts`): the row carries the reading as listed and no state
     expect(unread).toMatchObject({ reading: null, shared: { owner: null } });
     expect(Object.keys(row!)).not.toContain('usage');
+    // the provider family as the hub names it; an older hub names none and lists the first program only
+    const families = [
+      { ...shared, provider: 'openai' },
+      { ...shared, id: id(74) },
+    ];
+    expect(sharedRows({ shared: families }).map((found) => found.provider)).toEqual(['openai', 'claude']);
     // an older hub sends none; an item without its use or ID is left out, one without `mine` is read
     expect(sharedRows({ subscriptions: [] })).toEqual([]);
     expect(sharedRows({ subscriptions: [], shared: 'x' })).toEqual([]);

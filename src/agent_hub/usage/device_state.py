@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from agent_hub.central.store import measuring
+from agent_hub.central.store import MEASUREMENT, executor_facts
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.usage import binding
 from agent_hub.usage.budget import MICRO, utc_day
@@ -48,7 +48,9 @@ def platform_budget(request: StateRequest) -> dict[str, Any] | None:
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """Both fields of this area."""
     binding.bind(request.config)
-    central = measuring(request.connection, request.config.platform_root_key)
+    # the executors that take the measurement (`central.store.measuring`), from the request's one read of them
+    facts = executor_facts(request.connection, request.config.platform_root_key)
+    central = [device for device, found in facts.items() if found.takes(MEASUREMENT)]
     owners = poll_owners(
         request.connection,
         request.device_id,

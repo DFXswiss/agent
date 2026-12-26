@@ -30,7 +30,7 @@ recommendation). Nothing is deleted: an own type is archived, a type a topic off
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -54,6 +54,10 @@ Connection = psycopg.Connection[Any]
 LIVE_TYPES, STORED_TYPES = 50, 100
 TOPIC_TYPES_MAX = len(BUILT_IN) + STORED_TYPES
 """The most entries the list of a topic's types holds: one per built-in type and per stored own type."""
+LIST_VERSION_MAX = 2**31 - 1
+"""The highest version of a topic's list (the CHECK of `hub.topic_type_list.version`): a list there is changed no more
+by this hub - a PUT that would change it is `409 conflict` `version_exhausted` before its first row is written, one that
+changes nothing still answers (`put_topic_types`); the trigger keeps a write of the previous hub code there at it."""
 START_ITEMS_MAX = 2000
 """The most tasks one start of keys names with their numbers."""
 KEY_NUMBER_MAX = 999_999_999
@@ -102,16 +106,19 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    sprint's row and the rows of the tasks it moves); a board write that settles its board's sprints takes it after the
    configuration lock (`CONFIG_LOCK`) and before the board's row; no insert of a task takes it;
 3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
-   a task, `scope_head` rows; then the rows of tasks (`taskstate.ROW_LOCK`, the task first, the sub-tasks the trigger
-   `task_subtask_topic` moves after it);
-4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
+   a task, `scope_head` rows;
+4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`): `append_audit` takes it for every audit row, and
+   `taskstate.lock_tasks` takes it right before the rows of tasks; then the rows of tasks (`taskstate.ROW_LOCK`, the
+   task first, the sub-tasks the trigger `task_subtask_topic` moves after it) - the one order of audit lock and task
+   rows of `agent_hub.sessions.taskstate` (module docstring), so no writer waits for the audit lock while it holds a
+   task's row.
 
 A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
 sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
 (`lock_keys`, before its reads and its audit row), a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves) and a step of the job `workitems.follow` (`agent_hub.workitems.follow.step`: 1 and 2, then the
-parent's row of `hub.task_follow` and the sub-tasks' rows in the order of their IDs, then the audit lock; the fields
+parent's row of `hub.task_follow`, then the audit lock and the sub-tasks' rows in the order of their IDs; the fields
 route that moved the parent wrote that row after the parent's row, under 1, so the two never wait in a circle), and a
 retry of a failed follow (`agent_hub.workitems.follow.retry`: 1, then the follow's row, then the audit lock). The
 triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
@@ -122,13 +129,15 @@ topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the ro
 lock, never 1, 2 or 2b. The dates (ADR-906 section 5) add no lock: their write is a field of the fields route (its
 task's row, 3), and the due-day job (`agent_hub.dates.due`) locks no task row - it inserts the keys of its own table
 `hub.task_due_day` (a second run waits there for the first one's commit) and its notifications, then takes the audit
-lock (4). A run of an automation rule (`agent_hub.automation.engine`, ADR-906 section 8) takes the row of
+lock (4). The projection job of the reports (`agent_hub.reports.projection`, ADR-906 section 7) takes none of these
+locks: it reads the audit rows after their commit and writes only its own tables under its own advisory lock, which it
+only tries. A run of an automation rule (`agent_hub.automation.engine`, ADR-906 section 8) takes the row of
 `hub.automation_cursor` first, before every lock of this order - no request takes that row, so it closes no circle -,
 then carries out its actions through the write of the fields route (`agent_hub.tasks.fields.write_checked`: 1, 2, 2b
 and 2c, the task's row, 4). So the advisory locks of this order never close a circle between two writers of this release
-(`test_lock_order.py` records the order of every path); rows of tasks still can: a spread of ranks
-(`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row, and a write that holds such a row
-and waits for the moved one meets the database's deadlock detection. The previous hub code, during a rollout or after
+(`test_lock_order.py` records the order of every path); a spread of ranks (`agent_hub.boards.ranks`) locks the rows of
+neighbours after the moved task's row, under the audit lock and without waiting (`taskstate.KEY_ROWS`), so it waits
+for no row there and answers a held one `409 conflict`. The previous hub code, during a rollout or after
 a rollback, takes `TREE_LOCK` and `KEY_LOCK` in the triggers after its own audit row or its task's row. No path
 relies on the order alone: a deadlock or a serialization failure is `409 conflict`, never a failure - `rank` for a
 move (`agent_hub.boards.ranks.concurrent`: the fields route for a request that names `rank` and no field of the
@@ -355,11 +364,13 @@ def level_of(connection: Connection, org: UUID, issue_type: str, type_id: UUID |
 # --- the types of a topic ---
 
 
-def _topic_rows(connection: Connection, topic: UUID, lock: str = "") -> list[tuple[Any, ...]]:
+def _topic_rows(connection: Connection, org: UUID, topic: UUID, lock: str = "") -> list[tuple[Any, ...]]:
+    """The list of the types of a topic of the organization (a topic ref is unique only within its organization,
+    ADR-906 section 1)."""
     return connection.execute(
-        f"SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE topic_id = %s"
+        f"SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE org_id = %s AND topic_id = %s"
         f" ORDER BY position, id LIMIT %s{lock}",
-        (topic, TOPIC_TYPES_MAX),
+        (org, topic, TOPIC_TYPES_MAX),
     ).fetchall()
 
 
@@ -368,7 +379,7 @@ def offered(connection: Connection, topic: UUID | None, org: UUID) -> set[tuple[
     only while it is live; without a list (or without a topic) the five built-in types and the live own types. A list
     whose every offered entry is an own type that was archived since offers like no list (ADR-906 section 2): a list
     is written with at least one entry not hidden, and archiving a type never leaves a topic offering nothing."""
-    rows = [] if topic is None else _topic_rows(connection, topic)
+    rows = [] if topic is None else _topic_rows(connection, org, topic)
     live = {
         row[0]
         for row in connection.execute(
@@ -383,7 +394,42 @@ def offered(connection: Connection, topic: UUID | None, org: UUID) -> set[tuple[
     return listed or {(code, None) for code in BUILT_IN} | {(CUSTOM, type_id) for type_id in live}
 
 
-def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]]) -> dict[str, Any]:
+def _list_version(connection: Connection, org: UUID, topic: UUID) -> int:
+    """The version of the list of the topic of the organization (`hub.topic_type_list`, counted by its trigger once per
+    transaction that changed the list; a topic ref is unique only within its organization, ADR-906 section 1): 0 for a
+    topic without a list."""
+    found = connection.execute(
+        "SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
+    return 0 if found is None else int(found[0])
+
+
+def _topic_list(connection: Connection, org: UUID, topic: UUID) -> tuple[list[tuple[Any, ...]], int]:
+    """The rows of the list of the topic of the organization in their order and its version, read in ONE statement and
+    so from one snapshot also outside a transaction: a write committed meanwhile is wholly in the answer or wholly out
+    of it, never its rows with the version of another list (`get_topic_types`). Both by organization and topic, so a
+    version is never paired with the rows of another organization's topic of the same ref. Without a list: no rows and
+    0."""
+    found = connection.execute(
+        "SELECT COALESCE((SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s), 0),"
+        " t.id, t.issue_type, t.type_id, t.position, t.hidden_at FROM (SELECT 1) AS one LEFT JOIN LATERAL"
+        " (SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE org_id = %s AND topic_id = %s"
+        " ORDER BY position, id LIMIT %s) AS t ON true ORDER BY t.position, t.id",
+        (org, topic, org, topic, TOPIC_TYPES_MAX),
+    ).fetchall()
+    return [tuple(row[1:]) for row in found if row[1] is not None], int(found[0][0])
+
+
+def _checked_version(connection: Connection, org: UUID, topic: UUID, expected: int | None) -> int:
+    """The stored version of the list of the topic of the organization, read under the writer's locks; another one than
+    `expected` (when named) is `409 version_conflict` with the stored one (`put_topic_types`)."""
+    version = _list_version(connection, org, topic)
+    if expected is not None and expected != version:
+        raise HubError("version_conflict", detail={"expected": version})
+    return version
+
+
+def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int) -> dict[str, Any]:
     if not rows:
         items = [{"issue_type": code, "type_id": None, "hidden": False} for code in BUILT_IN]
     else:
@@ -402,33 +448,30 @@ def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]]) -> dict[str,
         "types": items,
         "offered": len(items) - hidden,
         "hidden": hidden,
+        "version": version,
     }
 
 
 def get_topic_types(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/types`: the list of the topic's types in its order (`listed` false: the
-    topic has none and offers the five built-in types), with the hub's numbers of the types it offers and hides."""
+    topic has none and offers the five built-in types), with the hub's numbers of the types it offers and hides, and
+    the list's version from the same snapshot as its rows (`_topic_list`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    return {"topic": _topic_types_json(topic, _topic_rows(connection, topic))}
+    rows, version = _topic_list(connection, org, topic)
+    return {"topic": _topic_types_json(topic, rows, version)}
 
 
-def put_topic_types(
-    connection: Connection, user: UUID, org: UUID, topic: UUID, *, items: Sequence[OfferedType], now: datetime
-) -> dict[str, Any]:
-    """`PUT /v1/orgs/{org}/topics/{topic}/types` `{types: [{issue_type, type_id, hidden}]}` (module docstring): each
-    entry a built-in code or an own type of the organization (a new entry only a live one), each once, at least one
-    not hidden; the stored entries all named. Repeating the stored list changes nothing."""
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
-    if not topic_known(connection, org, topic):
-        raise HubError("not_found")
-    _lock_config(connection, org)
-    rows = _topic_rows(connection, topic, " FOR UPDATE")
-    stored = {
-        (issue_type, type_id): (row_id, position, hidden_at)
-        for row_id, issue_type, type_id, position, hidden_at in rows
-    }
+def _check_offered(
+    connection: Connection,
+    org: UUID,
+    stored: Mapping[tuple[str, UUID | None], tuple[Any, ...]],
+    items: Sequence[OfferedType],
+) -> None:
+    """The entries of a written list (`put_topic_types`): each a built-in code or an own type of the organization (a
+    new entry only a live one), each once, every stored entry named and at least one not hidden; else
+    `400 request_invalid` at the first entry out of form."""
     seen: set[tuple[str, UUID | None]] = set()
     for index, item in enumerate(items):
         key = (item.issue_type, item.type_id)
@@ -446,6 +489,40 @@ def put_topic_types(
         raise _invalid("/types")
     if all(item.hidden for item in items):
         raise _invalid("/types")
+
+
+def put_topic_types(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    topic: UUID,
+    *,
+    items: Sequence[OfferedType],
+    now: datetime,
+    expected_version: int | None = None,
+) -> dict[str, Any]:
+    """`PUT /v1/orgs/{org}/topics/{topic}/types` `{types: [{issue_type, type_id, hidden}], expected_version?}` (module
+    docstring): each entry a built-in code or an own type of the organization (a new entry only a live one), each once,
+    at least one not hidden; the stored entries all named. Repeating the stored list changes nothing.
+
+    `expected_version`, as the workflows and boards take it: the version of the list the caller read (0: no list yet);
+    another one is `409 version_conflict` with `detail.expected`, the stored version, and nothing is written. It is
+    read under the organization's configuration lock and the list's row locks, so of two saves that read the same list
+    the second finds the first one's version. Without it the list is written as before (a page or an agent tool of
+    before the version, during a rolling deploy and until they send it). A list at `LIST_VERSION_MAX` is changed no
+    more: a PUT that would change it is `409 conflict` `version_exhausted`, with or without `expected_version`, before
+    any row or audit is written."""
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    if not topic_known(connection, org, topic):
+        raise HubError("not_found")
+    _lock_config(connection, org)
+    rows = _topic_rows(connection, org, topic, " FOR UPDATE")
+    version = _checked_version(connection, org, topic, expected_version)
+    stored = {
+        (issue_type, type_id): (row_id, position, hidden_at)
+        for row_id, issue_type, type_id, position, hidden_at in rows
+    }
+    _check_offered(connection, org, stored, items)
     same = len(rows) == len(items) and all(
         stored[(item.issue_type, item.type_id)][1] == index
         and (stored[(item.issue_type, item.type_id)][2] is not None) == item.hidden
@@ -453,7 +530,9 @@ def put_topic_types(
     )
     if same:
         unchanged()
-        return {"topic": _topic_types_json(topic, rows)}
+        return {"topic": _topic_types_json(topic, rows, version)}
+    if version >= LIST_VERSION_MAX:
+        raise HubError("conflict", detail={"reason": "version_exhausted"})
     for index, item in enumerate(items):
         held = stored.get((item.issue_type, item.type_id))
         if held is None:
@@ -468,7 +547,8 @@ def put_topic_types(
             connection.execute(
                 "UPDATE hub.topic_type SET position = %s, hidden_at = %s WHERE id = %s", (index, hidden_at, held[0])
             )
-    answer = _topic_types_json(topic, _topic_rows(connection, topic))
+    # the trigger of `hub.topic_type` counted the version once for this transaction's writes
+    answer = _topic_types_json(topic, *_topic_list(connection, org, topic))
     _audit(
         connection,
         user,
@@ -555,10 +635,12 @@ def lock_keys(connection: Connection, org: UUID) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (KEY_LOCK, str(org)))
 
 
-def topic_keys(connection: Connection, topic: UUID) -> dict[str, Any] | None:
-    """Whether and when the keys of a topic were started (`keys` of a topic's configuration), None before."""
+def topic_keys(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | None:
+    """Whether and when the keys of a topic of the organization were started (`keys` of a topic's configuration),
+    None before."""
     found = connection.execute(
-        "SELECT started_by, started_at, adopted FROM hub.topic_key_counter WHERE topic_id = %s", (topic,)
+        "SELECT started_by, started_at, adopted FROM hub.topic_key_counter WHERE org_id = %s AND topic_id = %s",
+        (org, topic),
     ).fetchone()
     if found is None:
         return None
@@ -579,7 +661,7 @@ def start_keys(
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     lock_keys(connection, org)  # step 2 of `LOCK_ORDER`: before every read of tasks and before the audit row
-    if topic_keys(connection, topic) is not None:
+    if topic_keys(connection, org, topic) is not None:
         raise HubError("conflict", detail={"reason": "started"})
     tasks = [task for task, _number in items]
     numbers = [number for _task, number in items]
@@ -630,14 +712,14 @@ def start_keys(
     )
     connection.execute(
         "UPDATE hub.topic_key_counter"
-        " SET last = COALESCE((SELECT max(number) FROM hub.task_key WHERE topic_id = %s), 0)"
-        " WHERE topic_id = %s",
-        (topic, topic),
+        " SET last = COALESCE((SELECT max(number) FROM hub.task_key WHERE org_id = %s AND topic_id = %s), 0)"
+        " WHERE org_id = %s AND topic_id = %s",
+        (org, topic, org, topic),
     )
     _audit(
         connection, user, "topic.keys_start", ("topic", topic), org=org, now=now, adopted=len(items), numbered=others
     )
-    return {"keys": {"topic_id": str(topic), **cast(dict[str, Any], topic_keys(connection, topic))}}
+    return {"keys": {"topic_id": str(topic), **cast(dict[str, Any], topic_keys(connection, org, topic))}}
 
 
 def resolve_key(connection: Connection, user: UUID, org: UUID, topic: UUID, number: int) -> dict[str, Any]:
