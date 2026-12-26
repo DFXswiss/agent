@@ -5334,7 +5334,9 @@ Pipeline for every `request_operation`:
     A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
     A full read asks the hub's mirror the same way (ADR-2032 S9b, #3054, `github.mirror`): the pull request from `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}`, its comments from `.../issues/{number}/comments`.
     Its files with their patches then come from `GET /repos/{r}/compare/{base}...{head}` with both commits named by their SHA, which the response cache keeps for good, so one head costs one request and a second read none;
-    a comparison that does not list exactly the pull request's `changed_files`, or a pull request of more than 300, is read from `/files` as before.
+    a comparison that does not list exactly the pull request's `changed_files`, or a pull request of more than 300, is read from `/files` as before, and so is one whose identity has no right to the `contents` (#3069).
+    Each question names `right_age`, the seconds since GitHub answered the read it replaces to the same token in the same repository (`github.rights`, #3069): GitHub's own answer, a `304` included, is the only proof of the account's right, and a refusal ends it.
+    Without one the hub answers `access`, the read goes to GitHub, and that answer is the next proof; the hub takes one of at most 600 seconds.
     `github.list_reviews` takes the head and GitHub's reviews from the mirror (`.../pulls/{number}/reviews`, S9c).
     Each part the hub does not answer is read at GitHub as described above; `projecting` is asked again after 1 s and 2 s first.
 - Type: `github.create_branch`

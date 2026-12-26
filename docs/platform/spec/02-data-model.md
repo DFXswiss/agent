@@ -1523,9 +1523,11 @@ The backup exports none of them: a restored hub projects its audit again.
     `params_event_id` NULL, `result_event_id` NULL, `created_at` (session request time), `decided_at`, `started_at`, `finished_at`, `executor_id` NULL (hub migration `20261210111730_central_executor`; partial indexes `operation_executor_open` (`executor_id`,`decided_at`) WHERE open and `operation_routed` (`device_id`,`decided_at`) WHERE `executor_id` IS NOT NULL;
     for the field `routed` of the desired state `operation_routed_open` (`device_id`,`decided_at`,`id`) WHERE routed and open and `operation_routed_finished` (`device_id`,`finished_at`) WHERE routed, built concurrently, hub migration `20261216141431_operation_routed_window_indexes`)
     for the search of the job `operations.expire` the partial index `operation_unstarted` (`created_at`,`id`) WHERE `state` IN (`received`,`accepted`), built concurrently, hub migration `20261224193351_operation_unstarted_index`;
-    `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL, both or neither (check `operation_handover_boot`, hub migration `20261216063512_operation_handover`)
+    `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL, both or neither (check `operation_handover_boot`, hub migration `20261216063512_operation_handover`);
+    `mirror_target` bytea(32) NULL (check `operation_mirror_target`, hub migration `20261226231600_operation_mirror_target`)
   - Notes: `executor_id`: the central executor the hub routed an accepted credential operation to (ADR-538 step P1, 03-api.md §8.3); NULL: the session's device executes it.
-    `boot_key`, `boot_sig`: the session's boot key and the device's signature over it that a registration names with its hand-over (ADR-538 §4b point 1, 03-api.md §8.3), set with the row and never changed; the hub only stores, compares and hands them on; NULL without a hand-over
+    `boot_key`, `boot_sig`: the session's boot key and the device's signature over it that a registration names with its hand-over (ADR-538 §4b point 1, 03-api.md §8.3), set with the row and never changed; the hub only stores, compares and hands them on; NULL without a hand-over;
+    `mirror_target`: the digest of what a reading GitHub operation reads, set with the row and never changed; the mirror answers the operation for that alone (ADR-2032 S9, #3069); NULL for every other operation and from a runner before `limits.api` 15
 - Table: `operation_transition` [AO]
   - Columns: (`operation_id`,`seq`) PK, `state`, `error_code`, `at`, `by_id`
 - Table: `child_prompt` (migration `0104_child_prompts`)
@@ -1789,7 +1791,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `gh_delivery_gap` **(new, ADR-2032 S1a)**
   - Columns: `id` bigint identity PK, (`hook`, `delivery_id`) unique, `event` NULL, `action` NULL, `http_status` (GitHub's recorded answer of the route, 0 to 999; 0: no answer), `reason` (`failed`, `signature`, `unstored`, `request`, `owner`, `size`), `delivered_at`, `listed_at`;
     `closed_at` NULL, `closed_by` NULL (`stored`, `settled`, `expired`, `import`); partial indexes of the open gaps by hook and reason and by hook and `listed_at` (`failed`, `unstored`): every read of the job and the route goes by `hook`;
-    since #3069 `gh_delivery_gap_lost` (`event`, `delivered_at`) of the deliveries never stored but those of another owner, for the reads of a session's operations (`agent_hub.ghmirror.sessionread.LOST`, hub migration `20261226231500_github_mirror_lost_facts`)
+    since #3069 `gh_delivery_gap_lost` (`event`, `delivered_at`) of the deliveries never stored but those of another owner, for the reads of a session's operations (`agent_hub.ghmirror.losses`, hub migration `20261226231500_github_mirror_lost_facts`)
   - Notes: one row per delivery GitHub lists that the hub does not hold (hub migration `20261222182000_github_delivery_ledger`): a refusal the route keeps (`request` `400`, `owner` `403`, `size` `413`) is closed `settled` at once;
     `failed`, `signature` and `unstored` (a listed answer `2XX` the hub does not hold) stay open until the delivery is stored (`stored`), is older than GitHub's three days (`expired`) or an import replaces it (`import`);
     appended once and `closed_at`/`closed_by` set once, never deleted (E-66, class `kept`): the writer may update only those two columns (a column grant); not exported (no org's data)

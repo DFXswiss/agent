@@ -6313,6 +6313,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kept` only for an operation of exactly that session of the core organization on the asking device whose type the read serves, for a listed coordinated core repository.
     Also only while the reader's state is at most 120 s old, every delivery of the repository is in the mirror, reader and mirror name the same state, draft, head and base, and the session's task has no write running or finished after the reader's time less 5 s.
     Since #3069 also only while the reader names the same title, and GitHub lists no `pull_request` delivery since that state which the hub never stored (`hub.gh_delivery_gap`, else `incomplete`).
+    Since #3069 this and the two lists below also only once the ledger compared every webhook with GitHub's list after the newest delivery of the pull request the mirror holds arrived (else `not_current`, for about 30 seconds).
+    Since #3069 every route below `github-mirror` answers an operation that has not finished, and only for the repository and the number or ref its registration named (`mirror_target`, section 8.3); anything else is `access`.
+    Every one of them also takes `right_age`, the seconds since GitHub itself answered the read this answer replaces, in this repository, to the operation's identity; without it, or above 600, the answer is `access` and the device reads GitHub (#3069).
     `reason` `session`, `access`, `scope`, `not_current`, `projecting` (a delivery is stored and not in the mirror yet: the device asks again shortly with `through`, the last such delivery the answer names), `incomplete` or `written` otherwise; the device then reads GitHub as before (`agent_runner.github.mirror`).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` or `operation` `400 request_invalid`.
     Read audit `read.device.github_mirror_pull`
@@ -6336,13 +6339,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kept` under the rules above, and only while the mirror's state and counts of the commit equal the pull reader's; needs the switches `github_mirror` and `github_mirror_checks_model`.
     `incomplete` for a commit that is neither the head of an open pull request nor the tip of a listed branch, for a branch of a fork, and for a head without any check unless the reader found none and the mirror holds the delivery that opened the pull request.
     For a full SHA only a re-run or a started workflow of the session's task counts as `written`.
+    `incomplete` too while a workflow run of the commit runs again, or runs without an unfinished check run held, and while GitHub lists a delivery of checks since the commit's first fact which the hub never stored: the old green result may stand (#3069).
     For a number or a branch name `projecting` while a stored `push` or `pull_request` of the repository waits for the reader, which may name the head before (#3069).
     Read audit `read.device.github_mirror_checks`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/actions/runs?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
   - Right: device:wg
   - Request → Response: as above → `{kept:true,head_sha,as_of?,total,runs:[{id,name,event,status,conclusion,run_attempt,html_url,failed}]}` or `{kept:false,reason,through?}`.
     The newest 20 workflow runs of the commit; `total` counts all of them, `failed` whether a finished check run of the run did not succeed, so the device asks GitHub for the jobs of those runs alone.
-    `incomplete` for a head without any check, whose run may wait for an approval or have failed before its first job, and while GitHub lists a `workflow_run` delivery since the oldest shown run began which the hub never stored (#3069).
+    `incomplete` for a head without any check, whose run may wait for an approval or have failed before its first job, and for a run without a known beginning (#3069).
     Read audit `read.device.github_mirror_runs`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls?session=<id>&operation=<id>&base=<ref>&direction=<d>&page=<n>&per_page=<n>` **(ADR-2032 S9b, #3054)**
   - Right: device:wg
@@ -7051,7 +7055,7 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo}}`
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?}`
 →`{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted,decides?}|{refused},local_ci_record?:{accepted,post?}|{refused},release_record?:{accepted,post}|{refused},notice_record?:{accepted}|{refused},pull_page?:{prefix}}`
 (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
@@ -7191,6 +7195,9 @@ The page address of a pull request (pull request #2279, `agent_hub.operations.pu
 With the switch off, absent or of any other value the registration is the one it was before the change.
 An accepted one is answered `pull_page:{prefix}` - the hub's public address, `/github/`, the repository as the hub keeps it and `/pull/` - while the switch `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization (one probe of `hub.core_repo`), also on a repetition; otherwise, and to a registration without the fact, the answer names nothing of it.
 The runner puts that address with the number first in the text it writes; no registration is refused for the fact.
+What a reading operation reads (ADR-2032 S9, pull request #3069): a `github.get_pull_request`, `github.list_reviews`, `github.get_checks`, `github.list_pull_requests` or `github.get_job_logs` with `number` or `ref` that passed names `mirror_target`, sent only to a hub with `limits.api` 15 (the device state's `limits.api` is 15 since this change).
+It is the SHA-256 in hex of the repository in lower case, a line feed, `number`, `ref` or `repository`, a line feed, and the number, the ref or nothing: a digest, because the hub never sees the parameters.
+The hub keeps it with the operation (`hub.operation.mirror_target`) and its mirror answers the operation for that object alone (section 6.1); the field with another type is `request_invalid`, and a registration without it is decided as before.
 The switch of the finding classes (ADR-2294): the device state names it as `limits.finding_classes`, true while the switch `finding_classes` is on, read from the hub's switches without a statement; the device's copy of the guard reads the review comments with it, and absent (an older hub) it is off.
 The switches of the session rules (`docs/platform/pull-request-records.md`): the device state names `limits.pull_records`, `limits.task_todos`, `limits.records_decide` and `limits.pull_records_all_repositories` in the same way.
 With `limits.finding_classes` the runner names those that are exactly true in `harness.rule_switches` of every session start (`agent_runner.rules.switches`); absent (an older hub) each is off.

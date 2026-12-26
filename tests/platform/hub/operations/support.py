@@ -121,6 +121,7 @@ class Ops:
         merge_target: Json | object | None = LABELS_UNTOUCHED,
         ready_target: Json | object | None = LABELS_UNTOUCHED,
         pull_page: Json | None = None,
+        mirror_target: str | None = None,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -169,6 +170,8 @@ class Ops:
             body["ready_target"] = ready_target
         if pull_page is not None:  # PR-2279: only where a test names it
             body["pull_page"] = pull_page
+        if mirror_target is not None:  # ADR-2032 S9: only where a test names it
+            body["mirror_target"] = mirror_target
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:

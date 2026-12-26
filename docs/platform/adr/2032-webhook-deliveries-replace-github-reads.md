@@ -344,12 +344,22 @@ Amended on 2026-12-26 (#3069), after a review of #3054: the hub sends five more 
 
 - A list with an edited review: GitHub keeps the submission time of an edited review, so no order of its texts is known (`gh_review.edited`).
 - A read whose event GitHub lists as delivered and the hub never stored (`hub.gh_delivery_gap`), since a later delivery hides the gap from the comparison of the times.
-  The ledger lists such a gap about every 30 seconds, and only while the switch `github_delivery_ledger` is on; in between, a lost delivery that a later one of the same pull request follows is not seen.
+  The ledger compares about every 30 seconds, and only while the switch `github_delivery_ledger` is on; so a pull request, its comments and its reviews are answered only once it compared after their newest delivery arrived.
 - The runs of a head without any check run: a run that waits for an approval or failed before its first job has none.
 - The checks of a branch or a pull request while a delivery that moves its head waits for the reader.
 - A change up to 5 seconds after a delivered one: the slack between GitHub's clock and the hub's is 1 second now.
 
-A draft whose two reviews are clean by the visual carry takes its checks from GitHub, like one whose reviews name its head.
+- A commit whose checks run again, or whose workflow runs without an unfinished check run held: the old green result would stand, and both witnesses follow the same deliveries.
+
+A draft whose Review 1 is clean, also by the visual carry, takes its checks from GitHub, since the hub may take it out of draft next.
+
+Amended on 2026-12-27 (#3069), after Review 2 of #3054: the hub answers an operation only with two proofs more.
+
+- The right: that an account sees a repository says nothing about its pull requests, checks or workflow runs, so GitHub's own answer to the replaced read, at most 600 seconds old, is the proof (`agent_runner.github.rights`).
+  The owner's aim is kept: one read per account, repository and kind of read in ten minutes stays at GitHub, and an unchanged one costs nothing of the quota.
+- The object: the registration of the operation names the digest of what it reads (`hub.operation.mirror_target`), and the mirror answers it for that alone.
+
+The comparison of two commits needs the right to the `contents`, which the list of a pull request's files does not; an identity without it reads that list as before.
 
 Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.
 
