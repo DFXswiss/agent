@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T10:42:25Z,137.665,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T10:26:47Z,206.967,2,pass,
+hub/audit,2026-12-26T13:22:27Z,117.692,2,pass,
 
 hub/auth,2026-12-25T12:40:31Z,177.238,4,pass,
 
@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-25T20:19:32Z,381.512,2,pass,
 
 hub/backup: split and memory,2026-12-25T06:03:04Z,276.078,4,fail,2027-01-24T00:00:00Z
 
-hub/basics,2026-12-25T20:23:00Z,250.007,2,pass,
+hub/basics,2026-12-26T13:24:05Z,246.353,2,pass,
 
 hub/billing and costs,2026-12-26T10:49:38Z,139.025,2,pass,
 
@@ -181,7 +181,7 @@ hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
 
 hub/pull request flow,2026-12-25T12:51:38Z,131.032,4,pass,
 
-hub/pulls,2026-12-25T14:51:31Z,170.155,2,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-26T13:26:40Z,212.669,2,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -415,7 +415,7 @@ web core/costs and subscriptions,2026-12-25T12:53:00Z,10.153,4,pass,
 
 web core/crypto and log,2026-12-25T13:36:11Z,14.446,2,pass,
 
-web core/monitoring and release,2026-12-25T15:39:58Z,1.015,2,pass,
+web core/monitoring and release,2026-12-26T13:34:07Z,0.888,2,pass,
 
 web core/net and store,2026-12-25T09:20:03Z,0.766,2,pass,
 
