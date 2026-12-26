@@ -815,7 +815,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "entry_repair": (
             "entity",
-            "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
+            "one per ignored entry of a core repository's lists, 50 open ones among a task's newest 200 (ADR-2778)",
         ),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
