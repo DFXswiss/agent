@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -76,7 +76,7 @@ class Page:
 
     @property
     def writer(self) -> Actor:
-        return self.checkpoints.scene.writer  # type: ignore[no-any-return]
+        return cast(Actor, self.checkpoints.scene.writer)
 
     @property
     def ops(self) -> Ops:
@@ -469,7 +469,7 @@ def test_a_repeated_request_is_the_same_review(page: Page) -> None:
 
 def test_a_review_is_an_ordinary_task_without_a_mode_or_a_link(page: Page) -> None:
     task, session = page.start()
-    assert page.desk.session(session)["device_id"] is not None  # placed at once
+    assert page.desk.session(session)["device_id"] is not None  # placed like every task
     assert page.desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", task) == [(0,)]
     assert page.desk.rows("SELECT count(*) FROM hub.core_pull_task WHERE task_id = %s", task) == [(0,)]
 
@@ -527,7 +527,7 @@ def test_a_closed_pull_request_takes_no_review(page: Page) -> None:
 def test_the_tip_of_main_is_the_one_the_hub_keeps(page: Page) -> None:
     """Without a row of the branch the base GitHub's current merge answer was computed for; without that no start."""
     asked = page.asked()
-    page.desk.execute("DELETE FROM hub.core_branch")
+    page.desk.execute("UPDATE hub.core_branch SET unlisted_at = now()")
     unknown = page.read()
     assert (unknown["base_sha"], [item["can_start"] for item in unknown["reviews"]]) == (None, [False, False])
     assert [item["from_sha"] for item in unknown["reviews"]] == [None, None]

@@ -85,9 +85,7 @@ async def get_release_overview(
 def _reviews(context: HubContext, user: UUID, org: UUID, repo: str, number: int) -> dict[str, Any]:
     switches = context.config.features
     with context.pool.connection() as connection:
-        return review_page.view(
-            connection, org, user, repo=repo, number=number, now=context.clock(), switches=switches
-        )
+        return review_page.view(connection, org, user, repo=repo, number=number, now=context.clock(), switches=switches)
 
 
 @router.get(REVIEWS, auth="browser", right="org:member", read_resource="org.release_reviews")

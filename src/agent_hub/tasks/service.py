@@ -654,7 +654,7 @@ def create_task(
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
     `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
     `_canary_of`) and waits without a device. `release_review`: the task is this review of a release pull request
-    (`agent_hub.release.review_page.start`, `_check_review`), placed at once like every task, without a working mode
+    (`agent_hub.release.review_page.start`, `_check_review`), placed like every task, without a working mode
     and without a link of the pull request."""
     now = context.clock()
     fields_given = ticket or Ticket()
