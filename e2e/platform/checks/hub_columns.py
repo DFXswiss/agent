@@ -97,6 +97,9 @@ CONTENT: dict[str, frozenset[str]] = {
     "codes": frozenset({"ARRAY"}),
     # a list of UUIDs (`uuid[]`): no text to check, like `uuid` (`codes` would compare a uuid with the token pattern)
     "uuids": frozenset({"ARRAY"}),
+    # lists of times and of numbers (`timestamptz[]`, `float8[]`: the figures of `subscription_newest`): no text either
+    "times": frozenset({"ARRAY"}),
+    "numbers": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
     # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062); the
@@ -135,6 +138,8 @@ release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids
   state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code head_sha:code seen_sha:code
   seen_parents:codes seen_signature:code read_at:time read_error:code error_at:time stopped_at:time created_at:time
   updated_at:time
+release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids wg_id:uuid@ids commit_sha:code
+  state:code reason:code exit_status:number runner_sha:code ordered_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code
@@ -303,7 +308,11 @@ subscription_step: metrics | credential_id:uuid step:number ts:time owner_id:uui
 operator_step: metrics | device_id:uuid label:operator step:number ts:time at:time read:flag general:number
   fable:number
 subscription_step_fill: metrics | id:number record_id:uuid record_bucket:time records_done:flag device_id:uuid
-  label:operator file_bucket:time file_read:time done:flag
+  label:operator file_bucket:time file_read:time done:flag newest_record:uuid newest_owner:uuid
+  newest_records_done:flag newest_device:uuid newest_label:operator newest_done:flag
+subscription_newest: metrics | credential_id:uuid owner_id:uuid at:time starts:times general:numbers fable:numbers
+operator_newest: metrics | device_id:uuid label:operator read:flag at:time starts:times general:numbers
+  fable:numbers
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time

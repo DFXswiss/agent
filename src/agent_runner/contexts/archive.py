@@ -34,8 +34,9 @@ the host):
   conversation is recognised (review no. 11). Anything else is `ArchiveInvalid` with the tarsafe code or
   `context_invalid`.
 - `compress_chunks(source, emit)`: gzip (level 6) of the archive, cut into pieces of exactly `PIECE_BYTES` (the last
-  one shorter) that `emit(index, piece)` receives one after the other; memory stays bounded by two pieces and every
-  byte is copied a bounded number of times (review no. 8).
+  one shorter) that `emit(index, piece)` receives one after the other; memory stays bounded whatever the
+  size of the archive - a few copies of the compressed bytes of one read (`READ_BYTES`, 1 MiB) and of one piece - and
+  every byte is copied a bounded number of times (review no. 8).
 - `Inflater`: the inverse, chunk by chunk into a file, refusing more than `archive_bytes(limits)` of archive - the
   content limits plus `ENTRY_OVERHEAD_BYTES` for each entry the limits allow (tar header, PAX records of a long path
   and link target, padding; review no. 21) - and a stream that is not complete gzip (`context_invalid`).
