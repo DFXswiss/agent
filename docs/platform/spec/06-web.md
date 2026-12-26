@@ -1944,7 +1944,7 @@ amber half-ring and dot for answer/person/merge/decision, blue quarter-ring for 
 green outlined check for result, red filled cross for stuck, and dark filled check for closed.
 A missing attention
 record says "Loading…" without a mark.
-Empty state explains how to create a task.
+The empty state says that there is no task yet; how to create one stands behind the i symbol (§12.3c, C15).
 Details: `decisions/KOR-32.md`.
 
 **Situation filter.**
@@ -2459,6 +2459,7 @@ A merged pull request shows the branches of its repository's release flow as a s
 A reverted pull request names the pull request that took it back.
 The cards stand on their own page, so the rows of the tab keep their state word and conflict state; the tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
 The task's agent, its placement, the agent combination, the GitHub identity, the profile and the working modes are the card "Agent" (§5.2b); "Analysis" is a word of the head's sub-line; the task menu stays in the head.
+What each working mode does that a person can switch on there stands behind the i symbol beside the choice (§12.3c, C15).
 Every value is the hub's answer; the client derives no state of its own.
 The page reads the glance when it opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
 A later read that fails keeps the last answer and says so below the head with "Try again".

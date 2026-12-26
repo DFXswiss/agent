@@ -460,12 +460,12 @@ describe('the settings of a topic', () => {
     });
     mount(u, settings(u));
     await read();
-    // a list that offers nothing usable is said on the page with what to do; what a list does stands behind the (i)
+    // a list that offers nothing usable is said on the page with what to do; what becomes of it stands behind the (i)
     expect(screen.getByTestId('topicconfig.types.fallback')).toHaveTextContent(
       'offers only archived types, so all built-in and live own types are offered. Offer a type that is not archived',
     );
     expect(screen.queryByTestId('topicconfig.types.default')).toBeNull();
-    expect(explained('topicconfig.types.info')).toContain('in this order');
+    expect(explained('topicconfig.types.info')).toContain('The list below is kept but does not apply now.');
   });
 
   it('applies an action to the list the hub holds right before the write, never to the read of the page', async () => {

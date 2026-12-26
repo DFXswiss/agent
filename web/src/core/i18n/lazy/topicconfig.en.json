@@ -37,6 +37,7 @@
   "types.default": "This topic has no list of its own yet.",
   "types.default.info": "Without a list of its own, the topic offers the built-in types and every live own type. Your first change here starts its own list.",
   "types.fallback": "The list of this topic offers only archived types, so all built-in and live own types are offered. Offer a type that is not archived to use the list again.",
+  "types.fallback.info": "The list below is kept but does not apply now. As soon as it applies again, the topic offers only the types offered in it, in this order.",
   "types.hidden": "Hidden",
   "types.archived": "Archived",
   "types.offer": "Offer",

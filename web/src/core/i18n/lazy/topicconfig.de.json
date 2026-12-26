@@ -37,6 +37,7 @@
   "types.default": "Dieses Thema hat noch keine eigene Liste.",
   "types.default.info": "Ohne eigene Liste bietet das Thema die eingebauten Typen und jeden aktiven eigenen Typ an. Deine erste Änderung hier beginnt seine eigene Liste.",
   "types.fallback": "Die Liste dieses Themas bietet nur archivierte Typen an, darum gelten alle eingebauten und aktiven eigenen Typen. Biete einen Typ an, der nicht archiviert ist, damit die Liste wieder gilt.",
+  "types.fallback.info": "Die Liste unten bleibt erhalten, gilt aber gerade nicht. Sobald sie wieder gilt, bietet das Thema nur die Typen an, die in ihr angeboten sind, in dieser Reihenfolge.",
   "types.hidden": "Ausgeblendet",
   "types.archived": "Archiviert",
   "types.offer": "Anbieten",

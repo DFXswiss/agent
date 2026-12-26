@@ -467,6 +467,8 @@ export function TopicSettingsScreen() {
   const { page, entries, notice, held, dialogElement, open, own } = settings;
   const scope = useStore((state) => state.events[org], app.store);
   const value = page.read.value;
+  /** Whether the topic has a list that offers only archived types, so it does not apply. */
+  const fallback = value !== null && value.types.listed && offersLikeNoList(value.types, own);
   const key = topicKey(scope, topic);
   // a sentence of its own for a workflow whose name is missing or cannot be opened here, never a phrase put in for
   // the name
@@ -552,7 +554,9 @@ export function TopicSettingsScreen() {
             <InfoRow
               info={
                 <Info topic={t('topicconfig.types.title')} testId="topicconfig.types.info">
-                  {t(value.types.listed ? 'topicconfig.types.listed' : 'topicconfig.types.default.info')}
+                  {value.types.listed
+                    ? t(fallback ? 'topicconfig.types.fallback.info' : 'topicconfig.types.listed')
+                    : t('topicconfig.types.default.info')}
                 </Info>
               }
             >
@@ -566,7 +570,7 @@ export function TopicSettingsScreen() {
                 {t('topicconfig.types.default')}
               </p>
             )}
-            {value.types.listed && offersLikeNoList(value.types, own) && (
+            {fallback && (
               <p className="text-sm text-theme-text-body" data-testid="topicconfig.types.fallback">
                 {t('topicconfig.types.fallback')}
               </p>

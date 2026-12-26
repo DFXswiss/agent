@@ -440,6 +440,50 @@ describe('workgroup screen', () => {
     );
   });
 
+  it.each([
+    [
+      'en',
+      [
+        'Session 000000a1 has work git does not hold',
+        'A commit does not save files outside a repository: move them into one first, or delete them.',
+        'when the session ends, everything that is not pushed is lost for good, also the files outside a repository',
+      ],
+      'or end the session',
+    ],
+    [
+      'de',
+      [
+        'Session 000000a1 hat Arbeit, die Git nicht hält',
+        'Dateien ausserhalb eines Repositorys sichert ein Commit nicht: Lege sie vorher in ein Repository oder lösche sie.',
+        'Endet die Session, ist alles für immer verloren, was nicht gepusht ist, auch die Dateien ausserhalb eines',
+      ],
+      'oder beende die Session',
+    ],
+  ] as const)('says how to save work git does not hold and what is lost (%s)', async (locale, said, wayOut) => {
+    const { w, one } = await wgWorld();
+    const since = '2026-11-25T10:00:00.000Z';
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: since,
+      state: 'waiting',
+      holds: [{ reason: 'workspace_incomplete', session_id: '01930000-0000-7000-8000-0000000000a1', since }],
+      sessions: [],
+      status: 'held',
+      without_state: [],
+    };
+    const vms = [{ vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade }];
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({
+      devices: [{ device_id: w.others.dev1.id, online: true, vms }],
+    }));
+    mount(w, at, `/o/${w.org}/workgroups`, {}, locale);
+    const hold = await screen.findByTestId('workgroups.vm-switch.hold');
+    expect(hold).toHaveAttribute('data-reason', 'workspace_incomplete');
+    for (const words of said) expect(hold).toHaveTextContent(words);
+    // the end of the session is no equal way out of unsaved work
+    expect(hold).not.toHaveTextContent(wayOut);
+  });
+
   it('says loading before the log and not found for a non-member', async () => {
     const { w } = await wgWorld();
     mount(w, at, `/o/other/workgroups`);
