@@ -186,8 +186,9 @@ def test_the_first_page_names_the_total_when_asked(bench: Bench, monkeypatch: py
     for value in ("yes", ""):
         refused = scene.reader.browser.get(path, params={"total": value}, extensions=NOT_CONTRACT)
         assert (refused.status_code, refused.json()["detail"]["pointers"]) == (400, ["/total"]), value
-    empty = scene.reader.browser.get(path, params={"limit": ""}, extensions=NOT_CONTRACT)
-    assert (empty.status_code, empty.json()["error"]) == (400, "request_invalid")
+    for name, value in (("limit", ""), ("limit", "1" * 4301), ("before", "")):
+        refused = scene.reader.browser.get(path, params={name: value}, extensions=NOT_CONTRACT)
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), (name, value[:9])
 
 
 def test_a_session_agent_neither_creates_targets_nor_signs() -> None:

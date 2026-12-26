@@ -7,8 +7,9 @@ instead (`page`), in the order of the overview, at most `limit` entries behind t
 checks also says whole what a person confirms there: the open checks, the exception and the lock (`overview._page`).
 
 The cursor is the sort key of the last entry (`key`), not its position: an entry that comes or goes between two pages
-moves no other one out of the reader's sight. It belongs to no pair of head and base; the answer names its pair, so a
-reader sees when a page is of another one.
+moves no other one out of the reader's sight. A check whose state changes between two pages changes its own key: it may
+come twice or, once it stands before the cursor, on no later page. The cursor belongs to no pair of head and base; the
+answer names its pair, so a reader sees when a page is of another one.
 """
 
 from __future__ import annotations
@@ -57,6 +58,8 @@ def asked(part: str | None, before: str | None, limit: str | None) -> Asked | No
         raise HubError("request_invalid", detail={"pointers": ["/part"]})
     if part is None and limit is None:
         return None
+    if limit is not None and len(limit) > len(str(LIST_MAX)):  # Python does not convert thousands of digits
+        raise HubError("request_invalid")
     count = parse_count(limit, LIST_DEFAULT, 1, LIST_MAX)
     return Asked(count, part, None if before is None else _cursor(before))
 

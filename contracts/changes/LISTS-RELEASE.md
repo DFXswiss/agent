@@ -34,7 +34,8 @@ The bound of 300 checks of the whole answer stays.
 - A page is ordered as the overview: the pull requests newest first, the migrations by series and name, the switches by name, the checks worst first.
 - `next_before` is the key of the last entry, not its position, so an entry that goes between two pages hides no other one.
 - A page names its `head` and `base`; when they differ from those of the page before, the release moved and the list starts anew.
-- A check that got worse between two pages may stand before the cursor; `open` of every page of the checks always names it.
+- A check whose state changes between two pages changes its place: one that got better may come a second time, one that got worse or is new may stand before the cursor and come on no later page.
+  Every page of the checks carries `open` and `checks_state` as they are at that moment, so an open check is named there; while `checks_state` is `unclear`, as with more than 50 open checks, `open` is empty.
 - The hub keeps the newest 1000 pull requests of a release: the pages of `pulls` end there, while `total` counts all of them.
 
 ## Order of the releases

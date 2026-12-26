@@ -249,7 +249,9 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
         ({"part": "checks", "limit": ""}, None),
         ({"limit": "0"}, None),
         ({"part": "checks", "limit": "201"}, None),
+        ({"limit": "1" * 4301}, None),  # Python refuses to convert it: once a 500
     ],
+    ids=lambda value: str(value)[:60],
 )
 def test_a_malformed_parameter_is_refused(
     checkpoints: Checkpoints, params: dict[str, str], pointers: list[str] | None

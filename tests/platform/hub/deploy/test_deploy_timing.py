@@ -21,6 +21,7 @@ import pytest
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
 from agent_hub.deploy import entries
+from agent_hub.deploy.targets import TOTAL_MAX
 from agent_hub.http import limits
 from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
@@ -159,6 +160,8 @@ def test_every_route_of_the_deploy_targets_and_the_mailbox_stays_below_100_ms(
         "PUT /v1/deploy-targets/{id}/status": entry_reset("status"),
         "POST /v1/deploy-targets/{id}/signatures": signature_reset,
     }
+    # the count reads to its bound, past which `total` says only that there are more
+    assert timed.routes["GET /v1/workgroups/{wg}/deploy-targets (total)"]()["total"] == TOTAL_MAX + 1
     measured = {name: timed.measure(name, calls=CALLS) for name in timed.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
