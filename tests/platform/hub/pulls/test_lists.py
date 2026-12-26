@@ -517,7 +517,7 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene) -> 
     found = _rows(held, "develop", TESTS)
     assert len(found) == 1500
     assert {row[0] for row in found if row[-1] is None} == {row.entry for row in turns[-1]}
-    assert read == [lists.BATCH] * 4
+    assert read == [lists.BATCH] * (1000 // lists.BATCH)  # the 500 rows of each of the first two turns
 
 
 # --- the time of the statements ------------------------------------------------------------------------------------

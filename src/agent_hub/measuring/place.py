@@ -92,13 +92,16 @@ def _admits(job: store.Job, free_percent: int, hosted: Mapping[str, Hosted], cla
     )
 
     def admitted(candidate: Any) -> bool:
+        vm_class = classes.get(candidate.device_id)
+        if vm_class is None:  # it hosts no measuring VMs
+            return False
         there = hosted.get(candidate.device_id, Hosted((), (), ()))
         if job.kind == rules.TIME:
             if there.kinds or candidate.load is None or candidate.load.score > QUIET_SCORE:
                 return False
         elif rules.TIME in there.kinds:
             return False
-        capacity, vm_class = candidate.capacity, classes[candidate.device_id]
+        capacity = candidate.capacity
         if vm_size.takes_budget(job.cores, vm_class):
             return not taken and not there.kinds and capacity.vm_memory_used_mib == 0
         budget = capacity.vm_memory_budget_mib
