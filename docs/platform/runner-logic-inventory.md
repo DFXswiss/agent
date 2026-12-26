@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 89 | 205 |
 | total | 424 | 69 | 107 | 600 |
 
-600 items in 996 modules; 495 modules decide nothing (their line in the module table names why).
+600 items in 997 modules; 496 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -102,6 +102,7 @@ On 2026-12-24 #2347 (pull request records) added eight module lines: the two leg
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
+On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the module line of `src/agent_runner/workvm/placed_target.py`, which names no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1900,9 +1901,9 @@ covers that.
 - ID: GA-06
   - Risk: medium
   - Verdict: moves
-  - Kind: local-state, threshold, schedule
-  - Where: `src/agent_runner/github/archives.py` `plain` (130), `trim` (111), `name_of` (67), constants (40-43)
-  - Decides: whether a commit's tarball is downloaded or taken from the device's kept copy, which kept files are evicted (LRU above 8 GiB), and the 512 MiB / 100 000 members refusal (`size_exceeded`).
+  - Kind: threshold
+  - Where: `src/agent_runner/github/archives.py` `plain`, constants
+  - Decides: the 512 MiB / 100 000 members refusal (`size_exceeded`); the cache on the device's disk is gone since 2026-12-26 (rule E-96).
   - Package: WP-27
 - ID: GA-07
   - Risk: medium
@@ -2953,7 +2954,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/workvm/records.py` `ready_image` (323); `manager.py` `WorkVms.image_check` (2033); `image.py` `freshness` (147), `own_tag` (154), `retire_superseded` (360), `Builder.build` (236); `service.py` `Bases` (440), `default_template` (538)
-  - Decides: clones from the newest `ready` image of the device's own registry, uses an outdated image "all the same" with only an alarm, takes the content from the device's own `images/` tree or `WORKVM_TEMPLATE`, and keeps the two newest.
+  - Decides: clones from the newest `ready` image of the device's own registry, uses an outdated image "all the same" with only an alarm, takes the content from the device's own `images/` tree or `WORKVM_TEMPLATE`, and keeps only the newest (since 2026-12-26; before that the two newest).
   - Package: WP-03
 - ID: WV-30
   - Risk: medium
@@ -3182,8 +3183,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: policy-check, admit, local-state
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175), `Inbox._note`
-  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked for again for a missing key (local state `Inbox.missing`, `generation`, `asked`).
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._handled`, `Inbox._commit`, `Inbox._page` (175), `Inbox._note`
+  - Decides: Whether an event of the hub is accepted, rejected (audited; a pull's cursor advances), passed (seen before), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked again for a missing key (local state `Inbox.missing`, `generation`, `_Refresh`).
   - Package: -
 - ID: MI-20
   - Risk: medium
@@ -3894,7 +3895,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, choose
   - Where: `src/agent_runner/vm/golden_cleanup.py` `GoldenCleanup.run_pass` (61), `GoldenCleanup.unused` (80)
-  - Decides: every 10 min the retired goldens no VM uses are deleted, except the current and the previous one.
+  - Decides: every 10 min the retired goldens no VM uses are deleted, each once two passes found it so.
   - Package: WP-02
 - ID: VM-50
   - Risk: low
@@ -4529,7 +4530,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule
   - Where: `src/agent_runner/reconcile/engine.py` `Engine.loop`, `Engine.run_once`
-  - Decides: that the desired state is fetched every 30 s, on every hint and after every reconnect, and in which order the steps run (a failed step halts the run).
+  - Decides: that the desired state is fetched every 30 s, on every hint and after every reconnect, and in which order the steps run (a failed step halts the run); that the steps up to the sessions of the next run do not wait for the later steps of the run before it.
   - Package: -
 - ID: VM-20
   - Risk: low
@@ -4565,6 +4566,20 @@ covers that.
   - Kind: measure-decide
   - Where: `src/agent_runner/vm/golden_switch.py` `GoldenSwitch._still_free` (389); `src/agent_runner/vm/lifecycle.py` `VmManager.active_agents` (445)
   - Decides: that a VM in which an agent unit of a live session runs is not stopped.
+  - Package: -
+- ID: VM-59
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/vm/diskfit.py` `Figures.room_mib`, `reserve_mib`, `start_gib`; `src/agent_runner/vm/pool.py` `Pool.disk_room_mib`
+  - Decides: that a VM whose start does not fit into the measured free space less the reserve is not made (the hub's formula and constants).
+  - Package: -
+- ID: VM-60
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._turn`, `VmManager._room_turn`, `VmManager._join`
+  - Decides: that a start waits 30 s at most for its turn (then it goes back to the hub) and 30 s for a VM another start of its workgroup is making (then it makes its own).
   - Package: -
 - ID: VM-40
   - Risk: low
@@ -5285,6 +5300,8 @@ covers that.
   - Items: CT-24
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
+- Module: `src/agent_runner/contexts/leaving.py`
+  - Items: none - takes the due checkpoint and passes on the hold reasons of `store.checkpoint_holds` before a move
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/obligations.py`
@@ -5368,6 +5385,18 @@ covers that.
   - Items: none - format (`KINDS` list)
 - Module: `src/agent_runner/crypto/dedupe.py`
   - Items: CR-58
+- Module: `src/agent_runner/crypto/deploy/__init__.py`
+  - Items: none - copy of the hub's deploy package marker (format)
+- Module: `src/agent_runner/crypto/deploy/approval.py`
+  - Items: none - copy of the hub's reader checks of a deploy mailbox, used by `deploy pending` and `deploy sign` (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/gate.py`
+  - Items: none - copy of the hub's port of the deploy gate's request parser (format)
+- Module: `src/agent_runner/crypto/deploy/mailbox.py`
+  - Items: none - copy of the hub's deploy mailbox entry format (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/record.py`
+  - Items: none - copy of the hub's sealed deploy target record format (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/vectors.py`
+  - Items: none - test vectors only (copy of the hub's deploy mailbox vector section, crypto)
 - Module: `src/agent_runner/crypto/deploysig/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/crypto/deploysig/sshsig.py`
@@ -5832,6 +5861,8 @@ covers that.
   - Items: EB-04, EB-06
 - Module: `src/agent_runner/loki/window.py`
   - Items: EB-05
+- Module: `src/agent_runner/loopselect.py`
+  - Items: none - the event loop's selector looks a file object up by its descriptor (process mechanics)
 - Module: `src/agent_runner/mac/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/mac/billing_vms.py`
@@ -6648,6 +6679,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/vm/capacity.py`
   - Items: VM-01, VM-02, VM-03, VM-06
+- Module: `src/agent_runner/vm/claims.py`
+  - Items: none - in-process locks: who works on which VM now
 - Module: `src/agent_runner/vm/cli.py`
   - Items: VM-30
 - Module: `src/agent_runner/vm/cli_cordon.py`
@@ -6661,8 +6694,7 @@ covers that.
 - Module: `src/agent_runner/vm/device_class.py`
   - Items: none - keeps the class the hub names for the device and restarts the daemon to size every VM with it
 - Module: `src/agent_runner/vm/diskfit.py`
-  - Items: none - measures and reports only: the free bytes per volume and what each disk may still take (its
-    nominal size less what it provably wrote on its own); the hub computes the room and decides (rule E-76, #1855)
+  - Items: VM-59
 - Module: `src/agent_runner/vm/extensions.py`
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
@@ -6678,7 +6710,7 @@ covers that.
 - Module: `src/agent_runner/vm/hostload.py`
   - Items: none - measures the device's CPU and RAM use; the hub computes the score (physics)
 - Module: `src/agent_runner/vm/lifecycle.py`
-  - Items: VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35
+  - Items: VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35, VM-60
 - Module: `src/agent_runner/vm/lima.py`
   - Items: VM-19, VM-20
 - Module: `src/agent_runner/vm/on_demand.py`
@@ -6755,6 +6787,8 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/placed_target.py`
+  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
 - Module: `src/agent_runner/workvm/reconcile.py`
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
@@ -6763,8 +6797,12 @@ covers that.
   - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) as sealed, numbered records between the two devices and decides nothing: where the VM runs is the hub's placement (transport, format)
   - `ATTEMPTS` (transport): the source reopens a broken stream for the same call under its ID, which the target runs at most once and answers again from its kept result, so a repetition never repeats an effect and is no retry policy
   - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
-  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
+  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for the next record of its answer before it counts the stream as broken
   - `IDLE_SECONDS` (transport): how long the source keeps the calls stream open after the last call answered, so the calls of one tool call share a stream and an idle session holds no place of a device socket
+  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent) before the start counts as failed; it is never repeated
+  - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
+  - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
+  - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/resultfiles.py`

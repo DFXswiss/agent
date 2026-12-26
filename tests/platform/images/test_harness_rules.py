@@ -421,7 +421,11 @@ MANDATORY = [
     "touches no row by itself: a check names it as a hint and turns nothing red.",
     "Markdown, and a merge of the base into your branch, touch no row;",
     "On the finished state of your change and before Review 1: run, enter the rows, push,",
-    "In a test VM with `test.run`, never on a GitHub runner, one run at a time.",
+    # ADR-2968: or on one GitHub runner through the workflow for exactly these runs, on a person's order
+    "In a test VM with `test.run`, or on one GitHub runner through the workflow the repository has for exactly these"
+    " runs (in DFXswiss/agent `due-tests.yml`), one run at a time.",
+    "A person starts that workflow, or you on a person's order; never start it by yourself, and never a whole suite in"
+    " its place.",
     "Each run is complete in itself:",
     # one heavy run at a time per pull request, on one runner or in one test VM
     "**At most one heavy run at a time per pull request.**",
@@ -1091,17 +1095,24 @@ SWITCHED = {
     ],
     "hub_self_merge": [
         "Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class:",
-        "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
-        "Into `develop` of DFXswiss/agent the hub takes a draft out of draft on a clean Review 1 and green checks"
-        " alone, also while your session still works, and where records decide it merges on a clean Review 1 record",
+        "The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the"
+        " organization created",
+        "Every other pull request waits `not_admin`, whatever its setting, its class or the mode say, and a person"
+        " merges it:",
+        "The hub also takes an admin's finished draft out of draft once both reviews are recorded at its head without a"
+        " merge blocker, and merges it at once, also while your session still works:",
+        "Into `develop` of DFXswiss/agent the hub takes an admin's draft out of draft on a clean Review 1 and green"
+        " checks alone, also while your session still works, and where records decide it merges on a clean Review 1"
+        " record",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
         " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
         "The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every"
         " condition holds on exactly its current head:",
-        "While the hub merges by itself, every finished pull request into `develop` of a listed, coordinated core"
-        " repository is one the platform merges by itself, except those that stay with a person below.",
-        "While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs"
-        " no such request:",
+        "While the hub merges by itself, every finished pull request of an admin into `develop` of a listed,"
+        " coordinated core repository is one the platform merges by itself, except those that stay with a"
+        " person below.",
+        "While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository that a"
+        " task of an admin of the organization created needs no such request:",
     ],
     "pull_records_outside_hub": [
         "The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): once the Review 1 record"

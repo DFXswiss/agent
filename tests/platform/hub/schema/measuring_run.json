@@ -1,0 +1,40 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["head", "text"],
+    ["night", "date"],
+    ["started_by", "uuid"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["stopped_by", "uuid"],
+    ["commit_sha", "text"],
+    ["number", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(repo_id) WHERE (ended_at IS NULL)",
+    "(repo_id, night) WHERE (night IS NOT NULL)",
+    "(org_id, created_at DESC, id DESC)"
+  ],
+  "closed": [
+    ["state", ["listing", "measuring", "entering", "publishing", "done", "failed", "stopped"]]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-2852, migration 20261226105500_measuring_runs: one measuring run of develop of a core repository"
+    ],
+    "writer": [
+      "a run moves from state to state and is never deleted (E-66)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
+    ]
+  }
+}

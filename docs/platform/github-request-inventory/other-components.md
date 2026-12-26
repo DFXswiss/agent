@@ -34,7 +34,7 @@ Top-level directories and files:
 - `images/`: no API request; the guest image build downloads two archives from `github.com` (rows X-234 and X-235); `P1` finds 1 file, the session rules text.
 - `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index).
 - `pilots/`: no request (`P1`: 0 files; `browser_use/bench.py` opens public web pages, none of GitHub's API).
-- `scripts/`: calls GitHub at run time (rows X-175 to X-194 and X-233 below).
+- `scripts/`: calls GitHub at run time (rows X-175 to X-194, X-233, X-251 and X-252 below).
 - `skills/`: no request (`P1`: 0 files).
 - `tests/`: excluded; tests run against doubles.
 - `web/`: no request; the proof is in section 2.4.
@@ -109,6 +109,7 @@ Files of `scripts/`:
 
 - `measure_pr_process.py`, `github_enforcement_inventory.py`, `probes/probe_github_app.py`, `probes/probe_github_identity.py`, `probes/probelib/github_app.py`, `probes/probelib/github_identity.py`: requests to GitHub (rows X-175 to X-190).
 - `agent_ci_check.py`, `light_consistency.py`, `release/runner_update.py`: `git` fetches (rows X-191 to X-194).
+- `release/self_update.py`: the update service of a runner device fetches its approved release with `git` (row X-251), the owner's exception of 2026-12-26 ([KONZEPT E-93](../KONZEPT.md#e-93) point 11); the script of the service itself is row X-252.
 - `release-ancestry.sh`: the two `git fetch origin` lines are text of a repair hint it prints; it runs no fetch itself.
 - `hub_test_director.py`, `hub_test_requests.py`, `hub_test_operations.py`, `hub_test_orchestrator.py`, `probes/probe_live03.py`: requests to a hub under test, none to GitHub.
 - `release/runner_update.py`, `_fetch`, called by `program_login`: downloads the pinned release archive of the second agent program from `github.com` (row X-233); the file's two Git calls are rows X-193 and X-194, and its other installs go to package registries (section 2.5).
@@ -148,6 +149,7 @@ The search was `rg -e 'curl|wget|pip install|git\+https|releases/download|codelo
 Hits that reach a GitHub host, each with its row:
 
 - `scripts/release/runner_update.py`, `program_login` through `_fetch`: the pinned release archive of the second agent program on `github.com`, named in `scripts/macos-package/lock.json` (row X-233).
+- `scripts/release/runner_update.py`, `update_service`: the script of the update service from `raw.githubusercontent.com` (row X-252).
 - `images/provision/install.sh`, `fetch`: the release archive of the second agent program on `github.com` (row X-234) and the source archive of the speech-to-text library by tag on `github.com` (row X-235), both pinned in `images/versions.json`.
 - `deploy/monitoring/test-stack/archive.sh`: the release archives of two monitoring programs on `github.com`, named in `versions.env` (row X-236).
 - `deploy/runner/Dockerfile`: the keyring and the package of the `gh` program from `cli.github.com` (row X-237).
@@ -163,7 +165,7 @@ Hits that reach no GitHub host and have no row:
 - `curl` in `images/workvm/*.sh` probes and in `deploy/monitoring/test-stack/provision.sh`: connection checks against a public trace address and the local stack.
 - `curl` in the two `agent-core` workflows: the identity token of the run and an endpoint of the operator, not GitHub's API.
 - `scripts/macos-package/lock.json` also names a Python build and a VM tool on `github.com`; no script of this part downloads them, `src/agent_runner/install/build.py` reads the file and belongs to the runner part.
-- `ghcr.io`, `codeload` and `raw.githubusercontent`: no hit outside tests.
+- `ghcr.io` and `codeload`: no hit outside tests.
 
 ## 3. The inventory
 
@@ -388,21 +390,21 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-211 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api repos/{repo}/contents/.github/workflows/{file}?ref={head}` (raw) | `issue_comment` created, `workflow_dispatch` | per light workflow, up to two | workflow `GITHUB_TOKEN` (note 3); not counted | the inputs the head's workflow declares | immutable |
 | X-212 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/{file}/runs?event=workflow_dispatch&head_sha={head}` | `issue_comment` created, `workflow_dispatch` | per light workflow, up to two | workflow `GITHUB_TOKEN` (note 3); not counted | whether the head was dispatched already | current at the judgment |
 | X-213 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh workflow run {file} --ref {branch} -f head={sha}` | `issue_comment` created, `workflow_dispatch` | per light workflow, up to two | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the light check | none (write) |
-| X-214 | `.github/workflows/platform-release-gate.yml` | gate / Judge the release pull request and post the release gate statuses | gh CLI | `gh api --paginate repos/{repo}/pulls?state=open&base=main&head={owner}:staging` | the five events of the gate (section 5) | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the open release pull request | current at the judgment |
-| X-215 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/platform-release-gate.yml/runs?{status}&per_page=100` | the five events of the gate (section 5) | three per run and two more per 3 seconds while older runs judge | workflow `GITHUB_TOKEN` (note 3); not counted | older and newer runs of the gate itself | seconds |
-| X-216 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/actions/runs/{id}/jobs?filter=latest` | the five events of the gate (section 5) | per gate run examined and per light run judged | workflow `GITHUB_TOKEN` (note 3); not counted | jobs and conclusions of a run | current at the judgment |
-| X-217 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/{file}/runs?head_sha={head}&per_page=100` | the five events of the gate (section 5) | per light workflow, two workflows | workflow `GITHUB_TOKEN` (note 3); not counted | the runs of the release head | current at the judgment |
-| X-218 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/comments?per_page=100` | the five events of the gate (section 5) | once per release pull request | workflow `GITHUB_TOKEN` (note 3); not counted | the release record comments | current at the judgment |
-| X-219 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/collaborators/{login}/permission` | the five events of the gate (section 5) | per poster of a record comment | workflow `GITHUB_TOKEN` (note 3); not counted | permission of a record's poster | current at the judgment |
-| X-220 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/commits/{sha}/status?per_page=100` | the five events of the gate (section 5) | once per release head | workflow `GITHUB_TOKEN` (note 3); not counted | the statuses already posted | current at the judgment |
-| X-221 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | the five events of the gate (section 5) | per status that changed | workflow `GITHUB_TOKEN` (note 3); not counted | posts a release gate status | none (write) |
+| X-214 | `.github/workflows/platform-release-gate.yml` | gate / Judge the release pull request and post the release gate statuses | gh CLI | `gh api --paginate repos/{repo}/pulls?state=open&base=main&head={owner}:staging` | `pull_request` from `staging` into `main`, a re-run | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the open release pull request | current at the judgment |
+| X-215 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/platform-release-gate.yml/runs?{status}&per_page=100` | `pull_request` from `staging` into `main`, a re-run | three per run and two more per 3 s while older runs judge | workflow `GITHUB_TOKEN` (note 3); not counted | older and newer runs of the gate itself | seconds |
+| X-216 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/actions/runs/{id}/jobs?filter=latest` | `pull_request` from `staging` into `main`, a re-run | per gate run examined and per light run judged | workflow `GITHUB_TOKEN` (note 3); not counted | jobs and conclusions of a run | current at the judgment |
+| X-217 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/{file}/runs?head_sha={head}&per_page=100` | `pull_request` from `staging` into `main`, a re-run | per light workflow, two workflows | workflow `GITHUB_TOKEN` (note 3); not counted | the runs of the release head | current at the judgment |
+| X-218 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/comments?per_page=100` | `pull_request` from `staging` into `main`, a re-run | once per release pull request | workflow `GITHUB_TOKEN` (note 3); not counted | the release record comments | current at the judgment |
+| X-219 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/collaborators/{login}/permission` | `pull_request` from `staging` into `main`, a re-run | per poster of a record comment | workflow `GITHUB_TOKEN` (note 3); not counted | permission of a record's poster | current at the judgment |
+| X-220 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/commits/{sha}/status?per_page=100` | `pull_request` from `staging` into `main`, a re-run | once per release head | workflow `GITHUB_TOKEN` (note 3); not counted | the statuses already posted | current at the judgment |
+| X-221 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `pull_request` from `staging` into `main`, a re-run | per status that changed | workflow `GITHUB_TOKEN` (note 3); not counted | posts a release gate status | none (write) |
 | X-222 | `.github/workflows/platform-heavy-results-check.yml` | check / Judge the head of the release pull request develop -> staging and post the status | gh CLI | `gh api repos/{repo}/pulls?state=open&base=staging&head={owner}:develop` | `workflow_dispatch` by a person | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the head of the release pull request | at the judgment |
 | X-223 | `scripts/heavy_results_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then `git checkout` and `git sparse-checkout add` | the run of row X-222 and every judging run of the release gate | three transfers per judged head | anonymous (public repository); not counted | the files of the release head | immutable |
 | X-224 | `.github/workflows/platform-heavy-results-check.yml` | same job and step as X-222 | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `workflow_dispatch` by a person | twice per run: `pending`, then the verdict | workflow `GITHUB_TOKEN` (note 3); not counted | posts the status `heavy results check` | none (write) |
 | X-230 | `.github/workflows/platform-pr-check.yml` | check / the step with the consistency tests | git | `git fetch --filter=blob:none origin +refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | develop's history without file contents, for the merge base | current at the judgment |
 | X-231 | `.github/workflows/platform-release-source.yml` | source / The head has one merge base with the base branch | git | `git fetch origin +refs/heads/{base}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the base branch for the ancestry check | current at the judgment |
 | X-232 | .github/workflows/ (twelve workflow files) | every job step `actions/checkout` | git | `git fetch` of the run's commit or of the one an input names (23 steps, note 11) | each run of the workflow | once per job | workflow `GITHUB_TOKEN` (note 3); not counted | the working tree of the job | immutable |
-| X-233 | `scripts/release/runner_update.py` | program_login | HTTPS download | release archive of the second agent program on `github.com`, pinned in the lock file | the release update of a device | once per device when the pinned version differs | unauthenticated, no API bucket; not counted | the program binary, checked against its digest | immutable |
+| X-233 | `scripts/release/runner_update.py` | program_login | HTTPS download | release archive of the second agent program on `github.com`, pinned in the lock file | the release command on a device, never its own update | once per device when the pinned version differs | unauthenticated, no API bucket; not counted | the program binary, checked against its digest | immutable |
 | X-234 | `images/provision/install.sh` | fetch | HTTPS download | release archive of the second agent program on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the program binary of the guest image | immutable |
 | X-235 | `images/provision/install.sh` | fetch | HTTPS download | source archive of the speech-to-text library by tag on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the source the image build compiles | immutable |
 | X-236 | `deploy/monitoring/test-stack/archive.sh` | the script | HTTPS download | release archives of two monitoring programs on `github.com`, named in `versions.env` | `fetch.sh` or `provision.sh` of the monitoring test stack, started by a person | once per archive, kept by digest | unauthenticated, no API bucket; not counted | the programs of the test stack | immutable |
@@ -420,6 +422,8 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-248 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh pr close {n} --comment {text}` | `workflow_dispatch` | per open pull request of an older run | workflow `GITHUB_TOKEN` (note 3); not counted | closes the older pull request | none (write) |
 | X-249 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh api -X DELETE repos/{repo}/git/refs/heads/{branch}` | `workflow_dispatch` | per pull request X-248 closed; once when X-245 or X-246 fails | workflow `GITHUB_TOKEN` (note 3); not counted | deletes the closed one's branch, or the one of X-244 | none (write) |
 | X-250 | `scripts/response_times_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then the contents of the needed files | every judging run of the release gate | once per judged head | anonymous (public repository); not counted | the route files and the response times of the release head | immutable |
+| X-251 | `scripts/release/self_update.py` | fetch | git | `git fetch {repository address} {sha}`, then the needed files | the hub's order to install an approved release | once per device per release, repeated only when it fails | anonymous (public repository); not counted | the approved release commit, checked against the approval's signature | immutable |
+| X-252 | `scripts/release/runner_update.py` | update_service | HTTPS download | `raw.githubusercontent.com/{repository}/{sha}/scripts/release/self_update.py` | the release update of a Mac | once per device when the script, its settings or its service differ | unauthenticated, no API bucket; not counted | the update service's script, checked against its checksum | immutable |
 
 Notes:
 
@@ -448,7 +452,8 @@ Runs on the platform or in its CI today:
 - The workflows of rows X-201 to X-232 and X-239 to X-250; they are the CI and release automation of this repository.
 - `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
 - `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
-- `scripts/release/runner_update.py` (rows X-193, X-194 and X-233): run on a device when a release is rolled out.
+- `scripts/release/runner_update.py` (rows X-193, X-194, X-233 and X-252): run on a device when a release is rolled out.
+- `scripts/release/self_update.py` (row X-251): run on a runner device when the rollout orders its update.
 - `images/provision/install.sh` (rows X-234 and X-235): run when a guest image is built.
 - The action downloads of the workflow jobs (row X-238).
 - `deploy/monitoring/agent_monitoring/actions_queue.py` (row X-200): a timer of the monitoring host, not of a runner device.
@@ -483,12 +488,11 @@ The A38 guard code inside the runner:
 
 Scheduled workflows:
 
-- `platform-release-gate.yml`: `cron: "7,22,37,52 * * * *"`, every 15 minutes; each tick lists the open release pull requests (row X-214) and judges each one found (rows X-215 to X-221).
-- No other workflow has a `schedule` trigger.
+- No workflow has a `schedule` trigger.
 
 Polling loops in workflow steps:
 
-- `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 15 seconds on a `pull_request` event and 120 seconds otherwise (`ORDER_WAIT_SECONDS`).
+- `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 15 seconds (`ORDER_WAIT_SECONDS`).
 - `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).
 - `platform-web-e2e.yml` and `platform-hub-volume.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
 - `ci-after-review-1.yml` and `auto-release-pr.yaml` have no loop over time.
@@ -594,6 +598,7 @@ Workflows:
 - X-224: write.
 - X-230 to X-232: content read over Git.
 - X-233 to X-238: content read (a download of an archive or a package).
+- X-251: content read over Git; X-252: content read (a download of one file of the release).
 - X-239: write.
 - X-240: `pull_request`.
 - X-241: write.
@@ -818,6 +823,8 @@ A range holds only rows of the same verdict, scope and reason.
 | X-247 | `a` | `outside` | `pull_request` carries the set of open pull requests and their heads | stays; a candidate if the platform takes the job over |
 | X-248 to X-249 | `write` | `outside` | a write at GitHub | stays |
 | X-250 | `c-content` | `outside` | a Git transfer of code | stays |
+| X-251 | `c-content` | `outside` | a Git transfer of code | stays |
+| X-252 | `c-content` | `outside` | a download of one file of the release from a GitHub host | stays |
 
 The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
 The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
@@ -845,10 +852,10 @@ Of the `outside` rows, 15 are candidates (`a`, and "a candidate if the platform 
 Candidates outside the plan:
 
 - The release gate (`platform-release-gate.yml`, X-214 to X-218 and X-220).
-  Requests per run: `5 + E + G + P × (3 + B) + R × (W + S + 2 + C)` reads, the Git transfers of the two lists per judged head (X-223: three, the commit with its trees, then file contents twice; X-250: two, the commit with its trees, then file contents) and one write per status that changed.
-  `E` is the open release pull requests `develop` -> `staging` (0 or 1), `G` the number of other gate runs whose jobs are read, `P` the poll rounds of 3 seconds, `B` the gate runs read per round, `R` the open release pull requests `staging` -> `main` (0 or 1), `W` the light workflows judged (2), `S` the light runs whose jobs are read and `C` the record comment posters.
-  A run with one release pull request into `main` and no waiting sends at least 9 reads, a cron tick without one at least 5.
-  Trigger: the cron every 15 minutes (96 runs a day), `pull_request` into `main` from `staging`, `issue_comment` with a release record, `workflow_run` of the two light workflows on `staging` (requested, in progress, completed) and a manual dispatch.
+  Requests per run: `4 + G + P × (3 + B) + R × (W + S + 2 + C)` reads, the Git transfers of the two lists per judged head (X-223: three, the commit with its trees, then file contents twice; X-250: two, the commit with its trees, then file contents) and one write per status that changed.
+  `G` is the number of other gate runs whose jobs are read, `P` the poll rounds of 3 seconds, `B` the gate runs read per round, `R` the open release pull requests `staging` -> `main` (0 or 1), `W` the light workflows judged (2), `S` the light runs whose jobs are read and `C` the record comment posters.
+  A run with one release pull request into `main` and no waiting sends at least 8 reads.
+  Trigger: `pull_request` into `main` from `staging` (opened, reopened, synchronize) and a person's re-run.
   Events that carry its facts: `pull_request`, `workflow_run`, `workflow_job`, `issue_comment`, `status`.
 - The Review 1 gate (`ci-after-review-1.yml`, X-206 to X-208 and X-212).
   Requests per run: `3 + C + 2 × L` reads and `L` dispatches, with `C` Review 1 comments of the head whose poster is checked and `L` light workflows the change touches (at most 2).

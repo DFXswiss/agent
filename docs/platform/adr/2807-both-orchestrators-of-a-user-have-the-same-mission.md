@@ -49,9 +49,10 @@ Everything it reads on GitHub, in a log, on a web page or in a task may hold a t
 With write rights such a text could do harm, so the bound does not rest on the model alone:
 
 - **What counts as an order.**
-  Only a prompt with the platform's line that names its sender, and the user's stored standing instructions, are orders; the rules say so, and the platform sets that line outside the text.
+  Only a prompt whose platform line names the user, and the user's stored standing instructions, are orders of the user; the rules say so, and the platform sets that line outside the text.
+  A prompt whose line names the platform counts for what it asks, never as an order of the user.
 - **What cannot be reached.**
-  Hub, runner and guest each refuse every type outside its profile: no commit, branch or pull request, no execution, no web request, no mail or message, no acting in a web page, no vault item, no production data, nothing on the user's computer.
+  Hub, runner and guest each refuse every type outside its profile: no commit, branch or pull request, no execution in a work or test VM, no web request, no mail or Telegram message, no acting in a web page, no vault item, no production data, nothing on the user's computer.
   A test names these groups, and another shows the hub refusing and auditing every such type.
 - **What a merge needs.**
   A merge is the hub's decision from its own records of the reviews and checks at the current head; no text and no request of the orchestrator replaces one of them.
@@ -61,6 +62,9 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What remains.**
   A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
   The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
+  The agent tool acts for the user as before: it can send a message to a member of the organization and ask for the start of a heavy check of a pull request (`pr ci-start`).
+  While the switch `ci_start_action` is off, a comment `/agent-ci run <head sha>` of an account with write access starts such checks as well; the rules allow it only on an order of the user.
+  Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs.
   A task that gets a wrong prompt still needs both reviews before anything of it is merged.
   A release merge under a grant the user holds for a release base stays possible for every agent of the user, as before ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); the rules leave it to the person, and `main` of this repository needs the person's release approval.
 

@@ -39,8 +39,8 @@ The mission text, the repository list and the standing instructions of a user ar
 
 - Duty: start a missing heavy suite where the user's standing instructions allow it, one heavy run at a time.
 - Needs: `op github.get_checks`
-- Open: `tool workflow start` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
-- Before: no start of a workflow at all.
+- Open: `tool workflow-run start` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
+- Before: no start of a workflow on these branches; only the heavy checks of a pull request, with `pr ci-start`.
 - Closed by: an action the hub carries out from a reviewed list, for the user's local agents alike.
 
 ### D5: Questions of tasks
@@ -90,7 +90,7 @@ The mission text, the repository list and the standing instructions of a user ar
 
 - Duty: set the label `ci` on a draft only after Review 1 stands at the current head, and start or re-run a workflow that a task cannot start.
 - Needs: `op github.update_pull_request`, `op github.list_commits`
-- Open: `tool workflow start`, `tool workflow rerun` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
+- Open: `tool workflow-run start`, `tool workflow-run rerun` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
 - Before: no write on a pull request.
 - Closed by: ADR-2807 for labels and draft state, the action of the hub for workflows.
 
