@@ -751,8 +751,8 @@ async def _check_facts(
     waits for by name (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores
     (`checks.IGNORED`, only when there are some, for the governed release alone) and what the link's named checks need
     (`Checked`: `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the
-    module of that name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the working mode
-    `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
+    module of that name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the
+    working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head

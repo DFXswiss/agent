@@ -304,7 +304,8 @@ def test_the_entry_of_the_light_checks_excuses_nothing_but_itself(
     if other in ("pending", "failure"):
         statuses.append({"context": "external", "state": other})
     if other == "run":
-        read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": [run_("check", "failure")]}
+        read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": [run_("check", "failure", ident=21)]}
+        read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = []
     read.answers[f"/repos/{REPO}/commits/{HEAD}/status"] = {"statuses": statuses, "total_count": len(statuses)}
     read.pulls = [pull(**change)]
     assert build(read).facts["mergeable"] is False
