@@ -27,7 +27,8 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
 - `run.close {placement, phase, role}`: the end leaves; the other end gets `run.closed {reason: source_left |
   target_left}`. A device socket that ends closes every transfer it has an end in the same way.
 
-A transfer lasts at most `STREAM_SECONDS` (`run.closed {reason: expired}`); the hub, not a device, bounds it.
+A transfer lasts at most `STREAM_SECONDS`, one of the phase `calls` `CALLS_SECONDS` (`run.closed {reason: expired}`);
+the hub, not a device, bounds it.
 
 The same frames serve every placement, also one whose target is the session's own device: one socket then holds both
 roles, and the frames go back on it with the other role (rule E-92: one device or two makes no difference).
@@ -38,10 +39,11 @@ hub learns only the pairing, the time and the byte count (the audit rows `run_st
 
 **The phase `calls`** (ML-18 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-13): the same frames carry the
 calls of a work VM the hub placed on another device (`agent_hub.workplace`) - the records `call.open`, `call.data`,
-`call.out` and `call.close` of `agent_runner.workvm.remote`, sealed for the placement end to end, so the hub sees
-neither a kind nor a command, only fragments. Its `placement` is a row of `hub.work_placement`, and its ends are checked
-by `agent_hub.workplace.stream.admitted` instead of `admitted` below; everything else - the pairing, the credit, the
-bounds, the audit rows - is the same. The phase exists only while the switch `work_vm_anywhere` is on (`calls` of
+`call.out` and `call.close` of `agent_runner.workvm.remote` and those of its long-lived processes, sealed for the
+placement end to end, so the hub sees neither a kind nor a command, only fragments. Its `placement` is a row of
+`hub.work_placement`, and its ends are checked by `agent_hub.workplace.stream.admitted` instead of `admitted` below; it
+lasts longer (`CALLS_SECONDS`); everything else - the pairing, the credit, the other bounds, the audit rows - is the
+same. The phase exists only while the switch `work_vm_anywhere` is on (`calls` of
 `parse` and `Channels.frame`): off, a frame that names it breaks the form exactly as before the phase existed
 (`FrameInvalid`, the socket closes), without a statement, so switching the switch off ends the calls of every running
 placed VM at their next frame.
@@ -83,6 +85,10 @@ PAIR_SECONDS = 60.0
 STREAM_SECONDS = 3600.0
 """The longest one transfer stays open (a workspace of the largest size at a modest rate; a broken transfer is begun
 again, nothing ran)."""
+CALLS_SECONDS = 24 * 3600.0
+"""The longest one stream of the phase `calls` stays open: it carries the relay of a job's SSH agent as long as the job
+runs, and a relay that is cut is not begun again (`agent_runner.workvm.remote`, "A broken stream"). A day covers the
+longest release of a key (ADR-101, 8 hours) wherever in the stream the job began."""
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 _DATA = re.compile(rf"[A-Za-z0-9_-]{{0,{4 * FRAGMENT_BYTES // 3 + 4}}}")
 
@@ -248,7 +254,8 @@ class Channels:
         if found.timer is not None:
             found.timer.cancel()
         found.timer = asyncio.get_running_loop().call_later(
-            STREAM_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "expired", audit))
+            CALLS_SECONDS if phase == CALLS else STREAM_SECONDS,
+            lambda: asyncio.ensure_future(self._expire(found, "expired", audit)),
         )
         for item in found.ends.values():
             item.sink.offer_data(text("run.paired", placement, phase, item.role))

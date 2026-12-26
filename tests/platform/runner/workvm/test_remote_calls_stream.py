@@ -36,6 +36,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys
 from agent_runner.workvm import calls, jobs, remote
+from tests.platform.runner.workvm.test_remote_processes import AGENT, ECHO, FLOOD, STREAM, Program, drive, until
 from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, tar_of, work
 
 PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
@@ -115,7 +116,9 @@ class Hub:
             target=str(self.target.device_id),
         )
 
-    def placed(self, vm: SimVm, scratch: Path, *, idle: float | None = None) -> remote.RemoteShell:
+    def placed(
+        self, vm: SimVm, scratch: Path, *, idle: float | None = None, spawn: remote.Spawn | None = None
+    ) -> remote.RemoteShell:
         """The placement on both ends: the target serves `vm`, the source's shell reaches it over the stream."""
         source = self.source
 
@@ -123,7 +126,7 @@ class Hub:
             return source.keys if (device, org) == (str(source.device_id), ORG) else None
 
         self.target.calls = calls.Calls(self.target.channel, kem=self.target.kem, peer_keys=peer)
-        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=scratch / "kept")
+        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=scratch / "kept", spawn=spawn)
         key = remote.new_key()
         opener = calls.source_opener(
             source.channel, self.fields(), key, target_kem=self.target.keys.kem, signing=source.signing
@@ -249,6 +252,41 @@ def test_a_socket_that_ends_while_a_wait_is_open_runs_no_command_twice(tmp_path:
     assert [call[3] for call in vm.calls] == ["start", "wait"]
     assert vm.started[JOBS[0]] == 1
     assert hub.hints == 2
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
+def test_a_long_lived_process_runs_over_the_device_sockets(tmp_path: Path, same: bool) -> None:
+    """A screencast nobody reads and the relay of a job on one stream, as on one device: the relay's bytes go both ways
+    and a call is answered while the screencast's window is full; every record of a process is one fragment. The
+    source's socket ends: both are lost, the target ends their processes, and none is started again."""
+    data = bytes(range(256)) * 1200
+
+    async def scene() -> None:
+        hub = Hub(same=same)
+        flood, echo = Program(FLOOD), Program(ECHO)
+
+        async def spawn(argv: Any) -> Any:
+            return await (flood if list(argv) == STREAM else echo)(argv)
+
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path, spawn=spawn)
+        screencast = await shell.spawn(STREAM)
+        await until(lambda: screencast._room == 0)
+        relay = await shell.spawn(AGENT)
+        assert await asyncio.wait_for(drive(relay, data), 20.0) == (data + b"total %d" % len(data), 3)
+        version = await asyncio.wait_for(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64), 5.0)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        assert not any(frame["more"] for frame in hub.data())
+        lost = await shell.spawn(AGENT)
+        await hub.source.socket_ended()
+        assert await asyncio.wait_for(asyncio.gather(screencast.wait(), lost.wait()), 10.0) == [remote.LOST] * 2
+        assert hub.target.calls is not None
+        server = hub.target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        assert (len(flood.argvs), len(echo.argvs), hub.hints) == (1, 2, 1)
+        await shell.close()
+
+    asyncio.run(scene())
 
 
 def test_a_key_the_source_did_not_sign_reaches_no_vm(tmp_path: Path) -> None:

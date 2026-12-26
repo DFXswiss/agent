@@ -1,0 +1,576 @@
+"""The long-lived processes of a placed work VM (ML-18, `agent_runner.workvm.remote`, "Long-lived processes"): the
+browser's screencast and the relay of a job's SSH agent run through `RemoteShell.spawn` as through the VM's own shell.
+
+The VM's processes are real ones (`agent_runner.spawner`, a small Python program each) behind the stream stand-in of
+`test_remote_shell.py`; a scripted end sends what a real one never does. Held here: both ways at once with a half close
+and the exit code, the bounds of a slow reader at either end while other calls go on, a broken stream (nothing repeated,
+the relay's keys dropped), the target's refusals, and every record out of its number, form or window.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import struct
+import sys
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner import spawner
+from agent_runner.vaultuse import ssh
+from agent_runner.workvm import browser_helper, jobs, remote, sshagent
+from agent_runner.workvm.browser_live import spawn_process
+from tests.platform.runner.workvm.test_remote_shell import JOBS, Hub, SimVm, placed, seal
+from tests.platform.runner.workvm.test_remote_shell_edges import Pipe, scripted
+from tests.platform.runner.workvm.test_ssh_jobs import make_key
+from tests.platform.runner.workvm.test_sshagent import IDENTITIES, SESSION, VM, Recorder
+
+STREAM = browser_helper.stream_argv()
+AGENT = jobs.agent_argv(JOBS[0])
+ECHO = """
+import sys
+total = 0
+while piece := sys.stdin.buffer.read1(65536):
+    total += len(piece)
+    sys.stdout.buffer.write(piece)
+    sys.stdout.buffer.flush()
+sys.stdout.buffer.write(b"total %d" % total)
+sys.stdout.buffer.flush()
+sys.exit(3)
+"""
+"""Gives back what it reads as it comes, and at the end of its input the count and exit code 3."""
+FLOOD = "import sys\nwhile True: sys.stdout.buffer.write(bytes(65536))"
+DEAF = "import time\ntime.sleep(60)"
+CLOSED = "import os, time\nos.close(0)\ntime.sleep(1)"
+
+
+async def until(check: Callable[[], bool], limit: float = 10.0) -> None:
+    deadline = time.monotonic() + limit
+    while not check():
+        assert time.monotonic() < deadline, "condition not reached"
+        await asyncio.sleep(0.01)
+
+
+class Program:
+    """The target's `spawn`: every process of the VM is the Python program `source`; `argvs` counts the starts."""
+
+    def __init__(self, source: str, *arguments: str) -> None:
+        self.command = [sys.executable, "-c", source, *arguments]
+        self.argvs: list[tuple[str, ...]] = []
+        self.processes: list[asyncio.subprocess.Process] = []
+
+    async def __call__(self, argv: Sequence[str]) -> Any:
+        self.argvs.append(tuple(argv))
+        process = await spawner.start(
+            self.command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            limit=browser_helper.HEADER_LIMIT + 2,
+        )
+        self.processes.append(process)
+        return process
+
+
+def scene(tmp_path: Path, program: remote.Spawn) -> tuple[remote.RemoteShell, Hub]:
+    shell, hub = placed(SimVm(tmp_path / "vm"), tmp_path)
+    hub.server.spawn = program
+    return shell, hub
+
+
+async def drive(process: Any, data: bytes) -> tuple[bytes, int]:
+    """Write `data` in pieces and close the input while the output is read; the whole output and the exit code."""
+
+    async def feed() -> None:
+        for start in range(0, len(data), 50_000):
+            process.stdin.write(data[start : start + 50_000])
+            await process.stdin.drain()
+        process.stdin.close()
+
+    feeding = asyncio.ensure_future(feed())
+    output = await process.stdout.read()
+    await feeding
+    return output, await process.wait()
+
+
+@pytest.mark.parametrize("argv", [STREAM, AGENT], ids=["screencast", "agent"])
+def test_a_process_talks_both_ways_like_a_local_one(tmp_path: Path, argv: list[str]) -> None:
+    """One MiB each way, several windows long: the same bytes in the same order, the half close and the exit code as
+    from a local process; one start with the argv given, records of one fragment each, nothing in the clear."""
+    data = b"in the clear" + bytes(range(256)) * 4096
+
+    async def body() -> None:
+        expected = await drive(await Program(ECHO)(argv), data)
+        program = Program(ECHO)
+        shell, hub = scene(tmp_path, program)
+        process = await spawn_process(shell, argv)
+        assert isinstance(process, remote.RemoteProcess)
+        assert await drive(process, data) == expected
+        assert expected == (data + b"total %d" % len(data), 3)
+        assert process.returncode == 3
+        process.kill()  # ended already: nothing happens
+        process.stdin.write(b"late")
+        assert program.argvs == [tuple(argv)]
+        assert max(len(blob) for blob in hub.seen) <= 40 * 1024
+        assert b"in the clear" not in b"".join(hub.seen)
+        assert jobs.HELPER.encode() not in b"".join(hub.seen)
+        await until(lambda: hub.server.processes == 0)
+        assert hub.streams == 1
+        await shell.close()
+
+    asyncio.run(body())
+
+
+def test_input_reaches_a_running_process_and_keeps_the_stream_open(tmp_path: Path) -> None:
+    """Each answer comes before the next input is written; the stream stays open far beyond its idle time while the
+    process runs, and closes after it ended."""
+
+    async def body() -> None:
+        shell, hub = scene(tmp_path, Program(ECHO))
+        shell.idle = 0.05
+        process = await shell.spawn(AGENT)
+        for line in (b"one\n", b"two\n"):
+            process.stdin.write(line)
+            assert await asyncio.wait_for(process.stdout.readuntil(b"\n"), 10.0) == line
+            await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+            await asyncio.sleep(0.2)
+        assert hub.streams == 1
+        process.kill()
+        process.kill()  # once
+        assert await asyncio.wait_for(process.wait(), 10.0) < 0
+        await until(lambda: shell._link is None)
+
+    asyncio.run(body())
+
+
+def test_a_reader_that_takes_nothing_stops_only_its_own_process(tmp_path: Path) -> None:
+    """A screencast nobody reads: at most one window of it travels and waits at the source, a call of the same VM is
+    answered meanwhile, and reading goes on where it stopped, also for a frame larger than the window."""
+
+    async def body() -> None:
+        shell, hub = scene(tmp_path, Program(FLOOD))
+        process = await shell.spawn(STREAM)
+        await until(lambda: process._room == 0)
+        await asyncio.sleep(0.2)
+        assert sum(len(blob) for blob in hub.seen) <= remote.WINDOW_BYTES + 16 * 1024  # the seals and headers
+        assert process._taken == remote.WINDOW_BYTES
+        answer = await asyncio.wait_for(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64), 5.0)
+        assert jobs.helper_version(answer) == jobs.HELPER_VERSION
+        frame = await asyncio.wait_for(process.stdout.readexactly(4 * remote.WINDOW_BYTES), 10.0)
+        assert frame == bytes(4 * remote.WINDOW_BYTES)
+        process.kill()
+        assert await asyncio.wait_for(process.wait(), 10.0) < 0
+        await until(lambda: hub.server.processes == 0)
+        await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_process_that_reads_nothing_holds_its_writer(tmp_path: Path) -> None:
+    """Input nobody reads: beyond the window and what the local pipe holds, the rest waits at its writer; the end of the
+    process wakes the writer with the error of a closed pipe."""
+
+    async def body() -> None:
+        shell, hub = scene(tmp_path, Program(DEAF))
+        process = await shell.spawn(AGENT)
+        process.stdin.write(bytes(8 * remote.WINDOW_BYTES))
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(process.stdin.drain(), 0.5)
+        # the window, the pipe (64 KiB) and asyncio's buffer of it (64 KiB and the piece that passed it)
+        assert sum(len(blob) for blob in hub.seen) <= 2 * remote.WINDOW_BYTES + 2 * remote.PIECE_BYTES
+        waiting = asyncio.ensure_future(process.stdin.drain())
+        await asyncio.sleep(0)
+        process.kill()
+        with pytest.raises(ConnectionResetError):
+            await asyncio.wait_for(waiting, 10.0)
+        await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_process_that_closed_its_input_takes_the_rest_unread(tmp_path: Path) -> None:
+    """The process closed its stdin and runs on: what is written is dropped as by a closed pipe, the writer never hangs,
+    and the process ends with its own exit code."""
+
+    async def body() -> None:
+        shell, _hub = scene(tmp_path, Program(CLOSED))
+        process = await shell.spawn(AGENT)
+        process.stdin.write(bytes(4 * remote.WINDOW_BYTES))
+        with contextlib.suppress(ConnectionResetError):
+            await asyncio.wait_for(process.stdin.drain(), 10.0)
+        assert await asyncio.wait_for(process.wait(), 10.0) == 0
+        await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_broken_stream_ends_its_processes_and_repeats_none(tmp_path: Path) -> None:
+    """The stream breaks: the source's reader and writer get `ConnectionResetError` and the code `LOST`, the target
+    ends the process, nothing is started again; the next `spawn` runs on a new stream. The first stream's record handed
+    on once more starts nothing (`call_expired`)."""
+
+    async def body() -> None:
+        program = Program(ECHO)
+        shell, hub = scene(tmp_path, program)
+        process = await shell.spawn(AGENT)
+        process.stdin.write(b"one\n")
+        assert await asyncio.wait_for(process.stdout.readuntil(b"\n"), 10.0) == b"one\n"
+        reading = asyncio.ensure_future(process.stdout.readexactly(8))
+        await asyncio.sleep(0)
+        link: Any = process.link
+        hub.break_stream(link.ends)
+        with pytest.raises(ConnectionResetError):
+            await asyncio.wait_for(reading, 10.0)
+        with pytest.raises(ConnectionResetError):
+            await process.stdin.drain()
+        assert await process.wait() == remote.LOST
+        await until(lambda: hub.server.processes == 0)
+        assert program.processes[0].returncode is not None
+        assert len(program.argvs) == 1
+        again = await shell.spawn(AGENT)
+        assert await drive(again, b"two") == (b"twototal 3", 3)
+        assert (hub.streams, len(program.argvs)) == (2, 2)
+        await shell.close()
+        replies = await served(hub.server, [hub.seen[0]])
+        assert replies == [(remote.REFUSED, {"call": process.call, "error": "call_expired"})]
+        assert len(program.argvs) == 2
+
+    asyncio.run(body())
+
+
+def test_a_send_that_fails_loses_the_process(tmp_path: Path) -> None:
+    """The source's own record is the one that breaks the stream (its second one, after the opening)."""
+
+    async def body() -> None:
+        shell, hub = placed(SimVm(tmp_path / "vm"), tmp_path, source_break_at=2)
+        hub.server.spawn = Program(ECHO)
+        process = await shell.spawn(AGENT)
+        process.stdin.write(b"one\n")
+        assert await asyncio.wait_for(process.wait(), 10.0) == remote.LOST
+        await until(lambda: hub.server.processes == 0)
+        await shell.close()
+
+    asyncio.run(body())
+
+
+# -- what does not start -----------------------------------------------------------------------------------------------
+
+
+def test_the_source_starts_only_the_two_shapes(tmp_path: Path) -> None:
+    async def body() -> None:
+        shell, hub = scene(tmp_path, Program(ECHO))
+        for argv in (
+            jobs.version_argv(),
+            ["bash"],
+            [*AGENT, "more"],
+            ["sudo", "-n", jobs.HELPER, "agent", "not-a-job"],
+            [*STREAM[:-1], "99999"],
+        ):
+            with pytest.raises(remote.SpawnFailed, match="call_refused"):
+                await shell.spawn(argv)
+        assert hub.streams == 0
+
+    asyncio.run(body())
+    assert (remote.classify_process(AGENT), remote.classify_process(STREAM)) == remote.PROCESSES
+
+
+async def served(server: remote.RemoteServer, blobs: Sequence[bytes]) -> list[tuple[bytes, dict[str, Any]]]:
+    """Hand `blobs` to the target as one stream that then ends; the records it answered."""
+    to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+    to_source: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+    serving = asyncio.ensure_future(server.serve(Pipe(to_target, to_source)))
+    for blob in blobs:
+        to_target.put_nowait(blob)
+    await asyncio.sleep(0.05)
+    to_target.put_nowait(None)
+    with contextlib.suppress(ConnectionError):
+        await serving
+    await until(lambda: server.processes == 0)
+    found = []
+    while not to_source.empty():
+        message = to_source.get_nowait()
+        assert isinstance(message, bytes)
+        kind, header, _body, _number = remote.opened(server.seal, "target", message)
+        found.append((kind, header))
+    return found
+
+
+CALL = "ab" * 16
+
+
+def test_the_target_starts_only_the_two_shapes(tmp_path: Path) -> None:
+    """The zero trust of the target: an argv that is not the one of the kind it names, or no list of texts, or a target
+    without `spawn` is refused before anything starts."""
+
+    async def body() -> None:
+        program = Program(ECHO)
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=program)
+        refused = [(remote.REFUSED, {"call": CALL, "error": "call_refused"})]
+
+        async def answer(kind: str, argv: object) -> list[tuple[bytes, dict[str, Any]]]:
+            header = {"call": CALL, "kind": kind, "argv": argv}
+            return await served(server, [remote.sealed(server.seal, "source", 0, remote.OPEN, header)])
+
+        for kind, argv in (("agent", STREAM), ("agent", ["bash", "-c", "id"]), ("agent", "bash"), ("agent", [1])):
+            assert await answer(kind, argv) == refused
+        server.spawn = None
+        assert await answer("agent", AGENT) == refused
+        assert (program.argvs, server.ran) == ([], set())
+
+    asyncio.run(body())
+
+
+def test_a_process_that_cannot_start_and_one_beyond_the_bound_fail_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(remote, "OPEN_PROCESSES", 1)
+
+    async def absent(_argv: Sequence[str]) -> Any:
+        raise FileNotFoundError("limactl")
+
+    async def body() -> None:
+        shell, hub = scene(tmp_path, absent)
+        with pytest.raises(remote.SpawnFailed, match="FileNotFoundError"):
+            await shell.spawn(AGENT)
+        hub.server.spawn = Program(ECHO)
+        first = await shell.spawn(AGENT)
+        with pytest.raises(remote.SpawnFailed, match="process_limit"):
+            await shell.spawn(STREAM)
+        first.kill()
+        await first.wait()
+        await until(lambda: hub.server.processes == 0)
+        assert await drive(await shell.spawn(STREAM), b"") == (b"total 0", 3)
+        await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_start_that_takes_too_long_is_given_up_and_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source gives up after `START_SECONDS`; the process that starts later all the same is ended by the
+    `call.end` the source sent."""
+    monkeypatch.setattr(remote, "START_SECONDS", 0.1)
+    program = Program(DEAF)
+
+    async def body() -> None:
+        going = asyncio.Event()
+
+        async def late(argv: Sequence[str]) -> Any:
+            await going.wait()
+            return await program(argv)
+
+        shell, hub = scene(tmp_path, late)
+        with pytest.raises(remote.SpawnFailed, match="timeout"):
+            await shell.spawn(AGENT)
+        going.set()
+        await until(lambda: bool(program.processes) and hub.server.processes == 0)
+        assert program.processes[0].returncode is not None
+        await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_stream_that_cannot_be_opened_fails_the_start_after_its_attempts() -> None:
+    opens = [0]
+
+    @contextlib.asynccontextmanager
+    async def down() -> AsyncIterator[remote.Link]:
+        opens[0] += 1
+        if opens[0]:
+            raise ConnectionError("device socket down")
+        yield Pipe(asyncio.Queue(), asyncio.Queue())
+
+    async def body() -> None:
+        with pytest.raises(remote.SpawnFailed, match="stream"):
+            await remote.RemoteShell(down, seal()).spawn(AGENT)
+
+    asyncio.run(body())
+    assert opens[0] == remote.ATTEMPTS
+
+
+# -- records out of their number, form or window -----------------------------------------------------------------------
+
+Record = tuple[bytes, dict[str, Any], bytes, int]
+"""`(kind, header without the call, body, number)`."""
+STARTED: Record = (remote.STARTED, {}, b"", 0)
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [(remote.DATA, {"more": True}, b"x", 2)],
+        [(remote.OPEN, {"kind": "agent", "argv": AGENT}, b"", 0)],
+        [(remote.OPEN, {"kind": "agent", "argv": AGENT}, b"", 1)],
+        [(remote.DATA, {"more": True}, b"", 1)],
+        [(remote.DATA, {"more": True}, bytes(remote.WINDOW_BYTES + 1), 1)],
+        [(remote.DATA, {"more": False}, b"", 1), (remote.DATA, {"more": True}, b"x", 2)],
+        [(remote.GRANT, {"n": 1}, b"", 1)],
+        [(remote.GRANT, {"n": "1"}, b"", 1)],
+        [(remote.END, {}, b"", 1), (remote.DATA, {"more": False}, b"", 2)],
+    ],
+    ids=[
+        "gap",
+        "opened-twice",
+        "opened-again",
+        "empty-input",
+        "beyond-the-window",
+        "after-the-half-close",
+        "grant-beyond-the-window",
+        "grant-no-number",
+        "after-the-end",
+    ],
+)
+def test_the_target_ends_a_stream_that_breaks_the_rules(tmp_path: Path, records: list[Record]) -> None:
+    async def body() -> None:
+        program = Program(DEAF)
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=program)
+        to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        serving = asyncio.ensure_future(server.serve(Pipe(to_target, asyncio.Queue())))
+        opening: Record = (remote.OPEN, {"kind": "agent", "argv": AGENT}, b"", 0)
+        for kind, header, content, number in [opening, *records]:
+            named = {"call": CALL, **header}
+            to_target.put_nowait(remote.sealed(server.seal, "source", number, kind, named, body=content))
+        await asyncio.wait_for(serving, 10.0)  # the target left the stream by itself
+        await until(lambda: bool(program.processes) and server.processes == 0)
+        assert program.processes[0].returncode is not None
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [(remote.STARTED, {}, b"", 1)],
+        [(remote.OUT, {"more": True}, b"x", 0)],
+        [STARTED, (remote.STARTED, {}, b"", 1)],
+        [STARTED, (remote.OUT, {"more": True}, b"", 1)],
+        [STARTED, (remote.OUT, {"more": True}, bytes(remote.WINDOW_BYTES + 1), 1)],
+        [STARTED, (remote.OUT, {"more": False}, b"", 1), (remote.OUT, {"more": True}, b"x", 2)],
+        [STARTED, (remote.GRANT, {"n": 1}, b"", 1)],
+        [STARTED, (remote.CLOSE, {"returncode": "0"}, b"", 1)],
+        [STARTED, (remote.CLOSE, {"returncode": 0}, b"", 1), (remote.OUT, {"more": True}, b"x", 2)],
+    ],
+    ids=[
+        "gap",
+        "output-before-the-start",
+        "started-twice",
+        "empty-output",
+        "beyond-the-window",
+        "after-the-half-close",
+        "grant-beyond-the-window",
+        "close-no-number",
+        "after-the-close",
+    ],
+)
+def test_the_source_ends_a_stream_that_breaks_the_rules(records: list[Record]) -> None:
+    keys = seal()
+
+    def answer(call: str) -> list[bytes | str]:
+        return [
+            remote.sealed(keys, "target", number, kind, {"call": call, **header}, body=content)
+            for kind, header, content, number in records
+        ]
+
+    async def body() -> None:
+        opener, opened = scripted(answer)
+        shell = remote.RemoteShell(opener, keys)
+        try:
+            process = await shell.spawn(AGENT)
+        except remote.SpawnFailed as error:
+            assert records[0] != STARTED
+            assert str(error) == "stream"
+        else:
+            closed = (remote.CLOSE, {"returncode": 0}, b"", 1) in records
+            assert await asyncio.wait_for(process.wait(), 10.0) == (0 if closed else remote.LOST)
+        await until(lambda: shell._link is None)
+        assert opened[0] == 1
+
+    asyncio.run(body())
+
+
+def test_a_killed_process_the_target_never_closes_ends_after_its_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(remote, "END_SECONDS", 0.05)
+    keys = seal()
+
+    def started(call: str) -> list[bytes | str]:
+        return [remote.sealed(keys, "target", 0, remote.STARTED, {"call": call})]
+
+    async def body() -> None:
+        shell = remote.RemoteShell(scripted(started)[0], keys)
+        process = await shell.spawn(STREAM)
+        process.kill()
+        assert await asyncio.wait_for(process.wait(), 10.0) == remote.KILLED
+        assert await process.stdout.read() == b""
+        await shell.close()
+
+    asyncio.run(body())
+
+
+# -- the relay of a job's SSH agent ------------------------------------------------------------------------------------
+
+RELAY = """
+import struct, sys
+def frame(channel, payload):
+    sys.stdout.buffer.write(struct.pack(">II", channel, len(payload)) + payload)
+    sys.stdout.buffer.flush()
+frame(0, b"ready")
+frame(1, b"\\x0b")
+head = sys.stdin.buffer.read(8)
+answer = sys.stdin.buffer.read(struct.unpack(">II", head)[1])
+open(sys.argv[1], "ab").write(answer)
+sys.stdin.buffer.read()
+"""
+"""`workvm-job agent` with one client that asks for the identities once, then waits for the end of its input."""
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["stopped", "stream-broken"])
+def test_the_relay_of_a_job_answers_over_the_stream_and_ends_like_a_local_one(tmp_path: Path, broken: bool) -> None:
+    """`SshAgents` unchanged over a placed VM: the client in the VM gets the answer of the agent on the session's
+    device. When the stream breaks while the job runs, the forwarding ends as when the relay's channel breaks on one
+    device (`stopped`), its key is dropped, the request is not answered again and no relay starts again."""
+    answered = tmp_path / "answered"
+    program = Program(RELAY, str(answered))
+    recorder = Recorder()
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+    assert key.private is not None
+    secret = key.private.private_bytes_raw()
+
+    async def running(_vm: Any, _job: str) -> bool:
+        return False
+
+    async def body() -> list[bytes]:
+        shell, hub = scene(tmp_path, program)
+
+        async def spawn(_vm: Any, argv: Sequence[str]) -> Any:
+            return await spawn_process(shell, argv)
+
+        link = sshagent.Link(
+            spawn=spawn, allowed=recorder.allowed, audit=recorder.audit, log=recorder.logs.append, job_over=running
+        )
+        agents = sshagent.SshAgents(link)
+        forwarding = await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOBS[0], keys=[key])
+        await until(lambda: answered.exists() and answered.stat().st_size > 0)
+        if broken:
+            hub.break_stream(forwarding.process.link.ends)
+            assert forwarding.task is not None
+            await asyncio.wait_for(forwarding.task, 10.0)
+        else:
+            await agents.stop_all()
+        assert agents.running == {}
+        await until(lambda: hub.server.processes == 0)
+        await shell.close()
+        return hub.seen
+
+    seen = asyncio.run(body())
+    assert key.private is None
+    assert program.argvs == [tuple(AGENT)]
+    assert [row["detail"]["result"] for row in recorder.rows] == ["stopped"]
+    content = answered.read_bytes()
+    assert content[0] == ssh.IDENTITIES_ANSWER
+    assert ssh.Reader(content[1:]).uint32() == 1  # one answer, one key listed
+    passed = b"".join(seen)
+    assert struct.pack(">II", 1, len(IDENTITIES)) + IDENTITIES not in passed
+    assert secret not in passed

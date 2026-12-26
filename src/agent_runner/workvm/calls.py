@@ -20,7 +20,8 @@ same key again - a stream with another key ends at once.
 **On demand.** The source opens its end (`source_opener`) when its session makes a call and keeps it while calls come
 (`RemoteShell` closes it `IDLE_SECONDS` after the last answer); the hub then sends the target the hint `work.call`, and
 the target's end joins (`Calls.join`), serves the stream (`RemoteServer.serve`) and leaves with it. A target holds no
-end while nobody calls, so its socket keeps its places for the transfers that run (`ENDS_PER_SOCKET` of the hub). A
+end while nobody calls, so its socket keeps its places for the transfers that run (`ENDS_PER_SOCKET` of the hub); a
+long-lived process (`remote.PROCESSES`) keeps the stream, and one place at each device, for as long as it runs. A
 source end the hub refuses `busy` (the socket's places are taken) is opened again after `BUSY_SECONDS`, at most
 `BUSY_TRIES` times; anything else that breaks the stream is the `LinkBroken` of `RemoteShell`, which repeats its open
 calls under their IDs on a new stream, each run once by the target.
@@ -183,6 +184,7 @@ class _Placed:
     org: str
     shell: jobs.Shell
     scratch: Path
+    spawn: remote.Spawn | None = None
     server: remote.RemoteServer | None = None
     task: asyncio.Task[None] | None = None
     again: bool = False
@@ -212,13 +214,22 @@ class Calls:
         self.log = log or (lambda _line: None)
         self.placed: dict[str, _Placed] = {}
 
-    def add(self, placement: Mapping[str, object], *, org: str, shell: jobs.Shell, scratch: Path) -> None:
+    def add(
+        self,
+        placement: Mapping[str, object],
+        *,
+        org: str,
+        shell: jobs.Shell,
+        scratch: Path,
+        spawn: remote.Spawn | None = None,
+    ) -> None:
         """The target holds the VM of `placement` and serves its calls from now on (once; a repetition changes
-        nothing)."""
+        nothing). `spawn` starts its long-lived processes (`remote.PROCESSES`: `browser_live.spawn_process` of the same
+        shell); without it each of them is refused."""
         found = _checked(placement)
         name = str(found["placement_id"])
         if name not in self.placed:
-            self.placed[name] = _Placed(found, org, shell, scratch)
+            self.placed[name] = _Placed(found, org, shell, scratch, spawn)
 
     def server(self, placement: str) -> remote.RemoteServer | None:
         """The placement's server once a stream brought its key (its `served` is the time of the last call)."""
@@ -266,7 +277,9 @@ class Calls:
                 key = self._key(found, body)
                 if found.server is None:
                     seal = remote.RecordSeal(key, placement)
-                    found.server = remote.RemoteServer(found.shell, seal, scratch=found.scratch, clock=self.clock)
+                    found.server = remote.RemoteServer(
+                        found.shell, seal, scratch=found.scratch, clock=self.clock, spawn=found.spawn
+                    )
                 elif not hmac.compare_digest(found.server.seal.key, key):
                     raise stream.StreamBroken("key_changed")
                 await found.server.serve(link)

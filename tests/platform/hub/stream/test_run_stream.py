@@ -313,6 +313,27 @@ def test_the_hub_ends_an_unpaired_end_and_a_transfer_past_its_time(monkeypatch: 
     assert scene.channels.transfers == {}
 
 
+def test_the_calls_of_a_placed_vm_have_a_time_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The phase `calls` carries the relay of a job's SSH agent as long as the job runs (ML-18): the hour of a workspace
+    or a result does not end it, `CALLS_SECONDS` does."""
+    assert stream.CALLS_SECONDS == 24 * 3600
+    monkeypatch.setattr(stream, "STREAM_SECONDS", 0.01)
+    monkeypatch.setattr(stream, "CALLS_SECONDS", 0.5)
+    scene, source, target = Scene(), Sink(A), Sink(B)
+
+    async def body() -> None:
+        for sink, role in ((source, "source"), (target, "target")):
+            opening = {"type": "run.open", "placement": str(PLACEMENT), "phase": stream.CALLS, "role": role}
+            await scene.channels.frame(sink, opening, admit=scene.admit, audit=scene.record, calls=True)
+        await asyncio.sleep(0.1)
+        assert source.kinds() == target.kinds() == ["run.paired"]
+        await asyncio.sleep(0.6)
+
+    asyncio.run(body())
+    assert (source.frames[-1]["reason"], target.frames[-1]["reason"]) == ("expired", "expired")
+    assert scene.channels.transfers == {}
+
+
 @pytest.mark.parametrize(
     "frame",
     [

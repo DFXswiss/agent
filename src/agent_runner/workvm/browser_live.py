@@ -16,8 +16,9 @@ the hint is ignored). A stream:
    allows (a page that stops changing still shows its last state);
 4. posts an empty body when it posted nothing for `KEEPALIVE_SECONDS`.
 
-It ends on `409 not_watched`, when its browser session closes or loses its VM (`stop`), when the helper's output ends,
-when no post succeeded for `GIVE_UP_SECONDS`, and at the runner's shutdown (`stop_all`); the process is always ended.
+It ends on `409 not_watched`, when its browser session closes or loses its VM (`stop`), when the helper does not start
+or its output ends, when the stream to a VM on another device breaks (`workvm.remote`; the VM stays), when no post
+succeeded for `GIVE_UP_SECONDS`, and at the runner's shutdown (`stop_all`); the process is always ended.
 Log line `runner.browser live browser_id= frames= bytes=`.
 """
 
@@ -36,6 +37,7 @@ from agent_runner.crypto.browserframe import seal_frame
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import browser_records as rows
+from agent_runner.workvm import remote
 from agent_runner.workvm.browser_helper import HEADER_LIMIT, parse_header, stream_argv
 from agent_runner.workvm.browser_records import BrowserRow
 from agent_runner.workvm.jobs import WorkVmError
@@ -64,9 +66,12 @@ class Link:
     """Start a long-lived process in the VM (an `asyncio.subprocess.Process` with stdin and stdout pipes)."""
 
 
-async def spawn_process(shell: Any, argv: Sequence[str]) -> asyncio.subprocess.Process:
+async def spawn_process(shell: Any, argv: Sequence[str]) -> Any:
     """`argv` in the VM of a `VmShell` as a process with stdin and stdout pipes (stderr dropped), started through
-    `agent_runner.spawner` (`posix_spawn`)."""
+    `agent_runner.spawner` (`posix_spawn`): an `asyncio.subprocess.Process`. For the `remote.RemoteShell` of a VM on
+    another device it is a `remote.RemoteProcess`, started there and used the same way."""
+    if isinstance(shell, remote.RemoteShell):
+        return await shell.spawn(argv)
     return await spawner.start(
         shell.argv(argv),
         stdin=asyncio.subprocess.PIPE,
@@ -96,7 +101,8 @@ class _Totals:
 
 
 class _Stop(Exception):
-    """The stream ends (`409 not_watched`, or no successful post for `GIVE_UP_SECONDS`)."""
+    """The stream ends (`409 not_watched`, a helper that did not start, or no successful post for
+    `GIVE_UP_SECONDS`)."""
 
 
 class LiveStreams:
@@ -157,7 +163,10 @@ class LiveStreams:
         reader: asyncio.Future[None] | None = None
         try:
             await self._post(row, {}, totals)
-            process = await self.link.spawn(vm, stream_argv())
+            try:
+                process = await self.link.spawn(vm, stream_argv())
+            except (OSError, WorkVmError):  # it did not start: the next hint of the hub starts the stream again
+                raise _Stop from None
             reader = asyncio.ensure_future(_read(process.stdout, slot))
             await self._pace(row, slot, totals)
         except _Stop:
@@ -255,6 +264,8 @@ async def _read(stdout: asyncio.StreamReader, slot: _Slot) -> None:
             header = parse_header(line[:-1])
             slot.newest = await stdout.readexactly(header.bytes)
             slot.changed.set()
+    except ConnectionResetError:
+        pass  # the stream to a VM on another device broke (`remote`), also within a frame: the helper broke nothing
     except (asyncio.LimitOverrunError, asyncio.IncompleteReadError, WorkVmError, ValueError):
         slot.invalid = True
     finally:

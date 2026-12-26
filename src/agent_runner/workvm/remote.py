@@ -39,10 +39,47 @@ as broken - the target ends it, the source fails every open call on it and repea
 IDs (below). The hub that hands the records on sees ciphertext, lengths, call IDs and numbers, never a kind, a command,
 an input or an output.
 
+**Long-lived processes.** Two processes of a work VM run as long as someone uses them and talk both ways meanwhile
+(`PROCESSES`): the browser's screencast (`browser_helper.stream_argv`) and the relay of a job's SSH agent
+(`jobs.agent_argv`). `RemoteShell.spawn` starts one and returns a `RemoteProcess` with the part of
+`asyncio.subprocess.Process` their users read (`stdin`, `stdout`, `kill`, `wait`, `returncode`), so `browser_live` and
+`sshagent` do not see the difference. Its records carry its call ID and are sealed and numbered like those of a call;
+the source's records of all kinds share one count, and so do the target's:
+
+- `o` call.open: `{call, kind, argv}`; the target starts the process at once, without waiting for any input.
+- `s` call.started (target to source, always number 0): the process runs. `x` in its place: it does not.
+- `i` call.data: `{call, more}`, up to `PIECE_BYTES` of its stdin while `more` is true; `more` false closes its stdin.
+- `u` call.out: `{call, more}`, up to `PIECE_BYTES` of its stdout while `more` is true; `more` false is its end.
+- `g` call.grant (both ways): `{call, n}`, the sender took `n` bytes and the other end may send as many more.
+- `k` call.end (source to target, its last record): kill the process.
+- `c` call.close (target to source, its last record): `{call, returncode}`, the process ended.
+
+*Bounds.* Each direction of each process has a window of `WINDOW_BYTES`: a sender never has more than that on its way
+or waiting at the other end, and gets room back only for what the other end's reader took. A viewer that reads slowly
+therefore stops only its own process: neither device holds more than the window and what asyncio buffers of one local
+pipe for it, the stream's reader never waits for a viewer, and since a piece is one fragment of the stream, a `kill` or
+`wait` of the VM waits in the sender for at most one piece of each process. No byte is dropped or reordered. Frames of a
+screencast are dropped where that is whole and safe: the helper in the VM sends none while its output is blocked, and
+`browser_live` keeps only the newest it read. A target runs at most `OPEN_PROCESSES` processes per placement.
+
+*A broken stream* ends its processes, and none is repeated, because what it had said and heard is gone: the target kills
+it, and at the source `stdout` raises `ConnectionResetError`, `stdin.drain()` too, and `wait` answers `LOST`. An end of
+the process itself is the end of `stdout` instead, so a cut frame of a screencast is never taken for a helper that broke
+its protocol. The screencast is started again by the next hint of its watcher. The relay of a job is not: its
+forwarding ends as when the relay's channel to the VM breaks on one device (`sshagent`: `stopped`, every key dropped),
+the job runs on, its open agent connections are closed and later ones find no agent. A request the source answered is
+never answered again. The target runs each call ID of a process once for the life of the placement, so a stream of
+the past handed on again by the hub starts no relay.
+
+*The SSH agent (ADR-904 decision 9, ADR-101).* Only messages of the agent protocol pass, sealed; the private key stays
+in the memory of the source, which answers them (`vaultuse.ssh.Agent`). A target can answer or send only under a call ID
+the source opened and has not ended, so it opens no agent connection for a job the source did not open one for.
+
 **Zero trust on the target (ADR-820 section 3).** `RemoteServer` runs a `call.open` only when its argv has one of the
 shapes of `KINDS` (the helper's commands through `sudo -n` and nothing else) and its timeout and limit stay within
 `TIMEOUT_MAX` and `LIMIT_MAX`; anything else is refused `call_refused` before the VM is touched. The argv goes to the
-target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host shell.
+target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host shell. A process is started only for one of
+the two shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.spawn_process` of the same shell).
 
 **Each call once.** The target runs a call ID once for the life of the placement: it keeps the result of the last
 `KEPT_CALLS` calls (returncode, truncation and output in a scratch file) and answers a repeated `call.open` of a known
@@ -77,6 +114,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
+from agent_runner import spawner
 from agent_runner.crypto import aead
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.workvm import browser_helper, jobs
@@ -87,6 +125,26 @@ PHASE = "calls"
 CHUNK = 64 * 1024
 """The most bytes of input or output in one record: a sealed record stays far below the stream's record bound."""
 OPEN, DATA, OUT, CLOSE, REFUSED = b"o", b"i", b"u", b"c", b"x"
+STARTED, GRANT, END = b"s", b"g", b"k"
+"""The further records of a long-lived process (module docstring, "Long-lived processes")."""
+PIECE_BYTES = 32 * 1024
+"""The most bytes of a process's input or output in one record: sealed, it is one fragment of the stream (40 KiB), so a
+record of another call waits for at most one fragment of a process ahead of it."""
+WINDOW_BYTES = 4 * PIECE_BYTES
+"""The bytes of one direction of one process that may be on their way or wait for its reader (module docstring)."""
+REGRANT_BYTES = WINDOW_BYTES // 2
+"""The bytes a reader took before its end grants them again: a sender always has at least the other half."""
+OPEN_PROCESSES = 16
+"""The processes of one placement that run at once on the target, a bound of the device's own processes like
+`shell.LINGER_LIMIT`: the relays of one VM (`sshagent.MAX_PER_VM`, 8), its one screencast, and those just ending."""
+START_SECONDS = 30.0
+"""How long `RemoteShell.spawn` waits for the stream and the process's `call.started`."""
+END_SECONDS = 5.0
+"""How long a killed process of the source waits for its `call.close` before it counts as ended here."""
+KILLED = -9
+"""The return code of a process the source killed, as asyncio names SIGKILL."""
+LOST = 255
+"""The return code of a process whose stream broke, as `ssh` answers a connection that broke."""
 KEPT_CALLS = 1024
 """The results the target keeps for repeated call IDs (the newest; module docstring, "Each call once")."""
 ATTEMPTS = 3
@@ -115,6 +173,11 @@ class CallRefused(Exception):
 class CallFailed(RuntimeError):
     """The target's shell of the VM raised while it ran the call (`call_failed`): the source raises it at once, as the
     VM's own shell would raise on one device; its text is the name of the error's type, never its content."""
+
+
+class SpawnFailed(OSError):
+    """A long-lived process of a placed work VM did not start; its text is a code or the name of an error's type, never
+    content. An `OSError` like a local start that fails, so its callers handle both alike."""
 
 
 FAILED = "call_failed"
@@ -180,9 +243,20 @@ KINDS = (
     "browser.selftest",
 )
 """The closed list of call kinds (module docstring, "Zero trust"): the commands of the job helper and of the browser
-helper the manager runs in a work VM through `shell(...)`. Not in it: the long-lived processes of `spawn` (the relay of
-a job's SSH agent, `jobs.agent_argv`) and the browser's screencast (`browser_helper.stream_argv`), which a placed VM
-does not offer yet (ML-18, what is left)."""
+helper the manager runs in a work VM through `shell(...)`. The long-lived processes of `spawn` are not in it: they are
+the second closed list, `PROCESSES`."""
+PROCESSES = ("agent", "browser.stream")
+"""The closed list of long-lived processes (module docstring): the relay of a job's SSH agent and the screencast."""
+
+
+def classify_process(argv: Sequence[str]) -> str:
+    """The kind of the long-lived process `argv` (`PROCESSES`), `CallRefused` for any other shape."""
+    items = list(argv)
+    if items == browser_helper.stream_argv():
+        return "browser.stream"
+    if items[:4] == [*_PREFIX, jobs.HELPER, "agent"] and len(items) == 5 and JOB_ID.fullmatch(items[4]):
+        return "agent"
+    raise CallRefused("shape")
 
 
 def classify(argv: Sequence[str]) -> str:
@@ -208,9 +282,9 @@ direction (module docstring, "Numbered records"); both are bound into the associ
 @dataclass(frozen=True)
 class RecordSeal:
     """AES-256-GCM of the records of one placement's calls (module docstring, "Sealed end to end"): a random nonce per
-    record, and in the associated data the placement, the direction (`source` sends `o`/`i`, `target` sends
-    `u`/`c`/`x`), the call ID and the record's number, so a record can neither be read nor turned around, moved to
-    another call or another place in its call by the hub that hands it on."""
+    record, and in the associated data the placement, the direction (`source` or `target`, the end that sends it), the
+    call ID and the record's number, so a record can neither be read nor turned around, moved to another call or another
+    place in its call by the hub that hands it on."""
 
     key: bytes
     placement: str
@@ -320,13 +394,225 @@ class _Pending:
     """How many call.out records this attempt received (its `call.close` names their count)."""
 
 
+class _Reading(asyncio.ReadTransport):
+    """What `asyncio.StreamReader` asks to pause and resume: a paused reader grants the target no further output."""
+
+    def __init__(self, process: RemoteProcess) -> None:
+        super().__init__()
+        self.process = process
+
+    def pause_reading(self) -> None:
+        self.process.pause(True)
+
+    def resume_reading(self) -> None:
+        self.process.pause(False)
+
+
+class RemoteStdin:
+    """The stdin of a `RemoteProcess`: the part of `asyncio.StreamWriter` its users write with. `drain` returns once
+    everything written is on its way within the target's window, so a writer that drains holds no more than it wrote."""
+
+    def __init__(self, wake: Callable[[], None]) -> None:
+        self._wake = wake
+        self._waiting = bytearray()
+        self._room = WINDOW_BYTES
+        self._sent = asyncio.Event()
+        self._sent.set()
+        self._closed = False
+        self._over = False
+
+    def write(self, data: bytes) -> None:
+        if self._closed or self._over or not data:
+            return
+        self._waiting += data
+        self._sent.clear()
+        self._wake()
+
+    async def drain(self) -> None:
+        """`ConnectionResetError` once the process ended, as asyncio raises it for a closed pipe."""
+        await self._sent.wait()
+        if self._over:
+            raise ConnectionResetError("process ended")
+
+    def close(self) -> None:
+        """Close the process's stdin once what was written is sent (half close: its output goes on)."""
+        self._closed = True
+        self._wake()
+
+    @property
+    def finished(self) -> bool:
+        """Closed, and everything written was sent."""
+        return self._closed and not self._waiting
+
+    def granted(self, amount: object) -> None:
+        if type(amount) is not int or not 0 < amount <= WINDOW_BYTES - self._room:
+            raise LinkBroken("record_invalid")
+        self._room += amount
+        self._wake()
+
+    def piece(self) -> bytes:
+        """The next piece the window has room for, empty when there is none."""
+        found = bytes(self._waiting[: min(PIECE_BYTES, self._room)])
+        del self._waiting[: len(found)]
+        self._room -= len(found)
+        if not self._waiting:
+            self._sent.set()
+        return found
+
+    def end(self) -> None:
+        """The process ended: what was not sent goes, and a writer waiting in `drain` hears it."""
+        self._over = True
+        self._waiting.clear()
+        self._sent.set()
+
+
+class RemoteProcess:
+    """A long-lived process of a placed work VM on the session's device (module docstring, "Long-lived processes"), with
+    the interface `browser_live` and `sshagent` use of `asyncio.subprocess.Process`. One task sends all its records, so
+    their numbers are in order whatever comes first: an answer, a grant or the kill."""
+
+    def __init__(self, shell: RemoteShell, link: Link, header: dict[str, Any]) -> None:
+        loop = asyncio.get_running_loop()
+        self.shell, self.link, self.header = shell, link, header
+        self.call = str(header["call"])
+        self.returncode: int | None = None
+        self._wake = asyncio.Event()
+        self.stdin = RemoteStdin(self._wake.set)
+        self.stdout = asyncio.StreamReader(limit=browser_helper.HEADER_LIMIT + 2)  # as `browser_live.spawn_process`
+        self.stdout.set_transport(_Reading(self))
+        self.started: asyncio.Future[None] = loop.create_future()
+        self._over = asyncio.Event()
+        self._next = 0
+        self._room = WINDOW_BYTES
+        self._taken = 0
+        self._paused = False
+        self._output_ended = False
+        self._killed = False
+        self._timer: asyncio.TimerHandle | None = None
+        self._sender = asyncio.ensure_future(self._send())
+
+    # -- the interface of a local process --
+
+    def kill(self) -> None:
+        """End the process in the VM. It has ended here with the target's `call.close`, or `END_SECONDS` later."""
+        if self.returncode is not None or self._killed:
+            return
+        self._killed = True
+        self._timer = asyncio.get_running_loop().call_later(END_SECONDS, self._finish, KILLED)
+        self._wake.set()
+
+    async def wait(self) -> int:
+        await self._over.wait()
+        assert self.returncode is not None
+        return self.returncode
+
+    # -- the target's records --
+
+    def take(self, kind: bytes, header: dict[str, Any], body: bytes, number: int) -> None:
+        """A record of the target (event loop, never waits); `LinkBroken` for one out of its number, form or window."""
+        if number != self._next:
+            raise LinkBroken("record_order")
+        self._next += 1
+        first = number == 0
+        if first and kind == STARTED:
+            if not self.started.done():
+                self.started.set_result(None)
+        elif first and kind == REFUSED:
+            self._finish(LOST, SpawnFailed(str(header.get("detail") or header.get("error"))))
+        elif not first and kind == OUT:
+            self._output(header, body)
+        elif not first and kind == GRANT:
+            self.stdin.granted(header.get("n"))
+        elif not first and kind == CLOSE and type(header.get("returncode")) is int:
+            self._finish(header["returncode"])
+        else:
+            raise LinkBroken("record_invalid")
+
+    def _output(self, header: dict[str, Any], body: bytes) -> None:
+        if self._output_ended:
+            raise LinkBroken("record_invalid")
+        if header.get("more") is not True:
+            self._output_ended = True
+            self.stdout.feed_eof()
+            return
+        if not 0 < len(body) <= self._room:
+            raise LinkBroken("record_invalid")  # beyond the window: this device holds no more than it granted
+        self._room -= len(body)
+        self._taken += len(body)
+        self.stdout.feed_data(body)
+        self._wake.set()
+
+    def pause(self, paused: bool) -> None:
+        """The reader holds enough unread (True) or reads again: only then the output it took is granted again."""
+        self._paused = paused
+        self._wake.set()
+
+    def lost(self) -> None:
+        """The stream broke (module docstring, "A broken stream")."""
+        if not self._output_ended:
+            self.stdout.set_exception(ConnectionResetError("stream"))
+        self._finish(LOST)
+
+    def _finish(self, code: int, error: SpawnFailed | None = None) -> None:
+        if self.returncode is not None:
+            return
+        self.returncode = code
+        if self._timer is not None:
+            self._timer.cancel()
+        if not self.started.done():
+            self.started.set_exception(error or SpawnFailed("stream"))
+            self.started.exception()  # retrieved: `spawn` may have given up already
+        if not self._output_ended:
+            self._output_ended = True
+            self.stdout.feed_eof()
+        self.stdin.end()
+        self._over.set()
+        self._wake.set()
+        self.shell._ended(self)
+
+    # -- the source's records --
+
+    async def _send(self) -> None:
+        """Every record of the source, numbered from 0, until the process ended or was killed."""
+        numbers = iter(range(1 << 32))
+
+        async def put(kind: bytes, header: dict[str, Any], body: bytes = b"") -> None:
+            plain = record(kind, {"call": self.call, **header}, body)
+            await self.shell._put(self.link, self.call, next(numbers), plain)
+
+        input_ended = False
+        try:
+            await put(OPEN, self.header)
+            while True:
+                self._wake.clear()
+                if self._killed:
+                    await put(END, {})
+                    return
+                if self.returncode is not None:
+                    return
+                if self._taken >= REGRANT_BYTES and not self._paused:
+                    taken, self._taken = self._taken, 0
+                    self._room += taken
+                    await put(GRANT, {"n": taken})
+                elif piece := self.stdin.piece():
+                    await put(DATA, {"more": True}, piece)
+                elif self.stdin.finished and not input_ended:
+                    input_ended = True
+                    await put(DATA, {"more": False})
+                else:
+                    await self._wake.wait()
+        except LinkBroken:
+            await self.shell._drop(self.link)
+
+
 class RemoteShell:
     """The `jobs.Shell` of a placed work VM on the session's device (module docstring): every call is sealed, sent over
     the placement's stream and answered by the target's `RemoteServer`. A call outside `KINDS` is refused here already
     with `EXIT_REFUSED` (the target would refuse it as well). Calls run side by side over one stream (a `wait` of 30 s
     holds no `kill`); a broken stream - a send or a receive that fails, a record out of its number or count - fails
     every open call on it at once, and each is repeated under its ID on a new stream, which the target runs once. The
-    stream closes `idle` seconds after the last open call answered (None: it stays until `close`)."""
+    stream closes `idle` seconds after the last open call answered (None: it stays until `close`), and never while a
+    long-lived process of `spawn` runs on it."""
 
     def __init__(
         self, opener: Opener, seal: RecordSeal, *, refused: int = 125, idle: float | None = IDLE_SECONDS
@@ -340,6 +626,8 @@ class RemoteShell:
         self._manager: contextlib.AbstractAsyncContextManager[Link] | None = None
         self._reader: asyncio.Task[None] | None = None
         self._pending: dict[str, _Pending] = {}
+        self._processes: dict[str, RemoteProcess] = {}
+        """The long-lived processes of `spawn` that have not ended, by their call ID."""
         self._finished: set[str] = set()
         """The calls whose last answer record came on the current stream: a record of one of them is a repeat."""
         self._closing: asyncio.Future[None] | None = None
@@ -399,6 +687,45 @@ class RemoteShell:
                     found.done.exception()  # retrieved: a failure that ended this attempt is no unhandled error
                 self._arm()
 
+    async def spawn(self, argv: Sequence[str]) -> RemoteProcess:
+        """Start a long-lived process of the VM (`PROCESSES`), the counterpart of `browser_live.spawn_process` on one
+        device; `SpawnFailed` when it did not start within `START_SECONDS`. Only the opening of the stream is tried
+        again, never the start itself (module docstring, "A broken stream")."""
+        try:
+            kind = classify_process(argv)
+        except CallRefused:
+            raise SpawnFailed("call_refused") from None
+        process: RemoteProcess | None = None
+        self._rest()
+        try:
+            async with asyncio.timeout(START_SECONDS):
+                link = await self._stream()
+                call = secrets.token_hex(16)
+                process = RemoteProcess(self, link, {"call": call, "kind": kind, "argv": list(argv)})
+                self._processes[call] = process
+                await asyncio.shield(process.started)
+                return process
+        except BaseException as error:
+            if process is not None:
+                process.kill()  # given up: what may have started meanwhile ends
+            if isinstance(error, TimeoutError):
+                raise SpawnFailed("timeout") from None
+            raise
+        finally:
+            self._arm()
+
+    async def _stream(self) -> Link:
+        """The open stream for a new process, opened at most `ATTEMPTS` times; `SpawnFailed` when it cannot be."""
+        for _attempt in range(ATTEMPTS):
+            with contextlib.suppress(LinkBroken):
+                return await self._connected()
+        raise SpawnFailed("stream")
+
+    def _ended(self, process: RemoteProcess) -> None:
+        """The process ended: its place in the stream goes, and the stream may close when nothing else runs."""
+        self._processes.pop(process.call, None)
+        self._arm()
+
     def _rest(self) -> None:
         """A call begins: the stream stays open (no idle close while it runs)."""
         if self._idle is not None:
@@ -406,15 +733,15 @@ class RemoteShell:
             self._idle = None
 
     def _arm(self) -> None:
-        """No call is open any more: the stream closes after `idle` seconds unless another call comes first."""
+        """No call and no process is open any more: the stream closes after `idle` seconds unless another comes."""
         self._rest()
-        if self.idle is None or self._pending or self._link is None:
+        if self.idle is None or self._pending or self._processes or self._link is None:
             return
         self._idle = asyncio.get_running_loop().call_later(self.idle, self._idle_close, self._link)
 
     def _idle_close(self, link: Link) -> None:
         self._idle = None
-        if not self._pending and self._link is link:
+        if not self._pending and not self._processes and self._link is link:
             self._closing = asyncio.ensure_future(self._drop(link))
 
     async def _connected(self) -> Link:
@@ -451,10 +778,14 @@ class RemoteShell:
                 await manager.__aexit__(None, None, None)
 
     def _fail(self, link: Link | None) -> None:
-        """Every call sent on `link` whose answer is still open ends with `LinkBroken` (its caller repeats it)."""
+        """Every call sent on `link` whose answer is still open ends with `LinkBroken` (its caller repeats it), and
+        every process on it is lost (never repeated)."""
         for pending in list(self._pending.values()):
             if pending.link is link and pending.done is not None and not pending.done.done():
                 pending.done.set_exception(LinkBroken("stream"))
+        for process in list(self._processes.values()):
+            if process.link is link:
+                process.lost()
 
     async def close(self) -> None:
         """End the stream (the VM's release or the end of its session)."""
@@ -494,6 +825,12 @@ class RemoteShell:
                 call = str(header["call"])
                 if call in self._finished:
                     raise LinkBroken("record_repeated")  # a record after the call's last one
+                process = self._processes.get(call)
+                if process is not None:
+                    process.take(kind, header, body, number)
+                    if process.returncode is not None:
+                        self._finished.add(call)
+                    continue
                 pending = self._pending.get(call)
                 if pending is None or pending.link is not link or pending.done is None or pending.done.done():
                     continue  # the answer of a call that was given up, or of an attempt on another stream
@@ -588,6 +925,164 @@ async def _chunks(stdin: bytes | Path) -> AsyncIterator[tuple[bytes, bool]]:
 
 Put = Callable[[str, int, bytes], Awaitable[None]]
 """Sends one answer record of a call with its number on the target's stream (`RemoteServer.serve`)."""
+Spawn = Callable[[Sequence[str]], Awaitable[Any]]
+"""Starts a long-lived process in the VM on the target: `browser_live.spawn_process` of the VM's own shell, a process of
+`agent_runner.spawner` with stdin and stdout pipes."""
+
+
+def _fed(
+    expected: dict[str, int | None],
+    inputs: dict[str, asyncio.Queue[tuple[bytes, bool]]],
+    header: dict[str, Any],
+    body: bytes,
+    number: int,
+) -> bool:
+    """Hand a call.data record to its call; False when it ends the stream (`RemoteServer.serve`)."""
+    call = str(header["call"])
+    if expected.get(call) is None or number != expected[call]:
+        return False  # an unknown call, a closed input, a record dropped, repeated or out of order
+    more = header.get("more") is True
+    if not more and _count(header) != number:
+        return False  # the count of its call.data records closes the input
+    expected[call] = number + 1 if more else None
+    queue = inputs.get(call)
+    if queue is not None:
+        queue.put_nowait((body, more))
+    return True
+
+
+class _Served:
+    """One long-lived process on the target, for the one stream it was opened on (module docstring, "Long-lived
+    processes"). `take` gets the source's records from the stream's reader and never waits; `run` is a task of the
+    server that starts the process, carries its bytes and ends it. `stop` - the source's `call.end` or the end of the
+    stream - ends the process, whatever it was doing."""
+
+    def __init__(self, server: RemoteServer, header: dict[str, Any], put: Put) -> None:
+        self.server, self.header, self.put = server, header, put
+        self.call = str(header["call"])
+        self._expected = 1
+        self._number = 0
+        self._sending = asyncio.Lock()
+        self._input: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self._input_room = WINDOW_BYTES
+        self._input_ended = False
+        self._room = WINDOW_BYTES
+        self._roomy = asyncio.Event()
+        self._stopped = asyncio.Event()
+        self._killed = False
+
+    def take(self, kind: bytes, header: dict[str, Any], body: bytes, number: int) -> bool:
+        """A record of the source; False when it ends the stream (out of its number, form or window)."""
+        if number != self._expected or self._killed:
+            return False
+        self._expected += 1
+        if kind == END:
+            self._killed = True
+            self.stop()
+            return True
+        if kind == GRANT:
+            return self._granted(header.get("n"))
+        if kind != DATA or self._input_ended:
+            return False
+        if header.get("more") is not True:
+            self._input_ended = True
+            self._input.put_nowait(None)
+            return True
+        self._input_room -= len(body)
+        self._input.put_nowait(body)
+        return bool(body) and self._input_room >= 0  # beyond the window: this device holds no more than it granted
+
+    def _granted(self, amount: object) -> bool:
+        if type(amount) is not int or not 0 < amount <= WINDOW_BYTES - self._room:
+            return False
+        self._room += amount
+        self._roomy.set()
+        return True
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+    async def run(self) -> None:
+        """The process from its `call.open` to its `call.close`; a stream that ends meanwhile ends only its answers."""
+        with contextlib.suppress(Exception):
+            error = self.server.refusal(self.header)
+            if error is not None:
+                await self._send(REFUSED, error)
+                return
+            self.server.served = self.server.clock()
+            self.server.ran.add(self.call)
+            self.server.processes += 1
+            try:
+                code = await self._process()
+            finally:
+                self.server.processes -= 1
+            if code is not None:
+                await self._send(CLOSE, {"returncode": code})
+
+    async def _process(self) -> int | None:
+        """Run the process to its end; its return code, None when it did not start (the source has its refusal)."""
+        assert self.server.spawn is not None  # `RemoteServer.refusal`
+        try:
+            process = await self.server.spawn(self.header["argv"])
+        except Exception as error:
+            await self._send(REFUSED, {"error": FAILED, "detail": type(error).__name__})
+            return None
+        over = asyncio.Event()
+        tasks: list[asyncio.Future[Any]] = [
+            asyncio.ensure_future(self._work(process)),
+            asyncio.ensure_future(self._stopped.wait()),
+            asyncio.ensure_future(self._feed(process.stdin)),
+        ]
+        try:
+            await asyncio.wait(tasks[:2], return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            spawner.end(process, over.set)  # a process that ended already is only reaped
+        with contextlib.suppress(TimeoutError):  # a descendant may hold its pipes: its place is free again anyway
+            await asyncio.wait_for(over.wait(), END_SECONDS)
+        return KILLED if process.returncode is None else int(process.returncode)
+
+    async def _work(self, process: Any) -> None:
+        """The `call.started`, the process's stdout within the source's window, then its exit."""
+        await self._send(STARTED, {})
+        while True:
+            while self._room == 0:
+                self._roomy.clear()
+                await self._roomy.wait()
+            piece = await process.stdout.read(min(PIECE_BYTES, self._room))
+            if not piece:
+                break
+            self._room -= len(piece)
+            await self._send(OUT, {"more": True}, piece)
+        await self._send(OUT, {"more": False})
+        await process.wait()
+
+    async def _feed(self, stdin: Any) -> None:
+        """The source's input into the process's stdin; what the process took is granted again. A process that closed
+        its stdin takes the rest without reading it, as a local pipe's writer drops it."""
+        taken = 0
+        while (piece := await self._input.get()) is not None:
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                stdin.write(piece)
+                await stdin.drain()
+            taken += len(piece)
+            if taken >= REGRANT_BYTES:
+                self._input_room += taken
+                await self._send(GRANT, {"n": taken})
+                taken = 0
+        stdin.close()
+
+    async def _send(self, kind: bytes, header: dict[str, Any], body: bytes = b"") -> None:
+        """One record at the next number. Shielded: a task cancelled meanwhile never leaves a number unsent, which
+        would break the stream for every other call."""
+        await asyncio.shield(asyncio.ensure_future(self._numbered(kind, header, body)))
+
+    async def _numbered(self, kind: bytes, header: dict[str, Any], body: bytes) -> None:
+        async with self._sending:
+            number, self._number = self._number, self._number + 1
+            await self.put(self.call, number, record(kind, {"call": self.call, **header}, body))
 
 
 def _forget(inputs: dict[str, Any], call: str, _done: object) -> None:
@@ -612,7 +1107,10 @@ class RemoteServer:
 
     A call runs only once its whole input arrived, as a task of the server, not of the stream: a stream that breaks
     while the input comes ran nothing (the repetition sends the input again), and one that breaks while the call runs
-    leaves it running - the repetition under the same ID waits for it and gets its kept answer."""
+    leaves it running - the repetition under the same ID waits for it and gets its kept answer.
+
+    A long-lived process (`PROCESSES`) is started through `spawn` (None: each is refused) and belongs to its stream
+    (`_Served`): it ends with it."""
 
     def __init__(
         self,
@@ -621,11 +1119,16 @@ class RemoteServer:
         *,
         scratch: Path,
         clock: Callable[[], float] = time.monotonic,
+        spawn: Spawn | None = None,
     ) -> None:
         self.shell = shell
         self.seal = seal
         self.scratch = scratch
         self.clock = clock
+        self.spawn = spawn
+        self.processes = 0
+        """The long-lived processes that run now (`OPEN_PROCESSES`)."""
+        self._served_tasks: set[asyncio.Task[None]] = set()
         self.served: float | None = None
         self.ran: set[str] = set()
         """Every call ID this placement ever ran (module docstring: a known ID is never run again)."""
@@ -642,6 +1145,7 @@ class RemoteServer:
         inputs: dict[str, asyncio.Queue[tuple[bytes, bool]]] = {}
         expected: dict[str, int | None] = {}
         """Per call seen on this stream the number of its next call.data record, None once its input is closed."""
+        processes: dict[str, _Served] = {}
         tasks: set[asyncio.Task[None]] = set()
         send = asyncio.Lock()
 
@@ -659,19 +1163,19 @@ class RemoteServer:
                 except (CryptoError, ValueError):
                     return
                 call = str(header["call"])
+                if call in processes:
+                    if not processes[call].take(kind, header, body, number):
+                        return
+                    continue
                 if kind == DATA:
-                    if expected.get(call) is None or number != expected[call]:
-                        return  # an unknown call, a closed input, a record dropped, repeated or out of order
-                    more = header.get("more") is True
-                    if not more and _count(header) != number:
-                        return  # the count of its call.data records closes the input
-                    expected[call] = number + 1 if more else None
-                    queue = inputs.get(call)
-                    if queue is not None:
-                        queue.put_nowait((body, more))
+                    if not _fed(expected, inputs, header, body, number):
+                        return
                     continue
                 if kind != OPEN or call in expected or number != 0:
                     return  # a call opens once per stream, with the first number
+                if header.get("kind") in PROCESSES:
+                    processes[call] = self._opened(header, put)
+                    continue
                 expected[call] = 1 if header.get("input") is True else None
                 queue = inputs[call] = asyncio.Queue()
                 task = asyncio.ensure_future(self._answered(header, queue, put))
@@ -679,8 +1183,32 @@ class RemoteServer:
                 task.add_done_callback(tasks.discard)
                 task.add_done_callback(functools.partial(_forget, inputs, call))
         finally:
-            for task in list(tasks):
-                task.cancel()
+            for end in [*(task.cancel for task in tasks), *(process.stop for process in processes.values())]:
+                end()
+
+    def _opened(self, header: dict[str, Any], put: Put) -> _Served:
+        """A long-lived process, run as a task of the server: it ends its process also after its stream has gone."""
+        served = _Served(self, header, put)
+        task = asyncio.ensure_future(served.run())
+        self._served_tasks.add(task)
+        task.add_done_callback(self._served_tasks.discard)
+        return served
+
+    def refusal(self, header: dict[str, Any]) -> dict[str, Any] | None:
+        """Why the long-lived process of a `call.open` is not started (the fields of its `x` record), None: it is."""
+        argv = header.get("argv")
+        try:
+            if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
+                raise CallRefused("argv")
+            if classify_process(argv) != header["kind"] or self.spawn is None:
+                raise CallRefused("kind")
+        except CallRefused:
+            return {"error": "call_refused"}
+        if str(header["call"]) in self.ran:
+            return {"error": "call_expired"}  # each ID once: a stream of the past starts nothing
+        if self.processes >= OPEN_PROCESSES:
+            return {"error": FAILED, "detail": "process_limit"}
+        return None
 
     async def _answered(
         self,

@@ -26,6 +26,7 @@ from agent_runner.workvm import browser_helper, browser_live, hints, service, sh
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
+from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.shell import SlotCommand, VmShell
 
@@ -307,6 +308,42 @@ def test_the_end_of_the_screencast_ends_the_stream(world: World) -> None:
         return await browsers.running(SESSION)
 
     assert live_for(world, body) is not None
+
+
+def test_a_broken_stream_within_a_frame_keeps_the_vm(world: World) -> None:
+    """The stream to a VM on another device breaks in the middle of a frame (`remote.RemoteProcess`): the helper broke
+    nothing, so the VM stays and the next hint starts the screencast again."""
+
+    async def body(browsers: Browsers, live: LiveStreams, hub: Hub, process: FakeProcess) -> Any:
+        await live.start(SESSION)
+        await until(lambda: len(hub.posts) == 1)
+        process.stdout.feed_data(b'{"bytes": 9, "width": 1, "height": 1}\nabc')
+        await asyncio.sleep(0.05)
+        process.stdout.set_exception(ConnectionResetError("stream"))
+        await until(lambda: not live.tasks)
+        assert await live.start(SESSION) is True
+        await live.stop_all()
+        return await browsers.running(SESSION)
+
+    assert live_for(world, body) is not None
+    assert not any(line.startswith("runner.browser lost") for line in world.logs)
+
+
+@pytest.mark.parametrize("error", [OSError("call_refused"), WorkVmError("workvm_unavailable")])
+def test_a_screencast_that_does_not_start_ends_the_stream(world: World, error: Exception) -> None:
+    async def body(browsers: Browsers, live: LiveStreams, hub: Hub, process: FakeProcess) -> Any:
+        async def spawn(_vm: Any, _argv: Any) -> Any:
+            raise error
+
+        live.link.spawn = spawn
+        await live.start(SESSION)
+        [task] = live.tasks.values()
+        await until(lambda: not live.tasks)
+        assert task.exception() is None
+        return await browsers.running(SESSION)
+
+    assert live_for(world, body) is not None
+    assert any(line.endswith("frames=0 bytes=0") for line in world.logs)
 
 
 def test_closing_the_browser_ends_its_stream(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
