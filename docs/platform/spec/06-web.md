@@ -2809,7 +2809,7 @@ The task list links here
 - From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
-  What a value means (a company account, a private organization) is its tooltip, never a sentence below it; why an analysis task keeps its profile is a state and stands below it.
+  What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
@@ -4420,7 +4420,7 @@ private organization, where a line says that commits, pushes, pull requests and 
 released own account.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
-as the value's tooltip (no sentence below it, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
+behind the (i) of its title (no sentence below the value, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
 names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
 typed turn, ADR-636).
 Which accounts a workgroup offers and which account "Automatic" names the hub computes per
