@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
+hub/agents,2026-12-26T13:17:34Z,141.861,2,pass,
 
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass,
 
@@ -89,7 +89,7 @@ hub/coordinator,2026-12-25T19:56:04Z,324.162,2,fail,2027-01-01T20:00:00Z
 
 hub/core,2026-12-25T17:13:51Z,219.701,2,pass,
 
-hub/credentials,2026-12-25T08:26:19Z,84.409,2,pass,
+hub/credentials,2026-12-26T13:20:18Z,78.623,2,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -205,7 +205,7 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-25T03:50:53Z,66.960,4,fail,2027-01-24T00:00:00Z
 
-hub/storage,2026-12-25T14:34:25Z,114.095,2,fail,2027-01-10T00:00:00Z
+hub/storage,2026-12-26T13:19:02Z,121.730,2,pass,
 
 hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,
 
