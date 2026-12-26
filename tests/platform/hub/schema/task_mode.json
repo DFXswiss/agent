@@ -16,7 +16,8 @@
   ],
   "primary_key": ["task_id", "mode"],
   "indexes": [
-    "(chosen_by) WHERE (state = 'on'::text)"
+    "(chosen_by) WHERE (state = 'on'::text)",
+    "(changed_at DESC, task_id DESC) WHERE ((mode = 'monitor'::text) AND (state = 'on'::text))"
   ],
   "closed": [
     ["state", ["on", "off"]],
@@ -27,6 +28,9 @@
   "notes": {
     "columns": [
       "the working modes of tasks (KOR-75, migration 0057, ADR-098)"
+    ],
+    "indexes": [
+      "the tasks whose mode monitor is on, for the list of the monitors (migration 20261226114512_list_page_indexes)"
     ]
   }
 }

@@ -29,8 +29,10 @@ from agent_hub.auth.fields import B64u32, B64u64, Empty, Strict, Uuid7, b64u_tex
 from agent_hub.auth.keys import Principal
 from agent_hub.community import distribution, store
 from agent_hub.community.limits import REQUEST_BURST, REQUEST_REFILL_SECONDS, PostLimiter
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -46,6 +48,8 @@ MAX_PAGE = 100
 REQUEST_FRAME_SECONDS = 5.0
 """At most one `community {change:"request"}` frame per this many seconds and hub process (ADR-069 decision 3)."""
 MAX_WRAPS = 100
+MUTES_CAP = 1000
+"""The most mutes an answer without `before` and `limit` lists (`truncated` beyond, ADR-086 section 2)."""
 SEQ_PATTERN = r"^(0|[1-9][0-9]{0,15})$"
 WRAP_CHARS = 128
 """b64u length bound of a wrap (`enc` 32 B + 32 B key + 16 B tag = 80 B = 107 characters)."""
@@ -345,14 +349,24 @@ async def put_read(body: ReadPut, context: Context, principal: CurrentPrincipal)
 
 
 @router.get("/v1/community/mutes", auth="browser", right="community:moderator", read_resource="community.mutes")
-async def get_mutes(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    user = _user(principal)
+async def get_mutes(
+    context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    """The mutes that bind, newest first: as before at most `MUTES_CAP`, or one page with `next_before` and the
+    `total` (`agent_hub.events.paging`)."""
+    user, window = _user(principal), paging.window(before, limit, MUTES_CAP, UUID)
 
-    def work(connection: Any) -> list[dict[str, str]]:
+    def work(connection: Any) -> tuple[list[Any], int]:
         store.require_moderator(connection, user)
-        return store.mutes(connection)
+        return store.mutes(connection, window.limit + 1, window.before)
 
-    return {"mutes": await in_transaction(context, work)}
+    found, total = await in_transaction(context, work)
+    rows, more = paging.cut(found, window.limit)
+    return {
+        "mutes": [{"user": str(muted), "muted_at": format_time(at)} for at, muted in rows],
+        **({"total": total} if window.paged else {}),
+        **window.extra((rows[-1][0], str(rows[-1][1])) if more else None),
+    }
 
 
 async def _mute(context: HubContext, principal: Principal, target_text: str, muted: bool) -> dict[str, Any]:

@@ -16,11 +16,11 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 9007199254740991,
-      "description": "the number of monitors of the tasks the user reads, also of those the list leaves out"
+      "description": "the number of monitors of the tasks the user reads, of the named state when the request names one, also of those the list leaves out; counted up to 1001: 1001 means more than 1000"
     },
     "by_state": {
       "type": "object",
-      "description": "the number of those monitors per state, the state as the monitor object names it (off while the task's mode is off or the task is closed)",
+      "description": "the number of the monitors of the tasks the user reads per state, the same with and without a state in the request, the state as the monitor object names it (off while the task's mode is off or the task is closed); off, and the other states together, each counted up to 1001",
       "properties": {
         "running": {
           "$ref": "#/$defs/count"
@@ -49,7 +49,11 @@
     },
     "truncated": {
       "type": "boolean",
-      "description": "true when the list leaves monitors out (total is larger than the number of items)"
+      "description": "true when more monitors follow the last one of the answer"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "only in the answer to before or limit: the cursor of the next page, null at the end"
     }
   },
   "required": [

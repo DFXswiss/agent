@@ -4,7 +4,7 @@
 |---|---|
 | `GET /v1/tasks/{task}/monitor` | `task:read`: the task's monitor (`404` for a task that never had the mode) |
 | `PUT /v1/tasks/{task}/monitor` | `wg:write`: pause, resume, interval, bounds (`409 conflict` `monitor_off`) (1) |
-| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first, with their figures |
+| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first, by page, with figures |
 | `PUT /v1/device/tasks/{task}/monitor/runs/{run}` | `device:wg`: the report of a run ordered for the device |
 | `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` | `device:wg`: the wake was delivered to the session |
 
@@ -34,6 +34,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes import store as modes
@@ -209,48 +210,127 @@ async def put_task_monitor(
     return {"monitor": record}
 
 
-MONITORS = f"hub.task t {task_rows.monitor_joins('t.id')} WHERE (mo.task_id IS NOT NULL OR tm.task_id IS NOT NULL)"
-"""The tasks that have a monitor: a record, or the mode on without a record yet (`store.virtual`) - the tasks whose row
-names a `monitor_state` (`agent_hub.sessions.rows.MONITOR_STATE`, the one derivation of the state)."""
-LISTED_FROM = f"{MONITORS} AND t.wg_id = ANY(%s)"
-"""The monitors of the tasks of the workgroups given as the parameter."""
-LISTED_ORDER = "coalesce(mo.updated_at, tm.changed_at) DESC, t.id DESC"
-"""The newest change first: a record's last change, else the time the mode was switched on."""
+_MODES = "hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id"
+_IS_ON = "tm.mode = 'monitor' AND tm.state = 'on'"
+SWITCHED_ON = f"{_MODES} WHERE {_IS_ON}"
+"""The tasks whose mode `monitor` is on (the index `task_mode_monitor`), closed ones included."""
+READABLE_ON = (
+    f"{_MODES} LEFT JOIN hub.monitor mo ON mo.task_id = tm.task_id WHERE {_IS_ON} AND t.wg_id = ANY(%(wgs)s::uuid[])"
+)
+"""Those of the readable workgroups, with their record while one is written (`mo`)."""
+MAY_RUN = f"EXISTS (SELECT 1 FROM {SWITCHED_ON} AND tm.task_id = mo.task_id AND t.state <> 'closed')"
+"""SQL over a record `mo`: its monitor may run (`store.ACTIVE`); every other record is a monitor that is `off`."""
+CANDIDATES_SQL = (
+    "SELECT wg_id FROM hub.wg_access WHERE user_id = %(user)s AND revoked_seq IS NULL"
+    " UNION SELECT r.wg_id FROM hub.support_release r"
+    " WHERE EXISTS (SELECT 1 FROM hub.support_person p WHERE p.user_id = %(user)s AND p.active)"
+    " AND (EXISTS (SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = r.wg_id)"
+    f" OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON}))"
+)
+"""The workgroups the user may read: those of the user's own access and, for an active support person, the released
+ones that hold a monitor (a release without one is not asked, so no first access is recorded for it)."""
+COUNTS_SQL = (
+    f"SELECT c.state, count(*) FROM (SELECT {task_rows.MONITOR_STATE} AS state FROM {READABLE_ON}"
+    " AND t.state <> 'closed' LIMIT %(bound)s) AS c GROUP BY c.state"
+    " UNION ALL SELECT 'off', count(*) FROM (SELECT 1 FROM ("
+    f"(SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = ANY(%(wgs)s::uuid[]) AND NOT {MAY_RUN} LIMIT %(bound)s)"
+    f" UNION ALL (SELECT 1 FROM {READABLE_ON} AND t.state = 'closed' AND mo.task_id IS NULL LIMIT %(bound)s)"
+    ") AS o LIMIT %(bound)s) AS c"
+)
+"""The monitors per state in two counts of at most `%(bound)s` rows: those that may run by their state, and those that
+are `off` - a record whose mode is off or whose task is closed, and a closed task without a record."""
+STATES = (store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF)
+TOTAL_MAX = 1000
+"""How many monitors the figures count: `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`", so the count reads a bounded
+number of rows whatever the organizations hold (ADR-1191)."""
 
 
-def listed(connection: Any, user: UUID, now: datetime) -> dict[str, Any]:
-    """The answer of `GET /v1/monitors`: the newest `LIST_MAX` monitors of the tasks the user reads, the `total` of
-    those monitors, their number per state (`by_state`, the state of the task row's `monitor_state`) and `truncated`
-    when the list leaves some out - all from the database at request time, with one readability rule for the items and
-    the figures (`task:read` on the task's workgroup, asked once per workgroup). A task with the mode on and no record
-    yet is listed with the defaults (`read`, `store.virtual`). The caller reads it in one `REPEATABLE READ` transaction,
-    so the figures and the items come from one snapshot."""
-    wgs = connection.execute(f"SELECT DISTINCT t.wg_id FROM {MONITORS} ORDER BY t.wg_id").fetchall()
-    readable = [wg for (wg,) in wgs if rights.can(connection, user, rights.TASK_READ, wg_id=wg)]
-    by_state = dict.fromkeys((store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF), 0)
-    for state, count in connection.execute(
-        f"SELECT {task_rows.MONITOR_STATE}, count(*) FROM {LISTED_FROM} GROUP BY 1", (readable,)
-    ).fetchall():
-        by_state[state] += count
-    rows = connection.execute(
-        f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM {LISTED_FROM}"
-        f" ORDER BY {LISTED_ORDER} LIMIT %s",
-        (readable, LIST_MAX),
-    ).fetchall()
-    monitors = [read(connection, TaskRow(*found), now) for found in rows]
-    total = sum(by_state.values())
-    return {"monitors": monitors, "total": total, "by_state": by_state, "truncated": total > len(monitors)}
+def page_sql(state: str | None, *, later: bool) -> str:
+    """The statement of one page of the monitors of the workgroups `%(wgs)s`, the newest change first (a record's last
+    change, else the time the mode was switched on): its time, the task (`TaskRow`) and whether it may run; `later`:
+    only what follows the cursor `(%(at)s, %(id)s)`.
+
+    Without a state, and for `off`, each workgroup gives its newest records from its own range of the index
+    `monitor_wg` and the tasks without a record come from `task_mode_monitor`, each at most one page, merged. A state
+    of a monitor that may run is looked for among the tasks whose mode is on, which are few, never among the records
+    of all monitors that ever ran."""
+
+    def after(at: str, task: str) -> str:
+        return f" AND ({at}, {task}) < (%(at)s, %(id)s)" if later else ""
+
+    if state is None or state == store.OFF:
+        ended, closed = ("", "") if state is None else (f" AND NOT {MAY_RUN}", " AND t.state = 'closed'")
+        page = (
+            "(SELECT r.task_id, r.at FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL"
+            " (SELECT mo.task_id, mo.updated_at AS at FROM hub.monitor mo"
+            f" WHERE mo.wg_id = w.id{ended}{after('mo.updated_at', 'mo.task_id')}"
+            " ORDER BY mo.updated_at DESC, mo.task_id DESC LIMIT %(limit)s) AS r)"
+            f" UNION ALL (SELECT tm.task_id, tm.changed_at AS at FROM {READABLE_ON} AND mo.task_id IS NULL{closed}"
+            f"{after('tm.changed_at', 'tm.task_id')} ORDER BY tm.changed_at DESC, tm.task_id DESC LIMIT %(limit)s)"
+        )
+    else:
+        changed = "coalesce(mo.updated_at, tm.changed_at)"
+        page = (
+            f"SELECT tm.task_id, {changed} AS at FROM {READABLE_ON} AND t.state <> 'closed'"
+            f" AND {task_rows.MONITOR_STATE} = %(state)s{after(changed, 'tm.task_id')}"
+        )
+    return (
+        f"SELECT p.at, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, ({store.ACTIVE})"
+        f" FROM (SELECT x.task_id, x.at FROM ({page}) AS x ORDER BY x.at DESC, x.task_id DESC LIMIT %(limit)s) AS p"
+        " JOIN hub.task t ON t.id = p.task_id ORDER BY p.at DESC, p.task_id DESC"
+    )
+
+
+def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, state: str | None) -> dict[str, Any]:
+    """The answer of `GET /v1/monitors`: the monitors of the tasks the user reads, the newest change first - the newest
+    `LIST_MAX`, or the page of `window` with its `next_before` -, only those of `state` when it is named; their `total`
+    under the same filter, the number per state without it (`by_state`, the state of the task row's `monitor_state`),
+    both counted up to `TOTAL_MAX` + 1, and `truncated` when more follow - all from the database at request time, with
+    one readability rule for the items and the figures (`task:read` on the task's workgroup, `rights.readable_wgs`). A
+    task with the mode on and no record yet is listed with the defaults (`read`, `store.virtual`). The number of
+    statements does not grow with the list. The caller reads it in one `REPEATABLE READ` transaction, so the figures
+    and the items come from one snapshot."""
+    found = connection.execute(CANDIDATES_SQL, {"user": user}).fetchall()
+    values: dict[str, Any] = {"wgs": list(rights.readable_wgs(connection, user, [wg for (wg,) in found]))}
+    by_state = dict.fromkeys(STATES, 0)
+    for name, count in connection.execute(COUNTS_SQL, {**values, "bound": TOTAL_MAX + 1}).fetchall():
+        by_state[name] += count
+    values |= {"limit": window.limit + 1, "state": state}
+    if window.before is not None:
+        values |= {"at": window.before[0], "id": window.before[1]}
+    rows, more = paging.cut(
+        connection.execute(page_sql(state, later=window.before is not None), values).fetchall(), window.limit
+    )
+    records = store.load_all(connection, [row[1] for row in rows])
+    monitors = [(records.get(row[1]) or store.virtual(TaskRow(*row[1:7]), now), row[7]) for row in rows]
+    answer: dict[str, Any] = {
+        "monitors": store.as_jsons(connection, monitors, now=now),
+        "total": min(sum(by_state.values()), TOTAL_MAX + 1) if state is None else by_state[state],
+        "by_state": by_state,
+    }
+    if window.paged:
+        answer |= window.extra((rows[-1][0], str(rows[-1][1])) if more else None)
+    return {**answer, "truncated": more}
 
 
 @router.get("/v1/monitors", auth="browser", right="user", read_resource="monitors")
-async def list_monitors(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def list_monitors(
+    context: Context,
+    principal: CurrentPrincipal,
+    state: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
     user, now = cast(UUID, principal.principal_id), context.clock()
+    if state is not None and state not in STATES:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    window = paging.window(before, limit, LIST_MAX, UUID, most=LIST_MAX)
 
     def run() -> dict[str, Any]:
         # one snapshot: the figures and the items see the same commits, so they never disagree in one answer
         with context.pool.connection() as connection, connection.transaction():
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            return listed(connection, user, now)
+            return listed(connection, user, now, window, state)
 
     return await asyncio.to_thread(run)
 

@@ -68,11 +68,14 @@ class Window:
         return {} if last is None else {"truncated": True}
 
 
-def window(before: str | None, limit: str | None, cap: int, parse_key: Callable[[str], Any] = str) -> Window:
-    """The window of a request (`400 request_invalid` for a malformed cursor or limit)."""
+def window(
+    before: str | None, limit: str | None, cap: int, parse_key: Callable[[str], Any] = str, *, most: int = LIST_MAX
+) -> Window:
+    """The window of a request (`400 request_invalid` for a malformed cursor or limit); `most` is the largest page of
+    a list whose rows are too large for `LIST_MAX`."""
     if before is None and limit is None:
         return Window(paged=False, limit=cap)
-    count = parse_count(limit, LIST_DEFAULT, 1, LIST_MAX)
+    count = parse_count(limit, LIST_DEFAULT, 1, most)
     return Window(paged=True, limit=count, before=None if before is None else decode_cursor(before, parse_key))
 
 

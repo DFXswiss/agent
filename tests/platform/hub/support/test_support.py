@@ -309,6 +309,61 @@ def test_the_release_list_is_capped(desk: Desk, roots: Roots, world: Any, monkey
     assert person.browser.get("/v1/support/releases").json() == {"releases": [], "truncated": True}
 
 
+def test_the_releases_are_read_by_pages(desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    person = world.user()
+    roots.support(person)
+    releases = "/v1/support/releases"
+    empty = person.browser.get(releases, params={"limit": "2"}).json()
+    assert empty == {"releases": [], "truncated": False, "total": 0, "next_before": None}
+    for age in (0, 0, 0, 1, 2):  # three of one time: the order of their workgroups decides
+        desk.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, 'read', 1, %s::timestamptz - make_interval(days => %s))",
+            new_id(),
+            desk.org,
+            desk.hub.clock(),
+            age,
+        )
+    whole = person.browser.get(releases).json()
+    assert (len(whole["releases"]), sorted(whole)) == (5, ["releases", "truncated"])
+    pages = [person.browser.get(releases, params={"limit": "2"}).json()]
+    while pages[-1]["next_before"] is not None:
+        params = {"limit": "2", "before": pages[-1]["next_before"]}
+        pages.append(person.browser.get(releases, params=params).json())
+    assert [item for page in pages for item in page["releases"]] == whole["releases"]
+    assert [(len(page["releases"]), page["total"], page["truncated"]) for page in pages] == [
+        (2, 5, True),
+        (2, 5, True),
+        (1, 5, False),
+    ]
+    monkeypatch.setattr(support_routes, "RELEASES_TOTAL_MAX", 3)
+    assert person.browser.get(releases, params={"limit": "1"}).json()["total"] == 4  # more than 3
+    refused = person.browser.get(releases, params={"before": "x"}, extensions={"contract": False})
+    assert refused.status_code == 400
+    assert desk.scene.writer.browser.get(releases, params={"limit": "2"}).status_code == 404
+
+
+def test_the_monitors_of_a_released_workgroup_are_listed(desk: Desk, roots: Roots, world: Any) -> None:
+    """The list of the monitors asks a support person's releases that hold a monitor, and records no first access of
+    one that holds none (ADR-096 section 5)."""
+    person = world.user()
+    roots.support(person)
+    scene = desk.scene
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    task = scene.new_task()
+    assert person.browser.get("/v1/monitors").json()["total"] == 0
+    assert desk.rows("SELECT count(*) FROM hub.support_access WHERE user_id = %s", person.id) == [(0,)]
+    desk.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " state_at, created_at, updated_at) SELECT id, org_id, wg_id, 'running', 180, 6, 10000000, now(), now(), now()"
+        " FROM hub.task WHERE id = %s",
+        task,
+    )
+    listed = person.browser.get("/v1/monitors", params={"limit": "10"}).json()
+    assert ([item["task_id"] for item in listed["monitors"]], listed["total"]) == ([task], 1)
+    assert desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id) == [(uuid.UUID(desk.wg),)]
+
+
 def test_a_reader_member_that_is_support_writes_under_the_release(desk: Desk, roots: Roots) -> None:
     """ADR-096 §4: a member with read access that is also support prompts under a write release (either right
     suffices); the write is audited as support's."""

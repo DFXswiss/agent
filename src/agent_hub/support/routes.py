@@ -2,7 +2,8 @@
 
 - `GET /v1/support/releases` (browser, `user`): the active releases for an active support person - `{releases:
   [{org_id, wg_id, access, granted_seq, granted_at}], truncated}`, the newest `RELEASES_MAX` first (`truncated` when
-  more exist, ADR-086 section 2); `404 not_found` for anybody else (a user learns nothing about releases it may not
+  more exist, ADR-086 section 2); with `before` and/or `limit` one page of them (`agent_hub.events.paging`) with
+  `next_before` and the `total`; `404 not_found` for anybody else (a user learns nothing about releases it may not
   read);
 - `GET /v1/orgs/{org}/support` (browser, `org:member`): the organization's active releases and the current support
   persons with their display names (the release dialog names them) - `{releases: [{wg_id, access, granted_seq,
@@ -27,6 +28,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -34,6 +36,8 @@ from agent_hub.support import store
 
 router = HubRouter()
 RELEASES_MAX = 1000
+RELEASES_TOTAL_MAX = 10_000
+"""How many releases `total` counts: `RELEASES_TOTAL_MAX` + 1 says "more than `RELEASES_TOTAL_MAX`"."""
 
 
 class NameRequest(BaseModel):
@@ -53,17 +57,31 @@ def _uuid(text: str) -> UUID:
     return value
 
 
-def releases(connection: Any, user: UUID) -> dict[str, Any]:
-    """The body of `GET /v1/support/releases`."""
+def releases(connection: Any, user: UUID, window: paging.Window) -> dict[str, Any]:
+    """The body of `GET /v1/support/releases` (module docstring). The page and its total come from one statement, the
+    total counted over at most `RELEASES_TOTAL_MAX` + 1 rows (ADR-1191)."""
     if not store.is_person(connection, user):
         raise HubError("not_found")
-    rows = connection.execute(
-        "SELECT org_id, wg_id, access, granted_seq, granted_at FROM hub.support_release"
-        " ORDER BY granted_at DESC, wg_id LIMIT %s",
-        (RELEASES_MAX + 1,),
+    later = ""
+    values: dict[str, Any] = {}
+    if window.before is not None:
+        later = " WHERE granted_at <= %(at)s AND (granted_at < %(at)s OR wg_id > %(wg)s)"
+        values = {"at": window.before[0], "wg": window.before[1]}
+    found = connection.execute(
+        "SELECT r.org_id, r.wg_id, r.access, r.granted_seq, r.granted_at, c.total FROM (SELECT count(*) AS total FROM"
+        " (SELECT 1 FROM hub.support_release LIMIT %(bound)s) AS x) AS c LEFT JOIN LATERAL"
+        " (SELECT org_id, wg_id, access, granted_seq, granted_at FROM hub.support_release"
+        f"{later} ORDER BY granted_at DESC, wg_id LIMIT %(limit)s) AS r ON true ORDER BY r.granted_at DESC, r.wg_id",
+        {**values, "bound": RELEASES_TOTAL_MAX + 1, "limit": window.limit + 1},
     ).fetchall()
+    # an empty page is the total alone
+    rows, more = paging.cut([row for row in found if row[1] is not None], window.limit)
+    paged: dict[str, Any] = {}
+    if window.paged:
+        paged = {"total": found[0][5], **window.extra((rows[-1][4], str(rows[-1][1])) if more else None)}
     return {
-        "truncated": len(rows) > RELEASES_MAX,
+        **paged,
+        "truncated": more,
         "releases": [
             {
                 "org_id": str(org),
@@ -72,7 +90,7 @@ def releases(connection: Any, user: UUID) -> dict[str, Any]:
                 "granted_seq": seq,
                 "granted_at": format_time(at),
             }
-            for org, wg, access, seq, at in rows[:RELEASES_MAX]
+            for org, wg, access, seq, at, _total in rows
         ],
     }
 
@@ -121,9 +139,12 @@ def _run(context: HubContext, work: Any) -> dict[str, Any]:
 
 
 @router.get("/v1/support/releases", auth="browser", right="user", read_resource="support.releases")
-async def get_releases(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_releases(
+    context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_run, context, lambda connection: releases(connection, user))
+    window = paging.window(before, limit, RELEASES_MAX, UUID)
+    return await asyncio.to_thread(_run, context, lambda connection: releases(connection, user, window))
 
 
 @router.get("/v1/orgs/{org}/support", auth="browser", right="org:member", read_resource="org.support")

@@ -163,7 +163,7 @@ it (ADR-940 section 8): the record's state while the mode `monitor` is on and th
 is written yet, the defaults of `agent_hub.monitor.store.virtual`); `off` for a monitor whose mode is off or whose task
 is closed (closing the task ends the monitor, ADR-940 sections 1 and 6); NULL for a task that never had the mode. The
 rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`) and of
-the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
+the monitors that may run in the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
 MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
 """SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
 read per row)."""
