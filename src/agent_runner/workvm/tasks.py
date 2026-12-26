@@ -16,9 +16,9 @@ stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). E
 deletes VMs is held while the volume is away (`WorkVms.volume_away`): the reconciliation of the test runs and of the
 work VMs, the browser idle pass with its sweep, the idle pass, the pass that gives disks back, the pressure pass, the
 space pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that
-no longer holds is a breach of the boundary, and every VM goes at once whatever the volume (an instance whose deletion counted as
-done stays on the volume and the sweep deletes it as an orphan once the volume is back). The task ends at once on a
-device without work VMs."""
+no longer holds is a breach of the boundary, and every VM goes at once whatever the volume (an instance whose deletion
+counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back). The task ends at
+once on a device without work VMs."""
 
 from __future__ import annotations
 
