@@ -461,6 +461,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dedupe_slot", WG_ROWS),
     # who repairs an ignored entry of a repository's lists, one target per entry of the org's repositories (ADR-2778)
     TableRule("entry_repair", ORG_ROWS),
+    # the measuring runs of the org's core repositories, then their VMs, then their rows (foreign keys, ADR-2852)
+    TableRule("measuring_run", ORG_ROWS),
+    TableRule("measuring_job", ORG_ROWS),
+    TableRule("measuring_row", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -509,6 +513,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
+    # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update)
+    TableRule("release_update", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),

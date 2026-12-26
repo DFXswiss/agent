@@ -76,6 +76,7 @@ an opaque tag, ADR-084); a plaintext column would be the first.
 The client already opens every listed row's
 `task.meta` for the title, so it filters by organisation and repository at no extra request – with the bounded scan of
 the title search ("searched n tasks", "search further", ADR-086).
+Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the search goes on by itself while scrolling, without "search further".
 An opaque tag per repository was considered and
 rejected (E-25): it would change with every key rotation and need its own derivation in three implementations.
 

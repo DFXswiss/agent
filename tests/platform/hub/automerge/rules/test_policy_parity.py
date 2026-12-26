@@ -177,7 +177,7 @@ def device_policy(data: Any) -> original.Policy:
     return original.parse(with_switches(data))
 
 
-REPOS = ("DFXswiss/agent", "dfxswiss/AGENT", "DFXswiss/other", "Other/agent")
+REPOS = ("DFXswiss/agent", "dfxswiss/AGENT", "DFXswiss/other", "Other/agent", "21gifts/app", "21gifts/other")
 BASES = ("develop", "staging", "main", "feature/x")
 
 
@@ -206,6 +206,20 @@ def test_the_shipped_policy_loads_and_a_broken_one_refuses() -> None:
     assert hub.load().check_name == hub.SHIPPED["check_name"]
     with pytest.raises(ValueError, match="schema"):
         hub.load({**hub.SHIPPED, "schema": "x"})
+
+
+@pytest.mark.parametrize("repo", ["21gifts/app", "21gifts/api"])
+def test_the_repositories_of_the_second_organization_have_the_rules_of_the_first(repo: str) -> None:
+    """ADR-871, addendum of 2026-12-26: the same Review 2 model and the same source of the verdict into `develop`,
+    and never a merge of the hub into `main`; another repository of that account is not served."""
+    policy = hub.load()
+    assert policy.serves(repo)
+    assert policy.guard_removed(repo)
+    assert policy.review2_model(repo, "develop") == policy.review2_model("DFXswiss/agent", "develop") is not None
+    main = policy.rule.base("main")
+    assert main is not None
+    assert main.merge == "human"
+    assert not policy.serves("21gifts/other")
 
 
 def test_without_a_policy_the_readings_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
