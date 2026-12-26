@@ -28,6 +28,8 @@ from agent_hub.events import paging
 Connection = psycopg.Connection[Any]
 TOTAL_MAX = 10_000
 """The most rows a `total` counts exactly; one more says that there are more."""
+CURSOR_MAX = 256
+"""The longest cursor of the contract; a longer one is refused before anything of it is decoded."""
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,8 @@ def asked(
     rows = str(paging.LIST_DEFAULT) if limit is None else limit  # an empty one is malformed
     if len(rows) > len(str(paging.LIST_MAX)):  # Python does not convert thousands of digits
         raise HubError("request_invalid")
+    if before is not None and len(before) > CURSOR_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
     window = paging.window(before, rows, paging.LIST_DEFAULT, UUID)
     live = None if state is None else state == states[0]
     return Asked(window, live) if only is None else Asked(window, live, *only)

@@ -65,8 +65,11 @@ LISTS: dict[str, Case] = {
     "managers": (managers_path, "managers", "live", "ended"),
 }
 """Per list its path, the name of its rows in the answer and the two values of `state`."""
-FAR = b64u_encode(f'{{"at":{"9" * 400},"id":"{uuid7()}"}}'.encode())
-"""A cursor of the right form whose moment is a number of 400 digits, beyond every date."""
+FAR = b64u_encode(f'{{"at":{"9" * 130},"id":"{uuid7()}"}}'.encode())
+"""A cursor of the right form and of at most `pages.CURSOR_MAX` characters, so the decoder reads it, whose moment is a
+number of 130 digits, beyond every date."""
+NESTED = b64u_encode(b"[" * 40_000)
+"""A cursor nested deeper than the decoder reads: its length alone refuses it."""
 
 
 def _read(checkpoints: Checkpoints, path: str, **params: str) -> dict[str, Any]:
@@ -196,11 +199,13 @@ def test_can_manage_stands_on_every_page(checkpoints: Checkpoints) -> None:
 def test_a_malformed_page_is_refused(checkpoints: Checkpoints, name: str) -> None:
     path = LISTS[name][0](checkpoints)
     reader = checkpoints.scene.reader.browser
+    assert len(FAR) <= pages.CURSOR_MAX < len(NESTED)
     for params, pointers in (
         ({"state": "all"}, ["/state"]),
         ({"before": "bm90LWEtY3Vyc29y"}, ["/before"]),
         ({"before": ""}, ["/before"]),
         ({"before": FAR}, ["/before"]),
+        ({"before": NESTED}, ["/before"]),
         ({"limit": ""}, None),
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
