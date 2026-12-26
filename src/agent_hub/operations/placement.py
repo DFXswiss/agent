@@ -160,11 +160,12 @@ from agent_hub.scheduler.core import (
     free_ordered,
     room_key,
 )
+from agent_hub.scheduler.diskroom import CHILD_VM_MIB
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
-CHILD_MIB = 8192
+CHILD_MIB = CHILD_VM_MIB
 """The size of a child: one session VM (8 GiB, ADR-075 addendum 5)."""
 
 

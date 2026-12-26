@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-96 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-100 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -75,6 +75,8 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 
 - **E1 and E2, the reader client:**
   - Job `pulls.read` → `reader.read_pulls` → `Reader._pass` → `reconcile` and `read_pull`.
+  - Job `pulls.ready` (every 5 s and at once by an event, #2939) → `ready.run` → `hubfacts.build_told`, with a client of its own under the same rate guard.
+    It sends the rows of a build of the facts, no new exit and no new request row.
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
   - Job `glance.stages` → `check_stages` → `run_pass` → `_check` → `stages.decide` → `AppSource.ask`.
@@ -701,16 +703,16 @@ A row that ends gets no new work in any package; its verdict and package above s
 
 | Verdict | Rows |
 |---|---|
-| `a` | 22 |
+| `a` | 23 |
 | `a (conditional)` | 4 |
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
 | `b` | 8 |
-| `c-event` | 6 |
+| `c-event` | 7 |
 | `c-key` | 21 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 7 |
 | `none` | 12 |
-| Total | 94 |
+| Total | 96 |

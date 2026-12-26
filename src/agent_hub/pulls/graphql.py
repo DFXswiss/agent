@@ -516,14 +516,17 @@ def _blob_ids(answer: GraphQLAnswer, repository: Any, count: int) -> dict[int, s
     return found
 
 
-def parse_lists(answer: GraphQLAnswer, files: int) -> tuple[ListText, ...]:
+def parse_lists(answer: GraphQLAnswer, files: int) -> tuple[ListText | None, ...]:
     """The contents of the blobs of a `lists_query` answer. `repository` must be present, as for `parse_page`. An ID of
-    something else (a directory) has no text; a blob GitHub no longer has makes the answer invalid: the next
-    reconciliation names the current one."""
+    something else (a directory) has no text; a blob GitHub answers null for is None: the next reconciliation names
+    the current one, and the other files are taken over."""
     repository = _get(answer.data, "repository")
-    found = []
+    found: list[ListText | None] = []
     for index in range(files):
         blob = _get(repository, f"list{index}")
+        if blob is None:
+            found.append(None)
+            continue
         if blob == {}:  # the fragment on a blob matched nothing
             found.append(ListText(None))
             continue

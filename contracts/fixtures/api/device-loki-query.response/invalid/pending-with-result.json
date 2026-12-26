@@ -1,0 +1,10 @@
+{
+  "outcome": "pending",
+  "result": {
+    "result_type": "streams",
+    "entries": [],
+    "series": [],
+    "rows_total": 0,
+    "truncated": false
+  }
+}
