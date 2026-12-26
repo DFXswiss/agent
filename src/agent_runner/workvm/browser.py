@@ -12,9 +12,10 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   `decisions.browser.search_url` (or `ok: false` while it is off), `browser_upload` copies the workspace files into the
   VM (`UPLOADS/<random>/<n>/<name>`, passed as `files`), the helper runs the action (`workvm-browser call`, untrusted
   answer, `browser_helper`), a download or screenshot is brought into the workspace (`WorkVms.fetch_file`), the
-  `browser.action` event records it as text (password text masked, one-time `code`/`state` of a URL redacted -
-  `redact_url`; no picture of the page: the hub stores no pictures, ADR-085 amendment of 2026-12-12) and the answer
-  carries `browser_id` and `seq`. A failed action is `ok: false`, not a tool error.
+  `browser.action` event records it as text (password text and the text of a failed typing masked, one-time
+  `code`/`state` of a URL redacted - `redact_url`; no picture of the page: the hub stores no pictures, ADR-085
+  amendment of 2026-12-12) and the answer carries `browser_id` and `seq`. A failed action is `ok: false`,
+  not a tool error.
 - **failure and restart**: a call that runs into its time limit is `ok: false` `timeout` and keeps the VM; only a VM
   that then fails the `selftest` probe (10 s), or whose helper answered outside the closed schema, is deleted
   (`vm_lost`). The next call of an open browser session without a running VM (lost, or deleted by a runner restart or
@@ -27,8 +28,8 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
 
 - **a person on the screen** (`person`, ADR-106 section 4a): from the offer of the screen until the connection ended,
   the idle pass leaves the browser open, every action of the session answers `ok: false` with `PERSON_ERROR` and
-  `browser.close` fails with it, so the session and the person never act at the same time. The end of the session, of
-  its task or of the credit still closes the browser.
+  `browser.close` and a `browser.open` with a `url` fail with it, so the session and the person never act at the same
+  time. The end of the session, of its task or of the credit still closes the browser.
 
 Calls of one session are serialised (one browser, one page); the teardowns do not wait for a running call.
 Log lines `runner.browser opened|restarted|closed|lost ...`.
@@ -286,6 +287,8 @@ class Browsers:
             if row is None:
                 row, vm = await self._create(session, operation_id=ctx.operation.id, idle_seconds=idle)
             else:
+                if "url" in params and session.id in self.persons:
+                    raise OperationFailed("upstream_error", message=PERSON_ERROR)
                 if "idle_seconds" in params:
                     await rows.update(self.db, row.browser_id, idle_seconds=idle)
                     row = replace(row, idle_seconds=idle)
@@ -398,17 +401,21 @@ class Browsers:
         seq = await rows.next_seq(self.db, row.browser_id, self.now())
         if seq is None:
             raise CallFailed("unavailable", CLOSED_TEXT)
+        file: dict[str, Any] | None = None
         try:
             if session.id in moves.leaving:
                 raise _Moved
-            moves.act_began(session.task_id)  # in flight from here: a decision answers `busy` until it ends
-            try:
-                moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
-                answer, file = await self._perform(
-                    env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
-                )
-            finally:
-                moves.act_ended(session.task_id)
+            if session.id in self.persons:  # it never goes to the browser VM: not in flight and no effect of the task
+                answer = _blank(BLANK if restarted else row.url, PERSON_ERROR)
+            else:
+                moves.act_began(session.task_id)  # in flight from here: a decision answers `busy` until it ends
+                try:
+                    moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
+                    answer, file = await self._perform(
+                        env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
+                    )
+                finally:
+                    moves.act_ended(session.task_id)
         except BaseException as error:  # the used seq still gets its entry: the record has no gaps
             # a refused action records the text its caller gets (`moving.MOVING`)
             broken = _blank(row.url, moving.MOVING if isinstance(error, _Moved) else BROKEN_ERROR)
@@ -452,8 +459,6 @@ class Browsers:
         request = dict(arguments)
         file: dict[str, Any] | None = None
         try:
-            if session.id in self.persons:
-                raise _Failed(PERSON_ERROR)
             if tool == "browser_navigate" and "query" in request:
                 request["url"] = self._search(str(request.pop("query")))
             if restarted and not (tool == "browser_navigate" and "url" in request):
@@ -587,15 +592,17 @@ class Browsers:
         duration_ms: int,
     ) -> None:
         """The `browser.action` entry of `seq`: text only, never a picture of the page (ADR-085 amendment of
-        2026-12-12)."""
+        2026-12-12). Only the helper sees whether the typed field is a password field, so the text of a `browser_type`
+        that did not succeed (refused, timed out, lost, no such field) is masked as well."""
         action, target, text = describe(tool, arguments)
+        masked = answer.masked or (tool == "browser_type" and not answer.ok)
         body = {
             "browser_id": row.browser_id,
             "seq": seq,
             "tool": tool,
             "action": clean(action, ACTION_LIMIT),
             "target": _short(target),
-            "text": MASK if answer.masked and text is not None else _short(text),
+            "text": MASK if masked and text is not None else _short(text),
             "url": redact_url(answer.url),
             "title": answer.title,
             "tab": answer.tab,
@@ -771,25 +778,32 @@ class Browsers:
         """Every browser session of a closed task closes (`task_closed`); returns their IDs."""
         return await self._close_all("task_closed", lambda row: row.task_id == task_id)
 
+    async def _endable(self) -> Callable[[str | None], bool]:
+        """Whether a pass may end the VM of an ID now: every one, but while the volume of the slot homes is away
+        (`WorkVms.volume_away`) only one on another device, which has no disk there. The deletion of a VM of this
+        device would count as done and mark it deleted while its disk stays."""
+        if not await self.workvms.volume_away():
+            return lambda _workvm_id: True
+        elsewhere = {vm.id for vm in await vm_records.placed(self.db)}
+        return lambda workvm_id: workvm_id in elsewhere
+
     async def credit_pass(self) -> list[str]:
-        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`). Nothing while the
-        volume of the slot homes is away (`WorkVms.volume_away`, as `idle_pass`); the next desired state closes them."""
-        if await self.workvms.volume_away():
-            return []
-        return await self._close_all("credit_exhausted", lambda row: self.workvms.deps.exhausted(row.org_id))
+        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`), of those whose VM
+        may end now (`_endable`); the next desired state closes the others."""
+        exhausted, endable = self.workvms.deps.exhausted, await self._endable()
+        return await self._close_all("credit_exhausted", lambda row: endable(row.workvm_id) and exhausted(row.org_id))
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now or whose screen a person has is skipped. Then browser VMs no open browser session refers to go
-        (`sweep`). Nothing while the volume of the slot homes is away (`WorkVms.volume_away`): a deletion would count
-        as done and mark the VM deleted while its disk stays; the next round closes them."""
-        if await self.workvms.volume_away():
-            return []
-        now = self.now()
+        runs now or whose screen a person has is skipped, and one whose VM may not end now (`_endable`) waits for a
+        later round. Then browser VMs no open browser session refers to go (`sweep`)."""
+        now, endable = self.now(), await self._endable()
         closed = await self._close_all(
             "browser_idle",
             lambda row: (
-                row.session_id not in self.persons and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
+                endable(row.workvm_id)
+                and row.session_id not in self.persons
+                and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
             ),
             wait=False,
         )
@@ -818,14 +832,12 @@ class Browsers:
 
     async def sweep(self) -> list[str]:
         """Delete live browser VMs that no open browser session refers to (left by a race with a teardown) unless
-        their session is starting one now; returns their IDs. Nothing while the volume of the slot homes is away
-        (`WorkVms.volume_away`)."""
-        if await self.workvms.volume_away():
-            return []
+        their session is starting one now or they may not end now (`_endable`); returns their IDs."""
+        endable = await self._endable()
         referenced = {row.workvm_id for row in await rows.open_rows(self.db)}
         removed: list[str] = []
-        for vm in await vm_records.live(self.db, "starting", "running", "stopping", "stopped"):
-            if vm.scope != BROWSER_SCOPE or vm.id in referenced:
+        for vm in await vm_records.every(self.db, "starting", "running", "stopping", "stopped"):
+            if vm.scope != BROWSER_SCOPE or vm.id in referenced or not endable(vm.id):
                 continue
             lock = self.locks.get(vm.session_id or vm.requested_by)
             if lock is not None and lock.locked():

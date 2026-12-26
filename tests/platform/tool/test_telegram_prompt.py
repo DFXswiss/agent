@@ -538,9 +538,8 @@ def test_the_guests_withheld_tools_of_the_orchestrator_are_those_of_adr_912() ->
     assert profiles.ORCHESTRATOR == "orchestrator"
     withheld = ("AskUserQuestion", "Edit", "NotebookEdit", "Write")
     assert withheld == profiles.ORCHESTRATOR_WITHHELD
-    assert frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"}) == (
-        profiles.ORCHESTRATOR_READS
-    )
+    reads = {"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks", "read_skill"}
+    assert frozenset(reads) == profiles.ORCHESTRATOR_READS
     assert frozenset({"get_operation", "list_operations", "request_operation"}) == profiles.ORCHESTRATOR_LOOKUPS
     assert frozenset({"analysis"}) == profiles.NO_WEB_SEARCH
     hidden = set(profiles.disallowed_tools({"name": "orchestrator", "operations": []}))

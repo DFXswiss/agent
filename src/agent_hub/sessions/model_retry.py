@@ -118,12 +118,13 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     return retry.planned(connection, task, session_id, now)
 
 
-IN_REQUEST = 5
+IN_REQUEST = 2
 """The most tasks the credential write itself reads, locks and continues (`after_credential`, ADR-2431): each attempt,
 its session, first transition, audit and the routing of its prompts, is created in the request, so the write's cost
 grew with the owner's failed tasks even with every placement after the answer; the write marks the rest
 (`hub.model_retry_due`), signals it (`core.RETRY_SIGNAL`) and the scheduler's worker creates them right after the
-answer (`continue_later`)."""
+answer (`continue_later`). Five until #3004: each costs about 37 statements in the request, and a write with five took
+up to 102.6 ms at the hub (V48)."""
 
 MARK_SQL = (
     "INSERT INTO hub.model_retry_due (owner_id, written_at) VALUES (%s, %s) ON CONFLICT (owner_id) DO UPDATE"

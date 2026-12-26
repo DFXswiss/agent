@@ -381,7 +381,7 @@ async def get_pull(
 
     page = await _read(context, work)
     narrowed = task_id is not None or ref_id is not None
-    if cursors and names is None and not narrowed:  # the runner's form: its drained scopes count for the scheduler
+    if cursors and names is None and not narrowed:  # an older runner's form; the record is kept, nothing decides by it
         await _write(context, lambda connection: pull.record_drained(connection, device, page.drained))
     return page.answer
 

@@ -13,9 +13,12 @@ that read is its answer - the changes of existing answers (`agent_platform.orgsu
 
 The organization: `--org` names it (also a private organization, which the hub treats like any organization).
 Without it the tool takes the caller's team organizations (never its private one): none is `invalid_argument`
-`kas_org_missing`; exactly one is taken whatever the caller's role there (the hub answers a member that is no admin
-`404`); among several the only one the caller is an admin of is taken, and an admin of several of them or of none of
-them is `invalid_argument` `kas_org_ambiguous`. A malformed `--org` is `invalid_argument` before any request
+`kas_org_missing`. Of them only those count that the caller joined by its own act (`trust.agreed`: not by `admit`,
+ADR-060, and not waiting for the person's confirmation, ADR-082 section 9.1); none of these is `invalid_argument`
+`kas_org_unconfirmed`, and only `--org` names such an organization. Exactly one is taken whatever the caller's role
+there (the hub answers a member that is no admin `404`); among several the only one the caller is an admin of is taken,
+and an admin of several of them or of none of them is `invalid_argument` `kas_org_ambiguous`. A log that cannot be read
+is the command's failure. A malformed `--org` is `invalid_argument` before any request
 (`named_org`), and every request of a command with `--org`, the switch and the profile included, is of that
 organization (`scope`, `for_org`): its failure names `org_id`, so its `next` names `--org <org>`.
 
@@ -77,7 +80,7 @@ from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import orgsubs, relay, subscriptions, vnc
+from agent_platform import orgsubs, relay, subscriptions, trust, vnc
 from agent_platform.account import Account, unverified
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.errors import PlatformError, for_org
@@ -209,7 +212,7 @@ def resolve(account: Account, given: str | None) -> tuple[str, dict[str, Any] | 
     if given is not None:
         return uuid_argument(given), None
     me = account.me()
-    return team_org(me), me
+    return team_org(account, me), me
 
 
 def own_step(admin: bool, org: str | None, repair: object = None) -> str:
@@ -219,14 +222,20 @@ def own_step(admin: bool, org: str | None, repair: object = None) -> str:
     return own if not repair else f"{repair}; then {own}"
 
 
-def team_org(me: dict[str, Any]) -> str:
-    """The organization of a command without `--org`, from one answer of `GET /v1/me`: the only team organization,
-    else the only one of them the caller is an admin of."""
+def team_org(account: Account, me: dict[str, Any]) -> str:
+    """The organization of a command without `--org`, from one answer of `GET /v1/me` and the verified logs of its
+    organizations: among the team organizations the caller joined by its own act (`trust.agreed`) the only one, else the
+    only one of them the caller is an admin of."""
     team = [item for item in _orgs(me) if item.get("private") is not True]
     if any(not isinstance(item.get("org_id"), str) for item in team):
         raise unverified("response_invalid")
     if not team:
         raise PlatformError("invalid_argument", reason="kas_org_missing")
+    # every log of the user, the private organization's too: any of them may revoke the agent that joined another one
+    own = trust.agreed(account, [item["org_id"] for item in _orgs(me) if isinstance(item.get("org_id"), str)])
+    team = [item for item in team if item["org_id"] in own]
+    if not team:
+        raise PlatformError("invalid_argument", reason="kas_org_unconfirmed")
     if len(team) == 1:
         return str(team[0]["org_id"])
     admin = [item for item in team if item.get("role") == "admin"]
@@ -571,7 +580,7 @@ def move(account: Account, args: Any) -> dict[str, Any]:
     with scope(named):
         require_on(account)
         me = account.me()  # one read for the organization and the admin role
-    org = named if named is not None else team_org(me)
+    org = named if named is not None else team_org(account, me)
     with for_org(org):
         if org not in _admin_orgs(me):  # before the own record is read: no repair leads to a move then
             raise PlatformError("invalid_argument", reason=NOT_ADMIN)
@@ -597,7 +606,8 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
     docstring), with `--org` of the organization `team_org` takes without one, else `--org <org_id>` to fill in; the
     admin role is the one of that organization, else of any team organization. The repair the row names already
     (`next`, `resign.Resigner.hint`) stays first. Both reads are ancillary (`GET /v1/config`, then one `GET /v1/me`):
-    when either fails, the rows stay the ones of before; it never raises."""
+    when either fails, the rows stay the ones of before; a log that cannot be read names no organization. It never
+    raises."""
     rows = [entry for entry in entries if entry.get("kind") == KIND]
     if not rows:
         return
@@ -608,7 +618,7 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
     except PlatformError:
         return  # an ancillary read: the list stays the one of before when the switch or the profile cannot be read
     try:
-        org: str | None = team_org(me)
+        org: str | None = team_org(account, me)
     except PlatformError:
         org = None
     admin = org in _admin_orgs(me) if org is not None else _team_admin(me)

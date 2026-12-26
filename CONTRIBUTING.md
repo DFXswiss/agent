@@ -368,7 +368,8 @@ The review does not change files.
   The release pull request `staging` -> `main` needs more before its merge: fresh results of the heavy tests at its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which the ruleset of `main` requires once an administrator applied [main.json](docs/platform/runbooks/ci-rules/main.json); until then only merges through the hub wait for it; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
-  The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
+  The release automation opens the release pull request with the workflow token, and GitHub holds its first runs until a person approves them; closing and reopening the pull request starts them as well.
+  The required runs then end green and the status `release gate` holds the merge.
   The gate starts no suite and needs no run of one: it reads the result file at exactly the head.
   It runs like an ordinary check: when the release pull request is opened, reopened or gets a commit, and through GitHub's re-run button; nothing else starts it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 13).
   Whoever merges re-runs its newest run once both reviews are recorded and the light checks ended, and again before a merge long after that: the 72 hours are judged at the moment of the run, and nothing ends a green status.
@@ -846,6 +847,18 @@ Neither file requires a base update (strict is false), and neither enables a mer
 A ruleset that requires checks has no bypass actor, so no account merges a head without them.
 `develop` gets no such rule: by the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check or a merge queue, and nobody applies one, so a person's merge by hand into `develop` is never blocked on a check.
 `tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires either.
+
+## Changes of the session harness
+
+A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
+It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.
+The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
+
+- While a test run has no model access or `evals/harness/baseline/develop.json` does not exist, no report can be made or compared: the text then says `Eval report: not possible yet` with that reason, and nothing waits for it.
+- The report belongs to the head when nothing it measures changed after the measured commit; a merge of the base that leaves these files as they are needs no new run.
+- A report whose difference is **worse** is explained in the text or the change is corrected; **no difference shown** is no proof that there is none and is written as such.
+- The run is ordered by a session, never by a push, and it is no light check and no heavy test run of `docs/platform/test-results.csv`.
+- When a pull request with a changed harness is merged, its report becomes the baseline of `develop` with the same pull request.
 
 ## Local CI report (A38)
 

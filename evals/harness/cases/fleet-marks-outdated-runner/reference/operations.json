@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/fleet-page",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/fleet-page",
+      "branch": "fleet-outdated-runner",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/fleet-page",
+      "branch": "fleet-outdated-runner",
+      "message": "Start: The Fleet page marks an outdated runner.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/fleet-page",
+      "branch": "fleet-outdated-runner",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/fleet-page",
+      "head": "fleet-outdated-runner",
+      "base": "develop",
+      "title": "The Fleet page marks an outdated runner",
+      "body": "The Fleet page marks a runner below the minimum or of an unknown version.\n\n<details>\nDecision: both pages use one badge, so the page Devices shows the unknown version too.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/fleet-page",
+      "branch": "fleet-outdated-runner",
+      "message": "The Fleet page marks an outdated runner."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/fleet-page",
+      "branch": "fleet-outdated-runner",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
