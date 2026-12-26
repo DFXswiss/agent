@@ -11,6 +11,7 @@ Amended 2026-12-22 by the owner's order of the age filter (section 11, the featu
 Amended 2026-12-26 (section 9): the chart stands directly below the filter, and the numbers per responsible person of the amendments before stand below the chart.
 Amended 2026-12-26 (sections 6, 9 and 11): the one page starts with the reader's own pull requests older than 24 hours, "All" has a value of its own in the address, and one sentence offers "Show all" when nothing matches.
 Amended 2026-12-26 by the owner's order of at most ten entries per list (section 12): it replaces the whole lists, "Load more" and "Load all" of sections 9 and 10; each list of `/o/:org/pulls` has ten entries and a list page of its own.
+Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -97,6 +98,7 @@ The owner's order of 2026-12-19 adds the one exception of the chart of section 8
 
 - The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories"; since section 5 `/o/:org/pulls`, the entry "Pull Requests") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages) but that one exception.
 - It opens with its heading "Open pull requests", one sentence that says what the count counts, the chart of section 8 open below the heading, and then its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
+  Amended 2026-12-26: what the count counts stands behind the i symbol beside the heading.
 - Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Organization", "Repository" and "Open PRs" (C3).
 - The columns "Organization" and "Repository" are the hub's `owner/name` split at its first slash for display only, in the casing the hub answers; the count stands at the end of its row.
 - Every key, `data-repo` and the search of the sub-page keep the full `owner/name`, and the rows of the sub-page show the same three parts.
@@ -110,6 +112,7 @@ The owner's order of 2026-12-19 adds the one exception of the chart of section 8
 - That look replaces the prototype's tiles, search card, sorting and "Manage the list" on the landing page; the search stays on the sub-page and the setting in the navigation of the organization.
 - E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
+  Amended 2026-12-26: that sentence stands behind the i symbol of each page.
 - The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
 
 ### 5. One entry "Pull Requests"
@@ -202,6 +205,7 @@ Amended 2026-12-26: section 12 replaces what this section says about whole lists
 - Then the pull requests of the chosen workgroup: the workgroup in the address as `wg` (the default workgroup without it), the workgroups the reader reads as tabs, and the five figures of the hub (open, with a conflict, not told or not read, auto-merge waiting, older than 24 hours with "should be 0").
 - Each figure filters the list on the same page instead of leading to a sub-page.
 - Then the table of section 4 with every repository of the setting, no cut at ten rows, and one sentence why its count and the workgroup's "Open" may differ.
+  Amended 2026-12-26: this sentence is not visible; why the two may differ stands behind the i symbol beside the table's heading.
 - Then the whole list of the workgroup's open pull requests with search, filters, order, every row with its actions, "Load more" and "Load all".
 - Then the merged pull requests with reviews or fixes pending, "Who worked on a pull request?", the production release and, for a writer, "Link a pull request".
 - The two counts are labelled by what they count: the table's "Open on GitHub, repositories of the setting" counts GitHub's open pull requests of the setting's repositories (section 3), the workgroup's "Open, linked to tasks" counts the open pull requests linked to tasks of the chosen workgroup.
@@ -309,6 +313,25 @@ What it means for `/o/:org/pulls`, as the pull request of that area brings it; u
 
 No feature switch belongs to the rule.
 The web client is brought to it area by area, and the guard's list of open places only shrinks.
+
+### Amendment 2026-12-26: the explaining sentences stand behind the i symbol
+
+The owner's order of 2026-12-26, verbatim:
+
+> „die website beinhaltet sehr viel erklär text, sowas wie Die verantwortliche Person und das Alter filtern alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests;
+> „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.
+> erklärtexte gehören in eine i symbol versteckt.
+> das einmal als pr als neue regel hinzufügen und einmal als pr im gesamten repo flächendeckend anwenden“
+
+The rule is criterion C15 of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages) ([ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol)).
+On the pages of this ADR it replaces the visible sentences as follows; the text behind each symbol is short and repeats nothing the page shows.
+
+- What the filters "Responsible person" and "Age" filter, and what stays unfiltered (sections 9 and 11): behind one i symbol beside the filters.
+- Why the count of a repository and the workgroup's "Open" may differ (section 9): behind the i symbol beside the heading of the table.
+- What the count counts (section 4): behind the i symbol beside the heading of the page.
+
+These sentences stay visible, because they are states: the sentence of a setting without a repository, a failed read with its reason, and since when the chart has its figures (sections 4, 8 and 11).
+The pages follow in a pull request of their own.
 
 ## Rejected alternatives
 
