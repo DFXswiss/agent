@@ -254,9 +254,7 @@ function VmView({ row }: { readonly row: VmRow }) {
       </dl>
       <div className="flex flex-wrap gap-2">
         <Toggle open={row.open} onToggle={() => flip(sessionsKey(vm.vm_id))} testId="monitoring.vm.sessions-toggle">
-          {row.limit === null
-            ? t('monitoring.sessions', { count: row.count })
-            : t('device-card.sessions-of', { count: row.count, limit: row.limit })}
+          {t('monitoring.sessions', { count: row.count })}
         </Toggle>
         <Charts kind="vm" id={vm.vm_id} open={row.charts} />
       </div>

@@ -123,9 +123,6 @@
           "load": {
             "$ref": "../common.json#/$defs/device_load"
           },
-          "session_limit": {
-            "$ref": "objects.json#/$defs/session_limit"
-          },
           "name_hint": {
             "$ref": "../common.json#/$defs/device_name_hint"
           },
@@ -361,7 +358,6 @@
           "capacity_reasons",
           "memory_use",
           "load",
-          "session_limit",
           "latest",
           "stale",
           "cpu_share",

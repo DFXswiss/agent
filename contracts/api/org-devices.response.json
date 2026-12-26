@@ -50,9 +50,6 @@
           "load": {
             "$ref": "../common.json#/$defs/device_load"
           },
-          "session_limit": {
-            "$ref": "objects.json#/$defs/session_limit"
-          },
           "assigned_wgs": {
             "type": "array",
             "items": {
@@ -158,7 +155,6 @@
           "capacity_reasons",
           "memory_use",
           "load",
-          "session_limit",
           "assigned_wgs"
         ],
         "additionalProperties": false

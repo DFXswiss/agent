@@ -1261,10 +1261,12 @@
           "$ref": "#/$defs/count"
         },
         "vm_slots_total": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "tolerated in a heartbeat only, as cpu_load_pct (contracts/changes/VM-SLOTS.md, the old form of roll-out step 1): the number of VMs an older runner still computes. The hub accepts and drops it; a device's room is its RAM, CPU and disk. In an enrolment it is part of the signed former form, where it stands together with vm_slots_free or not at all"
         },
         "vm_slots_free": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "as vm_slots_total (VM-SLOTS.md)"
         },
         "pool_ready": {
           "$ref": "#/$defs/count"
@@ -1288,10 +1290,12 @@
           "$ref": "#/$defs/count"
         },
         "sessions_per_vm": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "tolerated in a heartbeat only, as cpu_load_pct (VM-SLOTS.md): a limit an older runner still reports; accepted and dropped by the hub"
         },
         "vms_max": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "tolerated in a heartbeat only, as sessions_per_vm (VM-SLOTS.md)"
         },
         "macs_total": {
           "$ref": "#/$defs/count",
@@ -1398,8 +1402,6 @@
       "required": [
         "vm_memory_budget_mib",
         "vm_memory_used_mib",
-        "vm_slots_total",
-        "vm_slots_free",
         "pool_ready"
       ],
       "additionalProperties": false,
@@ -1636,14 +1638,14 @@
     },
     "capacity_reasons": {
       "type": "array",
-      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md; the reason cpu ended with E-71.md): memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short. The warning shows room, not load, and orders nothing.",
+      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md; the reason cpu ended with E-71.md): memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); unreported - the runner reports no free memory (memory_free_mib), so nobody can say how much room the device has, and memory_use.short is false (VM-SLOTS.md). Empty while nothing is short. The warning shows room, not load, and orders nothing.",
       "items": {
         "type": "string",
         "enum": [
           "memory",
           "promised",
           "queued",
-          "slots"
+          "unreported"
         ]
       },
       "maxItems": 4
