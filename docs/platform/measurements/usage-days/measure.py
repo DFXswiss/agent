@@ -2,20 +2,23 @@
 """The slowest single request and statement of the two bar charts "Token use per hour" (ADR-2880, ADR-1191 section 2).
 
     AGENT_HUB_TEST_POSTGRES=postgresql://postgres:...@127.0.0.1:5432/postgres \\
-        python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [start]]
+        python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [start|requests|writes]]
 
 90 days of 40 people on 40 subscriptions of the caller, `sessions` at a time: 10 give 259,200 five-minute rows per
 source, 49 give 1,270,080. The hub is served by its own server (`HubServer`) with the served pool; the client is a
 process of its own that sends requests signed beforehand, so it takes neither the hub's interpreter nor its lock.
 Every figure is the hub's own (`agent_hub.http.timing`), the largest of its case, never an average.
 
-In this order: the migration on the stored rows beside a writer; both routes without a day row (no request meets this
-state: it is the comparison); a first pass that is cut off after `CUT_SECONDS`, as `DAY_START_SECONDS` cuts it at more
-rows: both routes then, and while the passes beside the requests sum the rest, and the next start after such a pass; the
-job's whole first pass, which runs before the hub serves, and every job of a start; both routes after it, with late
-rows, and beside the job's passes and a writer of late rows, for 24 hours, 7, 30 and 90 days with one reader and with
-six at once; the same answers byte for byte without and with the day rows; a push with and without the triggers, one and
-eight writers at once; the deletion of a subscription. With `start` it ends after the jobs of a start.
+In this order: the migration on the stored rows beside a writer; both routes without a day row, the least a first pass
+can leave; a first pass that is cut off after `CUT_SECONDS`, as `DAY_START_SECONDS` cuts it at more rows: both routes
+then, and while the passes beside the requests sum the rest, and the next start after such a pass; the job's whole first
+pass, which runs before the hub serves, and every job of a start; both routes after it, for 24 hours, 7, 30 and 90 days
+with one reader and with six at once, and their answers compared with the sums of the five-minute rows; both routes
+while hours are missing on both ends of the summed ones, the most one request reads; with late rows; beside the job's
+passes and a writer of late rows; a push with and without the triggers, one and eight writers at once; the withdrawal of
+a registration and its job, at rest and beside the job that sums; the deletion of a subscription. With `start` it ends
+after the jobs of a start, with `requests` it leaves out what no request of the two routes needs (the migration, the
+pushes, the withdrawal and the deletion), with `writes` it measures these alone.
 """
 
 # ruff: noqa: PLC0415
@@ -53,7 +56,11 @@ def client(port: int) -> None:
         thread.start()
     for thread in threads:
         thread.join()
-    found = [(path, status, sha256(body).hexdigest()) for read_ in answers for path, status, body in read_]
+    found = [
+        (path, status, sha256(body).hexdigest(), json.loads(body).get("prepared", True))
+        for read_ in answers
+        for path, status, body in read_
+    ]
     json.dump(found, sys.stdout)
 
 
@@ -67,6 +74,7 @@ import inspect  # noqa: E402
 import subprocess  # noqa: E402
 from datetime import timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 from typing import Any  # noqa: E402
 from urllib.parse import urlencode  # noqa: E402
 from uuid import UUID  # noqa: E402
@@ -76,17 +84,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 import pytest  # noqa: E402
 
 from agent_core.record.connection import parse_connection_string  # noqa: E402
+from agent_hub.auth import jobs as auth_jobs  # noqa: E402
 from agent_hub.cli import SWITCH_INTERVAL_S  # noqa: E402
 from agent_hub.crypto.encoding import format_time  # noqa: E402
 from agent_hub.db.pool import open_served_pool, transaction  # noqa: E402
-from agent_hub.http import timing  # noqa: E402
+from agent_hub.http import limits, timing  # noqa: E402
 from agent_hub.jobs import check_jobs  # noqa: E402
 from agent_hub.registry import JOBS, concat_sequences  # noqa: E402
-from agent_hub.subscriptions import jobs, tokens, usagedays  # noqa: E402
+from agent_hub.subscriptions import hours, jobs, tokens, usagedays  # noqa: E402
 from agent_hub.subscriptions.outbox import slot_of  # noqa: E402
+from tests.platform.hub.auth.authenticator import FakeBrowser, seed_invite  # noqa: E402
 from tests.platform.hub.quiet import quiet  # noqa: E402
 from tests.platform.hub.stream.support import browser_key, free_port, live_hub, signed_headers  # noqa: E402
-from tests.platform.hub.usage import test_subscription_usage, test_usage_days_timing  # noqa: E402
+from tests.platform.hub.usage import (  # noqa: E402
+    test_subscription_usage,
+    test_usage_days,
+    test_usage_days_timing,
+)
 
 SPANS = {"24 h": 1, "7 d": 7, "30 d": 30, "90 d": 90}
 MINUTES = ("0", "30", "45")
@@ -146,6 +160,8 @@ class Bench:
             "caller": "/v1/me/subscriptions/usage/hours",
         }
         self.kept: dict[str, str] = {}
+        self.lacking = 0
+        self.whole = 0
         self.over: list[str] = []
         self.signed = 0
 
@@ -165,9 +181,13 @@ class Bench:
         command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(self.live.port)]
         done = subprocess.run(command, input=json.dumps(work), capture_output=True, text=True, check=True)
         snapshot = figures.snapshot()
-        for path, status, digest in json.loads(done.stdout):
+        for path, status, digest, whole in json.loads(done.stdout):
             if status != 200:
                 sys.exit(f"{path}: status {status}")
+            if not whole:  # it says that it lacks hours, and which ones changes while the job sums
+                self.lacking += 1
+                continue
+            self.whole += 1
             if self.kept.setdefault(path, digest) != digest:
                 self.over.append(f"OTHER FIGURES: {path}")
         name = ROUTES[route]
@@ -176,10 +196,12 @@ class Bench:
         return request * 1000, statement * 1000, readers * each
 
     def cases(self, phase: str, one: int, six: int) -> None:
+        self.lacking = self.whole = 0
         for route in ROUTES:
             for span in SPANS:
                 for readers, each in ((1, one), (6, six)):
                     self.row(phase, route, span, readers, *self.read(route, span, readers, each))
+        say(f"{phase}: {self.whole} answers whole, {self.lacking} say that they lack hours")
 
     def row(
         self, phase: str, route: str, span: str, readers: int, request: float, statement: float, count: int
@@ -286,7 +308,7 @@ def cut_off(bench: Bench) -> None:
     """Requests while the past is only partly summed, and how long that lasts: beside the passes of the hub, and with
     the hub's next start."""
     cut(bench)
-    bench.cases("cut off", 3, 1)
+    bench.cases("cut off", 30, 10)
     hub, begun = bench.live.app.state.hub, time.perf_counter()
 
     def job() -> None:
@@ -324,6 +346,40 @@ def starts(bench: Bench) -> None:
             begun = time.perf_counter()
             run(bench.live.app.state.hub)
             say(f"at a later start, {job.name}: {(time.perf_counter() - begun) * 1000:.1f} ms")
+
+
+def equal(bench: Bench) -> None:
+    """The answers over 90 days are the sums of the five-minute rows, value for value, by the statements the hub had
+    before its day rows (`test_usage_days`)."""
+    caller, org = UUID(str(bench.meter.scene.writer.id)), UUID(str(bench.meter.desk.org))
+    until, other = bench.clock(), 0
+    with transaction(bench.meter.hub.pool) as connection:
+        listed = hours.listed(connection, caller, None)
+        for minute in map(int, MINUTES):
+            query = hours.Query(hours.hour_of(until - timedelta(days=90), minute), until, minute, until)
+            former = test_usage_days._written(test_usage_days._org_reference(connection, org, query))
+            theirs = test_usage_days._me_reference(connection, caller, query, listed)
+            other += tokens.answer(connection, org, query) != former
+            other += hours.answer(connection, caller, query) != theirs
+    say(f"90 days: {2 * len(MINUTES) - other} of {2 * len(MINUTES)} answers equal the sums of the five-minute rows")
+
+
+def most(bench: Bench) -> None:
+    """Both routes while a request reads the most it can: the hours before and after the summed ones are missing on both
+    ends (`usagedays.RAW_HOURS` each), and the day rows hold nearly the whole span. The marks alone are moved, so the
+    figures are none of a real state; the answers say that they lack hours."""
+    before = bench.meter.rows(f"SELECT source, folded_from, folded_to FROM {MARK}")
+    with bench.database.admin() as admin:
+        admin.execute(
+            f"UPDATE {MARK} SET folded_from = fill_to + interval '2 days', folded_to = folded_to - interval '30 hours'"
+        )
+    bench.cases("most raw hours", 30, 10)
+    with bench.database.admin() as admin:
+        for source, folded_from, folded_to in before:
+            admin.execute(
+                f"UPDATE {MARK} SET folded_from = %s, folded_to = %s WHERE source = %s",
+                (folded_from, folded_to, source),
+            )
 
 
 def beside(bench: Bench) -> None:
@@ -411,6 +467,109 @@ def writes(bench: Bench) -> None:
         say(f"step of the late rows, {source.name}: {(time.perf_counter() - begun) * 1000:.1f} ms")
 
 
+def withdrawal(bench: Bench) -> None:
+    """`DELETE /v1/me/registration` and its job: users without use, as nearly every unfinished registration is, and
+    with a subscription of their own whose use is stored; at rest and while the job sums the whole past beside them. The
+    statement that locks the mark also as #2880 had it."""
+    hub = bench.meter.hub
+    for kind in limits.PER_MINUTE:  # one client registers all of them, and the hub's clock stands still
+        limits.PER_MINUTE[kind] = 10_000_000
+    browser, rows_now = FakeBrowser(hub), auth_jobs.USER_ROWS
+    always = "SELECT 1 FROM hub.usage_day_fill WHERE source = 'subscription_usage' FOR UPDATE"
+    rows_before = tuple(always if "hub.usage_day_fill" in row and "FOR UPDATE" in row else row for row in rows_now)
+
+    def made(count: int, use: int) -> list[Any]:
+        found = []
+        for _ in range(count):
+            user = browser.register(seed_invite(hub))
+            if use:
+                record = test_subscription_usage._record(bench.meter, SimpleNamespace(id=user.user_id), primary=False)
+                bench.meter.execute(
+                    "INSERT INTO hub.subscription_usage (slot, session_id, org_id, user_id, credential_id, owner_id,"
+                    " requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+                    " SELECT %s::timestamptz - s * interval '5 minutes', gen_random_uuid(), %s, %s, %s, %s, 1, 1, 1, 1, 1"
+                    " FROM generate_series(1, %s) s",
+                    slot_of(bench.clock()),
+                    bench.meter.desk.org,
+                    user.user_id,
+                    record,
+                    user.user_id,
+                    use,
+                )
+            found.append(browser.client(browser.login(user)))
+        while use and jobs.sum_usage_days(hub.app.state.hub, sleep=lambda _seconds: None):
+            pass
+        return found
+
+    def largest(figures: timing.Timings) -> tuple[float, float, str]:
+        snapshot = figures.snapshot()
+        routes = [found.largest for found in snapshot.routes if "registration" in found.route]
+        slowest = max(
+            (kept for kept in snapshot.statements if "registration" in str(kept.owner) or not routes),
+            key=lambda kept: kept.largest,
+        )
+        return max(routes, default=0.0) * 1000, slowest.largest * 1000, slowest.shape.text[:70]
+
+    def requests(word: str, clients: list[Any], pause: float = 0.0) -> None:
+        timing.TIMINGS = figures = timing.Timings()
+        for client_ in clients:
+            answer = client_.delete("/v1/me/registration")
+            if answer.status_code != 200:
+                sys.exit(f"withdrawal: {answer.status_code} {answer.text}")
+            time.sleep(pause)
+        request, statement, shape = largest(figures)
+        say(
+            f"DELETE /v1/me/registration, {word}: {len(clients)} requests, slowest {request:.1f} ms, slowest statement"
+            f" {statement:.1f} ms: {shape}{' OVER' if request > 100 else ''}"
+        )
+
+    def release(word: str, count: int, use: int) -> None:
+        made(count, use)
+        with bench.database.admin() as admin:
+            admin.execute(
+                "UPDATE hub.invite SET registered_at = registered_at - interval '2 days' WHERE registered_user IS NOT NULL"
+                " AND used_at IS NULL"
+            )
+        timing.TIMINGS = figures = timing.Timings()
+        begun = time.perf_counter()
+        released = auth_jobs.release_orphan_registrations(hub.app.state.hub)
+        took = (time.perf_counter() - begun) * 1000
+        _request, statement, shape = largest(figures)
+        say(
+            f"auth.orphan_registrations, {word}: {released} released in {took:.1f} ms, slowest statement"
+            f" {statement:.1f} ms: {shape}"
+        )
+
+    requests("the warm-up, not counted", made(5, 0))
+    requests("no use", made(40, 0))
+    requests("50 five-minute rows of use", made(10, 50))
+    requests("6,480 five-minute rows of use", made(3, 6_480))
+    release("no use", 20, 0)
+    release("6,480 five-minute rows of use", 1, 6_480)
+    for word, statements_ in (("as #2880 had it", rows_before), ("as it is now", rows_now)):
+        auth_jobs.USER_ROWS = statements_
+        clients = made(40, 0)
+        with bench.database.admin() as admin:
+            admin.execute(f"TRUNCATE {', '.join((*NEW, MARK))}")
+        ended = threading.Event()
+
+        def job(ended: threading.Event = ended) -> None:
+            while not ended.is_set() and jobs.sum_usage_days(hub.app.state.hub):
+                pass
+
+        thread = threading.Thread(target=job)
+        thread.start()
+        time.sleep(0.5)
+        requests(f"no use, beside the job that sums the past, {word}", clients, pause=0.1)
+        ran = thread.is_alive()
+        ended.set()
+        thread.join()
+        say(f"  the job summed until the last of them: {'yes' if ran else 'NO'}")
+    auth_jobs.USER_ROWS = rows_now
+    while jobs.sum_usage_days(hub.app.state.hub, sleep=lambda _seconds: None):
+        pass
+
+
 def deletion(bench: Bench) -> None:
     """The deletion of a subscription: the request with and without its day rows, and its statement, rolled back, in all
     and per foreign key."""
@@ -473,21 +632,31 @@ def main() -> None:
         say(f"== {sessions} sessions at a time: {rows[0]} rows, seeded in {time.perf_counter() - begun:.0f} s")
         sys.setswitchinterval(SWITCH_INTERVAL_S)
         with live_hub(fixtures.get("hub"), free_port(0)) as live:
-            bench = Bench(fixtures, live)
+            bench, only = Bench(fixtures, live), sys.argv[3] if sys.argv[3:] else ""
             quiet(bench.database, *OLD)
-            migration(bench)
+            if only != "requests":
+                migration(bench)
             gc.collect()
             gc.freeze()
             quiet(bench.database, *OLD)
+            if only == "writes":
+                fill(bench)
+                quiet(bench.database, *OLD, *NEW)
+                writes(bench)
+                withdrawal(bench)
+                deletion(bench)
+                return
             say("| phase | route | span | readers | requests | slowest request ms | slowest statement ms |")
             for route in ROUTES:  # the warm-up of the hub, not measured
                 bench.read(route, "24 h", 6, 5)
-            bench.cases("no day rows", 3, 1)
+            bench.cases("no day rows", 30, 10)
             cut_off(bench)
             fill(bench)
             starts(bench)
-            if sys.argv[3:] == ["start"]:
-                say(f"answers equal in every state so far: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)")
+            if only == "start":
+                say(
+                    f"answers equal in every state so far: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)"
+                )
                 return
             quiet(bench.database, *OLD, *NEW)
             bench.cases("after", 30, 10)
@@ -499,10 +668,12 @@ def main() -> None:
                     ).fetchone()
                 say(f"  {table}: {count} rows, {size and size[0]}")
             say(
-                f"answers equal without and with the day rows: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)"
+                f"whole answers equal in every state so far: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)"
             )
             for line in sorted(set(bench.over)):
                 say(line)
+            equal(bench)
+            most(bench)
             bench.kept.clear()  # the late rows change the figures
             late = test_usage_days_timing._late(meter)
             say(f"slowest write of a summed slot {late:.1f} ms")
@@ -510,7 +681,10 @@ def main() -> None:
             bench.kept.clear()
             beside(bench)
             bench.over.clear()  # the writer changed the figures between two answers
+            if only == "requests":
+                return
             writes(bench)
+            withdrawal(bench)
             deletion(bench)
     finally:
         sys.setswitchinterval(before)
