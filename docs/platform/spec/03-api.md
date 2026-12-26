@@ -563,13 +563,13 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`.
     No credential, key, session or pairing ID, no address and no token is in the answer; the items are numbered per member in the order they were set up.
 - Endpoint: `PUT /v1/orgs/{org}/unique-name` **([ADR-2813](../adr/2813-unique-name-of-an-organization.md))**
-  - Right: org:admin, checked again under the lock of the organization's row; an agent of an admin like the admin
+  - Right: org:admin, checked in the transaction of the change; an agent of an admin like the admin
   - Request → Response: `{unique_name}` (a text, or null to remove the current name) → `{org_id,unique_name,former_names}` as in `GET /v1/me`; `{org}` is always the ID
   - Form: `A` to `Z` are lowered, then the name is 2 to 40 characters of `a` to `z`, `0` to `9` and `-`, neither first nor last a `-`, and never the form of a UUID; anything else is `400 params_invalid` at `/unique_name`, never repaired (no trimming).
   - `409 conflict` with `{"reason":"name_taken"}`: another organization has or had the name; a name is never given to a second organization.
   - `409 conflict` with `{"reason":"names_limit"}`: a new name beyond 20 different ones over time, decided before any name of another organization is looked at; one of its own former names an organization may always take again.
   - The current name again writes nothing; every change writes the audit row `org.unique_name` (`before`, `after`) in the same transaction and sends the frame `org` (section 5) after the commit.
-  - The change waits for no holder of the global audit lock: its audit row and the write log's first row of a key of this route take the way of `PUT /v1/orgs/{org}/pull-overview` (`hub.audit_read_wait`, ADR-1191 V51).
+  - The change waits neither for an append to the organization's log, which holds the row of `hub.org`, nor for any holder of the global audit lock, only for another change of a name that is being committed: its audit row and the write log's first row of a key of this route take the way of `PUT /v1/orgs/{org}/pull-overview` (`hub.audit_read_wait`, ADR-1191 V51).
 - Endpoint: `POST /v1/orgs/{org}/log`
   - Right: per entry type (`04-crypto.md` §4.7)
   - Request → Response: `{expected_seq,entries[],wraps[],events[],session_vm_cpus?}` (`expected_seq` = the `seq` of the first entry in the batch = current head + 1) → `{head}`; atomic;

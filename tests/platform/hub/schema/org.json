@@ -9,21 +9,13 @@
     ["log_head_seq", "integer"],
     ["log_head_hash", "text"],
     ["rotation_pending", "jsonb"],
-    ["platform_access_grant", "boolean"],
-    ["unique_name", "text"]
-  ],
-  "indexes": [
-    "(unique_name) WHERE (unique_name IS NOT NULL)"
+    ["platform_access_grant", "boolean"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "2.2",
-      "0023 (ADR-079)",
-      "`unique_name`: the name links carry in place of the ID (ADR-2813, migration 20261226101626_org_unique_name)"
-    ],
-    "indexes": [
-      "each current name once; partial, so a change of the name is no change of a key other rows refer to"
+      "0023 (ADR-079)"
     ]
   }
 }

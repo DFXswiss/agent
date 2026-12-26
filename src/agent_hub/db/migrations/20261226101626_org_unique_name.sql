@@ -3,25 +3,29 @@
 --
 -- ADR-2813: links to the pages of an organization can carry a name an admin chose (`/o/<name>`) in place of its ID.
 --
--- - `hub.org.unique_name`: the current name, null without one. No organization gets one here. It is no part of the
---   projection of the membership log, so a rebuild of the projections keeps it. Its unique index is partial: a
---   partial index is no candidate key, so a change of the name takes no lock a reference to the organization waits for.
 -- - `hub.org_unique_name` (append-only): every name an organization ever had, in the order of their first use. A name
 --   is the primary key, so it belongs to one organization for ever, also when two transactions take it at once, and an
---   old link never leads to another organization. The current name refers to its row together with the organization:
---   the database itself refuses a name of another organization. The reference to the organization is checked at the
---   commit, because a restore inserts the names before the organizations whose names refer to them.
+--   old link never leads to another organization.
+-- - `hub.org_current_name`: the current name, at most one row per organization, null after a removal. No row exists by
+--   default and no migration writes one: an organization without a row has no name. An admin's change overwrites the
+--   row, and the trigger keeps the old one in `hub.row_history` (rule E-66). The name refers to its row of
+--   `hub.org_unique_name` together with the organization: the database itself refuses a name of another organization.
+-- - Neither table refers to `hub.org`, and the name is no column of it: an append to the log of an organization holds
+--   that row `FOR UPDATE` and may wait for the global audit lock meanwhile, and both a change of the row and the check
+--   of a foreign key (its `KEY SHARE`, also when it is deferred to the commit) would wait for it, beyond the 100 ms of
+--   every request (E-87, ADR-1191). The organization exists because the admin right is checked in the same transaction,
+--   and no organization is ever deleted.
 -- - The check of the waiting audit rows (ADR-1191 V51) also admits the row of the change, `org.unique_name`, and the
 --   write log's rows of its route `PUT /v1/orgs/{org}/unique-name`. The rest of the check is unchanged; it stays
 --   `NOT VALID` as before, so no stored row is read.
 --
--- An older hub reads and writes neither the column nor the table.
+-- An older hub reads and writes neither table. The hub deletes no row of them.
 
 CREATE TABLE hub.org_unique_name (
   name   text        PRIMARY KEY
          CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$'
            AND name !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
-  org_id uuid        NOT NULL REFERENCES hub.org (id) DEFERRABLE INITIALLY DEFERRED,
+  org_id uuid        NOT NULL,
   set_by uuid        NOT NULL,
   set_at timestamptz NOT NULL,
   UNIQUE (name, org_id)
@@ -38,12 +42,21 @@ CREATE TRIGGER org_unique_name_no_truncate BEFORE TRUNCATE ON hub.org_unique_nam
 ALTER TABLE hub.org_unique_name ENABLE ALWAYS TRIGGER org_unique_name_no_change;
 ALTER TABLE hub.org_unique_name ENABLE ALWAYS TRIGGER org_unique_name_no_truncate;
 
-ALTER TABLE hub.org ADD COLUMN unique_name text NULL
-  CHECK (unique_name ~ '^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$'
-    AND unique_name !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
-CREATE UNIQUE INDEX org_unique_name_current ON hub.org (unique_name) WHERE unique_name IS NOT NULL;
-ALTER TABLE hub.org ADD CONSTRAINT org_unique_name_own
-  FOREIGN KEY (unique_name, id) REFERENCES hub.org_unique_name (name, org_id);
+CREATE TABLE hub.org_current_name (
+  org_id      uuid        PRIMARY KEY,
+  unique_name text        NULL UNIQUE
+              CHECK (unique_name ~ '^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$'
+                AND unique_name !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+  set_by      uuid        NOT NULL,
+  set_at      timestamptz NOT NULL,
+  FOREIGN KEY (unique_name, org_id) REFERENCES hub.org_unique_name (name, org_id)
+);
+
+CREATE TRIGGER org_current_name_history AFTER UPDATE OR DELETE ON hub.org_current_name
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'org_id', '', '', '');
+
+REVOKE ALL ON hub.org_current_name FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.org_current_name TO {writer};
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check

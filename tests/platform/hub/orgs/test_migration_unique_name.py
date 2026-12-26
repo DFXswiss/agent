@@ -1,6 +1,6 @@
 """MIG-01 for migration 20261226101626_org_unique_name (ADR-2813): on a filled database it gives no organization a name
-and changes no stored row, and the waiting audit rows of before stay; the previous hub code, which names neither the
-column nor the table, still creates an organization."""
+and changes no stored row, and the waiting audit rows of before stay; the previous hub code, which names neither
+table, still creates an organization."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def test_a_filled_database_keeps_every_row_and_gets_no_name(hub_db: HubDatabase,
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         assert writer.execute(f"SELECT {COLUMNS} FROM hub.org ORDER BY id").fetchall() == stored
-        assert writer.execute("SELECT count(*), count(unique_name) FROM hub.org").fetchone() == (50, 0)
+        assert writer.execute("SELECT count(*) FROM hub.org_current_name").fetchone() == (0,)
         assert writer.execute("SELECT count(*) FROM hub.org_unique_name").fetchone() == (0,)
         assert writer.execute("SELECT action FROM hub.audit_read_wait").fetchall() == [("org.pull_overview",)]
         # an organization of before takes a name, and an older hub still creates one without
@@ -62,6 +62,9 @@ def test_a_filled_database_keeps_every_row_and_gets_no_name(hub_db: HubDatabase,
             "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES ('dfx', %s, %s, %s)",
             (orgs[0], uuid4(), AT),
         )
-        writer.execute("UPDATE hub.org SET unique_name = 'dfx' WHERE id = %s", (orgs[0],))
-        later = _create(writer)
-        assert writer.execute("SELECT unique_name FROM hub.org WHERE id = %s", (later,)).fetchone() == (None,)
+        writer.execute(
+            "INSERT INTO hub.org_current_name (org_id, unique_name, set_by, set_at) VALUES (%s, 'dfx', %s, %s)",
+            (orgs[0], uuid4(), AT),
+        )
+        _create(writer)
+        assert writer.execute("SELECT count(*) FROM hub.org").fetchone() == (51,)

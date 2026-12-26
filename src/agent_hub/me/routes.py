@@ -200,10 +200,11 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         if identity is None:
             raise HubError("not_found")
         orgs = connection.execute(
-            "SELECT m.org_id, m.role, o.private, o.default_wg, o.log_head_seq, o.log_head_hash, o.unique_name, "
+            "SELECT m.org_id, m.role, o.private, o.default_wg, o.log_head_seq, o.log_head_hash, c.unique_name, "
             + unique_name.FORMER
             + " FROM hub.org_member m JOIN hub.org o ON o.id = m.org_id"
-            " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL"
+            + unique_name.CURRENT
+            + " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL"
             " ORDER BY o.created_at DESC, o.id DESC",
             (user_id,),
         ).fetchall()

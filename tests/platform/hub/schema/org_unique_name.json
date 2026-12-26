@@ -28,10 +28,7 @@
       "a name belongs to one organization for ever"
     ],
     "unique": [
-      "what the current name of `hub.org` refers to: a name together with its organization"
-    ],
-    "append_only_sample": [
-      "the test inserts the organization the row names (foreign key)"
+      "what `hub.org_current_name` refers to: a name together with its organization"
     ]
   }
 }

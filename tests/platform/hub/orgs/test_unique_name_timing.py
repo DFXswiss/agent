@@ -6,8 +6,9 @@ member of `MINE` of them, and `WAITING` rows of `hub.audit_read_wait` that wait 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`); every statement is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a fresh instance
 for the test). The kinds of calls: a change between two own names, the same name again, one name too many, a name of
-another organization, a name out of form, and the read of the caller's names. All of them run while the audit lock is
-free and again while another transaction holds it, when the rows of the changes wait. The names of a push message
+another organization, a name out of form, and the read of the caller's names. All of them run while no lock is held and
+again while another transaction holds the row of the organization `FOR UPDATE` as an append to its log does, the global
+audit lock (the rows of the changes wait), and both as that append does before its commit. The names of a push message
 (`unique_name.readable`) are read in one statement for `ROWS` notifications.
 """
 
@@ -16,9 +17,9 @@ from __future__ import annotations
 import gc
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
@@ -39,7 +40,7 @@ WAITING = 100_000
 ROWS = 1000
 ROUTES = ("PUT /v1/orgs/{org}/unique-name", "GET /v1/me")
 NO_CONTRACT = {"contract": False}
-SEEDED = ("hub.org", "hub.org_member", "hub.org_unique_name", "hub.audit_read_wait")
+SEEDED = ("hub.org", "hub.org_member", "hub.org_unique_name", "hub.org_current_name", "hub.audit_read_wait")
 
 VOLUME = f"""
 CREATE TEMP TABLE seed_org ON COMMIT DROP AS SELECT {V7} AS id, i FROM generate_series(1, %(orgs)s) i;
@@ -50,27 +51,40 @@ INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
 INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at)
   SELECT 'seed-' || o.i || '-' || n, o.id, %(user)s, %(now)s - n * interval '1 day'
   FROM seed_org o CROSS JOIN generate_series(1, %(names)s) n;
-UPDATE hub.org o SET unique_name = 'seed-' || s.i || '-1' FROM seed_org s WHERE s.id = o.id;
+INSERT INTO hub.org_current_name (org_id, unique_name, set_by, set_at)
+  SELECT id, 'seed-' || i || '-1', %(user)s, %(now)s FROM seed_org;
 INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail)
   SELECT %(now)s, 'hub', 'read.me', 'ok', '{{}}'::jsonb FROM generate_series(1, %(waiting)s)
 """
 
 
+ORG_ROW = "SELECT 1 FROM hub.org WHERE id = %(org)s FOR UPDATE"
+AUDIT = f"SELECT pg_catalog.pg_advisory_xact_lock({AUDIT_LOCK})"
+HELD: Mapping[str, tuple[LiteralString, ...]] = {
+    "free": (),
+    "row": (ORG_ROW,),
+    "audit": (AUDIT,),
+    "append": (ORG_ROW, AUDIT),
+}
+"""What another transaction holds during the calls, in the order an append to the organization's log takes it."""
+
+
 @contextmanager
-def audit_lock_held(database: HubDatabase) -> Iterator[None]:
-    """Another transaction outside the hub's pool holds the global audit lock until the block ends."""
+def held(database: HubDatabase, org: str, statements: Sequence[LiteralString]) -> Iterator[None]:
+    """Another transaction outside the hub's pool holds the locks of `statements` until the block ends."""
     holding, end = threading.Event(), threading.Event()
 
     def hold() -> None:
         with psycopg.connect(database.writer_url) as connection:
-            connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            for statement in statements:
+                connection.execute(statement, {"org": org})
             holding.set()
             end.wait(120)
 
-    holder = threading.Thread(target=hold, name="audit-lock-holder")
+    holder = threading.Thread(target=hold, name="lock-holder")
     holder.start()
     try:
-        assert holding.wait(30), "the holder never took the lock"
+        assert holding.wait(30), "the holder never took its locks"
         yield
     finally:
         end.set()
@@ -140,21 +154,22 @@ def test_the_unique_name_and_the_names_of_me_stay_below_100_ms(
     gc.collect()
     figures_now = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures_now)
-    measured = measure("free", CALLS)
-    with audit_lock_held(migrated_db):
-        measured |= measure("held", CALLS)
+    measured: dict[str, list[float]] = {}
+    for label, statements in HELD.items():
+        with held(migrated_db, draft.id, statements):
+            measured |= measure(label, CALLS)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    statements = [item for item in figures_now.snapshot().statements if item.owner in ROUTES]
-    assert {item.owner for item in statements} == set(ROUTES)
-    for item in statements:
+    shapes = [item for item in figures_now.snapshot().statements if item.owner in ROUTES]
+    assert {item.owner for item in shapes} == set(ROUTES)
+    for item in shapes:
         print("statement ms largest", item.owner, round(item.largest * 1000, 1), item.count, item.shape.text[:80])
     body = admin.get("/v1/me").json()
     assert len(body["orgs"]) == MINE + 1
     assert {len(org["former_names"]) for org in body["orgs"]} == {unique_name.MAX_NAMES - 1}
     over = {name: max(found) for name, found in measured.items() if max(found) >= BOUND_SECONDS}
     assert over == {}
-    assert [item.shape.text[:80] for item in statements if item.largest >= BOUND_SECONDS] == []
+    assert [item.shape.text[:80] for item in shapes if item.largest >= BOUND_SECONDS] == []
 
 
 @pytest.mark.timing
@@ -174,7 +189,7 @@ def test_the_names_of_a_push_are_one_short_statement(
         for statement in VOLUME.split(";\n"):
             owner.execute(statement, values)
     quiet(migrated_db, *SEEDED)
-    orgs = [row[0] for row in world.rows("SELECT id FROM hub.org WHERE unique_name IS NOT NULL LIMIT %s", ROWS)]
+    orgs = [row[0] for row in world.rows("SELECT org_id FROM hub.org_current_name LIMIT %s", ROWS)]
     durations = []
     with world.hub.pool.connection() as connection:
         for _ in range(CALLS):

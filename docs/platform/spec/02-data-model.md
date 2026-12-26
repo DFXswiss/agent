@@ -150,17 +150,17 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 
 - Table: `org`
   - Columns: `id` PK, `private` bool, `platform_access` bool [P] (true for private orgs created from a platform invitation; else from the latest `org_platform_access` platform-log entry, ADR-026, and without one from the switch `open_platform_access`, ADR-079), `platform_access_grant` bool NULL [P] (the latest `org_platform_access` of the org;
-    migration 0023), `default_wg` uuid, `created_by`, `created_at`, `log_head_seq` int, `log_head_hash` text, `rotation_pending` jsonb (list of `{scope,scope_id}`),
-    `unique_name` text NULL UNIQUE where set, CHECK of the form `^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$` and not the form of a UUID, FK (`unique_name`,`id`) → `org_unique_name` (`name`,`org_id`) (ADR-2813, migration `20261226101626_org_unique_name`)
-  - Notes: `unique_name` is the name links carry in place of the ID (`/o/<name>`), null without one, set by an admin with `PUT /v1/orgs/{org}/unique-name`.
+    migration 0023), `default_wg` uuid, `created_by`, `created_at`, `log_head_seq` int, `log_head_hash` text, `rotation_pending` jsonb (list of `{scope,scope_id}`)
+- Table: `org_current_name` **(new, ADR-2813)**
+  - Columns: `org_id` uuid PK (no FK), `unique_name` text NULL UNIQUE CHECK (`^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$`, not the form of a UUID), `set_by` uuid, `set_at`; FK (`unique_name`,`org_id`) → `org_unique_name` (`name`,`org_id`); writer grants SELECT, INSERT, UPDATE; history trigger `org_current_name_history`
+  - Notes: the unique name links carry in place of the organization's ID (`/o/<name>`), at most one row per organization, none by default and null after a removal, written by `PUT /v1/orgs/{org}/unique-name` (hub migration `20261226101626_org_unique_name`); an admin's change overwrites the row and `hub.keep_row()` keeps the old one.
     It is part of addresses and readable by the hub, unlike the display name, which stays sealed in the event `org.profile`.
-    It is no projection of the membership log, so a rebuild of the projections keeps it.
+    It is no column of `org` and does not refer to it: an append to the log holds the row of `org` `FOR UPDATE` and may wait for the global audit lock meanwhile, and a change of the name must not wait for it (ADR-1191).
 - Table: `org_unique_name` [AO] **(new, ADR-2813)**
-  - Columns: `name` text PK CHECK (the form of `org.unique_name`), `org_id` uuid NOT NULL FK `org` DEFERRABLE INITIALLY DEFERRED, `set_by` uuid, `set_at`; UNIQUE (`name`,`org_id`); index `org_unique_name_org` (`org_id`,`set_at` DESC,`name`)
+  - Columns: `name` text PK CHECK (the form of `org_current_name.unique_name`), `org_id` uuid NOT NULL (no FK, for the same reason), `set_by` uuid, `set_at`; UNIQUE (`name`,`org_id`); index `org_unique_name_org` (`org_id`,`set_at` DESC,`name`)
   - Notes: every unique name an organization ever had, one row per name at its first use, at most 20 per organization (`agent_hub.orgs.unique_name.MAX_NAMES`).
-    A name belongs to its organization for ever, so an old link never leads to another one: the primary key decides also when two organizations take a name at once, and `org.unique_name` can only name a row of its own organization.
+    A name belongs to its organization for ever, so an old link never leads to another one: the primary key decides also when two organizations take a name at once, and the current name can only name a row of its own organization.
     The writer reads and inserts; the triggers `org_unique_name_no_change` and `org_unique_name_no_truncate` refuse every other change.
-    The reference to `org` is checked at the commit, because a restore inserts the names before the organization whose name refers to them.
 - Table: `membership_entry` [AO]
   - Columns: (`org_id`,`seq`) PK, `entry_text` text (canonical JSON of the entry), `entry_hash` text UNIQUE, `type`, `by_id`, `subject_id` NULL, `received_at`
   - Notes: appended under `SELECT … FOR UPDATE` of `org` row
@@ -2798,6 +2798,7 @@ overwritten by their next change, `20261211180655_workflows`), `task` again (tri
 w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
 `org_task_handling` (ADR-1012 §4: overwritten by an admin's next change, `20261212092241_task_handling`),
 `core_pull_overview` (ADR-1516 §1: overwritten by an admin's next change, `20261217195912_pull_overview`),
+`org_current_name` (ADR-2813: overwritten by an admin's next change, `20261226101626_org_unique_name`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on

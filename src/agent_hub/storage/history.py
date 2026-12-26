@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_task_handling": (Kept(ORG, ("org_id",)),),
         # the org's list of the open pull request overview, overwritten by an admin's change (ADR-1516 section 1)
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
+        # the org's current unique name, overwritten by an admin's change (ADR-2813)
+        "org_current_name": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -1195,11 +1197,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a work VM whose samples named the purpose test_run or ci, written once and never changed"
             " (outbox.handlers_metrics, ADR-1836)",
         ),
-        "org": (
-            "projection",
-            "rebuilt from membership_entry (orgs/projection.py), but its unique_name, which no rebuild touches: every"
-            " name is in the append-only org_unique_name, every change in the audit row org.unique_name (ADR-2813)",
-        ),
+        "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),

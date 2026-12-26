@@ -220,9 +220,6 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device", "id = ANY(%(devices)s)"),
     TableRule("device_enrollment", DEVICE_ROWS),
     TableRule("invite", "org_id = %(org)s OR scope = 'platform'"),
-    # every unique name the org ever had (ADR-2813), before the org, whose current name refers to its row; the reference
-    # of a name to its org is checked at the commit of the restore
-    TableRule("org_unique_name", ORG_ROWS, append_only=True),
     TableRule("org", "id = %(org)s"),
     TableRule("membership_entry", ORG_ROWS, append_only=True),
     TableRule("platform_entry", ALL_ROWS, append_only=True),
@@ -526,6 +523,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
+    TableRule("org_unique_name", ORG_ROWS, append_only=True),
+    TableRule("org_current_name", ORG_ROWS),
     # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),

@@ -1191,7 +1191,10 @@ class Estate:
                 " (%s, %s, %s, %s)",
                 ("example-before", org, writer.id, now, "example", org, writer.id, now),
             ),
-            ("UPDATE hub.org SET unique_name = 'example' WHERE id = %s", (org,)),
+            (
+                "INSERT INTO hub.org_current_name (org_id, unique_name, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org, "example", writer.id, now),
+            ),
             (
                 # the organization's list of the open pull request overview (ADR-1516 section 1)
                 "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",

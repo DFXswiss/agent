@@ -328,10 +328,7 @@ def _put_unique_name(
     """The answer of `PUT /v1/orgs/{org}/unique-name` and whether the name changed."""
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        before = unique_name.lock(connection, org_id)
-        # again under the lock: an append that took the right away holds the same row until it commits
-        rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        changed = unique_name.put(connection, org_id, user, body.unique_name, before=before, now=context.clock())
+        changed = unique_name.put(connection, org_id, user, body.unique_name, now=context.clock())
         return unique_name.answer(connection, org_id), changed
 
 

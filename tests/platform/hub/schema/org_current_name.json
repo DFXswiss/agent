@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["unique_name", "text"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "unique_name"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the current unique name of an organization, null after a removal (ADR-2813, migration",
+      "20261226101626_org_unique_name)"
+    ]
+  }
+}
