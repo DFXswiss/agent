@@ -10,7 +10,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { TestAgent } from '../helpers/agent.ts';
-import { orchestratorView, registerOrchestrator, walk } from '../helpers/director.ts';
+import { mainSession, orchestratorView, registerOrchestrator, walk } from '../helpers/director.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
 import { freshUser, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -27,7 +27,8 @@ async function named(user: PageUser): Promise<Hosted | null> {
   return ((await user.request('GET', '/v1/me/orchestrator')) as { orchestrator: Hosted | null }).orchestrator;
 }
 
-/** The user's hosted orchestrator once its newest main session is not `skip` (null: any session). */
+/** The user's hosted orchestrator once its newest main session is not `skip` (null: any session) and has a device:
+ *  the hub places a session after its answer, and only a session's device reports its states. */
 async function withSession(
   user: PageUser,
   skip: string | null = null,
@@ -43,7 +44,9 @@ async function withSession(
       { timeout: 20_000 },
     )
     .toBe(true);
-  return found! as Hosted & { session: NonNullable<Hosted['session']> };
+  const hosted = found! as Hosted & { session: NonNullable<Hosted['session']> };
+  await mainSession(hosted.task_id);
+  return hosted;
 }
 
 /** The device registers the session's keys and passes the handover the page stored to the session, which claims. */
