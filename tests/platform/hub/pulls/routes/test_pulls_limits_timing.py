@@ -2,7 +2,8 @@
 6; contracts/changes/LISTS-REPOSITORIES.md): `GET /v1/orgs/{org}/pulls/summary` with `show`, `repo`, `sort` and `limit`
 and `GET /v1/orgs/{org}/pulls` with `limit` and `total`, at the volume of `test_pulls_read_timing` (50 repositories of
 1,000 open pull requests each with their task links, a reader who ignores 500 of them), with every open pull request of
-half the repositories merged in the second part, so the count of a history is measured as well.
+half the repositories merged in the second part, so the count of a history is measured as well, and with the planner's
+statistics gone in the third: a page and its count must not depend on a plan that only fresh statistics bring about.
 
 Measured, `ROUNDS` times each: the preview and the list page (every page) of one repository, the first page of every
 filter of the page over every repository - the count meets its end (`read.TOTAL_MAX`) or reads the whole filter -, and
@@ -37,6 +38,8 @@ MERGED = """
 UPDATE hub.core_pull SET state = 'merged', merged_at = updated_at, closed_at = updated_at, merged_by = 'someone'
 WHERE org_id = %(org)s AND repo_id IN (SELECT id FROM hub.core_repo WHERE org_id = %(org)s ORDER BY id LIMIT 25)
 """
+STATISTICS = ("hub.core_repo", "hub.core_pull", "hub.core_pull_ignore")
+"""The tables whose statistics the third part takes away, as before the first analysis of a new or restored database."""
 SUMMARIES: dict[str, dict[str, str]] = {
     "preview": {"limit": "10"},
     "ordered preview": {"limit": "10", "sort": "open_desc"},
@@ -55,6 +58,14 @@ LISTS: dict[str, dict[str, str]] = {
     "releases": {"release": "1"},
     "ready": {"merge_ready": "1"},
 }
+
+
+def _forget_statistics(database: HubDatabase) -> None:
+    with database.admin() as admin:
+        for table in STATISTICS:
+            admin.execute("DELETE FROM pg_statistic WHERE starelid = %s::regclass", (table,))
+        # never vacuumed or analyzed: the planner guesses the caller's ignored pull requests from the table's size
+        admin.execute("UPDATE pg_class SET reltuples = 0, relpages = 0 WHERE oid = 'hub.core_pull_ignore'::regclass")
 
 
 @pytest.mark.timing
@@ -103,9 +114,13 @@ def test_every_short_page_answers_within_100_ms(
     assert PULLS / 2 < count < PULLS  # the release pull requests and the ignored ones are left out
     owner.execute(MERGED, params)
     quiet(migrated_db, *SEEDED)
-    for _ in range(ROUNDS):
-        for name, query in LISTS.items():
-            call(f"merged: {name}", "", {**query, "state": "merged", "limit": "10", "total": "true"})
+    for part in ("", " without statistics"):
+        if part:
+            _forget_statistics(migrated_db)
+        for _ in range(ROUNDS):
+            for name, query in LISTS.items():
+                for state in ("merged", "open") if part else ("merged",):
+                    call(f"{state}{part}: {name}", "", {**query, "state": state, "limit": "10", "total": "true"})
     longest = max(
         (kept for kept in figures.snapshot().statements if kept.owner in (SUMMARY, LIST)), key=lambda kept: kept.largest
     )

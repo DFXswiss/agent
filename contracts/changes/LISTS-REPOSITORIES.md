@@ -24,11 +24,18 @@ A request without the new parameters gets exactly the answer of before.
 - `reader` and `blocked_repos` are what the notes above the list say about every repository, so a page of 10 rows still names a reader that does not read and a red `develop` or `staging` of a repository it does not show.
 - `sort` orders as the table of the page did: a name with its numbers read as numbers, equal figures in the order the repositories were listed, a repository without the figure last in both directions.
 
+## Order of the releases
+
+The web part merges after its hub part.
+Both ship in one hub image and one release, so there is no separate deployment and no fallback.
+
 ## Hub
 
 - `agent_hub.pulls.read.summary` keeps its one statement and picks the repositories out of its rows: the totals need every one of them.
 - `agent_hub.pulls.read.pulls` counts the filter in a second statement, only when the first page does not hold every pull request and only up to 10,001, so no counter is stored and no migration is needed.
   `total` goes only with `limit`: a page of 1000 rows is near the bound of 100 ms already (`docs/platform/hub-call-inventory/V37.md`), and a count beside it would add to it.
+- Page and count read the repositories first and the pull requests of each by its own range of an index, and ask per pull request whether the caller ignores it (`agent_hub.pulls.ignores.NOT_IGNORED`).
+  Joined freely, as before, the planner could walk the merged pull requests of every organization for a page of 10, or compare every pull request with every ignored one; no answer changes.
 - Tests: `tests/platform/hub/pulls/routes/test_pulls_limits.py`, the timing in `test_pulls_limits_timing.py`.
 
 ## Fixtures

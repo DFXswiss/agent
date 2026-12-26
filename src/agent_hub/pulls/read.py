@@ -49,7 +49,7 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.pulls import overview, review_source, tasks
-from agent_hub.pulls.ignores import IGNORED
+from agent_hub.pulls.ignores import IGNORED, NOT_IGNORED
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
@@ -449,14 +449,17 @@ def _release(found: Filter) -> bool | None:
     return found.pull_class == "release"
 
 
-def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, dict[str, Any]]:
-    """The `FROM` and `WHERE` of the pull requests of a filter (`p`, `r`) and their parameters."""
+def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, LiteralString, dict[str, Any]]:
+    """The pull requests of a filter: the repositories `r` as a source, the condition of their pull requests `p` and the
+    parameters. The repositories come first (`OFFSET 0`), and the pull requests of each are read by its own range of an
+    index (`LATERAL`): joined freely, the planner may walk the pull requests of every repository of every organization
+    until it meets the wanted ones (ADR-1191: 91,000 rows for a page of 10 merged ones)."""
+    repos: LiteralString = "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL"
+    repos += " AND r.coordinated"
     clauses: list[LiteralString] = [
-        "r.org_id = %(org)s",
-        "r.unlisted_at IS NULL",
-        "r.coordinated",
+        "p.repo_id = r.id",
         "p.state = %(state)s",
-        IGNORED if found.ignored else "NOT " + IGNORED,
+        IGNORED if found.ignored else NOT_IGNORED,
     ]
     params: dict[str, Any] = {
         "org": org,
@@ -465,7 +468,6 @@ def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, dict
     }
     optional: tuple[tuple[LiteralString, str, object], ...] = (
         ("p.release = %(release)s", "release", _release(found)),
-        ("(r.full_name = %(repo)s OR r.alias = %(repo)s)", "repo", found.repo),
         ("p.class = %(class)s", "class", found.pull_class),
         ("p.mergeable = %(mergeable)s", "mergeable", found.mergeable),
         ("p.merge_ready = %(merge_ready)s", "merge_ready", found.merge_ready),
@@ -480,16 +482,20 @@ def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, dict
         if value is not None:
             clauses.append(clause)
             params[name] = value
+    if found.repo is not None:
+        repos += " AND (r.full_name = %(repo)s OR r.alias = %(repo)s)"
+        params["repo"] = found.repo
     if found.no_task:
         clauses.append(NO_TASK)
     where: LiteralString = " AND ".join(clauses)
-    return " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE " + where, params
+    return " FROM (" + repos + " ORDER BY r.id DESC OFFSET 0) r", where, params
 
 
 def _total(connection: Any, org: UUID, user: UUID, found: Filter) -> int:
     """The pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`)."""
-    source, params = _filtered(org, user, replace(found, after=None))
-    query: LiteralString = "SELECT count(*) FROM (SELECT 1" + source + " LIMIT %(most)s) c"
+    source, where, params = _filtered(org, user, replace(found, after=None))
+    pulls_of: LiteralString = " CROSS JOIN LATERAL (SELECT 1 FROM hub.core_pull p WHERE " + where + " OFFSET 0) p"
+    query: LiteralString = "SELECT count(*) FROM (SELECT 1" + source + pulls_of + " LIMIT %(most)s) c"
     row = connection.execute(query, {**params, "most": TOTAL_MAX + 1}).fetchone()
     return int(row[0])
 
@@ -508,7 +514,7 @@ def pulls(
     (`review_source.params`). The filters `class` and `merge_ready` read the stored columns. A page holds at most
     `limit` pull requests; with `total` the first page also says how many the filter has (a later page never)."""
     _after(connection, KNOWN_PULL, org, found.after)
-    source, filtered = _filtered(org, user, found)
+    source, where, filtered = _filtered(org, user, found)
     params = {**filtered, "limit": limit + 1, **review_source.params(records)}
     # the page first, the responsible task only of its rows: joined over the filter, the planner may find the task of
     # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
@@ -517,7 +523,10 @@ def pulls(
         + PULL_COLUMNS
         + " FROM (SELECT p.*"
         + source
-        + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + " CROSS JOIN LATERAL (SELECT p.* FROM hub.core_pull p WHERE "
+        + where
+        + " ORDER BY p.number DESC LIMIT %(limit)s) p"
+        + " ORDER BY r.id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
         + SHOWN_JOIN
         + TASK_JOIN
         + " ORDER BY p.repo_id DESC, p.number DESC"
