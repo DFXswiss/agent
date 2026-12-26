@@ -1034,6 +1034,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of subscription_usage per UTC hour, kept by its trigger and its back-fill; the rows they sum keep"
             " their own history (20261225031248_subscription_usage_hour)",
         ),
+        "token_usage_person_day": (
+            "3c",
+            "the sums of token_usage per day, added to by the job subscriptions.sum_usage_days alone; the rows they sum"
+            " are never deleted (20261226115432_usage_day)",
+        ),
+        "token_usage_access_day": ("3c", "as token_usage_person_day, per access kind (20261226115432_usage_day)"),
+        "subscription_usage_org_day": (
+            "3c",
+            "the sums of subscription_usage per day, added to by the job subscriptions.sum_usage_days alone, gone with"
+            " their record; the rows they sum keep their own history (20261226115432_usage_day)",
+        ),
+        "subscription_usage_person_day": (
+            "3c",
+            "as subscription_usage_org_day, per person (20261226115432_usage_day)",
+        ),
+        "token_usage_late": (
+            "3c",
+            "a difference on its way into the day sums, deleted by the step that adds it there; the row it came from is"
+            " in token_usage (20261226115432_usage_day)",
+        ),
+        "subscription_usage_late": ("3c", "as token_usage_late, of subscription_usage (20261226115432_usage_day)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -1275,6 +1296,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the mark of the one-time back-fill of subscription_usage_hour, written by the job's first pass"
             " and moved by each hour (subscriptions.fill_usage_hours, 20261225031248_subscription_usage_hour); no row:"
             " it has not started; not exported, so a restored hub fills again",
+        ),
+        "usage_day_fill": (
+            "cursor",
+            "one row per source, which hours are in the day sums, written by the job's first pass and moved by each"
+            " hour (subscriptions.sum_usage_days, 20261226115432_usage_day); no row: none is; not exported, so a"
+            " restored hub sums again",
         ),
         "audit_verify": (
             "cursor",

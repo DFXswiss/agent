@@ -28,11 +28,15 @@ The span: `since` (required) and `until` (default now), at most 92 days (`agent_
 `until` is listed, oldest first, also an hour without use (`tokens` 0). A slot of five minutes (`outbox.SLOT`) lies in
 exactly one hour, so the figures are exact; the last hour counts only the slots before `until`.
 
+The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880) and equal the sums of the
+five-minute rows at every moment.
+
 Numbers only: no person, no session, no subscription.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -44,6 +48,7 @@ from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
+from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import usable_by
 from agent_hub.subscriptions.store import owner_records
@@ -56,30 +61,54 @@ WORKSPACE, VIEW, OTHER = "workspace", "view", "other"
 CATEGORIES = (WORKSPACE, VIEW)
 """The categories of the page (`summary.CATEGORIES`), in the order of the lines."""
 PROVIDER = "claude"
-SUM = "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens"
-HOUR_OF = "floor(extract(epoch FROM u.slot - %(since)s) / 3600)::int"
-SPAN = "u.slot >= %(since)s AND u.slot < %(until)s"
 RELEASED = "SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s"
 """The caller's records whose use names the pool or an organization (`summary._records`)."""
+
+
+def _single(rows: str, tokens: str, within: str) -> str:
+    """Per hour of the span and line the tokens of single slots (the five-minute rows or the late rows `u` of `rows`,
+    each with its `tokens`): the caller's records, the workspace's records with the sessions of their workspace
+    organizations or by the caller, the caller's rows on every other record."""
+    return (
+        "SELECT s.line, s.at, ARRAY[sum(s.tokens)::bigint] FROM ("
+        " SELECT CASE WHEN u.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END AS line,"
+        f" {usagedays.SLOT_AT} AS at, {tokens} AS tokens FROM {rows}"
+        f" WHERE u.credential_id = ANY(%(own)s::uuid[]) AND {within}"
+        f" UNION ALL SELECT 'workspace', {usagedays.SLOT_AT}, {tokens} FROM {rows}"
+        f" WHERE u.credential_id = ANY(%(shared)s::uuid[]) AND {within} AND (u.user_id = %(caller)s"
+        " OR (u.credential_id, u.org_id) IN (SELECT seen.id, seen.org FROM seen))"
+        f" UNION ALL SELECT 'other', {usagedays.SLOT_AT}, {tokens} FROM {rows}"
+        f" WHERE u.user_id = %(caller)s AND {within} AND NOT u.credential_id = ANY(%(listed)s::uuid[])"
+        ") s GROUP BY 1, 2"
+    )
+
+
 HOURS = (
-    "SELECT hour, line, sum(tokens) FROM ("
-    f" SELECT {HOUR_OF} AS hour,"
-    " CASE WHEN u.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END AS line,"
-    f" {SUM} AS tokens FROM hub.subscription_usage u WHERE u.credential_id = ANY(%(own)s::uuid[]) AND {SPAN}"
-    " UNION ALL"
-    f" SELECT {HOUR_OF}, 'workspace', {SUM} FROM hub.subscription_usage u"
-    f" WHERE u.credential_id = ANY(%(shared)s::uuid[]) AND {SPAN} AND (u.user_id = %(caller)s OR EXISTS ("
-    " SELECT 1 FROM unnest(%(seen_ids)s::uuid[], %(seen_orgs)s::uuid[]) AS seen(id, org)"
-    " WHERE seen.id = u.credential_id AND seen.org = u.org_id))"
-    " UNION ALL"
-    f" SELECT {HOUR_OF}, 'other', {SUM} FROM hub.subscription_usage u"
-    f" WHERE u.user_id = %(caller)s AND {SPAN} AND NOT u.credential_id = ANY(%(listed)s::uuid[])"
-    ") AS used GROUP BY hour, line"
+    f"WITH {usagedays.RANGES.format(source=usagedays.SUBSCRIPTION_USAGE.name)},"
+    " seen AS MATERIALIZED (SELECT p.id, p.org FROM unnest(%(seen_ids)s::uuid[], %(seen_orgs)s::uuid[]) AS p(id, org))"
+    " SELECT CASE WHEN d.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END,"
+    f" {usagedays.DAY_AT}, {usagedays.DAY_SUMS} FROM hub.subscription_usage_org_day d"
+    f" WHERE d.credential_id = ANY(%(own)s::uuid[]) AND {usagedays.IN_DAYS} GROUP BY 1, 2"
+    f" UNION ALL SELECT 'workspace', {usagedays.DAY_AT}, {usagedays.DAY_SUMS} FROM hub.subscription_usage_org_day d"
+    f" WHERE d.credential_id = ANY(%(shared)s::uuid[]) AND {usagedays.IN_DAYS}"
+    " AND (d.credential_id, d.org_id) IN (SELECT seen.id, seen.org FROM seen) GROUP BY 1, 2"
+    " UNION ALL SELECT CASE WHEN d.credential_id = ANY(%(shared)s::uuid[]) THEN 'workspace' ELSE 'other' END,"
+    f" {usagedays.DAY_AT}, {usagedays.DAY_SUMS} FROM hub.subscription_usage_person_day d"
+    f" WHERE d.user_id = %(caller)s AND {usagedays.IN_DAYS}"
+    " AND CASE WHEN d.credential_id = ANY(%(shared)s::uuid[])"
+    " THEN (d.credential_id, d.org_id) NOT IN (SELECT seen.id, seen.org FROM seen)"
+    " ELSE NOT d.credential_id = ANY(%(listed)s::uuid[]) END GROUP BY 1, 2"
+    " UNION ALL "
+    + _single("r JOIN hub.subscription_usage u ON u.slot >= r.lo AND u.slot < r.hi", usagedays.TOKENS, "true")
+    + " UNION ALL "
+    + _single("hub.subscription_usage_late u", "u.tokens", usagedays.LATE_IN)
 )
-"""Per hour of the span (its index from `since`) and line the tokens of the rows the module docstring counts: the
-caller's records by the primary key (record and slot), the workspace's by the primary key and their workspace
-organizations (`seen`: one pair of record and organization each), the caller's rows on every other record by
-`subscription_usage_user` (person and slot)."""
+"""The tokens of the rows the module docstring counts over the span, in one statement and so at one moment
+(`agent_hub.subscriptions.usagedays`). The 24 hours of each day and line: the caller's records and the workspace's with
+their workspace organizations (`seen`: one pair of record and organization each) by the rows per record, the caller's
+use of the workspace's records beyond these and of every other record by the rows per person. Then the slots that are
+not summed and the late rows, by their record or person and slot. Each row: line, the place of its first hour in the
+span, the tokens of its hours."""
 
 
 @dataclass(frozen=True)
@@ -141,41 +170,29 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
     operator's pool counts for the caller's workspace only with it)."""
     found = listed(connection, caller, platform)
     pairs = [(record, org) for record, orgs in found.shared.items() for org in orgs]
+    span = usagedays.span_of(query.since, query.until, query.minute)
     params = {
         "caller": caller,
-        "since": query.since,
-        "until": query.until,
         "own": list(found.own),
         "view": [record for record, category in found.own.items() if category == VIEW],
         "shared": list(found.shared),
         "seen_ids": [record for record, _org in pairs],
         "seen_orgs": [org for _record, org in pairs],
         "listed": [*found.own, *found.shared],
+        **span.params,
     }
-    used: dict[str, dict[int, int]] = {}
-    for hour, line, tokens in connection.execute(HOURS, params).fetchall():
-        used.setdefault(line, {})[int(hour)] = int(tokens)
-    count = -(-(query.until - query.since) // HOUR)  # every hour that begins before `until`
-    categories = found.categories() + ([OTHER] if any(used.get(OTHER, {}).values()) else [])
-    lines = [
-        {
-            "category": category,
-            "provider": PROVIDER,
-            "tokens": [used.get(category, {}).get(index, 0) for index in range(count)],
-        }
-        for category in categories
-    ]
-    hours = [
-        {
-            "start": format_time(query.since + index * HOUR),
-            "tokens": sum(values.get(index, 0) for values in used.values()),
-        }
-        for index in range(count)
-    ]
+    used: dict[str, list[int]] = defaultdict(span.line)
+    connection.execute(usagedays.NO_JIT)
+    for line, at, figures in connection.execute(HOURS, params).fetchall():
+        span.put(used[line], at, figures)
+    categories = found.categories() + ([OTHER] if any(used[OTHER]) else [])
     return {
         "since": format_time(query.since),
         "until": format_time(query.until),
         "minute": query.minute,
-        "hours": hours,
-        "lines": lines,
+        "hours": [
+            {"start": format_time(query.since + index * HOUR), "tokens": sum(values)}
+            for index, values in enumerate(zip(span.line(), *used.values(), strict=True))
+        ],
+        "lines": [{"category": category, "provider": PROVIDER, "tokens": used[category]} for category in categories],
     }

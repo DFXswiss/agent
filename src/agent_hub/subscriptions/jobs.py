@@ -9,6 +9,10 @@ until its cursor is done - after that a pass reads only the cursor's row; `subsc
 hours of the token use stored before its trigger existed (`agent_hub.subscriptions.usagehours`), one hour per
 transaction, at the first start of this release before the hub serves a request (`at_start`, as
 `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) - after that a pass reads only its row;
+`subscriptions.sum_usage_days` sums the token use per hour of the clock into the day rows of the two bar charts
+(`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended, the late rows and, at the start of its release,
+the past, `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it. It is no job
+`at_start`: until it is done a request reads the hours it has not summed from the five-minute rows;
 `subscriptions.warm_signatures` makes the
 signature checks of the stored subscription records before the hub serves its first request (`at_start`,
 `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
@@ -27,7 +31,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.subscriptions import orgowned, steps, usagehours, verdict
+from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 WARM_SECONDS = 3600.0
@@ -39,6 +43,11 @@ FILL_STEPS = 20
 """The steps of one pass of the backfill."""
 FILL_PAUSE_SECONDS = 0.05
 """The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
+
+DAY_STEPS = 100
+"""The steps per source of one pass of `sum_usage_days`."""
+DAY_PAUSE_SECONDS = 0.02
+"""The pause after each of these steps."""
 
 
 def prune_history(context: Any) -> int:
@@ -102,6 +111,23 @@ def fill_usage_hours(context: Any) -> int:
     return summed
 
 
+def sum_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of the sums per day (module docstring): for each source its mark when it is missing, then one step after
+    the other until none is left now or `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps."""
+    done = 0
+    for source in usagedays.SOURCES:
+        with transaction(context.pool) as connection:
+            usagedays.enter(connection, source, context.clock())
+        for _ in range(DAY_STEPS):
+            with transaction(context.pool) as connection:
+                left = usagedays.step(connection, source, context.clock())
+            if not left:
+                break
+            done += 1
+            sleep(DAY_PAUSE_SECONDS)
+    return done
+
+
 def warm_signatures(context: Any) -> int:
     """One pass of `verdict.warm`; the number of records judged."""
     return verdict.warm(lambda: transaction(context.pool), context.config.platform_root_key)
@@ -124,6 +150,7 @@ JOBS = (
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=120.0),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
+    Job("subscriptions.sum_usage_days", FILL_SECONDS, sum_usage_days, initial_delay_seconds=30.0),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
 )

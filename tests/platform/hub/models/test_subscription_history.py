@@ -333,6 +333,7 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
         "subscriptions.prune_steps",
         "subscriptions.fill_steps",
         "subscriptions.fill_usage_hours",
+        "subscriptions.sum_usage_days",
         "subscriptions.warm_signatures",
         "subscriptions.prune_rotations",
     ]
