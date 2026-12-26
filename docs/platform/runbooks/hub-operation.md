@@ -663,7 +663,8 @@ None of them holds a request's content, a path ID, a token, a client address or 
   The hub serves in every case: the first request on an unprepared connection prepares its statements and is slower for it.
   `unprepared` without `failed` is the limit; the start then took about 5 s longer than without the preparation.
   `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over 90 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
-  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is never prepared and not counted, and a request that rolls back drops what was prepared on its connection.
+  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is not counted, and a request that rolls back drops what was prepared on its connection.
+  In both cases the next request that reads the state on that connection prepares its statements.
 
 Reading them for a period in which the health check failed:
 

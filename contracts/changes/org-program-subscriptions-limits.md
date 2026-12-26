@@ -16,7 +16,8 @@ The primary record of the second program is not counted, and a person's limit is
 
 Roll-out: the hub first, then the agent tool and the web client; the switch `org_program_subscriptions` goes on in no staging or production environment before both.
 It also waits until #2714, the rotation in parts, is in `develop` and a run with 422 records shows the rotation and the list right after a restart within 100 ms (ADR-1882, point "The switch").
-And it waits until the list checks no signature in the request any more, which it still does for records beyond the 8,192 checks the hub keeps and right after an author's signing key changed (ADR-1882, "Built: a limit per program").
+A third condition was the change `org-subscriptions-unchecked.md`: with it the list checks no signature in the request any more, also not for records beyond the 8,192 checks the hub keeps or right after an author's signing key changed (ADR-1882, "Built: a limit per program" point 7).
+The owner lifted it on 2026-12-26 for the activation of #2800, so the switch is on in staging and production before that change.
 Wherever the switch is on, an organization can reach that volume, and until #2714 is in, the rotation (up to 117.9 ms) and the list right after a restart (up to 125.7 ms, test run tr-935344490aab) can exceed 100 ms there.
 
 - An older agent tool rotates an organization with at most 222 records as before.

@@ -944,7 +944,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
     mac_refused = data.get(MAC_REFUSED)
     if MAC_REFUSED in data and (
-        mac_refused not in failures.MAC_REFUSALS or (state, code) != ("rejected", "workvm_unavailable")
+        not isinstance(mac_refused, str)  # a list or an object is no key of the table: no TypeError, a bad decision
+        or mac_refused not in failures.MAC_REFUSALS
+        or (state, code) != ("rejected", "workvm_unavailable")
     ):
         raise ValueError("decision")  # the contract: pending or elsewhere, only on a rejection workvm_unavailable
     return Decision(

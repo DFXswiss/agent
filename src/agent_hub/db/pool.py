@@ -6,7 +6,9 @@ resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, and works in UT
 
 from __future__ import annotations
 
+import logging
 import select
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -17,8 +19,10 @@ from psycopg import pq
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from agent_core.record.connection import ConnectionString
+from agent_hub.db.opener import Lane, Opener, ServedConnection
 from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
+LOG = logging.getLogger("agent_hub.db")
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
 them. The pool resets every connection after every borrower (`reset`), so these statements ran beside every request
@@ -28,7 +32,7 @@ load within 100 ms)."""
 
 POOL_OWNER = "pool"
 """The owner of the pool's own statements (`thread pool`, `agent_hub.http.timing`): the settings of a new connection,
-and the `ROLLBACK` and `reset` of a returned one. The pool's check of a connection it lends (`check_connection`) runs in
+and the `ROLLBACK` and `reset` of a returned one. The check of a connection before it is lent (`check`) runs in
 the borrower's thread and counts under the borrower's owner, not under this one."""
 
 
@@ -45,6 +49,11 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     waits for a connection - the pool's check of the lent connection included - counts as its pool wait
     (`agent_hub.http.timing.pool_waited`, `pool_wait_ms` of a slow request's line), also when the wait fails.
 
+    `getconn` checks the connection itself (`check`), not through psycopg_pool's `check`: that one pauses the borrower
+    after every connection that fails, one second and then twice as long each time, so after a restart of the database
+    a borrower that met ten broken connections waited until its timeout (ADR-2721). Here it gives each broken one back
+    at once and waits only for the first new one.
+
     The served hub's pool has two lanes, like its worker threads (`agent_hub.http.timing.TimedExecutor`): this pool
     lends to the work of the device calls (`agent_hub.http.timing.device_work`), and its `general` pool, when it has
     one, to every other borrower - the browser's calls, the jobs and the threads of the process. So the device calls
@@ -53,14 +62,26 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     `test_pool.test_a_general_connection_goes_back_to_the_general_pool` fails when it moves). `close` closes both."""
 
     general: HubPool | None = None
+    opener: Opener | None = None
+    """The thread that opens the connections of the served hub's lanes, one for both (`agent_hub.db.opener`)."""
 
     def getconn(self, timeout: float | None = None) -> psycopg.Connection[Any]:
         general = self.general
         if general is not None and not device_work(CURRENT.get()):
             return general.getconn(timeout)
         begun = time.perf_counter()
+        end = begun + (self.timeout if timeout is None else timeout)
         try:
-            return super().getconn(timeout)
+            while True:
+                connection = super().getconn(end - time.perf_counter())
+                try:
+                    check(connection)
+                except Exception:
+                    # the pool opens another one for a closed connection given back
+                    connection.close()
+                    super().putconn(connection)
+                else:
+                    return connection
         finally:
             pool_waited(time.perf_counter() - begun)
 
@@ -93,11 +114,18 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
 
     def close(self, timeout: float = 5.0) -> None:
         general, self.general = self.general, None
+        if self.opener is not None:  # first: the pool's workers wait for it
+            self.opener.stop(timeout)
         try:
             if general is not None:
                 general.close(timeout)
         finally:
             super().close(timeout)
+
+    def check(self) -> None:
+        """psycopg_pool's own check of every idle connection, counted under `thread pool`."""
+        with attributed(POOL_OWNER, "thread"):
+            super().check()
 
     def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
         with attributed(POOL_OWNER, "thread"):
@@ -173,8 +201,8 @@ block's own transaction only (`set_config` with `is_local`), so the connection k
 
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
     """`configure`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
-    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`),
-    all opened before the hub serves."""
+    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
+    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`)."""
     configure(connection)
     connection.autocommit = True
     try:
@@ -188,16 +216,15 @@ def configure_warm(connection: psycopg.Connection[Any]) -> None:
 
 
 PREPARED_MAX = 500
-"""The prepared statements a connection of the served hub's device lane keeps (`configure_device`). psycopg keeps 100 per
+"""The prepared statements a connection of the served hub's device lane keeps (`keep_prepared`). psycopg keeps 100 per
 connection and drops the one unused for longest; the device state alone runs about sixty and the other device calls
 share the connection, so with 100 they could drop the state's between two of its requests, and the next one would plan
 them again."""
 
 
-def configure_device(connection: psycopg.Connection[Any]) -> None:
-    """`configure_warm` for the connections of the device lane (`open_served_pool`), which keep `PREPARED_MAX` prepared
-    statements: those opened before the hub serves and every one the pool opens later in place of another."""
-    configure_warm(connection)
+def keep_prepared(connection: psycopg.Connection[Any]) -> None:
+    """The pool's `configure` of the device lane (`_open_lanes`): the connection keeps `PREPARED_MAX` prepared
+    statements. The pool calls it for every connection it takes, warmed or not, also for one it opens later."""
     connection.prepared_max = PREPARED_MAX
 
 
@@ -216,21 +243,57 @@ def prepared_at_first_use(connection: psycopg.Connection[Any]) -> Iterator[None]
         connection.prepare_threshold = threshold
 
 
+class Rehearsed:
+    """`configure_warm`, and once - for both lanes together - `work` (ADR-2721): the first requests after a start of
+    the database server waited for its disk, since it holds no page of the hub's tables yet.
+
+    `work` runs while the hub opens its lanes, on the first connection opened, and no connection is lent before it
+    ended. A connection opened later runs no `work`, also after a restart of the database under a running hub: with
+    `work` there, before the first connection is lent or beside the requests, the first request took longer and no fewer
+    went over 100 ms (measured, ADR-2721).
+
+    `work` bounds its own time and gets the connection idle. An error of it never keeps a connection from opening: it is
+    logged, and the requests read what it did not. Only when the connection itself broke does the pool give it up, and
+    the next connection it opens starts over."""
+
+    def __init__(self, work: Callable[[psycopg.Connection[Any]], None]) -> None:
+        self.work = work
+        self.done = False
+        self.lock = threading.Lock()
+
+    def __call__(self, connection: psycopg.Connection[Any]) -> None:
+        configure_warm(connection)
+        with self.lock, attributed(POOL_OWNER, "thread"):
+            if self.done:
+                return
+            begun = time.perf_counter()
+            try:
+                self.work(connection)
+            except Exception:
+                if connection.closed:
+                    raise
+                connection.rollback()
+                LOG.warning("rehearsal of the reads before the hub serves failed", exc_info=True)
+            self.done = True
+            LOG.info("rehearsal of the reads before the hub serves: %.0f ms", (time.perf_counter() - begun) * 1000)
+
+
 def reset(connection: psycopg.Connection[Any]) -> None:
     """Undo what a borrower changed in the session (settings, role) before the connection is lent again."""
     _session(connection, "RESET ALL; " + SESSION)
 
 
 def check(connection: psycopg.Connection[Any]) -> None:
-    """The pool's check of a connection before it is lent, without a round trip for a connection that shows no sign of
-    a break (ADR-1191 section 4). psycopg_pool's own check (`ConnectionPool.check_connection`) sends an empty query to
-    the server on every lending: one round trip more for each of the three or four connections a request borrows (the
-    signature gate's key, its nonce, the route's work and the audit of a write). An idle connection receives nothing
-    from the server unless something happened to it - its backend was terminated or the server shut down (an error
-    message and the end of the stream), or a notice arrived - so a connection that libpq reports as fine and whose
-    socket has nothing to read is lent as it is (`_quiet`), and every other one gets psycopg_pool's check, which fails
-    for a broken one: the pool then discards it and lends another. A connection that breaks without a sign (a network
-    that drops packets) is found by the first statement of its borrower, as it was by the check's empty query."""
+    """The check of a connection before it is lent (`HubPool.getconn`), without a round trip for one that shows no sign
+    of a break (ADR-1191 section 4). psycopg_pool's own check (`ConnectionPool.check_connection`) sends an empty query
+    to the server on every lending: one round trip more for each of the three or four connections a request borrows
+    (the signature gate's key, its nonce, the route's work and the audit of a write). An idle connection receives
+    nothing from the server unless something happened to it - its backend was terminated or the server shut down (an
+    error message and the end of the stream), or a notice arrived - so a connection that libpq reports as fine and
+    whose socket has nothing to read is lent as it is (`_quiet`), and every other one gets psycopg_pool's check, which
+    fails for a broken one: the pool then discards it and lends another. A connection that breaks without a sign (a
+    network that drops packets) is found by the first statement of its borrower, as it was by the check's empty
+    query."""
     if connection.closed or connection.pgconn.status != pq.ConnStatus.OK or not _quiet(connection):
         ConnectionPool.check_connection(connection)
 
@@ -271,26 +334,48 @@ def open_pool(
     return pool
 
 
+WORKERS = 3
+"""The worker threads of a pool, psycopg_pool's own number."""
+
+
 DEVICE_POOL_MAX = 10
 """The connections of the served hub's device pool (`open_served_pool`, `open_pool`'s default `max_size`)."""
 
 
-def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> HubPool:
+def open_served_pool(
+    dsn: ConnectionString, *, timeout: float = 30.0, rehearse: Callable[[psycopg.Connection[Any]], None] | None = None
+) -> HubPool:
     """The pools of the served hub (`agent_hub.app`): both lanes open all of their connections before the hub serves,
     each warmed (`configure_warm`). The device lane holds its `DEVICE_POOL_MAX` connections, so no device call waits for
     a connection to be opened or for a fresh backend's caches (V1, ADR-1191); the general lane - the browser's calls,
     the jobs and the threads of the process - holds its `GENERAL_POOL_MAX`, so no browser call waits for them either
     (V7): before, each lane started with one connection and its first requests opened the others. The number of
-    connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`. The statements of the device state
-    are prepared on the device lane afterwards, before the hub serves (`agent_hub.device.rehearsal.prepare`); on a
-    connection without them the next read of the state prepares them (`agent_hub.device.routes`)."""
+    connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`. `rehearse` runs once, here, before
+    the first connection is lent (`Rehearsed`). One thread opens the connections of both lanes, here and as long as the
+    hub serves (`agent_hub.db.opener`): after a restart of the database it finds the broken ones itself and opens new
+    ones without the warm-up. The statements of the device state are prepared on the device lane afterwards, before
+    the hub serves (`agent_hub.device.rehearsal.prepare`); on a connection without them the next read of the state
+    prepares them (`agent_hub.device.routes`)."""
+    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
+    opener.start()
+    try:
+        pool = _open_lanes(dsn, timeout, opener)
+    except BaseException:
+        opener.stop()
+        raise
+    opener.serve()
+    return pool
+
+
+def _open_lanes(dsn: ConnectionString, timeout: float, opener: Opener) -> HubPool:
     pool = _open(
         dsn,
         min_size=DEVICE_POOL_MAX,
         max_size=DEVICE_POOL_MAX,
         timeout=timeout,
         name="agent-hub",
-        setup=configure_device,
+        opener=opener,
+        served=keep_prepared,
     )
     try:
         pool.general = _open(
@@ -299,7 +384,7 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> HubPool
             max_size=GENERAL_POOL_MAX,
             timeout=timeout,
             name="agent-hub-general",
-            setup=configure_warm,
+            opener=opener,
         )
     except BaseException:
         pool.close()
@@ -314,21 +399,28 @@ def _open(
     max_size: int,
     timeout: float,
     name: str,
-    setup: Callable[[psycopg.Connection[Any]], None] = configure,
+    opener: Opener | None = None,
+    served: Callable[[psycopg.Connection[Any]], None] | None = None,
 ) -> HubPool:
+    """An open pool. With `opener` that thread opens and sets up its connections; each of the pool's workers may then
+    wait for one, so there are as many more of them, and the library's three stay free to take connections back.
+    `served` is then the pool's own `configure`, called after the thread set the connection up."""
+    lane: Lane | None = None if opener is None else opener.lane()
     pool = HubPool(
         "",
-        connection_class=TimedConnection,
-        kwargs=dsn.connect_kwargs(),
+        connection_class=TimedConnection if lane is None else ServedConnection,
+        kwargs=dsn.connect_kwargs() if lane is None else {**dsn.connect_kwargs(), "lane": lane},
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,
         name=name,
-        configure=setup,
+        configure=configure if lane is None else served,
         reset=reset,
-        check=check,
+        num_workers=WORKERS if lane is None else WORKERS + max_size,
         open=False,
     )
+    if lane is not None:
+        lane.pool, pool.opener = pool, opener
     try:
         pool.open(wait=True, timeout=timeout)
     except BaseException:

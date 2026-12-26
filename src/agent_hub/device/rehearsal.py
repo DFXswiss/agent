@@ -26,7 +26,7 @@ answered from it.
   rollback drops what was prepared in the transaction): the first request on each plans for itself, as without it.
 - It never stops the start of the hub: a failure on a connection is counted, and that connection is lent as well.
 - It runs once. A connection the pool opens later, in place of an expired or broken one, is not prepared here: the work
-  would run in the pool's threads beside the requests, and by hand that slowed them more than it helped. The first
+  would run in a pool's thread beside the requests, and by hand that slowed them more than it helped. The first
   request that reads the state on it prepares the statements.
 - A request that rolls its transaction or a savepoint back undoes it for its connection: psycopg then drops every
   prepared statement of the connection (`psycopg.transaction`), and the next request that reads the state on it prepares
