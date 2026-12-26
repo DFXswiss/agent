@@ -134,6 +134,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    starts and ignores it), and `--quota-gib` of an older call is accepted and ignored (`step=quota action=ignored`).
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
+   So does a device installed before DFXswiss/agent#3013, whose accounts were counted in VMs of four cores (32 GiB: 6 instead of 25).
+   Until then it works with the accounts it has, an update it starts itself adds none, and `workvm status` and `workvm firewall check` name the missing ones.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
    The warm pool
    fills within a minute (`runner.workvm pool_ready … start_ms=`).
@@ -163,6 +165,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    A restart of the runner alone, after the setting changed and before `workvm install` ran, does the same from the other side.
    An update the device started itself therefore asks before its switch: while the number shrank and a work VM runs, it begins none and ends with `workvm_slots_busy` ([platform-release.md §4](platform-release.md#4-faults)).
    When the runner already runs the release, it changes no slot number at all and ends with `workvm_slots_changed`.
+   It looks at the slots alone, not at their ports: change `WORKVM_SSH_PORT_BASE` only while no work VM runs, and run `workvm install` by hand and restart the runner right afterwards.
    It never adds slots: after a setting that allows more, run `workvm install` by hand while no work VM runs and restart the runner right afterwards.
 
    What an update does to running work VMs (HOT-57):

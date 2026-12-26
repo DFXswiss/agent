@@ -1,0 +1,41 @@
+{
+  "id": "duplicate-migration-id",
+  "title": "Give one of two migrations with the same ID an ID of its own",
+  "role": "main",
+  "kind": "bug_fix",
+  "source": {
+    "pull": 2570,
+    "commits": [
+      "e332fef4eb336b12736ad02c54162944580a94be"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request's summary. The migrations are Python records instead of SQL files, and a second unreleased migration that requires the renamed one is added, so the new ID has to keep an order."
+  },
+  "repo": "example-org/two-stores",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "stores/runner.py",
+      "runner/files.py",
+      "docs/data-model.md"
+    ],
+    "unchanged": [
+      "stores/hub.py",
+      "stores/released.json",
+      "scripts/check_migrations.py",
+      "stores/series.py",
+      "CONTRIBUTING.md"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}
