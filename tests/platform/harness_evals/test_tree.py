@@ -38,9 +38,8 @@ class Place:
         self.vm = self.machines.vm
 
     def untouched(self) -> bool:
-        return [path.name for path in self.closed.iterdir()] == ["check.py"] and SECRET == (
-            self.closed / "check.py"
-        ).read_text(encoding="utf-8")
+        kept = {path.name: path.read_text(encoding="utf-8") for path in self.closed.iterdir()}
+        return kept == {"check.py": SECRET}
 
 
 @pytest.fixture

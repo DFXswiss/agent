@@ -20,6 +20,7 @@ from typing import Any
 from agent_guest.schema import SchemaSet
 from harness_evals import agent, candidate, gateway, isolation, judge, report
 from harness_evals.cases import REPO_ROOT, SET, Case, CaseError, digest_of, files_below, load, load_all
+from harness_evals.double import subagent_answer
 from harness_evals.grading import GRADERS, proof
 from harness_evals.trial import CONTRACTS, Setup, Trial
 
@@ -118,7 +119,7 @@ def attempt(case: Case, number: int, setup: Setup) -> dict[str, Any]:
         return Trial(case, number, setup).run()
     except Exception as error:
         cause = f"runner: {type(error).__name__}: {error}"[:500].replace(setup.access.token, "[hidden]")
-        empty = {"turns": 0, "tokens": None, "seconds": 0.0, "timed_out": False, "gaps": []}
+        empty: dict[str, Any] = {"turns": 0, "tokens": None, "seconds": 0.0, "timed_out": False, "gaps": []}
         return {"case": case.id, "digest": case.digest, "repetition": number, "left_out": cause} | empty
 
 
@@ -225,9 +226,7 @@ def merge(options: argparse.Namespace) -> int:
 
 
 def compare(options: argparse.Namespace) -> int:
-    found = report.compare(
-        report.read(options.report), report.read(options.baseline), two_models=options.two_models
-    )
+    found = report.compare(report.read(options.report), report.read(options.baseline), two_models=options.two_models)
     if options.out is not None:
         options.out.write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
     print(report.difference_markdown(found))
@@ -243,7 +242,10 @@ def answers(case: Case, contracts: SchemaSet) -> list[str]:
         schema = f"ops/{kind}.result.json" if "." in kind else f"mcp/tools/{kind}.output.json"
         if answer.get("status") != "succeeded" or not (CONTRACTS / schema).is_file():
             continue
-        wrong = [error for error in contracts.errors(schema, answer.get("result", {})) if error.keyword != "required"]
+        result = answer.get("result", {})
+        if kind == "get_subagent_result":
+            result = subagent_answer(candidate.SAMPLE_SESSION, candidate.TASK, result)
+        wrong = [error for error in contracts.errors(schema, result) if error.keyword != "required"]
         found += [f"scripted result of {kind}: {error.pointer or '/'} ({error.keyword})" for error in wrong]
     return found
 

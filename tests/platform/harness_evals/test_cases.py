@@ -12,6 +12,7 @@ from harness_evals.cases import Case, CaseError, load, load_all
 
 from agent_hub.earlystop import texts as hub_texts
 from agent_hub.profiles import model as hub_profiles
+from agent_runner.modes import session_request
 from tests.platform.harness_evals.support import MODEL, REFERENCE_CHECK, REPO
 
 Make = Callable[..., Case]
@@ -94,7 +95,7 @@ def test_the_other_texts_have_a_version_of_their_own(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(hub_texts.CAUSES, "question", "another word")
     changed = candidate.texts()
     assert changed != before
-    monkeypatch.setattr(candidate.modes, "harness_line", lambda names: "Modes.")
+    monkeypatch.setattr(session_request, "harness_line", lambda names: "Modes.")
     assert candidate.texts() not in (before, changed)
 
 

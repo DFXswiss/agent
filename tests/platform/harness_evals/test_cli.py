@@ -65,7 +65,7 @@ def test_the_report_is_written_after_every_trial(
     def attempt(case: Case, number: int, setup: Any) -> dict[str, Any]:
         found = report.read(tmp_path / "out" / "report.json")
         seen.append((len(found["trials"]), len(found["not_started"])))
-        empty = {"tokens": None, "seconds": 0.0, "timed_out": False, "gaps": []}
+        empty: dict[str, Any] = {"tokens": None, "seconds": 0.0, "timed_out": False, "gaps": []}
         return {"case": case.id, "digest": case.digest, "repetition": number, "left_out": "x"} | empty
 
     monkeypatch.setattr(cli, "attempt", attempt)
@@ -173,7 +173,11 @@ def test_reports_are_joined_and_compared(tmp_path: Path, capsys: pytest.CaptureF
 def test_the_cases_are_checked(make_case: Make, capsys: pytest.CaptureFixture[str]) -> None:
     scripted = [
         {"type": "github.nothing", "answer": {"status": "succeeded"}},
-        {"type": "get_subagent_result", "answer": {"status": "succeeded"}, "after": "subagent.instrukt"},
+        {
+            "type": "get_subagent_result",
+            "answer": {"status": "succeeded", "result": {"final_text": "Done."}},
+            "after": "subagent.instrukt",
+        },
     ]
     good = make_case("good", check=REFERENCE_CHECK, operations=scripted)
     root = str(good.directory.parent)
@@ -186,11 +190,13 @@ def test_the_cases_are_checked(make_case: Make, capsys: pytest.CaptureFixture[st
     assert "note: reference parameters of github.push do not match the contract" in said
     result = {"number": "7", "head": {"sha": "0" * 40}}
     wrong = [{"type": "github.get_pull_request", "answer": {"status": "succeeded", "result": result}}]
+    wrong += [{"type": "get_subagent_result", "answer": {"status": "succeeded", "result": {"text": "Done."}}}]
     wrong += [{"type": "github.comment", "answer": {"status": "failed", "error": {"code": "not_found"}}}]
     make_case("wrong", check=REFERENCE_CHECK, operations=wrong)
     assert cli.main(["check-cases", "--cases-dir", root, "--cases", "wrong"]) == cli.FAILED
     said = capsys.readouterr().out
     assert "- scripted result of github.get_pull_request: /number (type)" in said
+    assert "- scripted result of get_subagent_result: " in said
     assert "(required)" not in said, "the double completes what a result leaves out"
     make_case("wrong", check=REFERENCE_CHECK)
     make_case("bad", check="raise SystemExit(9)")

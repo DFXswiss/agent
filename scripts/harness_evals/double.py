@@ -259,8 +259,7 @@ class Platform:
             raise ToolError(str(script["error"]["code"]), str(script["error"]["message"]))
         with self._lock:
             instruction = self.unread.pop(child, None) or uuid7()
-        found = {"session_id": child, "finished_at": now(), "instruction_id": instruction}
-        return found | dict(script["result"]) | {"state": "idle"}
+        return subagent_answer(child, instruction, script["result"])
 
     # -- the work VM --------------------------------------------------------------------------------------------------
 
@@ -667,6 +666,12 @@ PLAIN: dict[str, Callable[[Platform, Mapping[str, Any]], dict[str, Any]]] = {
     "workvm.request": Platform._vm,
 }
 """The operations that need no repository."""
+
+
+def subagent_answer(child: str, instruction: str, result: Mapping[str, Any]) -> dict[str, Any]:
+    """The answer of a subagent the case scripts (`result`), as the tool gives it once its turn ended."""
+    found = {"session_id": child, "finished_at": now(), "instruction_id": instruction}
+    return found | dict(result) | {"state": "idle"}
 
 
 def _state(operation: Operation) -> str:

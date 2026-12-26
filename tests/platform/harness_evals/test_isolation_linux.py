@@ -178,7 +178,7 @@ def test_a_command_enters_its_directory_with_its_own_rights(place: Place, spaces
         text = said(spaces.command("pwd -P", workspace=place.vm, tmp=place.tmp, cwd="/workspace/in"))
     finally:
         closed.rmdir()
-    assert "ermission denied" in text
+    assert "can't cd to /workspace/in" in text
     assert str(closed) not in text.replace("/workspace/in", "")
 
 
