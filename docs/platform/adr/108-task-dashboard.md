@@ -227,13 +227,13 @@ Bounds: a request with one value reads the rows of that value.
 ### 1a. The start page's situations as a filter
 The first design used the three coarse groups **In progress**, **Waiting for a question** and **No agent**.
 HOT-53
-replaced them with the hub's situations (`answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`,
+replaced them with the hub's situations (`answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`,
 `working`), which are now the dashboard filter and its first counter group.
 The client shares that closed list as
 `OVERVIEWS`; it does not derive a second state model.
 
 - The task-list and count routes take both `overview` (the three coarse groups `working`, `waiting`, `no_agent`) and
-  `situation` (the nine situations of HOT-53).
+  `situation` (the ten situations: those of HOT-53 and `pull`, [ADR-387](387-tasks-the-system-books-as-completed.md)).
   The counts answer both `by_overview` and `by_situation`; each facet
   ignores its own selected value while calculating that facet.
 - The dashboard filters by `situation` and shows its first counter group from `by_situation`.
