@@ -578,6 +578,7 @@ READ = reads.Read(
     ("changes", "reason"),
     [
         ({}, "not_read_yet"),
+        ({"from_admin": False, "draft": True}, "not_admin"),
         ({"draft": True, "review1": False}, "draft"),
         ({"review1": False, "review2": False}, "review1"),
         ({"review2": False, "ci": "pending"}, "review2"),
@@ -591,6 +592,11 @@ READ = reads.Read(
 def test_without_fresh_facts_the_missing_condition_is_named(changes: dict[str, Any], reason: str) -> None:
     selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
     assert reads.reason_of(replace(READ, **changes))[0] == reason
+
+
+def test_a_persons_merge_order_covers_whose_pull_request_it_is() -> None:
+    selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
+    assert reads.reason_of(replace(READ, from_admin=False, ci="pending"), ordered=True)[0] == "checks"
 
 
 def test_without_the_hubs_own_merge_the_reason_stays() -> None:

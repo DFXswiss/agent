@@ -37,7 +37,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    - The facts of a reviewed pull request are renewed three minutes before they are too old to decide on, unless the budget is low.
    - A refused or deferred Ready asks for nothing: a blocked approval never causes a read ([E-93](../KONZEPT.md#e-93), points 3 and 4).
    - After such a build the hub decides, writes the Ready and merges by itself; the session need not ask again.
-8. While a pull request has no fresh facts, its waiting reason names the condition the hub's own row shows as missing: `draft`, `review1`, `review2`, `checks` or `not_mergeable`.
+8. While a pull request has no fresh facts, its waiting reason names the condition the hub's own row shows as missing: `not_admin`, `draft`, `review1`, `review2`, `checks` or `not_mergeable`.
    `not_read_yet` stays for a pull request whose row shows none.
 
 ## Consequences

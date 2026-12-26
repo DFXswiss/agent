@@ -445,3 +445,18 @@ def test_the_condition_named_without_facts_is_audited_once_per_change(checkpoint
         {"event": "waiting", "reason": "checks"},
         {"event": "waiting", "reason": "not_mergeable"},
     ]
+
+
+def test_a_members_pull_request_waits_for_a_person_with_and_without_facts(checkpoints: Checkpoints) -> None:
+    """The row names `not_admin` first, as the facts do, so the reason stays the same between two builds and is audited
+    once; a person's merge order lifts it there too."""
+    task, session, _identity = ready(checkpoints)
+    core(checkpoints, task, session)
+    support.by_admin(checkpoints, task, admin=False)
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET draft = false, ci = 'pending'")
+    selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
+    try:
+        assert [full(checkpoints, merge_item(None))[0]["reason"] for _ in range(2)] == ["not_admin", "not_admin"]
+    finally:
+        selfmerge.bind(Switches("prd"))
+    assert read_rows(checkpoints) == [{"event": "waiting", "reason": "not_admin"}]

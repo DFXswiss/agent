@@ -34,7 +34,7 @@ builds the facts itself (`agent_hub.automerge.hubfacts`), so a device's read is 
    trusted `.github/pr-guard.json` the guard's schema refuses, `pull_invalid`, `moved`): the newest build failed, and
    the facts of an earlier build are no longer decided on.
 9. The condition the pull request misses by the reader's own rows, without detail, while the hub has no fresh facts of
-   the current head and merges by itself (`missing`, ADR-2939): `draft`, `review1`, `review2`, `checks` or
+   the current head and merges by itself (`missing`, ADR-2939): `not_admin`, `draft`, `review1`, `review2`, `checks` or
    `not_mergeable`. Before, a pull request that only waited for its checks read as `not_read_yet`.
 10. `not_read_yet` without detail - the hub has no fresh facts of the current head (`hubfacts.fresh`): none built yet,
    or built before the reader's newest change of the pull request, its checks or its review comments, or more than
@@ -58,7 +58,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.automerge import selfmerge
+from agent_hub.automerge import admins, selfmerge
 from agent_hub.crypto.encoding import format_time
 
 Connection = psycopg.Connection[Any]
@@ -98,6 +98,8 @@ class Read:
     ci: str | None = None
     conflict: bool | None = None
     """Whether GitHub reports a conflict with the current base."""
+    from_admin: bool | None = None
+    """Whether the pull request comes from an admin (`agent_hub.automerge.admins`), read by the same statement."""
 
 
 NOT_TIED = Read(mapped=False)
@@ -129,8 +131,9 @@ def _unreadable(read: Read) -> str | None:
     return "not_configured" if read.reader == "not_configured" else read.read_error
 
 
-def reason_of(read: Read) -> tuple[str, Detail]:
-    """The reason and its detail of a candidate without facts (module docstring, the first rule that applies)."""
+def reason_of(read: Read, *, ordered: bool = False) -> tuple[str, Detail]:
+    """The reason and its detail of a candidate without facts (module docstring, the first rule that applies);
+    `ordered`: a person's merge order covers the link (`missing`)."""
     if not read.mapped or not read.listed:
         return "not_tied" if not read.mapped else "not_core", {}
     unreadable = _unreadable(read)
@@ -143,7 +146,7 @@ def reason_of(read: Read) -> tuple[str, Detail]:
         return "read_failed", _kept({"source": "hub", **_failure(read)})
     if not read.pull_read:
         return "not_read_yet", _kept({"reconcile_seconds": read.reconcile_seconds})
-    return _built(read)
+    return _built(read, ordered)
 
 
 def hold(read: Read) -> Detail:
@@ -159,21 +162,23 @@ def hold(read: Read) -> Detail:
     return _kept({"source": "hub", **_failure(read)})
 
 
-def _built(read: Read) -> tuple[str, Detail]:
+def _built(read: Read, ordered: bool) -> tuple[str, Detail]:
     """The pull request is read: its build of the facts failed (8), a condition the reader's row names is missing
     (9), or no build of its head is fresh (10)."""
     if read.build_failure is not None:
         return "read_failed", {"source": "hub", "code": read.build_failure}
-    return missing(read) or "not_read_yet", {}
+    return missing(read, ordered=ordered) or "not_read_yet", {}
 
 
-def missing(read: Read) -> str | None:
+def missing(read: Read, *, ordered: bool = False) -> str | None:
     """The first condition of `conditions.REASONS` that the reader's own row shows as not met; None when it shows none,
     and while the hub does not merge by itself (`selfmerge.on`). It only names what a build would find as well: nothing
-    is merged without fresh facts."""
+    is merged without fresh facts. `ordered`: a person's merge order covers the link, so whose pull request it is holds
+    nothing (`conditions.Conditions.merge_order`)."""
     if not selfmerge.on() or read.repo is None or read.base is None:
         return None
     found = (
+        ("not_admin", read.from_admin is False and not ordered),
         ("draft", read.draft is True),
         ("review1", read.review1 is False),
         ("review2", read.review2 is False and not selfmerge.review2_after(read.repo, read.base)),
@@ -192,7 +197,8 @@ _ROWS = (
     " f.failure, r.full_name, p.base, p.draft,"
     " p.review1_on_head IS TRUE AND p.review1_result = 'no_defect' IS TRUE,"
     " p.review2_on_head IS TRUE AND p.review2_result = 'no_defect' IS TRUE,"
-    " p.ci, p.mergeable_current AND p.mergeable = 'conflict'"
+    " p.ci, p.mergeable_current AND p.mergeable = 'conflict',"
+    f" CASE WHEN p.id IS NOT NULL THEN {admins.CORE} END"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of
     # `pr_involvement_pull` per link, then the primary key of `core_pull_task`)

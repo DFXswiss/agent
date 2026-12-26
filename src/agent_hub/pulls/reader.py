@@ -446,6 +446,9 @@ class Reader:
         if repository_error(answer) is not None:
             return False
         for item, found in zip(wanted, parse_lists(answer, len(wanted)), strict=True):
+            if found is None:
+                LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
+                continue
             try:
                 if found.text is None or found.cut:
                     raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
