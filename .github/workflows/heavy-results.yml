@@ -1,32 +1,24 @@
-# Runs every heavy suite on one commit of develop and enters the results in docs/platform/test-results.csv, which the
-# heavy results check (scripts/heavy_results_check.py) reads. By hand only: `gh workflow run heavy-results.yml`, or
-# Actions -> heavy-results -> Run workflow; never on a pull request, a push, a label, a comment or a schedule (ADR-863,
-# ADR-889). It works the same from every branch, because it tests the input `commit` (default: the newest commit of
-# develop when the run starts) and not the branch it was started on; only the workflow files come from that branch.
+# Exactly the heavy test runs a branch touches, or the ones a person names, on one GitHub-hosted runner, one after the
+# other (ADR-2968). A person starts it, or an agent on a person's order: `gh workflow run due-tests.yml --ref <branch>`,
+# or Actions -> due-tests -> Run workflow; `-f runs="<run>; <run>"` names the runs. No pull request event, label,
+# comment, push or schedule starts it. It never runs a whole suite: the runs come from `scripts/due_tests.py select`.
+# What a pull request runs says "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 #
-# One hosted job of one run goes at a time: the organization has 20 runners for all its repositories, and a branch, and so
-# a pull request, takes at most one of them for its heavy suites ("What a pull request tests and measures" of
-# images/harness/RULES.md). Every job of every heavy suite, and every job here, is in the group `heavy-runner-<branch>`,
-# whoever started its workflow. `queue: max` lets the jobs wait in order; without it GitHub keeps one waiting job of a
-# group and cancels the one that waited before. A group holds 100 waiting jobs, so every matrix has `max-parallel: 1`
-# and only one of its jobs waits there. A job that calls a workflow is in no group: it would hold the runner's place its
-# own jobs wait for. The job `cancelled` of a suite is in none either: it tests nothing and posts the status of a
-# cancelled run at once. tests/platform/test_ci_start_rule.py holds every suite to this. The run takes longer for it,
-# which is accepted.
+# The steps prepare what the workflows of the suites prepare for the same runs (`suites` of
+# tests/platform/heavy-suites.json): test.yml, platform-runner.yml, platform-guest-linux.yml, platform-hub-volume.yml,
+# platform-web.yml and platform-web-e2e.yml. tests/platform/test_due_tests_workflow.py holds them to those files.
 #
-# A suite waits for the end of the one before it, never for its success, so a failed suite stops nothing. The job
-# `enter` then enters one row per run of tests/platform/heavy-suites.json: a run with a failed test as failed, and a run
-# without the report of each of its tests - a part was cut off by a limit, or never started - without a result, never
-# with an older one. It runs code of the tested commit and holds no write right. The job `open` runs none of it, checks
-# the file `enter` hands over and opens one draft pull request into develop that changes only that file; a person merges
-# it. A pull request the workflow token opens starts no workflow.
-name: heavy-results
+# It writes nothing to the repository and posts no commit status. The lines of the runs are in the job summary, in the
+# log and in the artifact `due-tests`; the author enters them with `python3 scripts/due_tests.py enter` and commits the
+# rows, which `platform-pr-check` judges.
+name: due-tests
 
 on:
   workflow_dispatch:
     inputs:
-      commit:
-        description: The full SHA of the commit of develop to test (empty - the newest one)
+      runs:
+        description: Names of heavy test runs, separated by ";" (empty - every run the branch touches)
         required: false
         default: ""
         type: string
@@ -34,363 +26,180 @@ on:
 permissions:
   contents: read
 
-# one run at a time, so two runs never enter results next to each other; a run that goes on is never cancelled
+# one run per branch: a newer manual start on the same branch cancels the older one, as for the heavy suites
 concurrency:
-  group: heavy-results
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  commit:
-    # the one commit every suite tests, fixed before the first one starts
-    name: the tested commit
-    runs-on: ubuntu-latest
-    concurrency:
-      group: heavy-runner-${{ github.ref_name }}
-      queue: max
-    timeout-minutes: 2
-    outputs:
-      commit: ${{ steps.commit.outputs.commit }}
-    steps:
-      - name: The newest commit of develop, or the given one when it is on develop
-        id: commit
-        env:
-          REPO: ${{ github.repository }}
-          COMMIT: ${{ inputs.commit }}
-        run: |
-          set -euo pipefail
-          git init --quiet .
-          # the commit graph alone, without trees and files
-          git fetch --quiet --no-tags --filter=tree:0 "https://github.com/${REPO}.git" \
-            +refs/heads/develop:refs/heads/develop
-          tested="${COMMIT:-$(git rev-parse refs/heads/develop)}"
-          if ! [[ "$tested" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::the input commit is no full lower-case SHA"
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "$tested" refs/heads/develop; then
-            echo "::error::$tested is not on develop"
-            exit 1
-          fi
-          echo "commit=$tested" >> "$GITHUB_OUTPUT"
-          echo "Tested commit of develop: \`$tested\`" >> "$GITHUB_STEP_SUMMARY"
-
-  # A job is named like the suite it calls. A called workflow gets no more rights than its caller: `statuses` is for the
-  # suites' commit statuses (ADR-2111), which stand on the tested commit.
-  platform-runner:
-    # with platform-guest-linux, which platform-runner.yml calls
-    needs: [commit]
-    permissions:
-      contents: read
-      statuses: write
-    uses: ./.github/workflows/platform-runner.yml
-    with:
-      commit: ${{ needs.commit.outputs.commit }}
-  test:
-    needs: [commit, platform-runner]
-    if: ${{ !cancelled() && needs.commit.result == 'success' }}
-    permissions:
-      contents: read
-      statuses: write
-    uses: ./.github/workflows/test.yml
-    with:
-      commit: ${{ needs.commit.outputs.commit }}
-  platform-web:
-    needs: [commit, platform-runner]
-    if: ${{ !cancelled() && needs.commit.result == 'success' }}
-    permissions:
-      contents: read
-      statuses: write
-    uses: ./.github/workflows/platform-web.yml
-    with:
-      commit: ${{ needs.commit.outputs.commit }}
-  platform-web-e2e:
-    needs: [commit, test, platform-web]
-    if: ${{ !cancelled() && needs.commit.result == 'success' }}
-    permissions:
-      contents: read
-      statuses: write
-    uses: ./.github/workflows/platform-web-e2e.yml
-    with:
-      commit: ${{ needs.commit.outputs.commit }}
-  platform-hub-volume:
-    # one job of up to 6 hours
-    needs: [commit]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/platform-hub-volume.yml
-    with:
-      commit: ${{ needs.commit.outputs.commit }}
-
-  enter:
-    # also after failed suites; a run a person cancelled enters nothing
-    name: enter the results
-    needs: [commit, platform-runner, test, platform-web, platform-web-e2e, platform-hub-volume]
-    if: ${{ !cancelled() && needs.commit.result == 'success' }}
-    # the image and the size of the runners the tests ran on, whose cores the rows name
+  due-tests:
+    name: due tests
     runs-on: ubuntu-24.04
     concurrency:
       group: heavy-runner-${{ github.ref_name }}
       queue: max
-    # no write right: this job installs and runs what the tested commit holds
-    permissions:
-      # the jobs of this run
-      actions: read
-      contents: read
-    timeout-minutes: 30
-    outputs:
-      blob: ${{ steps.blob.outputs.blob }}
+    # GitHub's own limit of a hosted job; the step `run` ends before it, so the lines of the finished runs get out
+    timeout-minutes: 360
     env:
-      COMMIT: ${{ needs.commit.outputs.commit }}
-      RESULTS: docs/platform/test-results.csv
-      REPORTS: ${{ github.workspace }}/.heavy-results/reports
-      LISTS: ${{ github.workspace }}/.heavy-results/lists
+      AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
+      AGENT_CORE_TEST_POSTGRES: host=127.0.0.1 port=5433 user=agent dbname=postgres
+      A38_TEST_DOCKER: "1"
+      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+      WEB_E2E_PYTHON: python
+      # tests/platform/runner/workvm/test_slots.py imports agent_monitoring, whose folder only the conftest of
+      # tests/platform/monitoring puts on the path; a run that starts without that folder needs it here
+      PYTHONPATH: deploy/monitoring
     steps:
-      # the default directory, as in the suites: the Vitest report names its files with their whole path
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.commit.outputs.commit }}
+          # the comparison with origin/develop, here and in test_legacy_untouched
+          fetch-depth: 0
           persist-credentials: false
-      - name: The result file the pull request replaces
-        id: blob
-        run: |
-          set -euo pipefail
-          # assigned first: a failure inside `echo` would not fail the step
-          blob=$(git rev-parse "HEAD:$RESULTS")
-          echo "blob=$blob" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: web/.nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: results-*
-          path: .heavy-results/reports
-      # the Playwright shards upload their report with their coverage, for the job `merge` of platform-web-e2e.yml
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: e2e-shard-*
-          path: .heavy-results/reports
-      - run: pip install -e ".[platform,platform-test,login,test]"
-      # as platform-runner.yml builds it: the hub tests import the binding when pytest collects them
+      - name: The runs to start and the suites that prepare them
+        id: select
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          python3 scripts/due_tests.py select --base origin/develop --runs "$RUNS" > "$RUNNER_TEMP/selected"
+          cat "$RUNNER_TEMP/selected"
+          cat "$RUNNER_TEMP/selected" >> "$GITHUB_OUTPUT"
+
+      # the two servers of test.yml
+      - name: Start PostgreSQL 16 for the legacy tests
+        if: contains(fromJSON(steps.select.outputs.suites), 'test')
+        run: |
+          for port in 5432 5433; do
+            docker run --detach --name "legacy-$port" --publish "127.0.0.1:$port:5432" --env POSTGRES_USER=agent \
+              --env POSTGRES_DB=postgres --env POSTGRES_HOST_AUTH_METHOD=trust postgres:16
+          done
+          for port in 5432 5433; do
+            for _ in $(seq 100); do
+              docker exec "legacy-$port" pg_isready -h 127.0.0.1 -U agent && continue 2
+              sleep 1
+            done
+            docker logs "legacy-$port"
+            exit 1
+          done
+      # in the host network as in platform-web-e2e.yml and platform-hub-volume.yml, its data on `/mnt` as in
+      # platform-runner.yml (the reasons stand there)
+      - name: Start PostgreSQL 16 for the hub tests
+        if: >-
+          contains(fromJSON(steps.select.outputs.suites), 'platform-runner') ||
+          contains(fromJSON(steps.select.outputs.suites), 'platform-guest-linux') ||
+          contains(fromJSON(steps.select.outputs.suites), 'platform-hub-volume') ||
+          contains(fromJSON(steps.select.outputs.suites), 'platform-web-e2e')
+        run: |
+          docker run --detach --name postgres --network host --env POSTGRES_PASSWORD=postgres \
+            --volume /mnt/pgdata:/var/lib/postgresql/data postgres:16 -c port=55432 -c listen_addresses=127.0.0.1
+          for _ in $(seq 100); do
+            if docker exec postgres pg_isready -h 127.0.0.1 -p 55432 -U postgres; then
+              psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs postgres
+          exit 1
+
+      # the extras of all suites together, so one environment serves every run
+      - if: steps.select.outputs.runs != '[]'
+        run: pip install -e ".[test,platform,platform-test,login]"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.select.outputs.runs != '[]'
         with:
           path: .opaque-wheel
           key: opaque-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/opaque/**') }}
       - name: OPAQUE binding
+        if: steps.select.outputs.runs != '[]'
         run: |
           if ! ls .opaque-wheel/agent_opaque-*.whl > /dev/null 2>&1; then
             python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
           fi
           pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
-      - run: npm ci --prefix web
-      # The names of all cases of every test: a test with cases counts only when the reports hold each of them
-      # (scripts/last_test_results.py). No test runs here.
-      - name: The lists of the tests
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.select.outputs.runs != '[]'
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            contracts/package-lock.json
+            web/package-lock.json
+      - name: Drop the image's packages.microsoft.com apt sources
+        run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
+
+      - name: Prepare the runs of platform-runner
+        if: contains(fromJSON(steps.select.outputs.suites), 'platform-runner')
         run: |
-          set -euo pipefail
-          mkdir -p "$LISTS" "$REPORTS"
-          platform=(-c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib --collect-only -q)
-          python -m pytest --collect-only -q > "$LISTS/legacy.txt"
-          python -m pytest "${platform[@]}" tests/platform > "$LISTS/platform.txt"
-          python -m pytest "${platform[@]}" -m volume tests/platform/hub/volume > "$LISTS/volume.txt"
-          cd web
-          npx vitest list --json="$LISTS/vitest.json"
-          PLAYWRIGHT_JSON_OUTPUT_FILE="$LISTS/playwright.json" npx playwright test --list --reporter=json > /dev/null
-      - name: The jobs of this run
+          npm ci --prefix contracts
+          find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
+          python -m playwright install --with-deps chromium
+      - name: Prepare the runs of platform-guest-linux
+        if: contains(fromJSON(steps.select.outputs.suites), 'platform-guest-linux')
+        run: >-
+          sudo apt-get update -qq &&
+          sudo apt-get install -y -qq --no-install-recommends opus-tools openssh-server tmux
+      - name: Prepare the runs of platform-web and platform-web-e2e
+        if: >-
+          contains(fromJSON(steps.select.outputs.suites), 'platform-web') ||
+          contains(fromJSON(steps.select.outputs.suites), 'platform-web-e2e')
+        run: npm ci --prefix web
+      - name: Prepare the browser of platform-web-e2e
+        if: contains(fromJSON(steps.select.outputs.suites), 'platform-web-e2e')
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      # One process starts the runs in turn. A run that failed or cannot start here is named and the next one starts;
+      # the step is red then. The files lie outside of the checkout, which some runs compare with git.
+      - name: Run them one after the other
+        id: run
+        if: steps.select.outputs.runs != '[]'
+        timeout-minutes: 330
         env:
-          GH_TOKEN: ${{ github.token }}
+          RUNS: ${{ steps.select.outputs.runs }}
         run: |
-          set -euo pipefail
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-            | jq '{jobs: [.[].jobs[]]}' > "$REPORTS/jobs.json"
-      - name: Enter the reports
+          set -o pipefail
+          jq -r '.[]' <<< "$RUNS" > "$RUNNER_TEMP/names"
+          mapfile -t names < "$RUNNER_TEMP/names"
+          { python3 scripts/due_tests.py run "${names[@]}" 2>&1 >&3 | tee "$RUNNER_TEMP/due-tests.log"; } \
+            3> "$RUNNER_TEMP/due-tests.jsonl"
+      # also after a red run, a cancel or the time limit: what finished until then is a result
+      - name: Publish the lines of the runs
+        if: always() && steps.select.outcome == 'success'
+        env:
+          RUNS: ${{ steps.select.outputs.runs }}
         run: |
-          set -euo pipefail
-          # Every suite ran in this run, so every row comes from it or stays empty: a run whose part was cut off keeps
-          # no older pass. A report the script refuses (a test file that did not load) is named and holds back no other.
-          header=$(head -n 1 "$RESULTS")
-          printf '%s\n' "$header" > "$RESULTS"
-          mapfile -t reports < <(find "$REPORTS" -type f \( -name '*.xml' -o -name 'vitest-results.json' \
-            -o -name jobs.json -o -path '*/e2e-shard-*/report.json' \) | sort)
-          python3 scripts/last_test_results.py --cores "$(nproc)" --leave-out "${reports[@]}" "$LISTS"/* \
-            | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Judge the file
-        run: |
-          set -euo pipefail
-          # exit code 1 says that a run has no fresh pass, which is a result; 2 that the file cannot be judged
-          python3 -I scripts/heavy_results_check.py > "$RUNNER_TEMP/check.md" || [ "$?" -eq 1 ]
-          cat "$RUNNER_TEMP/check.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Hand over the result file and the first line of the verdict
-        run: |
-          mkdir "$RUNNER_TEMP/entered"
-          cp "$RESULTS" "$RUNNER_TEMP/entered/test-results.csv"
-          head -n 1 "$RUNNER_TEMP/check.md" > "$RUNNER_TEMP/entered/verdict.txt"
+          cd "$RUNNER_TEMP"
+          touch due-tests.jsonl due-tests.log
+          {
+            echo "### Heavy test runs of \`$GITHUB_REF_NAME\` at \`$GITHUB_SHA\`"
+            echo
+            if [ "$RUNS" = '[]' ]; then echo "The branch touches no heavy test run."; fi
+            jq -r '.[]' <<< "$RUNS" | while IFS= read -r name; do
+              result=$(jq -r --arg name "$name" \
+                'select(.test == $name) | "\(.result) in \(.duration_seconds) s"' due-tests.jsonl)
+              if [ -z "$result" ]; then
+                result=$(awk -v start="$name: no result, " 'index($0, start) == 1 { print; exit }' due-tests.log)
+                result=${result#"$name: "}
+              fi
+              echo "- $name: ${result:-no result, it did not finish}"
+            done
+            if [ -s due-tests.jsonl ]; then
+              echo
+              echo "Enter these lines (also in the artifact \`due-tests\`) with \`python3 scripts/due_tests.py enter\`:"
+              echo
+              echo '```json'
+              cat due-tests.jsonl
+              echo '```'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.select.outcome == 'success'
         with:
-          name: entered-results
-          path: ${{ runner.temp }}/entered
-          if-no-files-found: error
-          # a re-run of this job replaces what it handed over before
-          overwrite: true
-
-  open:
-    # the one job that may write contents and pull requests (the suites write commit statuses alone): it checks out
-    # nothing and runs no code of the tested commit
-    name: open the pull request
-    needs: [commit, enter]
-    if: ${{ !cancelled() && needs.enter.result == 'success' }}
-    runs-on: ubuntu-latest
-    concurrency:
-      group: heavy-runner-${{ github.ref_name }}
-      queue: max
-    permissions:
-      # the branch with the result file
-      contents: write
-      pull-requests: write
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: entered-results
-          path: entered
-      # The job `enter` ran code of the tested commit, so nothing it hands over is trusted. This check knows no column of
-      # the file, only its shape, and has no token.
-      - name: Check what the job enter handed over
-        env:
-          BLOB: ${{ needs.enter.outputs.blob }}
-        run: |
-          python3 -I - << 'CHECK'
-          import csv
-          import os
-          import re
-          import sys
-          import unicodedata
-
-          FILE, VERDICT, MOST = "entered/test-results.csv", "entered/verdict.txt", 20_000_000
-          # control and format characters (bidi overrides, zero-width ones), line and paragraph separators
-          UNSEEN = {"Cc", "Cf", "Zl", "Zp"}
-
-
-          def refuse(why):
-              print(f"::error::the job enter handed over no result file: {why}")
-              sys.exit(1)
-
-
-          def columns(line):
-              try:
-                  [row] = csv.reader([line], strict=True)
-              except (csv.Error, ValueError):
-                  return 0
-              return len(row)
-
-
-          # a link could name any file of this runner
-          if any(os.path.islink(path) or not os.path.isfile(path) for path in (FILE, VERDICT)):
-              refuse("a file is missing or is no plain file")
-          if not re.fullmatch("[0-9a-f]{40}", os.environ["BLOB"]):
-              refuse("the replaced file has no blob id")
-          if os.path.getsize(FILE) > MOST:
-              refuse("it is larger than 20 MB")
-          with open(FILE, "rb") as file:
-              content = file.read()
-          try:
-              text = content.decode("utf-8")
-          except UnicodeDecodeError:
-              refuse("it is not UTF-8")
-          if any(unicodedata.category(character) in UNSEEN for character in set(text) - {"\n"}):
-              refuse("it holds a control or invisible character")
-          *lines, rest = text.split("\n")
-          if rest or not lines:
-              refuse("its last line has no end")
-          width = columns(lines[0])
-          if width < 2:
-              refuse("its first line is no header")
-          for number, line in enumerate(lines, 1):
-              # a blank line may stand between two rows
-              if line and columns(line) != width:
-                  refuse(f"line {number} has not the {width} columns of the header")
-          CHECK
-      - name: Open the pull request with the result file
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          COMMIT: ${{ needs.commit.outputs.commit }}
-          BLOB: ${{ needs.enter.outputs.blob }}
-          RESULTS: docs/platform/test-results.csv
-        run: |
-          set -euo pipefail
-          branch="heavy-results/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          # the pull request has no session: the tested commit stands in the place of its prefix (CONTRIBUTING.md)
-          title="${COMMIT:0:8} - Heavy test results of develop (run $GITHUB_RUN_ID)"
-          # plain characters alone, at most 140, in a code span: no markup, no link and no mention; the first line is cut
-          # in the shell, because a pipe into `head -n 1` can end with SIGPIPE (exit code 141)
-          first=$(head -c 1000 entered/verdict.txt)
-          verdict=$(LC_ALL=C; line=${first%%$'\n'*}; line=${line//[^A-Za-z0-9 .,:;()\/_+-]/}; printf '%s' "${line:0:140}")
-          # through the API, so GitHub signs the commit
-          gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$COMMIT" > /dev/null
-          # From here on this run has a branch of its own: when it ends without its pull request, the branch goes.
-          opened=""
-          trap '[ -n "$opened" ] || gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$branch" \
-            || echo "::warning::the branch $branch of this run was not deleted"' EXIT
-          base64 -w0 entered/test-results.csv > "$RUNNER_TEMP/content"
-          jq -n --arg message "Enter the heavy test results of develop ${COMMIT:0:8} (run $GITHUB_RUN_ID)." \
-            --arg branch "$branch" --arg sha "$BLOB" --rawfile content "$RUNNER_TEMP/content" \
-            '{$message, $branch, $sha, $content}' > "$RUNNER_TEMP/commit.json"
-          gh api -X PUT "repos/$GH_REPO/contents/$RESULTS" --input "$RUNNER_TEMP/commit.json" > /dev/null
-          printf '%s\n' \
-            "EN:" \
-            "This enters the results of the heavy suites on one commit of develop." \
-            "" \
-            "## Production impact" \
-            "" \
-            "- Running processes: none, only the result file changes" \
-            "- Customers and partners: none, only the result file changes" \
-            "- Data changes: none, only the result file changes" \
-            "- Deploy concerns: none, only the result file changes" \
-            "- Who has to act after the merge: none, only the result file changes" \
-            "" \
-            "## Depends on" \
-            "" \
-            "- Companion PRs: none, the file stands alone" \
-            "- PRs touching the same files or functions: none, an older pull request of this kind is closed" \
-            "- Merge order: none, it can merge at any time" \
-            "" \
-            "<details>" \
-            "<summary>The tested commit, the run and the verdict</summary>" \
-            "" \
-            "- Tested commit: $COMMIT" \
-            "- Run: $RUN_URL (attempt $GITHUB_RUN_ATTEMPT)" \
-            "- Verdict of the heavy results check: \`${verdict:-none}\`" \
-            "- The summary of the run names each heavy test run that did not pass; its report names the tests." \
-            "" \
-            "</details>" > "$RUNNER_TEMP/body.md"
-          # the API needs no checkout
-          jq -n --arg title "$title" --arg head "$branch" --rawfile body "$RUNNER_TEMP/body.md" \
-            '{$title, $head, base: "develop", draft: true, $body}' > "$RUNNER_TEMP/pull.json"
-          url=$(gh api "repos/$GH_REPO/pulls" --input "$RUNNER_TEMP/pull.json" --jq .html_url)
-          opened=yes
-          echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
-          # The pull requests of older runs are closed, never one of a newer run: this may be a re-run of an older
-          # one, so the numbers of the run and the attempt in the branch decide. Only one that this workflow opened
-          # is closed - its author, its branch and its title say so -, and its branch goes with it.
-          gh api --paginate --slurp "repos/$GH_REPO/pulls?state=open&base=develop&per_page=100" \
-            | jq -r --arg repo "$GH_REPO" --arg own "$branch" \
-              --arg new '^[0-9a-f]{8} - Heavy test results of develop \(run [0-9]+\)$' \
-              --arg old '^Heavy test results of develop [0-9a-f]{8} \(run [0-9]+\)$' '.[][]
-              | select(.user.login == "github-actions[bot]" and .head.repo.full_name == $repo)
-              | select(.head.ref | test("^heavy-results/[0-9]+-[0-9]+$"))
-              | select(([.head.ref, $own] | map([scan("[0-9]+") | tonumber])) as [$other, $this] | $other < $this)
-              | select(.title | test($new) or test($old))
-              | "\(.number) \(.head.ref)"' > "$RUNNER_TEMP/open"
-          while read -r number head; do
-            gh pr close "$number" --comment "Closed: $url holds the results of a newer run."
-            gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$head" \
-              || echo "::warning::the branch $head of the closed pull request was not deleted"
-          done < "$RUNNER_TEMP/open"
+          name: due-tests
+          path: ${{ runner.temp }}/due-tests.jsonl
+          if-no-files-found: warn
