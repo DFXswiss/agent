@@ -359,7 +359,7 @@ def test_the_party_of_a_placed_work_vm_is_this_device(monkeypatch: pytest.Monkey
     ctx = context(monkeypatch)
     found = wiring.party_for(ctx)
     assert found is not None
-    assert (found.device, found.signing) == ("device-a", "sig")
+    assert (found.device, cast(object, found.signing)) == ("device-a", "sig")
     assert found.client is stream.channel_for(ctx)
     assert found.peer_keys("known", "org-1") == Keys(kem=b"k" * 32, sig=b"s" * 32)
     assert wiring.party_for(context(monkeypatch, enrolled=False)) is None

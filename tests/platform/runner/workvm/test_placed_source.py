@@ -31,7 +31,7 @@ from agent_runner.runplace.source import Keys
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import calls, jobs, placed_source, records, reconcile, remote
+from agent_runner.workvm import calls, jobs, placed_source, reconcile, records, remote
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
@@ -43,6 +43,7 @@ from .test_remote_calls_stream import PLACEMENT, A, B
 from .test_remote_calls_stream import Hub as Sockets
 from .test_remote_shell import PUSHED, SimVm, tar_of
 from .test_remote_shell import placed as linked
+from .test_task_vm_release import open_browser
 
 OTHER = "0193002d-0000-7000-8000-0000000000d2"
 KEY = b"k" * 32
@@ -257,6 +258,48 @@ def test_a_grant_to_this_device_after_a_placement_starts_the_vm_here(world: Worl
     assert "clone" in {name for name, _ in world.calls}
     assert (placed.known, hub.cancelled) == (set(), [])
     assert rows(world) == [("running", None, None, False)]
+
+
+def test_a_grant_to_this_device_forgets_the_placed_vm(world: World) -> None:
+    """The VM that starts here has an ID of its own: neither the request time nor the allocation of the one that never
+    started stays behind."""
+
+    async def body(vms: WorkVms) -> None:
+        wire(world, vms, HubSide(answer("placed"), "waiting", "grant"))
+        vm = await vms.obtain(session(), scope="run", cpus=4)
+        assert vm.remote_placement is None
+        assert (set(vms.requested), set(vms.allocated)) == ({vm.id}, {vm.id})
+
+    world.run(body)
+
+
+def test_an_implicit_start_granted_to_this_device_keeps_the_time_of_its_call(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An implicit start keeps its VM's ID wherever the VM starts, and its events name the time of the call."""
+
+    async def body(vms: WorkVms) -> None:
+        wire(world, vms, HubSide(answer("placed"), "waiting", "grant"))
+        real_check = vms.check_new
+
+        async def slow_check(*args: Any, **named: Any) -> Any:
+            world.now += timedelta(seconds=5)
+            return await real_check(*args, **named)
+
+        monkeypatch.setattr(vms, "check_new", slow_check)
+        arguments = {"cpus": 4, "command": "true", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)
+        while vms.starting:
+            await asyncio.sleep(0.01)
+        [vm] = await records.live(vms.deps.db)
+        assert (vm.implicit, vm.state) == (True, "running")
+
+    world.run(body)
+    states = [body for _, kind, body in world.events if kind == "workvm.state"]
+    times = {body["state"]: body["requested_at"] for body in states}
+    assert {"starting", "created"} <= set(times)
+    assert len({body["workvm_id"] for body in states}) == 1
+    assert set(times.values()) == {next(body["started_at"] for body in states if body["state"] == "starting")}
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["switch-off", "standalone"])
@@ -485,6 +528,48 @@ def test_an_organization_without_credit_loses_its_placed_vm(world: World) -> Non
     assert rows(world) == [("deleted", "credit_exhausted", PLACEMENT, False)]
 
 
+def test_without_credit_only_a_placed_vm_ends_while_the_volume_of_this_device_is_away(world: World) -> None:
+    """The volume holds the disks of this device's VMs alone: theirs wait for it, a placed one ends at once."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], str]:
+        local = await vms.request(session(), {"cpus": 4})
+        hub = HubSide()
+        wire(world, vms, hub)
+        await recorded(vms, scope="session", session_id=SESSION)
+        world.exhausted.add(ORG)
+        world.volume = False
+        away = await reconcile.credit_pass(vms)
+        assert hub.cancelled == [(PLACEMENT, "stopped")]
+        assert [(vm.id, vm.state) for vm in await records.live(vms.deps.db)] == [(local["workvm_id"], "running")]
+        world.volume = True
+        return away, await reconcile.credit_pass(vms), local["workvm_id"]
+
+    away, back, local = world.run(body)
+    assert (away, back) == ([ID], [local])
+
+
+def test_without_credit_a_browser_on_another_device_closes_while_the_volume_is_away(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        browsers = await open_browser(vms)
+        hub = HubSide()
+        wire(world, vms, hub)
+        world.exhausted.add(ORG)
+        world.volume = False
+        local = await browsers.credit_pass()
+        with psycopg.connect(world.dsn, autocommit=True) as conn:  # the same browser session, its VM placed
+            conn.execute(
+                "UPDATE runner.workvm SET slot = NULL, remote_placement = %s, remote_target = %s, remote_ticket = 'a'",
+                (PLACEMENT, B),
+            )
+        placed = await browsers.credit_pass()
+        assert hub.cancelled == [(PLACEMENT, "stopped")]
+        return local, placed
+
+    local, placed = world.run(body)
+    assert (local, len(placed)) == ([], 1)
+    assert rows(world) == [("deleted", "credit_exhausted", PLACEMENT, False)]
+
+
 @pytest.mark.parametrize("refusal", [HubRefusal(503, "unavailable"), ConnectionError("no hub")])
 def test_an_end_the_hub_did_not_take_is_told_again(world: World, refusal: Exception) -> None:
     async def body(vms: WorkVms) -> HubSide:
@@ -677,6 +762,39 @@ def test_an_idle_placed_vm_ends_and_one_with_a_job_does_not(world: World) -> Non
     assert rows(world) == [("deleted", "idle", PLACEMENT, False)]
     ended = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
     assert len(ended) == 1  # recorded before its VM went
+
+
+def test_a_placed_vm_used_since_the_pass_looked_does_not_end_idle(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call that began and ended between the look of the pass and the lock of the VM leaves no trace in the open
+    calls or the jobs, only the time of the last use."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        vm = await recorded(vms)
+        idle = timedelta(seconds=vms.deps.settings.idle_seconds + 1)
+        real_busy, used = vms._busy, [True]
+
+        async def busy(current: WorkVm) -> bool:
+            if used and used.pop():
+                vms.last_call[current.id] = world.now  # a whole call while the jobs are looked at
+            return await real_busy(current)
+
+        monkeypatch.setattr(vms, "_busy", busy)
+        world.now += idle
+        assert await placed.settle(vms) == []
+        assert used == []
+        assert hub.cancelled == []
+        assert rows(world) == [("running", None, PLACEMENT, True)]
+        world.now += idle
+        assert await placed.settle(vms) == [vm.id]
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "idle", PLACEMENT, False)]
 
 
 def test_a_vm_gone_between_the_list_and_its_turn_is_skipped(world: World) -> None:

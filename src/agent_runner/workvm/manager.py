@@ -2221,7 +2221,7 @@ class WorkVms:
                         waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus
                     )
                     if waiter.placement is not None and self.deps.placed is not None:
-                        await self.deps.placed.moved_here(waiter)
+                        await self.deps.placed.moved_here(self, waiter)
                     found = await attempt()
                     if found is not None:
                         return await self._granted(waiter, found)
@@ -2236,13 +2236,20 @@ class WorkVms:
             try:
                 await self._abandon_placed(waiter)
             finally:
-                self.hub_calls.pop(waiter.ticket, None)
-                if not waiter.granted:
-                    waiter.left.set()
-                    with contextlib.suppress(Exception):
-                        await send({**request, "action": "close"})
-                else:
-                    waiter.grant = request
+                await self._end_ticket(waiter, request, send)
+
+    async def _end_ticket(
+        self, waiter: Waiter, request: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
+    ) -> None:
+        """The poll of a hub ticket is over: a start without its VM closes the ticket, a granted one keeps the request
+        for the close after its boot (`_leave`)."""
+        self.hub_calls.pop(waiter.ticket, None)
+        if not waiter.granted:
+            waiter.left.set()
+            with contextlib.suppress(Exception):
+                await send({**request, "action": "close"})
+        else:
+            waiter.grant = request
 
     async def _granted(self, waiter: Waiter, found: WorkVm) -> WorkVm:
         """The start of a hub ticket has its VM: it leaves the queue once its caller has it (`_leave`)."""
@@ -3320,9 +3327,7 @@ class WorkVms:
             if keep_for is not None and (held := await self._held_by(current, keep_for)):
                 found.update(held)
                 return False
-            if unless_busy and (
-                current.state not in ("running", "stopped") or self.calls[vm.id] or await self._busy(current)
-            ):
+            if unless_busy and await self._in_use(current, reason):
                 raise InUse  # it stays as it was, never marked
             # the reason goes with the state: a deletion cut off by a stop or crash keeps it (sweep, reconcile); a call
             # that begins now finds the VM not running and starts nothing in it (`ensure_running`). The mark and the
@@ -3348,6 +3353,17 @@ class WorkVms:
                 await self._emit_state(current, "deleted", reason=reason)
         self.deps.log(f"runner.workvm deleted workvm_id={vm.id} reason={reason}")
         return True
+
+    async def _in_use(self, vm: WorkVm, reason: str) -> bool:
+        """Whether a deletion with `unless_busy` leaves the VM as it is (called under the VM's lock): it neither runs
+        nor is stopped, a call or a job is in progress, or - the idle end of a VM on another device (`placed_source`) -
+        a call used it since the pass looked, also one that ended already; `_last_use` is read after the look at the
+        jobs, which takes a call to that device."""
+        if vm.state not in ("running", "stopped") or self.calls[vm.id] or await self._busy(vm):
+            return True
+        if reason != "idle" or vm.remote_placement is None:
+            return False
+        return self.deps.now() - self._last_use(vm) < timedelta(seconds=self.deps.settings.idle_seconds)
 
     # -- the hard lifetime of a test or CI VM (ADR-1849, `lifetime`) ---------------------------------------------------
 

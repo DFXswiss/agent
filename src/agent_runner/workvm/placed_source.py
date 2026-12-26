@@ -1,11 +1,11 @@
 """The session's device of a work VM the hub placed on another device (ML-18, ADR-1774 V1 and V4, ADR-2020 D-2020-13).
 
 The hub answers a work start `placed` (`POST /v1/device/work-start`, state `placed` with its placement): the VM runs on
-the target the hub chose, and the session uses it exactly like one of its own device (rule E-92). The record of the VM,
-its jobs, its events and the workspace stay here; only the calls go to the target, as the sealed records of
-`agent_runner.workvm.remote` over the stream of `agent_runner.workvm.calls`. The device decides nothing (rule E-76): it
-records what the hub answers, ends a placement when its own session gives the VM up, and ends its VM when the hub says
-that the placement ended.
+the target the hub chose, and the session's calls use it like one of its own device (rule E-92); only a stop differs
+("End" below). The record of the VM, its jobs, its events and the workspace stay here; only the calls go to the target,
+as the sealed records of `agent_runner.workvm.remote` over the stream of `agent_runner.workvm.calls`. The device decides
+nothing (rule E-76): it records what the hub answers, ends a placement when its own session gives the VM up, and ends
+its VM when the hub says that the placement ended.
 
 - **Start** (`take`): the first answer records the VM `starting` with its placement, its target, its ticket and a fresh
   call key, sealed with the storage key (`crypto.storage` purpose `work_call_key`). The ticket is polled on until the
@@ -292,11 +292,16 @@ class PlacedSource:
         self.known.add(workvm_id)
         self.log(f"runner.workvm placed workvm_id={workvm_id} placement={placement} target={target}")
 
-    async def moved_here(self, waiter: Waiter) -> None:
+    async def moved_here(self, vms: WorkVms, waiter: Waiter) -> None:
         """The hub granted the start to this device after it gave its placement up: the record of the VM that never
-        started goes, and the grant makes its own."""
-        await records.forget_placed(self.db, str(waiter.workvm_id))
-        self.known.discard(str(waiter.workvm_id))
+        started goes with what the manager remembered of it, and the grant makes its own. An implicit start keeps its
+        ID, so the time of its call stays (`WorkVms.requested`)."""
+        workvm_id = str(waiter.workvm_id)
+        await records.forget_placed(self.db, workvm_id)
+        self.known.discard(workvm_id)
+        vms.allocated.pop(workvm_id, None)
+        if all(start.vm.id != workvm_id for start in vms.starting.values()):
+            vms.requested.pop(workvm_id, None)
         waiter.placement = waiter.workvm_id = None
 
     async def abandon(self, vms: WorkVms, waiter: Waiter) -> None:

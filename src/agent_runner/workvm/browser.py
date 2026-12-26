@@ -735,11 +735,16 @@ class Browsers:
         return await self._close_all("task_closed", lambda row: row.task_id == task_id)
 
     async def credit_pass(self) -> list[str]:
-        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`). Nothing while the
-        volume of the slot homes is away (`WorkVms.volume_away`, as `idle_pass`); the next desired state closes them."""
-        if await self.workvms.volume_away():
-            return []
-        return await self._close_all("credit_exhausted", lambda row: self.workvms.deps.exhausted(row.org_id))
+        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`). Only those whose
+        VM is on another device while the volume of the slot homes is away (`WorkVms.volume_away`, as `idle_pass`); the
+        next desired state closes the others."""
+        exhausted = self.workvms.deps.exhausted
+        if not await self.workvms.volume_away():
+            return await self._close_all("credit_exhausted", lambda row: exhausted(row.org_id))
+        elsewhere = {vm.id for vm in await vm_records.placed(self.db)}
+        return await self._close_all(
+            "credit_exhausted", lambda row: row.workvm_id in elsewhere and exhausted(row.org_id)
+        )
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
