@@ -1,14 +1,15 @@
 <!-- when: a pull request is finished: Ready, who merges, how to hold it back, why it waits -->
+<!-- for: !hosted !analysis -->
 # Ready and merge
 
 The hub merges; no session, model or person merges by hand where the hub may.
+The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the merge need; it wins.
 
 <!-- switch: hub_self_merge -->
 - A finished pull request into `develop` of a core repository is taken out of draft and merged by the hub at once.
-  Request no `github.merge` for it and ask nobody to merge it; end your turn when your work is done.
-- Finished means, on exactly the current head: both reviews without a merge blocker, all checks green, no conflict.
-- Into `develop` of DFXswiss/agent, Review 1 and green checks are enough, also while your session still works.
-  Run Review 2 of the same head all the same, and repair its findings in one follow-up pull request.
+  Request no `github.merge` for it and ask nobody to merge it.
+- Finished means, on exactly the current head: the reviews hold (topic `reviews`), all checks are green, and there
+  is no conflict.
 - No auto-merge class is needed for this.
   A class in the text (`Auto-merge class: …`) is information; when you declare one, it must be true.
 <!-- switch end -->
@@ -50,4 +51,4 @@ The hub answers with a reason when it refuses; `no_grant` is settled by a merge 
 ## When a finished pull request still waits
 
 The task's page shows the reason, and so does `list_audit` with the `task_id` and `action` `pr.auto_merge`.
-Settle what you can, and name the rest for a person in one line.
+<!-- for end -->

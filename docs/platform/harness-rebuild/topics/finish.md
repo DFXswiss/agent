@@ -1,4 +1,5 @@
 <!-- when: before you book the task as done, or when it has open to-dos -->
+<!-- for: main op:task.complete -->
 # To-dos and the end of a task
 
 ## To-dos
@@ -16,6 +17,6 @@ The list of the task (`task.todo_list`) says what is left; a task with an open t
 ## Book the task
 
 - `task.complete` with the result in one sentence, then your answer; the platform closes the task after the turn.
-- Do not book while something is open: a to-do, a pull request, a question, a task of another person you wait for, or
-  work you announced.
+- Do not book while something is open: a to-do, a pull request, or an answer of a person you wait for.
 - A task whose pull requests are all merged or closed is booked by the platform itself.
+<!-- for end -->

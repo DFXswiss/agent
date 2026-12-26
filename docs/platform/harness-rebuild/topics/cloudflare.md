@@ -1,4 +1,5 @@
 <!-- when: before you deploy or roll back a Cloudflare Pages project -->
+<!-- for: op:cloudflare.pages_deploy -->
 # Cloudflare Pages
 
 - Deploy only with `cloudflare.pages_deploy`, never with wrangler or a token of your own.
@@ -10,3 +11,4 @@
 - The answer holds a smoke test of the real address and `previous_deployment_id`.
   When the smoke test failed, go back with `cloudflare.pages_rollback` to that deployment.
 - When a failure says to check the deployments, do that before you request it again: the first may have worked.
+<!-- for end -->

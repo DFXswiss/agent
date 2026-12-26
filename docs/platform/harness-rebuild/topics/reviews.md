@@ -55,4 +55,4 @@ A defect the pull request neither caused nor worsened is reported once and becom
 ## After a review
 
 - Fix a merge blocker in the same pull request, and a to-do in a later one of the same task.
-- Check an objection on its merits; an unfounded one does not stop your work.
+- Check an objection of another session on its merits; an unfounded one does not stop your work.

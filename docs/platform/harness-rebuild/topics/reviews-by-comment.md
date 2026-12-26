@@ -1,4 +1,4 @@
-<!-- when: a review of a repository whose reviews stay comments, or a verdict answered not_core -->
+<!-- when: a review that stays a comment, a verdict answered not_core, or a reduced review -->
 # Reviews by comment
 
 The review of a repository the organization lists for the overview only stays a comment, and so does every review whose

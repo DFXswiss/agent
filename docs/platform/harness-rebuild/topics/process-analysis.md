@@ -1,4 +1,5 @@
 <!-- when: this session is the process analysis of its task -->
+<!-- for: analysis -->
 # Process analysis
 
 - Read this workgroup and the organization level: `get_usage`, `list_workgroup_operations`, `list_audit`,
@@ -10,3 +11,4 @@
   you expect.
   Say where data are missing, and guess no figure.
 - Write in the language of the prompt.
+<!-- for end -->

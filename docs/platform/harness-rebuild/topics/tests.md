@@ -1,4 +1,5 @@
 <!-- when: before you run a test, lint or format check, or touch the lists of test runs and response times -->
+<!-- for: op:test.run -->
 # What a pull request tests and measures
 
 This topic is the whole rule for every repository that works this way; other texts link to it and add only their own
@@ -9,7 +10,7 @@ A text, a platform job or a check that still asks for one does not change that.
 ## Run a test
 
 - Run tests, lint and formatting checks with `test.run`: a fresh VM with your workspace, uncommitted edits included.
-  Bring files you changed only in the work VM back first (`workvm_sync` with `from_vm`).
+  Bring files you changed only in the work VM back first (topic `work-vm`).
 - The command installs what it needs and names its tests by file or test ID.
 - The VM has one core unless you name `cpus`; name more only for tests that use them.
 - Test the finished state of your change before Review 1, not every step between.
@@ -61,3 +62,4 @@ Ignoring a failure your own change causes is a merge blocker.
 
 It needs every row of both lists renewed within the last 72 hours and every run green, except ignored rows.
 It starts nothing itself: rows no pull request renewed are run and measured one by one.
+<!-- for end -->
