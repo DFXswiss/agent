@@ -1373,7 +1373,7 @@ packages that add them.
   - Where: operation (GitHub)
   - Class: `third_party`
   - Why it is needed: merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4)
-  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person agreed to drop the changes, which it records as an open step with the reason `reserved_approval` (ADR-084, ADR-2911)
+  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person of an open step with the reason `reserved_approval` approved it in writing on the step's whiteboard, in an entry that was never edited (ADR-084, ADR-2911)
   - Started by: agent
 - Code: `question_needs_reason`
   - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the hub's check H4a and the runner's pre-check of the rules area)

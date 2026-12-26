@@ -155,7 +155,8 @@ def test_the_tar_is_the_one_of_github_s_archive(tmp_path: Path, monkeypatch: pyt
     `git archive`, which GitHub's tarball is - with a submodule, whose directory is empty in both."""
 
     def git(*args: str, data: bytes | None = None, **env: Any) -> bytes:
-        return subprocess.run(["git", *args], cwd=repo, input=data, check=True, capture_output=True, **env).stdout
+        out: bytes = subprocess.run(["git", *args], cwd=repo, input=data, check=True, capture_output=True, **env).stdout
+        return out
 
     repo = tmp_path / "r"
     repo.mkdir()

@@ -23,6 +23,6 @@ Decision: [ADR-2911](../../docs/platform/adr/2911-sessions-ask-nothing-open-step
 ## Compatibility
 - A new hub with an older runner: its sessions still name `human.question` in some texts, and the hub refuses the operation with a code the runner knows.
 - A new hub with an older guest whose start held no question rule: the guest tells the session that its question was passed on, and the operation is refused; the session's next prompt goes on without it.
-- A new runner with an older hub: the runner refuses the questions itself; an older hub refuses a `person.request` for the task's own user with `rights_denied`, which the session names in its last answer.
+- A new runner with an older hub: the runner refuses the questions itself; an older hub refuses a `person.request` for the task's own user with `params_invalid`, which the session names in its last answer.
 - An older web client or agent tool shows the captured tasks where it shows every task assigned to a person, and the questions asked before this change stay visible and can be answered.
 - The runner change rides on `runner_raises/ADR-2911.json` (kind `rule`); `MINIMUM` does not rise.

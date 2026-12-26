@@ -161,7 +161,8 @@ LISTING_QUERY = gitdata.LISTING_QUERY
 WHAT_TO_DO = (
     " Commit and push them first, then call github.merge_base again. Call it with discard: true, which drops them for"
     " good, only after the person of an open step for it (person.request, reason reserved_approval) approved it on the"
-    " step's whiteboard; a closed step alone is no approval (ADR-2911)."
+    " step's whiteboard in an entry never edited (updated_at equals created_at); a closed step alone is no approval"
+    " (ADR-2911)."
 )
 UNPUSHED = "The workspace holds a commit that is not pushed yet: push it first."
 Files = dict[str, tuple[str, str]]

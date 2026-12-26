@@ -507,7 +507,8 @@ Operation types and parameter examples:
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`): commit and push the changes that are yours first.
   `discard: true` drops them for good, so use it only after an approval: record an open step (`person.request`) with the
-  reason `reserved_approval` and wait for the person's written approval on its whiteboard.
+  reason `reserved_approval` and wait for the person's written approval on its whiteboard, in an entry that was never
+  edited (section "Open steps of a person").
   Resolve every conflict, then request `github.commit` with `"merge": true` (never with `paths`) and push that commit
   to the same branch.
   A conflict without markers (`binary`, `modify_delete`, `type`, `mode`, `protected`) and every
@@ -1468,8 +1469,9 @@ plainly that the platform tools did not connect, and do everything that needs no
 
 Only three things wake a main session that ended its turn: an operation that answered `pending` becoming final, a
 turn of one of your subagents ending, and a person closing an open step you recorded with `person.request`.
-Their answers say so with `wake` ("This session gets a prompt when ..."); only then end your turn and let the
-platform wake you.
+For the first two the answers say so with `wake` ("This session gets a prompt when ..."); a `person.request` carries no
+`wake`, its task wakes you all the same.
+Only for one of these three end your turn and let the platform wake you.
 Nothing else wakes you: not a job of your work VM, not a work VM that is still starting, not a GitHub check or
 workflow you did not wait for with `github.get_checks` and `wait_seconds`, not a person for whom you recorded no open
 step, and not an entry on the whiteboard of a step that stays open.
@@ -1542,7 +1544,8 @@ It is no question: it states a ready action that the person carries out or does 
 5. A closed step says only that it waits for nobody any more; it is no approval, since another member of the workgroup may close it too.
    What the person was to do themselves you check where it takes effect before you build on it.
    An action you carry out yourself after an approval is allowed only when the person named in `person` wrote on the step's whiteboard that they approve exactly this action: check the author and the words of that entry.
-   So `text` asks the person to write that approval there before they close the step.
+   Only an entry that was never edited counts, its `updated_at` equal to its `created_at`: every writer of the workgroup may edit an entry, and an edited one still names its first author.
+   So `text` asks the person to write that approval there as an entry of its own before they close the step.
    Without it the step is not allowed: never carry it out yourself, never treat silence or the closing as an approval and never look for another way around it.
 6. Do not record the same step twice, and name each one in your last answer in the line `Open for a person: ...`.
 7. A subagent records no open step: it reports the point to its main agent, which decides it or records the step.

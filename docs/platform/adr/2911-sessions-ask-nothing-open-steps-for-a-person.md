@@ -43,6 +43,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 4. **No session does the step itself or treats it as allowed.**
    A closed step is no approval, because every member who may write the workgroup can close it.
    An action the session carries out itself after an approval needs the written approval of exactly this action by the step's person on its whiteboard; a refusal stands there as well.
+   Only an entry that was never edited approves (`updated_at` equals `created_at`): every writer of the workgroup may edit an entry, and an edited one still names its first author.
    The technical protections stay as they are and do not depend on an answer in a chat:
    - the merge grants and the release route into `main` (ADR-1905);
    - the refusal `workspace_dirty` of `github.merge_base` ([ADR-084](084-fix-conflicts-by-merge-commit.md));
@@ -77,7 +78,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 - The two operation types stay in the contract, so an older runner registers them and reads the refusal.
 - Questions asked before this change stay open, visible and answerable.
 - A guest of before this change whose start held no question rule tells its session that `AskUserQuestion` was passed on; the operation is then refused, and the session's next prompt goes on without an answer.
-- An older hub refuses a step for the task's own user with `rights_denied`; the session then names it in its last answer.
+- An older hub refuses a step for the task's own user with `params_invalid`; the session then names it in its last answer.
 - The minimum runner version does not rise.
 
 ## The limit of 100 ms

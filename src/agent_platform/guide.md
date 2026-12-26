@@ -3202,6 +3202,7 @@ An open step is a task assigned to that person; its title names the action, and 
 A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
 When your user did it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
 When your user approves an action the session then carries out, or does not want it, write exactly that on its whiteboard first (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts, and a closed step alone is no approval.
+Write it as an entry of its own and never edit it: every writer of the workgroup may edit an entry, so an edited one approves nothing.
 Never close a step your user did not decide, and never carry out a step for them that only they may do.
 Tell your user about a step of the urgency `high` or `urgent` at once.
 

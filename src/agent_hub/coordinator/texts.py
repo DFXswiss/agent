@@ -411,8 +411,8 @@ PATHS_SHOWN = 30
 PREPARED_CALL = (
     "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
     " change, then call it once more; call it with discard: true, which drops them for good, only after the person"
-    " of an open step for it (person.request, reason reserved_approval) approved it on the step's whiteboard; a closed"
-    " step alone is no approval (ADR-2911)."
+    " of an open step for it (person.request, reason reserved_approval) approved it on the step's whiteboard in an"
+    " entry never edited (updated_at equals created_at); a closed step alone is no approval (ADR-2911)."
     " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
     " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
     " head."
