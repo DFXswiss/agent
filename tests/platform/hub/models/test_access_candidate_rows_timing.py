@@ -1,11 +1,15 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, ADR-1963): the two requests that decide the model access
-of a session in their transaction - the creation of a task with its main session (`POST /v1/tasks`,
-`agent_hub.sessions.lifecycle.place`) and the registration of a child session (`POST /v1/device/operations` with
-`subagent.request`, `agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further
-subscriptions released for it, each with a complete reading, of one owner and of ten owners), with the organization's
-prepared candidate list (`agent_hub.models.candidate_rows`). Each request is timed by the hub itself as section 2
-measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over of the request to the last byte
-of its answer) and by the client, every single request.
+"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, ADR-1963): the two requests whose session gets its model
+access decided over the organization's candidates - the creation of a task with its main session (`POST /v1/tasks`,
+decided since #2763 by the scheduler's worker right after the answer, `agent_hub.sessions.lifecycle.place`) and the
+registration of a child session (`POST /v1/device/operations` with `subagent.request`, decided in the request,
+`agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further subscriptions released
+for it, each with a complete reading, of one owner and of ten owners), with the organization's prepared candidate list
+(`agent_hub.models.candidate_rows`). Each request is timed by the hub itself as section 2 measures it
+(`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over of the request to the last byte of its
+answer) and by the client, every single request; the client does not wait for the worker
+(`tests/platform/hub/scheduler_hold.held`). The worker's placement and its hold of the audit lock are measured, warm
+and after a restart, by `test_the_placement_after_the_answer_at_a_thousand_candidates` of
+`test_access_candidates_timing.py`.
 
 Three series per request (`STATES`): warm; right after a restart, before the job `access.candidate_rows` has run (the
 hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, as #1942's timing test
