@@ -1,0 +1,53 @@
+diff --git a/device/reporter.py b/device/reporter.py
+--- a/device/reporter.py
++++ b/device/reporter.py
+@@ -17,19 +17,16 @@ class Reporter:
+     def __init__(self, send: Callable[[dict[str, int]], None]) -> None:
+         self.send = send
+         self.waiting: list[dict[str, int]] = []
+-        self.unclear = 0
+
+     def report(self, usage: dict[str, int]) -> None:
+         self.waiting.append(usage)
+         self.flush()
+
+     def flush(self) -> None:
+-        """Send what waits, oldest first; a report the hub has not seen stays for the next time."""
++        """Send what waits, oldest first; a report without an answer stays for the next time."""
+         while self.waiting:
+             try:
+                 self.send(self.waiting[0])
+-            except NotReached:
++            except (NotReached, NoAnswer):
+                 return
+-            except NoAnswer:
+-                self.unclear += 1
+             self.waiting.pop(0)
+diff --git a/tests/test_reporter.py b/tests/test_reporter.py
+--- a/tests/test_reporter.py
++++ b/tests/test_reporter.py
+@@ -1,6 +1,6 @@
+ import unittest
+
+-from device.reporter import NotReached, Reporter
++from device.reporter import NoAnswer, NotReached, Reporter
+
+
+ class Reports(unittest.TestCase):
+@@ -17,3 +17,16 @@ class Reports(unittest.TestCase):
+         down[0] = False
+         reporter.flush()
+         self.assertEqual([{"hour": 1, "tokens": 5}], seen)
++
++    def test_a_report_without_an_answer_is_sent_again(self):
++        answers = [NoAnswer(), None]
++
++        def send(report):
++            answer = answers.pop(0)
++            if answer:
++                raise answer
++
++        reporter = Reporter(send)
++        reporter.report({"hour": 1, "tokens": 5})
++        reporter.flush()
++        self.assertEqual(([], []), (reporter.waiting, answers))
