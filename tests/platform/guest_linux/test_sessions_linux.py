@@ -38,7 +38,7 @@ import pytest
 
 import agent_guest
 from agent_doubles.model import ModelDouble, packaged_scenario
-from agent_guest import delivery, sessions, tmux, toolsready
+from agent_guest import delivery, harness, sessions, tmux, toolsready
 from agent_guest import journal as journal_module
 from agent_guest.clock import uuid7
 from agent_guest.config import load_config
@@ -181,6 +181,8 @@ def make_rig(tmp_path: Path, guest: Guest) -> Iterator[Callable[[str, tuple[str,
         token.chmod(0o600)
         rules = tmp_path / "RULES.md"
         rules.write_text(RULES)
+        for reference in (harness.TOPICS_DIR, harness.OPERATIONS_DIR):
+            (tmp_path / reference).mkdir(exist_ok=True)
         config = load_config(
             {
                 "AGENT_GUEST_CONTROL_SOCKET": str(tmp_path / "control.sock"),

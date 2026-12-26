@@ -87,7 +87,7 @@ def test_the_object_and_its_json_text_are_the_same_request(
 
 
 def test_the_text_is_checked_like_the_object(
-    mcp: McpClient, session: Session, context: ControlContext, fake_runner: Runner
+    mcp: McpClient, session: Session, context: ControlContext, schemas: SchemaSet, fake_runner: Runner
 ) -> None:
     fake_runner(pending)
     value = tool_json(mcp.tool("request_operation", {"type": "task.set_title", "params_json": "{}"}))
@@ -96,7 +96,8 @@ def test_the_text_is_checked_like_the_object(
         "message": "The parameters do not match the operation type.",
         "pointers": ["/params/title"],
     }
-    assert value == {"operation_id": value["operation_id"], "status": "rejected", "error": error}
+    told = request_operation.explained(schemas, "task.set_title", error)
+    assert value == {"operation_id": value["operation_id"], "status": "rejected", "error": told}
     [record] = forwarded(context)
     assert (record["body"]["params"], record["body"]["local_check"], record["body"]["local_error"]) == (
         {},

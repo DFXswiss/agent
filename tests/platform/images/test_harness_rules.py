@@ -1,5 +1,6 @@
-"""The static harness text images/harness/RULES.md (docs/platform/spec/05-runner.md section 8, 03-api.md
-sections 8.1 and 9, 13-work-vm.md section 9, ADR-083 section 1): every mandatory statement and every operation type
+"""The static harness text images/harness/RULES.md with the reference beside it (`tests.platform.harness_text`,
+ADR-2944; docs/platform/spec/05-runner.md section 8, 03-api.md sections 8.1 and 9, 13-work-vm.md section 9, ADR-083
+section 1): every mandatory statement and every operation type
 with a parameter example (KOR-25: the issue types, the pull-request list, the connection request and the rule to
 request GitHub operations even without a connection; KOR-46: only the platform's hook line names the sender)."""
 
@@ -17,9 +18,9 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 from agent_guest import harness
+from tests.platform import harness_text
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 
 # 03-api.md section 9: parameters (required, optional) of every operation type.
 SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
@@ -519,7 +520,7 @@ FORBIDDEN = [
 def text() -> str:
     """The rules as a session reads them while every switch of the review records is off (`harness.switched`): the
     rules of today; the section "The switches of the review records" below checks each switch on."""
-    return harness.switched(RULES.read_text(encoding="utf-8"))
+    return harness.switched(raw())
 
 
 def examples(text: str) -> list[dict[str, Any]]:
@@ -631,6 +632,7 @@ def test_names_every_tool_of_the_platform_api(text: str) -> None:
         "get_task_messages",
         "get_whiteboard",
         "get_notifications",
+        "get_reference",
         "get_operation",
         "list_operations",
         "get_usage",
@@ -1190,7 +1192,7 @@ BOTH = {
 
 
 def raw() -> str:
-    return RULES.read_text(encoding="utf-8")
+    return harness_text.whole()
 
 
 def flat_of(switches: frozenset[str]) -> str:

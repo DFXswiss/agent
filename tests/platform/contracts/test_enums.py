@@ -192,7 +192,8 @@ SPEC_OUTBOX_AUDIT = (
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
 )
-# 03-api.md section 8.1: the session platform tools that read (request_operation writes).
+# 03-api.md section 8.1: the session platform tools that read (request_operation writes); get_reference returns text
+# of the image only, so it has no audit row (ADR-2944).
 SPEC_MCP_TOOLS = (
     "get_context list_workgroups list_members list_tasks get_task get_task_messages get_whiteboard get_notifications"
     " request_operation get_operation list_operations"

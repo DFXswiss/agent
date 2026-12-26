@@ -65,6 +65,10 @@ the first refusal of a stretch over it is journaled, the rest is not, so the rec
 the two rates whatever it sends. A tool's own refusal that names a code
 (``ToolRefused``, e.g. ``get_subagent_result`` asked for the session itself: ``not_found``) is journaled as well
 (KOR-10, NB-08).
+
+The reference (ADR-2944): ``get_reference`` (``UNJOURNALED_TOOLS``) returns text of the image that is the same for every
+session of its kind, no platform data - like the handshake it is neither journaled nor audited, also not when it is
+refused. It has a read limit of its own, so reading rules never costs a session its platform reads.
 """
 
 from __future__ import annotations
@@ -97,6 +101,8 @@ MAX_DEREF_DEPTH = 32
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 REFUSED = "platform.refused"
 WRITE_TOOLS = frozenset({"request_operation", "dfx_debug"})
+UNJOURNALED_TOOLS = frozenset({"get_reference"})
+"""Read tools that return no platform data (module docstring, ADR-2944)."""
 READ_BURST = 120
 READ_RATE = 2.0
 RATE_LIMITED = "rate_limited"
@@ -451,10 +457,11 @@ class McpServer:
         return self._listing
 
     def call(self, tool: Tool, session_id: str, arguments: object) -> dict[str, Any]:
+        journaled = tool.name not in UNJOURNALED_TOOLS
         if tool.name not in WRITE_TOOLS:
-            taken = self.limiter.take(session_id)
+            taken = self.limiter.take(session_id if journaled else f"{session_id}/{tool.name}")
             if taken != "ok":
-                if taken == "refused":
+                if taken == "refused" and journaled:
                     self.refused(session_id, RATE_LIMITED, tool.name)
                 message = "Too many platform reads of this session; try again in a few seconds."
                 return _text({"error": RATE_LIMITED, "message": message}, error=True)
@@ -463,12 +470,13 @@ class McpServer:
             self.refused(session_id, vmsize.CODE, tool.name)
             return _text({"error": vmsize.CODE, "message": sized}, error=True)
         if not isinstance(arguments, dict) or self.schemas.errors(tool.input_schema, arguments):
-            self.refused(session_id, "params_invalid", tool.name)
+            if journaled:
+                self.refused(session_id, "params_invalid", tool.name)
             return _text({"error": "params_invalid", "message": "The arguments do not match the tool."}, error=True)
         try:
             value = tool.handler(ToolCall(tool.name, session_id, arguments, self.control, self.schemas))
         except ToolError as error:
-            if isinstance(error, ToolRefused):
+            if isinstance(error, ToolRefused) and journaled:
                 self.refused(session_id, error.code, tool.name)
             return _text({"error": error.code, "message": error.message}, error=True)
         return _result(value)

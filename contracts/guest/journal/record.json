@@ -1078,6 +1078,7 @@
                     "get_task_messages",
                     "get_whiteboard",
                     "get_notifications",
+                    "get_reference",
                     "request_operation",
                     "get_operation",
                     "list_operations",

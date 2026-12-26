@@ -1,0 +1,402 @@
+"""The platform tool `get_reference` (03-api.md section 8.1, ADR-2944): the guest answers it alone from the installed
+files of the rules, filtered with who the session is and the switches of its start; the caller's text is only a key of
+the loaded index. And the refusals of `request_operation` that use the same files: the session reads an example or the
+closest types and what to do next, the runner gets the plain error it always got."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_guest import harness, reference, sessions
+from agent_guest import mcp as mcp_core
+from agent_guest.api_routes import mcp as mcp_routes
+from agent_guest.control import ControlContext
+from agent_guest.mcp_tools import request_operation
+from agent_guest.schema import SchemaSet
+from agent_guest.server import ApiHttpServer
+from agent_guest.state import Session
+from tests.platform.guest.conftest import SESSION_ID
+from tests.platform.guest.mcp.conftest import McpClient
+from tests.platform.guest.mcp_tools.conftest import FakeRunner, contract_fixtures, forwarded
+
+Meta = Callable[..., None]
+OUTPUT = "mcp/tools/get_reference.output.json"
+READER = {"name": "read_only", "operations": ["github.get_issue"], "reads": "all"}
+UNAVAILABLE = {"error": "unavailable", "message": "The reference cannot be read right now. Try again later."}
+HOSTILE = [
+    "../RULES",
+    "../../../../etc/passwd",
+    "/etc/passwd",
+    "github.commit/../github.push",
+    "github.commit.md",
+    "github.commit\n",
+    "GitHub.commit",
+    "%2e%2e%2fRULES",
+    "\u202e",
+    "x" * 128,
+]
+
+
+def tool_json(result: dict[str, Any]) -> Any:
+    [item] = result["content"]
+    assert item["type"] == "text"
+    return json.loads(item["text"])
+
+
+def records(context: ControlContext) -> list[dict[str, Any]]:
+    found, _ = context.journal.read(0, 1000)
+    return found
+
+
+@pytest.fixture
+def image(repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> harness.Rules:
+    """The rules of the checkout in the place of the installed ones."""
+    monkeypatch.setattr(harness, "RULES_FILE", str(repo_root / "images" / "harness" / "RULES.md"))
+    return reference.installed()
+
+
+@pytest.fixture
+def start(session: Session, image: harness.Rules, monkeypatch: pytest.MonkeyPatch) -> Meta:
+    """`start(depth, profile, switches)`: the meta the session's start left, a main session without a profile first."""
+
+    def write(depth: int = 0, profile: dict[str, Any] | None = None, switches: tuple[str, ...] = ()) -> None:
+        meta = {"identity": {"depth": depth}, "profile": profile, "rule_switches": list(switches)}
+        monkeypatch.setattr(sessions.SessionManager, "_meta", lambda self, session_id: meta)
+
+    write()
+    return write
+
+
+@pytest.fixture
+def many_reads(api_server: ApiHttpServer) -> None:
+    mcp_routes.server_for(api_server.context).limiter = mcp_core.ReadLimiter(burst=100_000)
+
+
+# ------------------------------------------------------------------------------------------------------------- answers
+
+
+@pytest.mark.usefixtures("many_reads", "start")
+def test_every_operation_type_is_answered_with_its_entry_and_its_parameters(
+    mcp: McpClient, schemas: SchemaSet, image: harness.Rules
+) -> None:
+    for name, entry in image.operations.items():
+        if name.startswith("task.todo_"):
+            continue  # behind a switch, below
+        result = mcp.tool("get_reference", {"operation": name})
+        assert result["isError"] is False, name
+        value = tool_json(result)
+        assert schemas.errors(OUTPUT, value) == [], name
+        assert (value["found"], value["name"], value["allowed"]) == (True, name, True)
+        assert value["text"] == harness.switched(entry.text).strip("\n")
+        assert "<!--" not in value["text"]
+        contract = mcp_core.dereference(schemas, f"ops/{name}.params.json")
+        assert {row["name"]: row["required"] for row in value["parameters"]} == {
+            field: field in contract.get("required", ()) for field in contract.get("properties", {})
+        }
+        needed = [row["required"] for row in value["parameters"]]
+        assert needed == sorted(needed, reverse=True), name
+
+
+@pytest.mark.usefixtures("start")
+def test_the_parameters_say_type_and_meaning(mcp: McpClient) -> None:
+    rows = tool_json(mcp.tool("get_reference", {"operation": "github.list_issues"}))["parameters"]
+    found = {row["name"]: row for row in rows}
+    assert found["repo"]["required"] is True
+    assert found["state"]["type"] == '"open" | "closed" | "all"'
+    assert found["per_page"]["type"] == "integer 1-100"
+    assert found["labels"]["type"] == "array of string"
+    assert all(len(row.get("description", "")) <= reference.MAX_DESCRIPTION for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("schema", "words"),
+    [
+        ({"const": True}, "true"),
+        ({"enum": list(range(30))}, " | ".join([*map(str, range(24)), "..."])),
+        ({"oneOf": [{"type": "string"}, {"type": "null"}]}, "string | null"),
+        ({"anyOf": [{"type": "string"}, {"type": "string", "maxLength": 3}]}, "string"),
+        ({"type": ["string", "null"]}, "string | null"),
+        ({"type": "integer", "minimum": 1}, "integer"),
+        ({"type": "array", "items": {"type": "object"}}, "array of object"),
+        ({"type": "array"}, "array"),
+        ({}, "any"),
+    ],
+)
+def test_the_type_of_a_parameter_in_words(schema: dict[str, Any], words: str) -> None:
+    assert reference.type_of(schema) == words
+
+
+def test_a_topic_is_answered_with_its_text(
+    mcp: McpClient, start: Meta, schemas: SchemaSet, image: harness.Rules
+) -> None:
+    value = tool_json(mcp.tool("get_reference", {"topic": "reference"}))
+    assert value == {"found": True, "name": "reference", "text": image.topics["reference"].text.strip("\n")}
+    assert schemas.errors(OUTPUT, value) == []
+
+
+@pytest.mark.parametrize("name", ["reviews", *HOSTILE])
+def test_an_unknown_topic_is_answered_with_the_topics(
+    mcp: McpClient, start: Meta, schemas: SchemaSet, image: harness.Rules, name: str
+) -> None:
+    result = mcp.tool("get_reference", {"topic": name})
+    value = tool_json(result)
+    assert result["isError"] is False
+    assert value == {"found": False, "entries": [{"name": e.name, "when": e.when} for e in image.topics.values()]}
+    assert schemas.errors(OUTPUT, value) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "first"), [("github.comit", "github.commit"), ("create_pull_request", "github.create_pull_request")]
+)
+def test_an_unknown_type_is_answered_with_the_closest_ones(mcp: McpClient, start: Meta, name: str, first: str) -> None:
+    value = tool_json(mcp.tool("get_reference", {"operation": name}))
+    assert value["found"] is False
+    assert value["entries"][0]["name"] == first
+    assert len(value["entries"]) <= reference.CLOSEST
+
+
+@pytest.mark.parametrize("name", ["zzzz", *HOSTILE])
+def test_no_text_of_the_caller_opens_a_file_or_comes_back(
+    mcp: McpClient, start: Meta, schemas: SchemaSet, image: harness.Rules, name: str
+) -> None:
+    """The name is looked up in the index the guest loaded: no path, no file outside the reference, no echo."""
+    result = mcp.tool("get_reference", {"operation": name})
+    value = tool_json(result)
+    assert value["found"] is False
+    assert {entry["name"] for entry in value["entries"]} <= set(image.operations)
+    assert schemas.errors(OUTPUT, value) == []
+    text = result["content"][0]["text"]
+    assert "root:" not in text
+    assert "RULES" not in text
+    assert "/opt/" not in text
+    assert "images/" not in text
+
+
+# ------------------------------------------------------------------------------------------------------ who reads what
+
+
+def test_the_answer_says_whether_the_session_may_request_the_type(mcp: McpClient, start: Meta) -> None:
+    start(1, READER)
+    assert tool_json(mcp.tool("get_reference", {"operation": "github.get_issue"}))["allowed"] is True
+    value = tool_json(mcp.tool("get_reference", {"operation": "github.commit"}))
+    assert (value["found"], value["allowed"]) == (True, False)
+
+
+def test_an_entry_behind_a_switch_is_known_only_while_it_is_on(mcp: McpClient, start: Meta) -> None:
+    value = tool_json(mcp.tool("get_reference", {"operation": "task.todo_add"}))
+    assert value["found"] is False
+    assert not any(entry["name"].startswith("task.todo_") for entry in value["entries"])
+    assert value["entries"]
+    start(switches=("task_todos",))
+    value = tool_json(mcp.tool("get_reference", {"operation": "task.todo_add"}))
+    assert (value["found"], value["name"]) == (True, "task.todo_add")
+
+
+def test_an_entry_is_filtered_like_the_rules(
+    *, mcp: McpClient, start: Meta, image: harness.Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = "\n".join(
+        [
+            "All.",
+            "<!-- for: !op:github.commit -->",
+            "No commit.",
+            "<!-- for end -->",
+            "<!-- for: main op:github.commit -->",
+            "Main.",
+            "<!-- switch: records_decide -->",
+            "Record.",
+            "<!-- switch end -->",
+            "<!-- for end -->",
+        ]
+    )
+    hidden = harness.Entry("own", "for a subagent", "<!-- for: subagent -->\nChild.\n<!-- for end -->\n")
+    topics = {"reviews": harness.Entry("reviews", "to review", text), "own": hidden}
+    rules = harness.Rules(image.text, image.version, topics, image.operations)
+    monkeypatch.setattr(reference, "installed", lambda path=None: rules)
+
+    def read(name: str) -> Any:
+        return tool_json(mcp.tool("get_reference", {"topic": name}))
+
+    assert read("reviews")["text"] == "All.\nMain."
+    assert read("own") == {"found": False, "entries": [{"name": "reviews", "when": "to review"}]}
+    start(switches=("records_decide",))
+    assert read("reviews")["text"] == "All.\nMain.\nRecord."
+    start(1, READER)
+    assert read("reviews")["text"] == "All.\nNo commit."
+    assert read("own")["text"] == "Child."
+
+
+# --------------------------------------------------------------------------------------- refusals, journal, read limit
+
+
+def test_the_contract_has_fixtures_of_the_tool(contracts_dir: Path) -> None:
+    for part in ("input", "output"):
+        for validity in ("valid", "invalid"):
+            assert contract_fixtures(contracts_dir, f"get_reference.{part}", validity), (part, validity)
+
+
+def test_exactly_one_kind_is_asked_for(mcp: McpClient, start: Meta, contracts_dir: Path) -> None:
+    for arguments in ({}, {"operation": "github.commit", "topic": "reference"}):
+        result = mcp.tool("get_reference", arguments)
+        assert result["isError"] is True
+        assert tool_json(result) == {
+            "error": "params_invalid",
+            "message": "Give exactly one of operation and topic.",
+        }
+    for stem, document in contract_fixtures(contracts_dir, "get_reference.input", "invalid"):
+        result = mcp.tool("get_reference", document)
+        assert tool_json(result) == {
+            "error": "params_invalid",
+            "message": "The arguments do not match the tool.",
+        }, stem
+
+
+def test_nothing_is_journaled_and_nobody_is_asked(mcp: McpClient, start: Meta, context: ControlContext) -> None:
+    """The answer is text of the image: no record, so a runner or hub without the change meets nothing new."""
+    before = len(records(context))
+    for arguments in ({"operation": "github.commit"}, {"topic": "none"}, {}, {"operation": 1}, {"skill": "x"}):
+        mcp.tool("get_reference", arguments)
+    assert len(records(context)) == before
+
+
+def test_the_reference_has_a_read_limit_of_its_own(
+    mcp: McpClient, start: Meta, api_server: ApiHttpServer, context: ControlContext
+) -> None:
+    mcp_routes.server_for(api_server.context).limiter = mcp_core.ReadLimiter(burst=2, rate=0.0001)
+    ask = {"topic": "reference"}
+    assert [mcp.tool("get_reference", ask)["isError"] for _ in range(4)] == [False, False, True, True]
+    assert tool_json(mcp.tool("get_reference", ask))["error"] == "rate_limited"
+    assert records(context) == [] or all(row["kind"] != "platform.refused" for row in records(context))
+    # the platform reads still have their own
+    result = tool_json(mcp.tool("get_whiteboard", {"level": "task"}))
+    assert result["error"] == "params_invalid"
+
+
+def test_an_unreadable_reference_or_an_unknown_session_is_unavailable(
+    mcp: McpClient, session: Session, image: harness.Rules, start: Meta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(harness, "RULES_FILE", "/nonexistent/RULES.md")
+        result = mcp.tool("get_reference", {"topic": "reference"})
+        assert (result["isError"], tool_json(result)) == (True, UNAVAILABLE)
+    assert tool_json(mcp.tool("get_reference", {"topic": "reference"}))["found"] is True
+    monkeypatch.setattr(sessions.SessionManager, "_meta", lambda self, session_id: {})
+    result = mcp.tool("get_reference", {"topic": "reference"})
+    assert (result["isError"], tool_json(result)) == (True, UNAVAILABLE)
+
+
+@pytest.mark.parametrize("args", [{}, {"session_id": 1}, {"session_id": SESSION_ID, "more": 1}])
+def test_the_control_op_checks_its_arguments(api_client: Any, start: Meta, args: dict[str, Any]) -> None:
+    from agent_guest.apisock import ApiSockError
+
+    with pytest.raises(ApiSockError):
+        api_client.call("reference.reader", args)
+    found = api_client.call("reference.reader", {"session_id": SESSION_ID})
+    assert found == {"depth": 0, "profile": None, "switches": []}
+
+
+def test_the_switches_of_a_start_before_the_guest_kept_them_are_none(
+    api_client: Any, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sessions.SessionManager, "_meta", lambda self, session_id: {"identity": {"depth": 1}})
+    found = api_client.call("reference.reader", {"session_id": SESSION_ID})
+    assert found == {"depth": 1, "profile": None, "switches": []}
+
+
+# --------------------------------------------------------------------------------- the refusals of `request_operation`
+
+
+def refused(
+    mcp: McpClient, context: ControlContext, arguments: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The error the session reads and the one the runner gets of a request the guest refuses."""
+    value = tool_json(mcp.tool("request_operation", arguments))
+    assert value["status"] == "rejected"
+    record = forwarded(context)[-1]
+    assert record["kind"] == "operation.request"
+    assert record["body"]["local_check"] == "rejected"
+    return value["error"], record["body"]["local_error"]
+
+
+@pytest.mark.usefixtures("start")
+def test_invalid_parameters_are_answered_with_the_example_and_the_next_step(
+    mcp: McpClient, context: ControlContext, schemas: SchemaSet, fake_runner: Callable[..., FakeRunner]
+) -> None:
+    fake_runner(lambda kind, body, session_id: None)
+    told, sent = refused(mcp, context, {"type": "task.set_title", "params": {}})
+    plain = {"code": "params_invalid", "message": reference.PARAMS_INVALID, "pointers": ["/params/title"]}
+    assert sent == plain
+    assert {key: value for key, value in told.items() if key != "message"} == {
+        key: value for key, value in plain.items() if key != "message"
+    }
+    assert told["message"] == (
+        "The parameters do not match the operation type. Example: "
+        '{"type": "task.set_title", "params": {"title": "Fix the README typo"}}. '
+        'Correct the parameters and request it again; get_reference {"operation": "task.set_title"} explains each of'
+        " them."
+    )
+    assert schemas.errors("ops/objects.json#/$defs/error", told) == []
+
+
+@pytest.mark.usefixtures("start")
+def test_an_unknown_type_is_answered_with_the_closest_types(
+    mcp: McpClient, context: ControlContext, schemas: SchemaSet, fake_runner: Callable[..., FakeRunner]
+) -> None:
+    fake_runner(lambda kind, body, session_id: None)
+    told, sent = refused(mcp, context, {"type": "github.commits", "params": {}})
+    assert sent == {"code": "unknown_type", "message": reference.UNKNOWN_TYPE}
+    assert told["message"].startswith("The operation type is not known. The closest known types: github.commit")
+    assert 'get_reference {"operation": "github.commit"}' in told["message"]
+    assert schemas.errors("ops/objects.json#/$defs/error", told) == []
+    told, _ = refused(mcp, context, {"type": "zz.qqqq", "params": {}})
+    assert told["message"].endswith("lists every type; request one of those.")
+
+
+def test_every_refusal_fits_the_contract(image: harness.Rules, schemas: SchemaSet) -> None:
+    for kind in request_operation.known_types(schemas):
+        error = {"code": "params_invalid", "message": reference.params_invalid(kind)}
+        assert schemas.errors("ops/objects.json#/$defs/error", error) == [], kind
+        shown = re.search(r"Example: (\{.*\})\. Correct", error["message"])
+        assert shown is not None or len(json.dumps(reference.example(image.operations[kind]))) > 700, kind
+        misspelt = reference.unknown_type(kind + "x", request_operation.known_types(schemas))
+        assert kind in misspelt
+        assert schemas.errors("ops/objects.json#/$defs/error", {"code": "unknown_type", "message": misspelt}) == []
+
+
+def test_without_the_files_the_refusal_still_says_what_to_do(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(harness, "RULES_FILE", "/nonexistent/RULES.md")
+    assert reference.params_invalid("github.commit") == (
+        f'{reference.PARAMS_INVALID} Correct the parameters and request it again; get_reference {{"operation":'
+        ' "github.commit"} explains each of them.'
+    )
+
+
+# ---------------------------------------------------------------------------------------------------------- the answer time
+
+
+@pytest.mark.timing
+@pytest.mark.usefixtures("many_reads", "start")
+def test_every_answer_comes_within_100_ms(
+    mcp: McpClient, image: harness.Rules, record_property: Callable[[str, object], None]
+) -> None:
+    """The largest entry through the real server and the real control socket, each single call within the bound."""
+    largest = max(image.operations.values(), key=lambda entry: len(entry.text)).name
+    assert tool_json(mcp.tool("get_reference", {"operation": largest}))["found"] is True
+    taken: list[float] = []
+    for _ in range(500):
+        started = time.perf_counter()
+        result = mcp.tool("get_reference", {"operation": largest})
+        taken.append(time.perf_counter() - started)
+        assert result["isError"] is False
+    taken.sort()
+    figures = f"{largest}: median {taken[250] * 1000:.2f} ms, 99th {taken[495] * 1000:.2f} ms, most {taken[-1] * 1000:.2f} ms"
+    record_property("get_reference", figures)
+    print(figures)
+    assert taken[-1] < 0.1, figures

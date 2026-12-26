@@ -1,0 +1,32 @@
+<!-- when: to comment on an issue or a pull request, also a review comment; the rules of every pull request text -->
+- `github.comment` – comment on an issue or a pull request.
+  For an A38 review comment add `"a38_review": true`: the
+  platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
+  the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own.
+<!-- switch: records_decide -->
+  Where records decide (section "Where records decide", case (a)), a review is no comment but the record of
+  `review.verdict`, and no review comment is asked for, posted or needed; every other pull request keeps its A38
+  review comments.
+<!-- switch end -->
+  Every
+  comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
+  `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
+  `<details>`.
+  A pull request text may also show, after its summary and before `<details>`, the sections
+  `## Production impact` and `## Depends on` (or `## Depends on / conflicts with`), in either order, each once and at
+  most six sentences or lines; no other heading.
+  Where the repository's CONTRIBUTING.md requires them (its lines `Title:` and `Required sections:`), the title
+  starts with the first eight characters of the session ID and ` - `, and both sections are required - a pull request
+  that changes only Markdown files shows `Production impact: none — docs only` instead; `github.merge` and auto-merge
+  refuse a pull request whose title or text breaks that rule, also after an edit on GitHub.
+  Where its CONTRIBUTING.md also names the lines of the sections (its lines `Lines of`, the lines of the repository's
+  pull request template), each section answers every one of them as a list item `- <name>: <answer>`, once, with an
+  answer after the colon (no placeholder, no HTML comment); an answer `none` gives its reason in at least three more
+  words.
+  A text that breaks them is refused with `params_invalid` and a
+  message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again.
+  Put the
+  finished text into `body` directly, not into a file of the work VM.
+  A comment carries content of the pull request
+  or issue only, never a message to a person (`person.request`):
+  `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`

@@ -179,6 +179,10 @@ def test_install_places_the_specified_artefacts() -> None:
         "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +",
         '"$IMAGES/mcp.json" /opt/agent-guest/mcp.json',
         '"$IMAGES/harness/RULES.md" /opt/agent-guest/harness/RULES.md',
+        # the reference of the rules (ADR-2944): none of an earlier image stays, all of this one is root's
+        "rm -rf /opt/agent-guest/harness/topics /opt/agent-guest/harness/operations",
+        '-m 0644 -o root -g root "$IMAGES"/harness/topics/*.md /opt/agent-guest/harness/topics/',
+        '-m 0644 -o root -g root "$IMAGES"/harness/operations/*.md /opt/agent-guest/harness/operations/',
         "python3 -E -s -m agent_guest.sandbox.settings --output /etc/claude-code/managed-settings.json",
         "useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin platform",
         "groupadd --system agent-ctl",

@@ -106,6 +106,14 @@
       "via": "local"
     },
     {
+      "tool": "get_reference",
+      "name": "mcp__platform__get_reference",
+      "input": "mcp/tools/get_reference.input.json",
+      "output": "mcp/tools/get_reference.output.json",
+      "read_audit": null,
+      "via": "local"
+    },
+    {
       "tool": "request_operation",
       "name": "mcp__platform__request_operation",
       "input": "mcp/tools/request_operation.input.json",

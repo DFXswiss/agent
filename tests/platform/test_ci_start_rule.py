@@ -41,7 +41,7 @@ import pytest
 import yaml
 
 from agent_runner.ci.definition import HEAVY, LIGHT, parse
-from tests.platform import dispatch_status
+from tests.platform import dispatch_status, harness_text
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -5506,6 +5506,9 @@ OLD_ORDER = ("Review 1 -> label `ci`", "set `ci` before posting Review 1", "by h
 
 
 def _doc(relative: str) -> str:
+    """The text on one line; the session rules together with their reference, which a session reads on demand."""
+    if relative == "images/harness/RULES.md":
+        return normal(harness_text.whole())
     return normal((ROOT / relative).read_text(encoding="utf-8"))
 
 
