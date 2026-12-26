@@ -25,6 +25,11 @@ export const KINDS = [
   // decision of 2026-12-14, ADR-1027)
   'openai_api_key',
   'openai_subscription',
+  // the mission every orchestrator of the user shares
+  'orchestrator_mission',
+  'orchestrator_repositories',
+  'orchestrator_instructions',
+  'orchestrator_state',
 ];
 /** No own limit in the specification; bounded by the signed request body limit of 03-api.md section 1. */
 export const MAX_CT_BYTES = 1024 * 1024;

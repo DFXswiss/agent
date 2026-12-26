@@ -60,6 +60,8 @@ SPEC_CREDENTIAL_KINDS = (
     " cloudflare_pages"  # ADR-524 (contracts/changes/CFP-01.md)
     " telegram_bot"  # ADR-706
     " openai_api_key openai_subscription"  # the second agent program's records under CK (owner decision 2026-12-14)
+    # contracts/changes/ORCHESTRATOR-MISSION.md
+    " orchestrator_mission orchestrator_repositories orchestrator_instructions orchestrator_state"
 )
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check vnc.open mac.restore process.profile"

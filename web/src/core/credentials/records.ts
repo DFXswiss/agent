@@ -46,6 +46,7 @@ import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
+import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
 
 export type CredentialKind =
@@ -59,7 +60,11 @@ export type CredentialKind =
   | 'cloudflare_pages'
   | 'telegram_bot'
   | 'openai_api_key'
-  | 'openai_subscription';
+  | 'openai_subscription'
+  | 'orchestrator_mission'
+  | 'orchestrator_repositories'
+  | 'orchestrator_instructions'
+  | 'orchestrator_state';
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -445,6 +450,10 @@ const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>>
   telegram_bot: isTelegramBotBody,
   openai_api_key: isApiKeyBody,
   openai_subscription: isProgramSubscriptionBody,
+  orchestrator_mission: isMissionBody,
+  orchestrator_repositories: isRepositoriesBody,
+  orchestrator_instructions: isInstructionsBody,
+  orchestrator_state: isStateBody,
 };
 
 /** Whether `body` is exactly what `contracts/credentials/<kind>.json` allows. */
@@ -472,7 +481,10 @@ export type Summary =
   | { readonly kind: 'telegram_bot' }
   | { readonly kind: 'openai_api_key' }
   /** The second agent program's subscription login: only its expiry, null when the record states none. */
-  | { readonly kind: 'openai_subscription'; readonly expiresAt: string | null };
+  | { readonly kind: 'openai_subscription'; readonly expiresAt: string | null }
+  /** The mission of the user's orchestrators: the length of a text, the number of entries of a list. */
+  | { readonly kind: 'orchestrator_mission' | 'orchestrator_state'; readonly characters: number }
+  | { readonly kind: 'orchestrator_repositories' | 'orchestrator_instructions'; readonly entries: number };
 
 /** The non-secret part of a checked body (`validBody`). */
 export function summarize(kind: CredentialKind, body: unknown): Summary {
@@ -497,6 +509,11 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
       return { kind, email: value.email as string, host: value.imap_host as string };
     case 'dfx_debug':
       return { kind, apiUrl: value.api_url as string, wgs: (value as unknown as DfxDebugBody).use?.wgs ?? [] };
+    case 'orchestrator_repositories':
+    case 'orchestrator_instructions':
+      return { kind, entries: missionEntries(value) };
+    case 'orchestrator_mission':
+    case 'orchestrator_state':
     case 'personal_rules':
       return { kind, characters: [...(value.text as string)].length };
     case 'kas':

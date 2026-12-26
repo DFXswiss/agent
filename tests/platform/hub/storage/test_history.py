@@ -598,22 +598,38 @@ SECRET_KINDS = ("anthropic_api_key", "claude_subscription", "openai_api_key", "o
 decision of 2026-12-14) - the history never holds their ciphertext."""
 
 
+OWN_TEXT_KINDS = (
+    "personal_rules",
+    "orchestrator_mission",
+    "orchestrator_repositories",
+    "orchestrator_instructions",
+    "orchestrator_state",
+)
+"""The records of a user's own words, no secret: the history keeps their ciphertext."""
+
+
 @pytest.mark.parametrize("secret_kind", SECRET_KINDS)
-def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_text(
+def test_a_credential_keeps_its_owner_and_only_the_users_own_texts_keep_their_text(
     writer: Connection, secret_kind: str
 ) -> None:
     org = _org(writer)
     user = _principal(writer)
     company = _credential(writer, org, "github", "org")
     secret = _credential(writer, user, secret_kind, "user")
-    rules = _credential(writer, user, "personal_rules", "user")
-    writer.execute("UPDATE hub.credential SET ct = %s, version = 2 WHERE id = %s", (b"new", secret))
+    texts = [_credential(writer, user, kind, "user") for kind in OWN_TEXT_KINDS]
+    for changed in (secret, texts[-1]):
+        writer.execute("UPDATE hub.credential SET ct = %s, version = 2 WHERE id = %s", (b"new", changed))
     writer.execute("DELETE FROM hub.credential")
     kept = {(row[0], row[1]["id"]): row for row in _history(writer, "credential")}
     assert kept[("update", str(secret))][2] == {"version": 1}
     assert (kept[("delete", str(company))][3], kept[("delete", str(company))][4]) == ("org", org)
     assert (kept[("delete", str(secret))][3], "ct" in kept[("delete", str(secret))][2]) == ("user", False)
-    assert kept[("delete", str(rules))][2]["ct"] == "\\x" + b"sealed".hex()
+    # a text is kept in every version: the one an update replaced and the one a delete removed
+    old = {kept[("delete", str(record))][2]["ct"] for record in texts[:-1]} | {
+        kept[("update", str(texts[-1]))][2]["ct"]
+    }
+    assert old == {"\\x" + b"sealed".hex()}
+    assert kept[("delete", str(texts[-1]))][2]["ct"] == "\\x" + b"new".hex()
 
 
 def test_a_credential_key_of_an_org_is_selected_by_the_org(writer: Connection) -> None:

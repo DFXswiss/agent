@@ -98,7 +98,7 @@ def former_links(root: Path, files: Iterable[Path] | None = None) -> list[str]:
 
 def test_the_source_is_package_data_and_the_tool_reads_it() -> None:
     package_data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8"))["tool"]["setuptools"]
-    assert package_data["package-data"]["agent_platform"] == ["guide.md"]
+    assert package_data["package-data"]["agent_platform"] == ["guide.md", "mission_default.md"]
     assert SOURCE.is_file()
     lookup = (REPO_ROOT / "src" / "agent_platform" / "lookup.py").read_text("utf-8")
     assert 'resources.files("agent_platform").joinpath("guide.md")' in lookup

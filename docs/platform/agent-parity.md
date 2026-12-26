@@ -426,6 +426,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: settings/personal-rules (remove the rules)
   - Command: `rules clear`
   - State: done
+- Action: mission-show
+  - Screen: – (agent only: the mission every orchestrator of the user shares is the agents' working document, read and written with the agent tool alone; settings/credentials lists its records with their size)
+  - Command: `mission show`, `mission history`
+  - State: done
+- Action: mission-change
+  - Screen: – (agent only, as mission-show; settings/credentials removes a record)
+  - Command: `mission set`, `mission repositories add`, `mission repositories remove`, `mission instructions add`
+  - State: done
 - Action: telegram-status
   - Screen: settings/telegram (the own Telegram bot of the hosted orchestrator, ADR-706: bot ID, username, the linked accounts with their link time, the time the notice on end-to-end encryption was confirmed, never the token; the state the platform reports, `GET /v1/me/telegram`)
   - Command: `telegram status`
@@ -2504,4 +2512,10 @@ persons.
   - Kind: outside
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)
+  - Kind: built
+- Step: next:mission_base_stale
+  - Way without a person: `mission show --doc`, then `mission set --doc --base-version` (the agent reads the version another orchestrator or the user stored meanwhile and writes on it)
+  - Kind: built
+- Step: next:orchestrator_only
+  - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
   - Kind: built

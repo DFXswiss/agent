@@ -33,7 +33,10 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
-org audit.
+org audit. With `credential` (a record ID) it answers the versions of that one own credential record alone: the rows
+`credential.put` the user or an agent of the user wrote for it, newest first (`_credential_versions`). They are read
+through the index `audit_account_credential`, whose key holds the user, so the ID of another person's record finds
+nothing; the time window does not combine with it (`400 request_invalid`, pointer `/credential`).
 
 **Verify.** `verify` is the full check of the operator's `agent-hub audit verify` (`agent_hub.audit.cli`); the route
 `GET /v1/orgs/{org}/audit/verify` (admin) answers the stored verification of `agent_hub.audit.verification` instead,
@@ -132,6 +135,11 @@ def decode_before(text: str) -> int:
     except (CryptoError, ValueError, TypeError, KeyError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
     return seq
+
+
+def parse_credential(text: str | None) -> UUID | None:
+    """The record ID of the filter `credential` of the account audit (`400 request_invalid` for a bad one)."""
+    return None if text is None else _uuid(text, "credential")
 
 
 def _uuid(text: str, name: str) -> UUID:
@@ -369,11 +377,16 @@ def list_account_audit(
     before: str | None,
     limit: int,
     window: Window,
+    credential: UUID | None = None,
 ) -> dict[str, Any]:
     """A page of the user's account audit (`GET /v1/me/audit`, KOR-24): the rows the user wrote outside any org
     (`actor_id` = the user, no org) and every row written by a request of one of the user's agents, newest first,
-    inside the time window (`parse_window`)."""
+    inside the time window (`parse_window`); with `credential` the versions of that own record alone."""
     cursor = None if before is None else decode_before(before)
+    if credential is not None:
+        if window != Window():
+            raise HubError("request_invalid", detail={"pointers": ["/credential"]})
+        return _account_page(_credential_versions(connection, user, credential, cursor, limit), limit)
     if window.empty:
         return {"rows": [], "next_before": None}
     clauses = [ACCOUNT_ROWS, HIDDEN]
@@ -386,8 +399,28 @@ def list_account_audit(
         f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
         (*params, limit + 1),
     ).fetchall()
+    return _account_page(found, limit)
+
+
+def _account_page(found: list[tuple[Any, ...]], limit: int) -> dict[str, Any]:
     rows = [row(record) for record in found[:limit]]
     return {"rows": rows, "next_before": encode_before(rows[-1]["seq"]) if len(found) > limit else None}
+
+
+CREDENTIAL_VERSIONS = (
+    f"SELECT {COLUMNS} FROM hub.audit WHERE actor_id = %s AND target_id = %s AND org_id IS NULL"
+    " AND action = 'credential.put' AND (- seq) > %s::bigint ORDER BY (- seq) LIMIT %s"
+)
+"""The versions of one own credential record, newest first (parameters: the user, the record ID, the negated cursor,
+the number of rows): a range of the index `audit_account_credential` (`actor_id`, `target_id`, `(- seq)`), the only one
+that returns the order `(- seq)` for account rows."""
+
+
+def _credential_versions(
+    connection: Connection, user: UUID, record: UUID, cursor: int | None, limit: int
+) -> list[tuple[Any, ...]]:
+    low = -(SEQ_MAX + 1) if cursor is None else -cursor
+    return connection.execute(CREDENTIAL_VERSIONS, (user, str(record), low, limit + 1)).fetchall()
 
 
 def checkpoint_json(checkpoint: AuditCheckpoint) -> dict[str, Any]:

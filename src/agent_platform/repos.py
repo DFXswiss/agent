@@ -480,7 +480,7 @@ def register(tree: Tree) -> None:
         _overview,
         "every core repository with its open pull requests, counts and CI of develop, staging and main, from the hub",
         example="agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]",
-        words="repositories repos pull requests prs übersicht offene konflikte ci rot overview core orchestrator",
+        words="overview repositories repos pull requests prs übersicht offene konflikte ci rot core orchestrator",
         then="agent-platform repo ignore list --org <org_id>",
     )
     sub.add_argument("--org", required=True)

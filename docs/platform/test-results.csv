@@ -21,13 +21,13 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
+hub/agents,2026-12-26T13:17:34Z,141.861,2,pass,
 
 hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T16:52:18Z,148.988,4,pass,
+hub/audit,2026-12-26T17:03:37Z,160.532,2,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -89,7 +89,7 @@ hub/coordinator,2026-12-26T15:47:45Z,796.770,4,pass,
 
 hub/core,2026-12-26T11:55:52Z,266.443,2,pass,
 
-hub/credentials,2026-12-26T11:23:08Z,111.786,4,pass,
+hub/credentials,2026-12-26T13:20:18Z,78.623,2,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -207,7 +207,7 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-26T16:40:52Z,382.733,2,fail,2027-01-25T00:00:00Z
+hub/storage,2026-12-26T17:05:47Z,204.844,2,fail,2027-01-25T00:00:00Z
 
 hub/stream,2026-12-26T15:51:46Z,240.324,2,fail,2027-01-10T00:00:00Z
 
@@ -297,9 +297,9 @@ runner/ci,2026-12-24T21:50:06Z,80.644,4,pass,
 
 runner/contexts,2026-12-26T14:45:44Z,197.422,4,pass,
 
-runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
+runner/credentials,2026-12-26T12:44:24Z,93.143,2,pass,
 
-runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
+runner/crypto,2026-12-26T12:45:28Z,34.857,2,pass,
 
 runner/doctor and enroll,2026-12-26T10:27:00Z,114.687,4,pass,
 
@@ -495,7 +495,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T16:11:19Z,70.040,4,pass,
+web ui/basics,2026-12-26T17:07:51Z,90.079,2,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 

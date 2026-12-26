@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from agent_platform.account import Account, unverified
@@ -44,9 +44,21 @@ KINDS = (
     BOT_KIND,
     "openai_api_key",
     "openai_subscription",
+    "orchestrator_mission",
+    "orchestrator_repositories",
+    "orchestrator_instructions",
+    "orchestrator_state",
 )
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
+MISSION_MAX_CHARS = 20000
+STATE_MAX_CHARS = 40000
+INSTRUCTION_MAX_CHARS = 4000
+MAX_REPOSITORIES = 200
+MAX_INSTRUCTIONS = 100
+"""The bounds of the mission of the user's orchestrators (`contracts/credentials/orchestrator_*.json`)."""
+REPOSITORY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
 EMAIL_RE = re.compile(r"[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}")
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
@@ -381,6 +393,52 @@ def _personal_rules(body: dict[str, Any]) -> bool:
     return set(body) == {"text"} and valid_rules(body["text"])
 
 
+def _words(value: object, limit: int) -> bool:
+    """1 to `limit` characters, at least one that is not a space, tab or line break, no NUL."""
+    return isinstance(value, str) and len(value) <= limit and value.strip("\t\n\r ") != "" and "\x00" not in value
+
+
+def _words_body(limit: int) -> Callable[[dict[str, Any]], bool]:
+    return lambda body: set(body) == {"text"} and _words(body["text"], limit)
+
+
+def _day(value: object) -> bool:
+    """A day the calendar has, as YYYY-MM-DD."""
+    if not isinstance(value, str) or DAY_RE.fullmatch(value) is None:
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _entries(body: dict[str, Any], field: str, limit: int) -> list[Any] | None:
+    """The list of a body with the one field `field`, None when it is no such list of at most `limit` entries."""
+    found = body.get(field) if set(body) == {field} else None
+    return found if isinstance(found, list) and len(found) <= limit else None
+
+
+def _repositories(body: dict[str, Any]) -> bool:
+    found = _entries(body, "repositories", MAX_REPOSITORIES)
+    return (
+        found is not None
+        and all(_text(item, REPOSITORY_RE) for item in found)
+        and len({item.lower() for item in found}) == len(found)
+    )
+
+
+def _instructions(body: dict[str, Any]) -> bool:
+    found = _entries(body, "instructions", MAX_INSTRUCTIONS)
+    return found is not None and all(
+        isinstance(item, dict)
+        and set(item) == {"text", "date"}
+        and _words(item["text"], INSTRUCTION_MAX_CHARS)
+        and _day(item["date"])
+        for item in found
+    )
+
+
 PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
     {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email"}
 )
@@ -427,6 +485,10 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "kas": valid_kas,
     "cloudflare_pages": valid_cloudflare_pages,
     BOT_KIND: valid_telegram_bot,
+    "orchestrator_mission": _words_body(MISSION_MAX_CHARS),
+    "orchestrator_repositories": _repositories,
+    "orchestrator_instructions": _instructions,
+    "orchestrator_state": _words_body(STATE_MAX_CHARS),
 }
 """The body check of each kind; every other kind is a subscription record."""
 
