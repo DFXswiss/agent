@@ -819,3 +819,4 @@ statement (REVIEW.md, "A changed rule, an old text"):
     person may assign to a workgroup, is still ordered by availability (online first, then the most free VM slots,
     the most free VM memory, the device ID; `agent_hub.workgroups.read.candidates`): it is a display list, not the
     placement - the placement follows the score - and whether it should be ordered by the score as well is open.
+    Amended 2026-12-26 ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): after the online devices it follows the stored free figure while every online device has one, then the free RAM; no VM slots.
