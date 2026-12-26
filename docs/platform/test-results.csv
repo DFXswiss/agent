@@ -165,7 +165,7 @@ hub/operations: central,2026-12-25T03:13:39Z,52.318,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: child sessions,2026-12-25T17:41:29Z,209.841,2,pass,
 
-hub/operations: records,2026-12-25T03:19:31Z,205.267,4,fail,2027-01-24T00:00:00Z
+hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-25T14:18:01Z,195.131,2,pass,
 
