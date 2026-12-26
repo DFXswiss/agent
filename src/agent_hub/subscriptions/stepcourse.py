@@ -299,6 +299,8 @@ def read(
     computed yet (`Sums`). Of the token files only those `rows` need: the ones they list, and the ones named like a
     record of them, so a page of the course (`agent_hub.subscriptions.coursepages`) reads the files of its rows
     alone."""
+    # before the rows: a backfill that ends while they are read leaves the page not prepared, never the other way
+    state = connection.execute(steps.FILLED).fetchone()
     found = grid(span, now)
     counted = [row for row in rows if not summary.unverifiable(row)]
     listed_labels = {row.key.removeprefix("operator:") for row in counted if row.source == "operator"}
@@ -327,7 +329,6 @@ def read(
         order.extend(label for label in sorted(sampled) if label not in order)
     for pair, part in parts.items():
         labels.setdefault(pair[1], []).append(part)
-    state = connection.execute(steps.FILLED).fetchone()
     return Read(found, span, records, labels, order, state is not None and bool(state[0]))
 
 

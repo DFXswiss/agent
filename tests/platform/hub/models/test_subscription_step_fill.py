@@ -11,9 +11,11 @@ import random
 import threading
 import time
 from datetime import datetime, timedelta
+from importlib.resources import files
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.auth import jobs as auth_jobs
@@ -483,3 +485,116 @@ def test_the_backfill_of_the_newest_samples_goes_on_from_its_cursor(keys: Keys) 
     assert _newest_table(meter) == _newest_expected(meter)
     assert len(_newest_table(meter)) == 5 + 4
     assert jobs.fill_steps(keys.hub) == 0
+
+
+def _token_file(keys: Keys, rng: random.Random, start: datetime, *, newest: bool) -> str:
+    """Two read samples of a device's token file kept before the write path, and the cursor at the steps of the token
+    files (`newest`: at the rows of their newest samples)."""
+    meter, device = keys.bill.meter, str(keys.issuer.id)
+    for minutes in (0, 30):
+        moment = start + timedelta(minutes=minutes, seconds=20)
+        meter.execute(INSERT_FILE, device, "seat-a", bucket_start(moment), moment, Jsonb(_entry(rng, moment, True)))
+    meter.execute("DELETE FROM hub.subscription_step_fill")
+    meter.execute(
+        "INSERT INTO hub.subscription_step_fill (id, records_done, done, newest_records_done)"
+        " VALUES (1, true, %s, true)",
+        newest,
+    )
+    return device
+
+
+@pytest.mark.parametrize("newest", [False, True])
+def test_a_read_sample_replaced_during_a_step_of_the_backfill_leaves_no_row(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, newest: bool
+) -> None:
+    """Review 2 of #2721: a step read a token file's read sample; before it writes, a sample never read replaces that
+    one and commits. Rows of the replaced sample would beat every later one never read, so the step writes nothing and
+    keeps its cursor; the next one writes what the stored samples give."""
+    meter, rng, now = keys.bill.meter, random.Random(97), keys.hub.clock()
+    start = bucket_start(now) - timedelta(hours=2)
+    device = _token_file(keys, rng, start, newest=newest)
+    hold = steps._hold_file
+    answers: list[bool] = []
+
+    def replaced_before(*args: Any) -> bool:
+        if not answers:
+            moment = start + timedelta(minutes=30, seconds=90)
+            with transaction(keys.hub.pool) as push:
+                assert history.store_file_sample(push, UUID(device), "seat-a", moment, _entry(rng, moment, False))
+        answers.append(hold(*args))
+        return answers[-1]
+
+    monkeypatch.setattr(steps, "_hold_file", replaced_before)
+    _fill(keys, now, samples=100)
+    assert answers[:2] == [False, True]
+    if not newest:
+        assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), now)
+    assert _newest_table(meter) == _newest_expected(meter)
+
+
+@pytest.mark.parametrize("newest", [False, True])
+def test_a_step_of_the_backfill_writes_nothing_while_a_push_of_the_device_runs(keys: Keys, newest: bool) -> None:
+    """The push holds the device's `hub.device_stream` row until its commit (`agent_hub.outbox.process`): a step does
+    not wait for it, writes nothing and leaves the cursor; after the commit it goes on."""
+    meter, rng, now = keys.bill.meter, random.Random(101), keys.hub.clock()
+    device = _token_file(keys, rng, bucket_start(now) - timedelta(hours=2), newest=newest)
+    meter.execute(
+        "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0) ON CONFLICT (device_id) DO NOTHING",
+        device,
+    )
+    cursor = "SELECT * FROM hub.subscription_step_fill"
+    before = meter.rows(cursor)
+    with transaction(keys.hub.pool) as push:
+        push.execute("SELECT 1 FROM hub.device_stream WHERE device_id = %s FOR UPDATE", (device,))
+        with transaction(keys.hub.pool) as connection:
+            assert steps.fill(connection, now) == 0
+    assert meter.rows(cursor) == before
+    assert _file_table(meter, device, "seat-a") == {}
+    assert _newest_table(meter) == []
+    _fill(keys, now, samples=100)
+    assert _newest_table(meter) == _newest_expected(meter) != []
+
+
+REPAIR = files("agent_hub.db").joinpath("migrations", "20261226121933_subscription_step_repair.sql")
+
+
+def test_the_migration_repairs_the_rows_a_backfill_left_of_a_replaced_sample(keys: Keys) -> None:
+    """Rows a hub before the repair left: those of a read sample whose bucket holds one never read now. The migration
+    removes them and lets the backfill do the token files again; a file without such a row keeps every row, a read
+    sample that reached the end of its retention keeps its rows, and a hub without a wrong row keeps its cursor."""
+    meter, rng, now = keys.bill.meter, random.Random(103), keys.hub.clock()
+    start = bucket_start(now) - timedelta(hours=3)
+    device = str(keys.issuer.id)
+    meter.execute("DELETE FROM hub.subscription_step_fill")
+    _start(meter)
+    for label in ("seat-a", "seat-b"):
+        for minutes in (0, 40, 90):
+            moment = start + timedelta(minutes=minutes, seconds=20)
+            entry = {**_entry(rng, moment, minutes < 90), "name": label}
+            with transaction(keys.hub.pool) as connection:
+                assert history.store_file_sample(connection, UUID(device), label, moment, entry)
+    _fill(keys, now, samples=100)
+    right = "SELECT s.*, s.xmin::text FROM hub.operator_step s WHERE label = 'seat-b' ORDER BY step, ts"
+    cursor, kept = meter.rows("SELECT * FROM hub.subscription_step_fill"), meter.rows(right)
+    text = REPAIR.read_text(encoding="utf-8")
+    meter.execute(text)
+    assert meter.rows("SELECT * FROM hub.subscription_step_fill") == cursor
+    # the state the old backfill left: the sample is replaced, its rows are there
+    replaced, moment = start + timedelta(minutes=40, seconds=20), start + timedelta(minutes=40, seconds=50)
+    meter.execute(
+        "UPDATE hub.operator_sample SET at = %s, entry = %s WHERE label = 'seat-a' AND at = %s",
+        moment,
+        Jsonb(_entry(rng, moment, False)),
+        replaced,
+    )
+    # and a read sample of the other file that is gone with its retention
+    meter.execute("DELETE FROM hub.operator_sample WHERE label = 'seat-b' AND at = %s", start + timedelta(seconds=20))
+    assert _file_table(meter, device, "seat-a") != _kept(_file_reference(meter, device, "seat-a"), now)
+    meter.execute(text)
+    done = "SELECT records_done, done, newest_records_done, newest_done FROM hub.subscription_step_fill"
+    assert meter.rows(done) == [(True, False, True, False)]
+    assert meter.rows(right) == kept
+    _fill(keys, now, samples=100)
+    assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), now)
+    assert _newest_table(meter) == _newest_expected(meter)
+    assert meter.rows(right) == kept

@@ -454,6 +454,7 @@ Goldens were removed only by
    A session without any checkpoint still needs a request by hand.
 4. **Clean-up** (`vm.golden_cleanup`, task `vm-pool`, at most every 10 min): a `retired` golden that no VM names is
    removed (instance, then row and build record), except the previous golden (the newest other one).
+   Since 2026-12-26 the previous golden is removed as well, each once two passes in a row found it unused (rule E-96, amendment of 2026-12-26).
    Nothing is
    removed while a release runs (build lock taken, or a `building` row); the lock is only probed.
    A shared cache is
@@ -489,7 +490,7 @@ Goldens were removed only by
 ### Consequences
 - After the next release every VM whose sessions rest moves within one pass; one on a guest below the minimum moves
   when its sessions rest and have a checkpoint, and gets no new session meanwhile.
-- A device keeps at most the current and the previous golden plus the ones still in use.
+- A device keeps at most the current golden plus the ones still in use (until 2026-12-26 the previous one as well).
 - Remaining risks: an idle session paused for a switch that then fails for lack of a slot stays suspended (its next
   prompt resumes it, on the old VM or a new one); a resumed session that leaves a VM below the minimum loses what it
   did there since its last checkpoint (its guest could not export it; the old VM stays until the switch).
