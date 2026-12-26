@@ -176,6 +176,7 @@ import asyncio
 import contextlib
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
@@ -186,7 +187,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.vm import guest_stand, records
+from agent_runner.vm import diskfit, guest_stand, records
 from agent_runner.vm.capacity import (
     Candidate,
     Capacity,
@@ -251,6 +252,11 @@ class LastingRefusal(RunnerError):
 
 
 SLOT_WAIT_S = 60.0
+LOCK_WAIT_S = 90.0
+"""How long a start the hub places again waits for the other placements of its workgroup on this device (`_turn`): one
+clone with its boot; behind more it is refused at once and another device takes it (ADR-2928)."""
+LOCK_BUSY = "workgroup_busy"
+"""The name of that refusal (`capacity_exhausted`)."""
 """How long a session start waits for a passing refusal (`PASSING`) before it is refused `capacity_exhausted`: twice the
 boot of a VM (`admission.START_S`), and after a golden build the starts got through 32 s after the first refusal
 (Release 44)."""
@@ -596,12 +602,13 @@ class VmManager:
             raise RunnerError("vm_start_failed", vm_size.CODE) from None
         resume = session_id is None and bond is not None and bond.vm_id is not None
         waited = 0.0
-        with requesting(task_id or dedicated, central=task_id is not None or dedicated is not None):
+        central = task_id is not None or dedicated is not None  # the hub owns the retry
+        with requesting(task_id or dedicated, central=central):
             while True:
                 # no size named: the placement compares no size and ends after the preferred VMs (`Placement.decided`)
                 placement = Placement(cpus=cores, decided=size_named)
                 asked = self.env.clock()
-                async with self.lock(wg_id):
+                async with self._turn(wg_id, bound=central and not resume, placement=placement, logged=logged):
                     placement.waited_s = self.env.clock() - asked
                     if resume:
                         self._release(str(logged))  # a hold of an earlier attempt never counts against the session
@@ -611,7 +618,7 @@ class VmManager:
                         else:
                             row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
                     except RunnerError as exc:
-                        if (task_id is not None or dedicated is not None) and exc.code == "capacity_exhausted":
+                        if central and exc.code == "capacity_exhausted":
                             # The hub owns the retry. Do not retain a reservation or sleep on this host.
                             await self.env.admission.placed(SESSION)
                             self._placed(wg_id, logged, None, placement, code=exc.code, detail=exc.name)
@@ -638,6 +645,24 @@ class VmManager:
                 self.env.log("vm.slot_wait", {"wg_id": wg_id, "reason": reason, "waited_s": int(waited)})
                 await self.env.sleep(SLOT_WAIT_STEP_S)
                 waited += SLOT_WAIT_STEP_S
+
+    @asynccontextmanager
+    async def _turn(self, wg_id: str, *, bound: bool, placement: Placement, logged: str | None) -> AsyncIterator[None]:
+        """The workgroup's lock for one placement. The placements of a workgroup run one after another, each with its
+        clone and boot; `bound` (a start the hub places again): one that waited `LOCK_WAIT_S` for its turn is refused
+        `capacity_exhausted` (`LOCK_BUSY`), so the hub gives it to another device at once instead of leaving it behind a
+        queue on this one (ADR-2928). A resume and a placement without the hub wait as before."""
+        lock = self.lock(wg_id)
+        try:
+            await asyncio.wait_for(lock.acquire(), LOCK_WAIT_S if bound else None)
+        except TimeoutError:
+            placement.waited_s = LOCK_WAIT_S
+            self._placed(wg_id, logged, None, placement, code="capacity_exhausted", detail=LOCK_BUSY)
+            raise RunnerError("capacity_exhausted", LOCK_BUSY) from None
+        try:
+            yield
+        finally:
+            lock.release()
 
     def _release(self, session_id: str) -> None:
         """Drop the hold of `session_id` (`VmEnv.held`) and every hold older than `room.HOLD_S`, also on VMs no
@@ -1428,7 +1453,7 @@ class VmManager:
     async def _restart_disk(self, vm_id: str) -> int:
         """The disk a restart of the VM `vm_id` books, read under the slot lock from the store's row (`_slot`): a
         stopped VM takes nothing more while it is stopped (`Pool.disk_room_gib`, #1855), so its restart books its whole
-        disk - what it may grow by once it runs, with the blocks it holds counted as possibly shared (APFS) - checked
+        disk (`_slot` charges it as a start, `diskfit.start_gib`), checked
         against the measured room like a clone's disk (`_take_slot`). A `stopping` row books the same: its stop may end
         before the VM runs again; as long as it is `stopping` it counts twice, on the safe side. 0 for a row in any
         other state or gone."""
@@ -1550,6 +1575,8 @@ class VmManager:
             if restart_of is not None:
                 # the growth of a restart from the store's row now, under the lock (review 1 of #1306)
                 disk_gib = await self._restart_disk(restart_of)
+            # charged as every start until it is measured (ADR-2928), at the check and while it is in flight
+            disk_gib = diskfit.start_gib(disk_gib)
             short = await self._free_slot(wg_id, size, disk_gib)
             self.reserved += 1
             self.reserved_mib += footprint
@@ -1649,7 +1676,8 @@ class VmManager:
         `memory_mib` (its own size, `_slot`): None when the VM fits now, `yielding` when idle work VMs hold the room,
         `short` when room must be given back. A clone's or a restart's disk (`disk_gib`) must fit the device's
         measured disk room (`Pool.disk_room_gib`, #1855: the measured free space less what every running disk and every
-        disk in flight may still take), else `disk`; both disk checks are the same on every class."""
+        disk in flight is expected to take), else `disk`; both disk checks are the same on every class. `disk_gib` is
+        what a start is charged (`diskfit.start_gib`, `_slot`)."""
         env = self.env
         need = vm_footprint_mib(memory_mib)  # with its host share
         # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)

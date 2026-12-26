@@ -176,6 +176,9 @@
     },
     "agent_runner.prompts.release": {
       "JOBS_S": "SE-33",
+      "Releaser._decide": "SE-33",
+      "Releaser._decide_saved": "SE-33",
+      "SAVE_S": "SE-33",
       "WITHDRAW_S": "SE-33"
     },
     "agent_runner.prompts.retention": {

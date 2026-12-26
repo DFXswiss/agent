@@ -22,7 +22,8 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
 array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
 `int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range),
-`timestamptz[]` as a JSON array of `timestamptz` strings in the form above.
+`timestamptz[]` as a JSON array of `timestamptz` strings in the form above, `float8[]` as a JSON array of numbers, null
+where an element is null.
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -338,6 +339,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    # its lists of test runs and response times, the file before its rows (ADR-2784)
+    TableRule("core_list", ORG_ROWS),
+    TableRule("core_list_row", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
@@ -457,6 +461,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dedupe_slot", WG_ROWS),
     # who repairs an ignored entry of a repository's lists, one target per entry of the org's repositories (ADR-2778)
     TableRule("entry_repair", ORG_ROWS),
+    # the measuring runs of the org's core repositories, then their VMs, then their rows (foreign keys, ADR-2852)
+    TableRule("measuring_run", ORG_ROWS),
+    TableRule("measuring_job", ORG_ROWS),
+    TableRule("measuring_row", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -505,6 +513,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
+    # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update)
+    TableRule("release_update", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
@@ -619,6 +629,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # its steps per owner (migration 20261224091001_subscription_step)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
+    TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
@@ -641,6 +653,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
     TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
+    TableRule("operator_newest", DEVICE_ROWS),  # its newest figures (migration 20261224221700_subscription_newest)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),
@@ -1157,6 +1170,12 @@ def _is_moments(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, datetime) for item in value)
 
 
+def _is_figures(value: object) -> bool:
+    return isinstance(value, list) and all(
+        item is None or (isinstance(item, float) and math.isfinite(item)) for item in value
+    )
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -1192,6 +1211,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "int4[]": (_is_ints, _same),
     # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images)
     "timestamptz[]": (_is_moments, lambda value: [format_timestamp(item) for item in value]),
+    # the figures of a newest sample per stretch, null where it gives none (20261224221700_subscription_newest)
+    "float8[]": (_is_figures, _same),
 }
 
 
@@ -1299,6 +1320,12 @@ def _timestamps(value: object) -> list[datetime]:
     return [_timestamp(item) for item in value]
 
 
+def _figures(value: object) -> list[float | None]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [None if item is None else _real(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1319,6 +1346,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "int8[]": _integers,
     "int4[]": _int4s,
     "timestamptz[]": _timestamps,
+    "float8[]": _figures,
 }
 
 

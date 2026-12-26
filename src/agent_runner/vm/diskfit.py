@@ -21,6 +21,12 @@ The device reports measurements only, per volume, never a room or a reserve of i
   is not known - the base is gone, or the disk lies in a home the runner may not read - the whole nominal size counts
   as growth: never a promise of blocks a disk may still claim.
 
+`growth` is a worst case: every disk full at the same time. Summed over the many disks of a large device it closed
+devices with hundreds of GiB really free (2026-12-26, ADR-2928), so the device also reports what its disks are expected
+to take (`Disk.expected_bytes`): from what each one really holds, never above its growth. The hub places by that figure
+with a reserve of the container (`reserve_mib`) that stays free for the disks that take more, and the device gives
+space back before the reserve is used up (`agent_runner.workvm.manager.WorkVms.space_pass`).
+
 Bytes are exact; the reported MiB round free space down and growth up, so no rounding promises a byte that is not
 there. The hub computes the binding room per volume from these figures and its own reservations and headroom
 (`agent_hub.capacity.disk`).
@@ -33,6 +39,31 @@ from dataclasses import dataclass
 from typing import Any
 
 MIB = 1024 * 1024
+GIB = 1024 * MIB
+START_GIB = 16
+"""What a VM that starts is charged until it is measured, at most (`start_gib`): the largest session VM measured on
+2026-12-26 held 15.8 GiB. The hub charges the same (`agent_hub.scheduler.diskroom.START_MIB`)."""
+EXPECTED_FLOOR = 8 * GIB
+"""What a disk is expected to take at least while it has that much left: the largest rise of a session VM's disk within
+30 minutes was 5.9 GiB (measured 2026-12-26)."""
+REWRITE = 2 * GIB
+"""What a disk whose blocks are all allocated is still expected to take: a shared block it writes again becomes its
+own."""
+RESERVE_DIVISOR = 10
+RESERVE_MIN_MIB = 20 * 1024
+"""The space of a volume no new VM is started into (`reserve_mib`), the hub's figures
+(`agent_hub.scheduler.diskroom`)."""
+
+
+def start_gib(disk_gib: int) -> int:
+    """The disk a VM of `disk_gib` that starts now is charged until it is measured (`START_GIB`)."""
+    return min(disk_gib, START_GIB)
+
+
+def reserve_mib(size_mib: int | None) -> int:
+    """The reserve of a volume of `size_mib`: a tenth of it, at least `RESERVE_MIN_MIB` (also while its size is not
+    known)."""
+    return max((size_mib or 0) // RESERVE_DIVISOR, RESERVE_MIN_MIB)
 
 
 @dataclass(frozen=True)
@@ -62,6 +93,16 @@ class Disk:
     def growth_bytes(self) -> int:
         """What it may still take on its volume (module docstring): its nominal size less its own written bytes."""
         return max(self.nominal_bytes - self.own_bytes, 0)
+
+    @property
+    def expected_bytes(self) -> int:
+        """What it is expected to take on its volume before new starts stop (module docstring): half of what it already
+        wrote on its own, at least `EXPECTED_FLOOR`; never more than the blocks it has not allocated yet (at least
+        `REWRITE`), and never more than its growth. A disk that is not measured counts its whole growth."""
+        if self.allocated_bytes is None:
+            return self.growth_bytes
+        left = max(self.nominal_bytes - self.allocated_bytes, REWRITE)
+        return min(self.growth_bytes, left, max(EXPECTED_FLOOR, self.own_bytes // 2))
 
 
 def session_disks(
@@ -103,6 +144,22 @@ class Figures:
     container_size_mib: int | None = None
     """The size of the container (rounded down; contracts/changes/FREE-FIGURE.md), None when not read: the whole the
     hub relates the disk share of the device's free figure to (ADR-2020 D-2020-15)."""
+    container_expected_mib: int | None = None
+    """What the disks in the container are expected to take (`Disk.expected_bytes`, rounded up;
+    contracts/changes/DISK-EXPECTED.md); None: not computed, the growth stands for it."""
+    work_expected_mib: int | None = None
+    """The same for the disks on the work volume."""
+
+    def room_mib(self, *, reserve: bool = False) -> int:
+        """The space new disks may take now: of every volume its free space less what its disks are expected to take,
+        the smallest of them; `reserve`: also less the reserve (`reserve_mib`), for what is not asked for by the hub (a
+        warm VM, the pass that gives space back)."""
+        used = self.container_growth_mib if self.container_expected_mib is None else self.container_expected_mib
+        rooms = [self.container_free_mib - used - (reserve_mib(self.container_size_mib) if reserve else 0)]
+        if self.work_free_mib is not None:
+            used = self.work_growth_mib if self.work_expected_mib is None else self.work_expected_mib
+            rooms.append(self.work_free_mib - used - (reserve_mib(None) if reserve else 0))
+        return min(rooms)
 
     def heartbeat(self) -> dict[str, int]:
         """The heartbeat's capacity keys (contracts/changes/DISK-MEASURED.md, FREE-FIGURE.md); the container's size
@@ -115,6 +172,10 @@ class Figures:
             found["disk_container_size_mib"] = self.container_size_mib
         if self.work_free_mib is not None:
             found |= {"disk_work_free_mib": self.work_free_mib, "disk_work_growth_mib": self.work_growth_mib}
+        if self.container_expected_mib is not None:
+            found["disk_container_expected_mib"] = self.container_expected_mib
+            if self.work_free_mib is not None and self.work_expected_mib is not None:
+                found["disk_work_expected_mib"] = self.work_expected_mib
         return found
 
 
@@ -142,4 +203,6 @@ def figures(
         work_free_mib=None if work_free is None else _down(work_free),
         work_growth_mib=_up(sum(disk.growth_bytes for disk in on_work)),
         container_size_mib=None if container_size is None else _down(container_size),
+        container_expected_mib=_up(sum(disk.expected_bytes for disk in every)),
+        work_expected_mib=_up(sum(disk.expected_bytes for disk in on_work)),
     )
