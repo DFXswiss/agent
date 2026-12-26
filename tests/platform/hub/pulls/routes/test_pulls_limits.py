@@ -31,6 +31,13 @@ def names(body: Json) -> list[str]:
     return [str(repo["repo"] or repo["alias"]) for repo in body["repos"]]
 
 
+def by_figure(repos: list[Json], figure: str, sign: int) -> list[Json]:
+    """The repositories by a figure, highest first with `sign` -1; those without it last, in the order of the list."""
+    known = [repo for repo in repos if repo["counts"][figure] is not None]
+    rest = [repo for repo in repos if repo["counts"][figure] is None]
+    return sorted(known, key=lambda repo: sign * int(repo["counts"][figure])) + rest
+
+
 @pytest.fixture
 def seed(desk: Desk) -> Seed:
     return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
@@ -92,10 +99,10 @@ def test_a_short_summary_keeps_the_figures_of_every_repository(desk: Desk) -> No
 )
 def test_the_summary_answers_the_chosen_repositories(desk: Desk, params: dict[str, str], found: list[str]) -> None:
     whole = get(desk, "/summary")
-    chosen = get(desk, "/summary", **params)
+    chosen = get(desk, "/summary", 200, **params)
     assert names(chosen) == found
     assert [chosen[name] for name in FIGURES] == [whole[name] for name in FIGURES]
-    cut = get(desk, "/summary", **params, limit="1")
+    cut = get(desk, "/summary", 200, **params, limit="1")
     assert (names(cut), cut["repos_total"]) == (found[:1], len(found))
 
 
@@ -121,10 +128,8 @@ def test_the_summary_orders_by_name_and_by_every_figure(desk: Desk) -> None:
     ]
     for figure in read.SORTED:
         for way, sign in (("asc", 1), ("desc", -1)):
-            known = [repo for repo in whole["repos"] if repo["counts"][figure] is not None]
-            known.sort(key=lambda repo, figure=figure, sign=sign: sign * repo["counts"][figure])
-            rest = [repo for repo in whole["repos"] if repo["counts"][figure] is None]
-            assert get(desk, "/summary", sort=f"{figure}_{way}")["repos"] == known + rest, (figure, way)
+            expected = by_figure(whole["repos"], figure, sign)
+            assert get(desk, "/summary", sort=f"{figure}_{way}")["repos"] == expected, (figure, way)
     cut = get(desk, "/summary", sort="red_desc", limit="1")
     assert (names(cut), cut["repos_total"]) == (["dfxswiss/web"], len(LISTED))
 
@@ -144,7 +149,7 @@ def pages(desk: Desk, limit: int, **params: str) -> tuple[list[tuple[str, int]],
     answers: list[Json] = []
     cursor: dict[str, str] = {}
     while True:
-        body = get(desk, "", **params, **cursor, limit=str(limit), total="true")
+        body = get(desk, "", 200, **params, **cursor, limit=str(limit), total="true")
         assert len(body["pulls"]) <= limit
         answers.append(body)
         found += [(item["repo"], item["number"]) for item in body["pulls"]]
@@ -159,7 +164,7 @@ def pages(desk: Desk, limit: int, **params: str) -> tuple[list[tuple[str, int]],
     "params", [{}, {"repo": "dfxswiss/repo-2"}, {"class": "conflict"}, {"task": "none"}, {"author": "nobody"}]
 )
 def test_the_pages_of_the_list_bring_as_many_rows_as_the_total_says(desk: Desk, params: dict[str, str]) -> None:
-    whole = get(desk, "", **params)
+    whole = get(desk, "", 200, **params)
     assert "total" not in whole
     every = [(item["repo"], item["number"]) for item in whole["pulls"]]
     for limit in (1, 2, len(every) + 1):
