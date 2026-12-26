@@ -166,6 +166,11 @@ describe("the hub's boards of a topic", () => {
       board({ columns: [{ column_id: COLUMN_A, statuses: ['todo'], wip_max: 0, archived_at: null }] }),
       board({ columns: [{ column_id: COLUMN_A, statuses: ['doing'], wip_max: null, archived_at: null }] }),
       board({ estimate_unit: 'hours' }),
+      board({ topic_id: null }),
+      board({ computed: 'yes' }),
+      board({ archived_at: 5 }),
+      board({ columns: [{ column_id: '', statuses: ['todo'], wip_max: null, archived_at: null }] }),
+      board({ columns: [{ column_id: COLUMN_A, statuses: ['todo'], wip_max: null, archived_at: 5 }] }),
     ]) {
       expect(boardOf(bad)).toBeNull();
     }
@@ -225,6 +230,7 @@ describe('the board the hub computes', () => {
       null,
       { ...good, board: null },
       { ...good, columns: null },
+      { ...good, columns: [{ ...column, column_id: '' }] },
       { ...good, columns: [{ ...column, count: -1 }] },
       { ...good, columns: [{ ...column, wip_count: 1.5 }] },
       { ...good, columns: [{ ...column, over_limit: 'yes' }] },
@@ -236,6 +242,7 @@ describe('the board the hub computes', () => {
       { ...good, lanes: [{ key: 5, count: 1 }] },
       { ...good, lanes_total: -1 },
       { ...good, sprint: 'sprint-1' },
+      { ...good, summary: { ...(good.summary as object), sprint: { sprint_id: 'sprint-1' } } },
     ]) {
       expect(boardViewOf(bad)).toBeNull();
     }
@@ -322,6 +329,21 @@ describe("a column's full list and the lanes", () => {
       next: null,
       total: 1,
     });
+    // another form is no answer
+    t.client.on(cards, () => ({ tasks: 'none' }));
+    await expect(loadColumnCards(t.context, t.org, BOARD, COLUMN_A, {})).rejects.toMatchObject({ code: 'unavailable' });
+    t.client.on(lanes, () => ({ lanes: 'none' }));
+    await expect(loadLanes(t.context, t.org, BOARD, {})).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('writes no card into the store after a sign-out', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/boards/${BOARD}/columns/${COLUMN_A}/cards`, () => {
+      t.store.reset();
+      return { tasks: [taskRow(t, { task_id: A })], readers: [], next_cursor: null, total: 1 };
+    });
+    expect((await loadColumnCards(t.context, t.org, BOARD, COLUMN_A, {})).ids).toEqual([A]);
+    expect(t.store.getState().tasks.tasks[A]).toBeUndefined();
   });
 
   it('are no answer in any other form', async () => {
@@ -350,6 +372,8 @@ describe("a column's full list and the lanes", () => {
 describe('the sealed names and quick filters of a board', () => {
   it('are the newest verified profile in form of each board; a profile out of form names nothing', async () => {
     const t = await taskWorld();
+    // before any event of the organization is read there is none
+    expect(selectBoardProfiles('0190f000-0000-7000-8000-0000000000ff')(t.store.getState()).size).toBe(0);
     const profile = {
       name: 'Delivery',
       columns: { [COLUMN_A]: 'Ready' },
@@ -377,6 +401,8 @@ describe('the sealed names and quick filters of a board', () => {
       { name: 'a\nb' },
       { name: 'x'.repeat(61) },
       { name: 'Board', columns: { [COLUMN_A]: '' } },
+      { name: 'Board', columns: 'Ready' },
+      { name: 'Board', quick_filters: [{ id: FILTER_1, name: 'Mine', query: 'q', pinned: 'yes' }] },
       { name: 'Board', quick_filters: [{ id: 'x', name: 'Mine', query: 'q' }] },
       { name: 'Board', quick_filters: [{ id: FILTER_1, name: 'Mine', query: '' }] },
       { name: 'Board', quick_filters: new Array(11).fill({ id: FILTER_1, name: 'Mine', query: 'q' }) },
@@ -426,6 +452,10 @@ describe('a drop on a column', () => {
     });
     // the default status of a category, named by its category
     expect(dropFields(['completed'], moves([{ to: null, category: 'completed' }]))).toEqual({ status: 'completed' });
+    // a move of the category that leads to an own status the column does not name: the category
+    expect(dropFields([OTHER_STATUS, 'inProgress'], moves([{ to: STATUS, category: 'inProgress' }]))).toEqual({
+      status: 'inProgress',
+    });
     // no move leads there: the column's first status, which the hub judges and refuses in its words
     expect(dropFields([STATUS, 'completed'], moves([]))).toEqual({ status_id: STATUS });
     expect(dropFields(['inProgress'], null)).toEqual({ status: 'inProgress' });
