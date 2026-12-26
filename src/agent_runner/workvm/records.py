@@ -1,7 +1,8 @@
 """Work VM rows of the runner store (docs/platform/spec/13-work-vm.md section 8, migration 0012).
 
 `runner.workvm` holds one row per work VM the runner created (scope `task`, `session`, `run` for the fresh VM of one
-test run, migration 0022, or `browser` for the VM of a platform browser session, migration 0028); the partial unique
+test run, migration 0022, `browser` for the VM of a platform browser session, migration 0028, or `placed` for one the
+hub placed here for a session of any device, migration 20261226000101); the partial unique
 indexes make "one live task VM per task", "one live session VM per session" and "one VM per slot that is not stopped"
 (migration 0042: a stopped VM keeps its disk but gives its slot back) database rules. `runner.workvm_wait` mirrors the
 requests that wait for a slot (for `agent-runner status`).

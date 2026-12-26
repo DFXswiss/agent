@@ -40,7 +40,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
 
-pytestmark = pytest.mark.usefixtures("work_start_tries", "work_starts_unlogged")
+pytestmark = pytest.mark.usefixtures("work_start_tries")
 GIB = 1024
 ROOMY = {**ROOM, disk.ROOM: 150 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
 NEVER = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: GIB}

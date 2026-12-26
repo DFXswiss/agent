@@ -322,8 +322,8 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    # one window of the write log for the whole run: its first row waits for the audit lock until #2845 (V23), a cause
-    # of its own, so every request of the paths under a held lock repeats a row written before
+    # one window of the write log for the whole run: every measured request repeats a row written before, so the figures
+    # are those of the work start alone (the first row under a held lock: `agent_hub.audit.readwait`, V66)
     hub.app.state.hub.read_log.window = 24 * 3600.0
     caller = fleet.client(scene.device)
     figures: dict[str, list[float]] = {}

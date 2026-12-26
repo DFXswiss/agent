@@ -45,7 +45,6 @@ from agent_core.record.connection import parse_connection_string
 from agent_core.signing import b64url_decode, b64url_encode, format_time, request_text, response_text, sha256_hex
 from agent_hub import github_echo
 from agent_hub.app import create_app
-from agent_hub.audit.chain import AuditRow
 from agent_hub.auth.keys import (
     DEVICE_PREFIX,
     SESSION_PREFIX,
@@ -66,7 +65,6 @@ from agent_hub.db.pool import open_pool
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
-from agent_hub.http.readlog import ReadLog
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
@@ -227,19 +225,6 @@ def work_starts_judged_in_their_request(monkeypatch: pytest.MonkeyPatch) -> None
 def work_start_tries(work_starts_judged_in_their_request: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock."""
     monkeypatch.setattr(work_start_turn, "taken", WORK_START_TRY)
-
-
-@pytest.fixture
-def work_starts_unlogged(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The write log leaves the requests of work starts out: its first row of a window waits for the audit lock for a
-    cause of its own (V23, repaired by #2845), so a test that holds that lock reads the start's own answer."""
-    admit = ReadLog.admit
-
-    def admits(self: ReadLog, row: AuditRow, query: str = "") -> None:
-        if row.detail.get("route") != "/v1/device/work-start":
-            admit(self, row, query)
-
-    monkeypatch.setattr(ReadLog, "admit", admits)
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()

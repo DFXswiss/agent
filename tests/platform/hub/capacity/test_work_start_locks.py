@@ -28,8 +28,6 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
 
-pytestmark = pytest.mark.usefixtures("work_starts_unlogged")
-
 
 @pytest.fixture
 def scene(world: World, fleet: Fleet) -> Moves:

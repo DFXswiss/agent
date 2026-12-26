@@ -14,8 +14,8 @@ only tries the lock, answers that its ticket waits, and the hub's worker judges 
 100 ms too. The same at production volume: `test_work_start_timing.py`.
 
 Every measured request comes after an unmeasured one of the same device, so it repeats a row of the write log
-(`agent_hub.http.readlog`, a window of 300 s per key) and writes none. The first row of a window waits for the same lock
-for a cause of its own (V23, V66), which pull request #2845 repairs and measures.
+(`agent_hub.http.readlog`, a window of 300 s per key) and writes none. The first row of a window waits for its place in
+the chain outside the request while the lock is held (`agent_hub.audit.readwait.WORK_START_ROUTES`, V23, V66).
 """
 
 from __future__ import annotations
