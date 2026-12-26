@@ -74,9 +74,14 @@ def test_the_condition_on_the_source_is_written_once() -> None:
         assert "p.review2_head_sha = p.head_sha" in held
         assert "v.result = p.review2_result" in held
         assert review_source.row(records) in held
-        stale = review_source.stale(records)
-        assert review_source.held(1, records) in stale
-        assert held in stale
+        columns = review_source.held_columns(records)
+        for run in (1, 2):
+            counted = f"v.run = {run} AND v.result = p.review{run}_result AND {review_source.row(records)}"
+            assert counted in review_source.held(run, records)
+            assert f"coalesce(bool_or({counted}), false) AS held{run}" in columns
+    stale = review_source.stale("h")
+    for run in (1, 2):
+        assert f"p.review{run}_head_sha = p.head_sha AND NOT h.held{run}" in stale
     # the pages: the switch is the statement's parameter, each run tested once per row by the join
     assert "%(records)s" in review_source.counted()
     assert "coalesce(r.coordinated, false)" in review_source.counted()
