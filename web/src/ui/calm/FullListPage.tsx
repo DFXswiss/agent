@@ -17,7 +17,7 @@
 import '../../core/i18n/lazy/calm';
 import { type ComponentType, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
+import { activeKeys, type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
 import { formatNumber } from '../../core/i18n';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
@@ -135,6 +135,10 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
+  /** Whether the last read of a further page failed, and whether further rows come by themselves while scrolling instead
+   *  of by a control (`WindowedList`): the form of every new list page. */
+  readonly failed?: boolean;
+  readonly byScroll?: boolean;
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
@@ -174,11 +178,16 @@ function useListBar(
   const addressed = useUrlFilters(keys);
   const { write } = addressed;
   const [typed, setTyped] = useState('');
-  const values = useMemo(
-    () => (local ? { ...addressed.values, [SEARCH_KEY]: typed } : addressed.values),
-    [local, addressed.values, typed],
-  );
-  const active = local && typed !== '' ? [SEARCH_KEY, ...addressed.active] : addressed.active;
+  // a filter whose "All" has a value of its own (`FilterDef.all`) is not set with it, no more than without a value
+  const values = useMemo(() => {
+    const unset = filters.filter((filter) => filter.all !== undefined && addressed.values[filter.key] === filter.all);
+    return {
+      ...addressed.values,
+      ...Object.fromEntries(unset.map((filter) => [filter.key, ''])),
+      ...(local && { [SEARCH_KEY]: typed }),
+    };
+  }, [local, addressed.values, typed, filters]);
+  const active = activeKeys(values, local ? [SEARCH_KEY, ...keys] : keys);
   const setAddressed = addressed.set;
   const set = useCallback(
     (key: string, value: string) => (local && key === SEARCH_KEY ? setTyped(value) : setAddressed(key, value)),
@@ -399,6 +408,8 @@ function Listed<T>(
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+          {...(props.failed !== undefined && { failed: props.failed })}
+          {...(props.byScroll !== undefined && { byScroll: props.byScroll })}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list

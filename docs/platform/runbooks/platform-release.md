@@ -552,13 +552,23 @@ written by a green switch) and start; what the new runner recorded since the swi
 
 In production a Mac installs the approved release by itself ([ADR-1821 section 14](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#14-the-devices-install-the-approved-release)).
 For that it needs the LaunchDaemon `swiss.dfx.agent-runner.update` and the list of the approval keys it accepts.
+
+**Condition: nobody sets up the update service on any Mac until pull request #3016 is merged and live.**
+Live means that production runs a release that contains it.
+An earlier version of the service can start a stopped runner while a release command copies its store, and can end running work VMs when a lookup of their accounts fails.
+Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here:
+
+```bash
+git show <sha>:scripts/release/self_update.py | grep -q '^def release_lock' && echo ok
+```
+
 One ordinary run of the release command of §1 sets up both on every Mac:
 
 1. Read the fingerprint of each approval passkey from the person who holds it, over a way outside the platform, and compare it with the one the hub's trust folder names.
    A fingerprint has the form `SHA256:` and 43 characters.
 2. Set `RELEASE_APPROVERS` in the settings of the release command, several keys separated by a comma without a space: `RELEASE_APPROVERS=SHA256:<43 characters>`.
    A value of another form is `conf_invalid` before anything changes.
-3. Run the release command for the commit production runs, or with the next release.
+3. Run the release command for the commit production runs, or with a later release, once the condition above holds.
    A Mac without the service, or with another list, plans `host=do`, also when nothing else changes; it is not drained and its runner is not restarted for this.
    The line `release.host update=installed` proves it; a later run says `update=current`.
 4. Check each Mac once:
@@ -688,10 +698,11 @@ The daily backup and the organization exports
   - Action: nothing changed; compare the two commits and release the newer one
 - Line: `reason=workvm_slots_busy` (phase `all`, exit 1 or 4)
   - Meaning: the settings on disk give the device fewer work VM slots than it serves now (for example a larger memory reserve without a restart), or one its boundary blocks, and a VM runs; an update the device started itself ends none for that (§2.4).
-    The line before it names the slot, or `unknown` when the processes could not be read or the installed slot wrapper names none of the slots of the settings
+    The line before it names the slot, or `unknown` when the processes could not be read, the installed slot wrapper names none of the slots of the settings or is an older one without their UIDs, or an account the wrapper names or the boundary blocks did not answer `id -u` with its UID
   - Action: with exit 1 nothing changed: close the device, wait until its work VMs ended, then release again.
     With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change.
-    When the wrapper names none of the slots, `workvm install` by hand is the way in both cases
+    When the wrapper names none of the slots or has no UIDs, `workvm install` by hand is the way in both cases.
+    When an account does not answer, release again once `id -u <account>` answers; for an account that was deleted, `workvm install` by hand
 - Line: `reason=workvm_slots_changed` (phase `all`, exit 1)
   - Meaning: the runner already runs the release, so it is not restarted, and the settings on disk give the device another number of work VM slots than are installed; the runner would not know the new boundary, end its work VMs and start none
   - Action: nothing changed: close the device, wait until its work VMs ended, run `workvm install` by hand as root and restart the runner right afterwards ([work-vms.md §3](work-vms.md)), then release again
