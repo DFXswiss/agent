@@ -4,9 +4,9 @@ section 17.7).
 After a move to another VM the session's agent runs before the hub-ordered restore put the orchestrator's state into the
 new VM: a prompt handed over then is answered without the orchestrator's tools. The hub decides the rule, the device
 applies it (rule E-76): the entry of the hosted orchestrator's main session names `orchestrator_gate` `{hold_s, since}`
-(`agent_hub.agents.hosted.prompt_gate`) while its orchestrator is active (how long prompts are held) or its claim is lost
-(`hold_s` 0). Without the field - every other session, a first pairing, an older hub - nothing here holds anything and
-nothing is read.
+(`agent_hub.agents.hosted.prompt_gate`) while its orchestrator is active (how long prompts are held) or its claim is
+lost (`hold_s` 0). Without the field - every other session, a first pairing, an older hub - nothing here holds anything
+and nothing is read.
 
 - **Measured here**: whether the VM the session runs on now serves the claimed orchestrator (`Serving.serves`):
   `moves.measure` read the claim there, or a restore or takeover put it there (`store.confirm`). A `claimed` the hub or
@@ -131,7 +131,7 @@ async def begins(env: Any, session: records.LocalSession, vm_id: str) -> bool:
     return found is not None and found.held
 
 
-async def passed(env: Any, session_id: str, vm_id: str, prompt_id: str, line: str | None, limit: int) -> str | None:
+async def passed(env: Any, session_id: str, vm_id: str, prompt_id: str, line: str | None, *, limit: int) -> str | None:
     """The sender line a prompt goes to the guest with: `line` itself, or with `NOTICE` once the hold ended without the
     tools (while the whole line fits `limit` characters). `RunnerError` `RESTORING` while the prompt is held."""
     found = await unserved(env, session_id, vm_id)

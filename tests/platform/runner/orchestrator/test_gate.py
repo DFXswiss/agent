@@ -67,7 +67,7 @@ async def _row(k: Kit, sid: str, *, state: str = "handed_over", claim: str | Non
 
 
 async def _passed(k: Kit, sid: str, line: str | None = LINE, limit: int = 2048, vm: str = VM) -> str | None:
-    return await gate.passed(k.env.sessions, sid, vm, PROMPT, line, limit)
+    return await gate.passed(k.env.sessions, sid, vm, PROMPT, line, limit=limit)
 
 
 @pytest.mark.parametrize(
@@ -94,12 +94,13 @@ def test_the_rule_is_what_the_hub_names(found: Any, expected: gate.Rule | None) 
 def test_a_session_without_a_rule_passes_and_reads_nothing(store_dsn: str) -> None:
     async def body(k: Kit) -> None:
         class NoStore:
-            desired: Any = {"sessions": [{"session_id": "s"}]}
+            def __init__(self) -> None:
+                self.desired = {"sessions": [{"session_id": "s"}]}
 
         assert await gate.unserved(NoStore(), "s") is None  # any use of the store or the clock would fail
         assert not await gate.holds(NoStore(), "s")
         assert not await gate.waking(NoStore(), "s")
-        assert await gate.passed(NoStore(), "s", VM, PROMPT, LINE, 2048) == LINE
+        assert await gate.passed(NoStore(), "s", VM, PROMPT, LINE, limit=2048) == LINE
         # with a rule but no session here, or one without a VM: nothing to hold either
         _desired(k, session_id(9), {"hold_s": HOLD, "since": None})
         assert not await gate.holds(k.env.sessions, session_id(9))

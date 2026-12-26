@@ -374,7 +374,7 @@ async def register(
     tries again) or, once the hold ended, goes with a sentence that names it (`orchestrator.gate.passed`)."""
     if line is not None and line.startswith(PLATFORM):
         line = platform_line(line, text)
-    line = await gate.passed(env, session_id, vm_id, prompt_id, line, MAX_LENGTH)
+    line = await gate.passed(env, session_id, vm_id, prompt_id, line, limit=MAX_LENGTH)
     bound: dict[str, Any] = {} if turn is None else {"turn": turn}
     if again:
         bound["again"] = True

@@ -296,9 +296,9 @@ async def _hand(deliverer: Any, order: Order, *, first_time: bool) -> str | None
             return REUSED
         try:
             async with await env.client(vm) as guest:
-                line = speaker.platform_line(LINE, order.text)
+                own = speaker.platform_line(LINE, order.text)
                 # held like every prompt while a hosted orchestrator's tools are not back in its VM: a later round
-                line = await gate.passed(env, session_id, vm.id, order.prompt_id, line, speaker.MAX_LENGTH)
+                line = await gate.passed(env, session_id, vm.id, order.prompt_id, own, limit=speaker.MAX_LENGTH)
                 await guest.register_prompt(session_id, order.prompt_id, order.text, line, first=True)
         except GuestRefused as refused:
             code = UNSUPPORTED if speaker.refused_by_older_guest(refused) else str(refused.error)
