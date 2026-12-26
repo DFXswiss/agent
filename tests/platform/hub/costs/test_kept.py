@@ -114,7 +114,9 @@ def _compared(
     spans: list[dict[str, str]],
     expected: str = kept.DAYS,
 ) -> None:
-    """Every answer is that of the hour rows alone, and was read from `expected`."""
+    """Every answer is that of the hour rows alone, and was read from `expected`. (The hub's limit of 600 signed requests
+    a minute per browser key is lifted: the comparisons send more, and it is not what they are about.)"""
+    monkeypatch.setattr(ai.costs.hub.app.state.hub.limiter, "hit", lambda _kind, _identity: None)
     real = kept.source
     for span in spans:
         used: set[str] = set()

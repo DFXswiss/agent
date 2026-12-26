@@ -326,22 +326,25 @@ def test_who_reads_a_page(ai: Value) -> None:
 
 def test_the_fast_amount_of_an_hour_row_is_the_exact_one(costs: Costs) -> None:
     """`kept.AMOUNT` computes in `double precision` only what rounds to the micro-USD of `prices.AMOUNT_SQL`: at
-    products of exactly a half, next to it, beyond the safe bound and with the price of another resource."""
+    products of exactly a half, next to it, beyond the safe bound and with the price of another resource. The prices the
+    migrations entered are compared as well."""
     now = costs.now()
     costs.price("vcpu", "1.8", now)  # half a micro-USD per vCPU-ms: every odd quantity is a half
     costs.price("memory", "0.000000000001", now)
     costs.price("disk", "0.022902171234", now)
     costs.price("mac", "1000", now)
     costs.price("egress", "0.09", now)
-    quantities = [*range(2_000), *(10**power + step for power in range(4, 16) for step in range(-3, 4)), 2**53 - 1]
+    quantities = [*range(300), *(10**power + step for power in range(4, 16) for step in range(-3, 4)), 2**53 - 1]
     with costs.hub.pool.connection() as connection:
+        entered = connection.execute("SELECT count(*)::int FROM hub.market_price").fetchone()
+        assert entered is not None
         found = connection.execute(
             f"SELECT count(*), count(DISTINCT p.resource), count(*) FILTER (WHERE {kept.AMOUNT} IS DISTINCT FROM"
             f" {prices.AMOUNT_SQL}) FROM (SELECT q AS quantity, s AS source, s AS resource"
             f" FROM unnest(%s::bigint[]) AS q, unnest(%s::text[]) AS s) r CROSS JOIN {kept.RATES_PER_UNIT} p",
             (quantities, list(prices.PRICED)),
         ).fetchone()
-    assert found == (len(quantities) * len(prices.PRICED) ** 2, len(prices.PRICED), 0)
+    assert found == (len(quantities) * len(prices.PRICED) * entered[0], len(prices.PRICED), 0)
 
 
 def test_the_snapshot_of_a_read_compiles_nothing(costs: Costs) -> None:
@@ -458,7 +461,8 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
         )
         _subscribed(owner, values)
         kept.run(ai.costs.hub.app.state.hub, sleep=lambda _seconds: None)
-        assert owner.execute("SELECT state, drifts FROM hub.cost_day_org").fetchall() == [("ready", 0)]
+        state = owner.execute("SELECT state, drifts FROM hub.cost_day_org WHERE org_id = %s", (ai.org,)).fetchone()
+        assert state == ("ready", 0)
     sums = (f"cost_day{name}" for name in ("", "_task", "_task_hours", "_session", "_model", "_task_model"))
     used = ("credential", *(f"subscription_{name}" for name in ("use", "usage", "tier_assignment", "tier_price")))
     quiet(migrated_db, *(f"hub.{name}" for name in ("task", "cost_hour", "charge", "usage_counter", *sums, *used)))

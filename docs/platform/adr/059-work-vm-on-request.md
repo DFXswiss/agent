@@ -155,6 +155,7 @@ resources, not by a fixed number (points 7-9):
    everything it had (decision 8's "temporary" now means: a stopped VM is deleted after
    `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, settable 600–2592000, when its session ends, when its task is closed,
    or when the disk quota needs its space - each visible as `workvm.state` `deleted` with its reason).
+   Since 2026-12-26 (#2959) the stopped VM of a suspended session is deleted earlier, with reason `session_paused`, when it held nothing unsaved and the session's checkpoint is complete (13-work-vm.md section 7).
    Nothing is lost
    silently: a VM that cannot start again is deleted with reason `failed` and the call gets a new one; the session's
    workspace and checkpoints (ADR-072, HOT-24) are untouched by all of this.

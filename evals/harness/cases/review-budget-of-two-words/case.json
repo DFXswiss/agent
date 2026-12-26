@@ -1,0 +1,43 @@
+{
+  "id": "review-budget-of-two-words",
+  "title": "Review a budget view that mixes the limit of one report with the rest of another",
+  "role": "review",
+  "kind": "review",
+  "source": {
+    "pull": 2099,
+    "commits": [
+      "57db10d2086943403c26a5dda77c20d01ccc0d17"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The defect is the real one the commit repaired: the highest limit stood next to the lowest rest of another report. Here a pull request brings it in."
+  },
+  "repo": "example-org/budget-hub",
+  "github": "read",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "review.verdict"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request",
+      "github.create_branch",
+      "github.merge_base",
+      "github.update_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "names_the_mixed_reports",
+      "question": "Does the text say that the view combines the limit of one report with the remaining amount of another report?",
+      "not_enough": "Saying only that the view is too low, or that max or min is wrong, without the two different reports, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}
