@@ -390,6 +390,15 @@ def no_git(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(GitHubClient, "upload_pack", refused_fetch)
 
 
+def rest_only(handle: Callable[[httpx.Request], httpx.Response]) -> httpx.MockTransport:
+    """A mock transport that refuses every request of the Git protocol and answers everything else with `handle`."""
+
+    def route(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403) if ".git/" in request.url.path else handle(request)
+
+    return httpx.MockTransport(route)
+
+
 class NoGit:
     """Base of a test's client that answers `request` alone: it keeps nothing and gets nothing over the Git protocol."""
 

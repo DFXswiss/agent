@@ -179,7 +179,7 @@ def test_an_apps_rebase_reads_the_upstream_moves_with_workflows_and_a_retry_take
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
     paths = github.paths()
-    assert f"GET /repos/{REPO}/git/ref/heads/main" in paths  # the upstream's tip, read with a token of the upstream
+    assert f"POST /{REPO}.git/git-upload-pack" in paths  # the upstream's tip, read with a token of the upstream
     assert asked_workflows(github)
     narrowed = [body.get("repositories") for body in minted(github)]
     assert ["hello"] in narrowed
@@ -331,7 +331,7 @@ def test_an_apps_rebase_reads_an_upstream_it_is_not_installed_on_with_the_operat
     paths = github.paths()
     assert f"GET /repos/{REPO}/installation" in paths  # asked for the upstream's installation: there is none
     assert ["hello"] not in [body.get("repositories") for body in minted(github)]
-    assert f"GET /repos/{REPO}/git/ref/heads/main" in paths  # read with the fork's token
+    assert f"POST /{REPO}.git/git-upload-pack" in paths  # read with the fork's token
 
 
 # --- the permissions each path needs (ADR-681 section 2) ------------------------------------------------------

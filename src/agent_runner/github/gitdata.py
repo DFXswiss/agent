@@ -65,7 +65,8 @@ class _Open(Exception):
 
 async def refs(github: GitHubClient, repo: str, prefixes: Sequence[str]) -> dict[str, gitwire.Ref]:
     """The refs of `repo` whose names start with one of `prefixes`, as they are now; `Unavailable` otherwise. The
-    request names an object format before the repository's is known: one of SHA-256 refuses SHA-1 and is asked again."""
+    request names an object format before the repository's is known: one of SHA-256 refuses SHA-1 - `git` ends without
+    an answer - and is asked again."""
     from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
 
     for fmt in (gitobj.SHA1, gitobj.SHA256):
@@ -80,10 +81,9 @@ async def refs(github: GitHubClient, repo: str, prefixes: Sequence[str]) -> dict
             with note_kept():
                 await github.upload_pack(repo, gitwire.refs_request(prefixes, fmt), write)
             return gitwire.parse_refs(bytes(raw))
-        except gitwire.FetchRefused as refused:
-            if "object format" not in refused.message:
-                break
-        except (GitHubError, gitwire.WireInvalid, ValueError):
+        except (gitwire.FetchRefused, gitwire.WireInvalid):
+            continue
+        except (GitHubError, ValueError):
             break
     raise Unavailable
 

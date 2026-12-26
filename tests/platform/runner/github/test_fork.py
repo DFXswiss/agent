@@ -33,6 +33,7 @@ from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.subagents import guest_features
 
 from ..sync.fakehub import CONTRACTS
+from . import run10_kit
 from .conftest import PUBLIC, REPO, GitHub
 from .run10_kit import R10, refused, run10, world
 
@@ -78,7 +79,7 @@ def advance(github: GitHub, repo: str, branch: str, files: dict[str, str]) -> st
 
 
 def writes(github: GitHub) -> list[str]:
-    return [path for path in github.paths() if not path.startswith("GET ")]
+    return run10_kit.writes(github.paths())
 
 
 def ok(op: Any, op_type: str) -> dict[str, Any]:
@@ -398,8 +399,10 @@ def test_the_merge_of_a_fork_head_checks_and_writes_in_the_fork(
         # pushed to the fork's side branch: safe to replace; the merged protected file is a blob of the fork
         prepared = ok(await r.run(sid, "github.merge_base", {"repo": REPO, "number": number}), "github.merge_base")
         assert (prepared["head_sha"], prepared["conflicts"]) == (sha, [])
-        assert f"POST /repos/{FORK}/git/blobs" in writes(github)
-        assert not [path for path in writes(github) if path.startswith(f"POST /repos/{REPO}/git")]
+        assert writes(github)[-2:] == [f"POST /{FORK}.git/git-receive-pack"] * 2  # brought and let go (`gitsend.held`)
+        assert not [
+            path for path in writes(github) if path.startswith((f"POST /repos/{REPO}/git", f"POST /{REPO}.git"))
+        ]
         merge = {"repo": REPO, "branch": "work", "message": "Merge main.", "merge": True}
         commit = ok(await r.run(sid, "github.commit", merge), "github.commit")
         mine = github.double.world.repo("octo-user", "hello-mine")

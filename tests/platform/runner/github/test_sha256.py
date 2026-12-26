@@ -25,7 +25,7 @@ from agent_runner.subagents import guest_features
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, TOKEN, GitHub
-from .run10_kit import R10, refused, run10, world
+from .run10_kit import R10, NoGit, refused, run10, world
 from .test_bundle import clone, git, needs_git
 from .test_merge_base import APP, advance
 from .test_merge_base import world as merge_world
@@ -188,7 +188,7 @@ def test_a_blob_answer_is_checked_in_the_format_of_its_id() -> None:
             asyncio.run(merge_base.blob(client, REPO, sha))
 
 
-class TreeAnswers:
+class TreeAnswers(NoGit):
     """A client answering the listing of a commit's tree (`GET /git/trees/{commit}?recursive=1`, ADR-2032) with the
     tree `tree` it resolves to and its `entries`."""
 
@@ -306,7 +306,7 @@ def test_a_bundle_of_a_head_and_a_base_of_two_formats_is_an_invalid_answer(
         sid = await r.session()
         op = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "main", "base": "feature"})
         assert refused(op) == "upstream_error"
-        assert not any(line.endswith("git-upload-pack") for line in r.journal())
+        assert r.scratch() == []
 
     run10(store_dsn, github, tmp_path, body)
 

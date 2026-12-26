@@ -119,9 +119,8 @@ class Ref:
     target: str | None = None
 
 
-def pkt_lines(raw: bytes) -> list[bytes]:
+def pkt_lines(raw: bytes) -> Iterator[bytes]:
     """The lines of a whole pkt-line answer that ends with a flush packet, without their line ends."""
-    found: list[bytes] = []
     at = 0
     while True:
         head = raw[at : at + 4]
@@ -131,15 +130,15 @@ def pkt_lines(raw: bytes) -> list[bytes]:
         if length == 0:
             if at + 4 != len(raw):
                 raise WireInvalid("data after the end")
-            return found
+            return
         if length < 4 or length > MAX_PKT or at + length > len(raw):
             raise WireInvalid("pkt length out of range")
-        found.append(raw[at + 4 : at + length].removesuffix(b"\n"))
+        yield raw[at + 4 : at + length].removesuffix(b"\n")
         at += length
 
 
 def parse_refs(raw: bytes) -> dict[str, Ref]:
-    """The refs of an `ls-refs` answer by name (module docstring)."""
+    """The refs of an `ls-refs` answer by name (module docstring). An `ERR` line ends the answer: no packet follows."""
     found: dict[str, Ref] = {}
     for line in pkt_lines(raw):
         if line.startswith(b"ERR "):
@@ -418,8 +417,6 @@ class _Bases:
         self._trailer = trailer
 
     def keep(self, start: int, kind: int, data: bytes) -> None:
-        if start in self.kept:
-            return
         self.kept[start] = (kind, data)
         self.size += len(data)
         while self.size > BASES_BYTES and len(self.kept) > 1:

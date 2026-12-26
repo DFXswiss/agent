@@ -12,15 +12,15 @@ import shutil
 import subprocess
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
 
 from agent_doubles.github import gitpack
 from agent_doubles.github.objects import Commit, ObjectStore, Signature, TreeEntry
-from agent_runner.github import gitdata, gitobj, gitwire, objects, quota
+from agent_runner.github import gitdata, gitobj, gitsend, gitwire, merge_base, objects, quota
 from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.operations.extensions import CheckFailed
 
 from .test_objects import client
 
@@ -130,7 +130,7 @@ def test_too_many_refs_or_a_name_the_protocol_does_not_take_go_over_rest(monkeyp
     served = Served()
     served.refs = {"refs/heads/main": served.commit()}
     assert served.ask(lambda github: gitdata.tip(github, "o/r", "ü")) is None  # the 404 of REST: there is none
-    assert [isinstance(item, str) for item in served.sent] == [True]
+    assert [isinstance(item, str) for item in served.sent] == [True]  # the name is never sent over the protocol
     monkeypatch.setattr(gitdata, "REFS_LIMIT", 10)
     assert served.ask(lambda github: gitdata.tip(github, "o/r", "main")) is None
     assert len(served.rest) == 2
@@ -219,14 +219,56 @@ def test_a_graph_that_does_not_come_is_unavailable(monkeypatch: pytest.MonkeyPat
             served.ask(lambda github, work=work: work(github, "o/r", two, one))  # type: ignore[misc]
 
 
+def test_a_question_goes_on_until_the_whole_history_is_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gitdata, "DEPTHS", (1, None))
+    served = Served()
+    root = served.commit(time=1)
+    ours, theirs = served.commit(root, time=2), served.commit(served.commit(root, time=3), time=4)
+    assert served.ask(lambda github: gitdata.merge_base(github, "o/r", ours, theirs)) == root
+    assert served.depths == [1, None]
+
+
+def test_two_best_ancestors_stay_open_while_one_may_descend_from_the_other() -> None:
+    """Both sides reach X and Z; a parent of Z is not known, and X may be behind it."""
+
+    def commit(time: int, *parents: str) -> quota.Commit:
+        return quota.Commit("t", parents, time)
+
+    known = {"X": commit(1), "Z": commit(3, "P"), "one": commit(4, "X", "Z"), "two": commit(5, "Z", "X")}
+    with pytest.raises(gitdata._Open):
+        gitdata._common(known, "one", "two")
+    assert gitdata._common({**known, "P": commit(2, "X")}, "one", "two") == "Z"
+
+
+def test_the_known_commits_stay_within_their_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The graph of the repository used least recently goes first; a question goes on with the one it has."""
+    cache = quota.ResponseCache()
+    monkeypatch.setattr(quota, "GRAPH_KEPT", 3)
+    for name, number in (("o/a", 2), ("O/B", 1), ("o/a", 2), ("o/c", 1)):
+        cache.graph(name).update({f"{index}": quota.Commit("t", (), 0) for index in range(number)})
+        cache.trim_graph(name)
+    assert list(cache.graphs) == ["o/a", "o/c"]
+    cache.graph("o/c").update({f"{index}": quota.Commit("t", (), 0) for index in range(9)})
+    cache.trim_graph("o/c")
+    assert cache.graphs == {}
+
+
+def test_histories_without_a_common_commit_have_no_merge_base() -> None:
+    served = Served()
+    one, two = served.commit(time=1), served.commit(time=2)
+    with pytest.raises(CheckFailed) as raised:
+        served.ask(lambda github: merge_base._merge_base(github, "o/r", one, two))
+    assert (raised.value.code, raised.value.message) == ("merge_unsupported", merge_base.NO_HISTORY)
+
+
 def _ancestors(graph: dict[str, quota.Commit], one: str) -> set[str]:
     return {one}.union(*(_ancestors(graph, parent) for parent in graph[one].parents))
 
 
 def test_a_cut_graph_gives_the_right_answer_or_none() -> None:
-    """`_common` against the definition - a common ancestor no other one descends from - over random histories, each also
-    with commits missing: then it is the same answer, or the question stays open."""
-    choose = random.Random(370)  # noqa: S311 - a fixed sequence of cases
+    """`_common` against the definition - a common ancestor no other one descends from - over random histories, each
+    also with commits missing: then it is the same answer, or the question stays open."""
+    choose = random.Random(370)
     opened = answered = 0
     for _ in range(400):
         names = [f"{index:040x}" for index in range(choose.randint(2, 12))]
@@ -292,6 +334,17 @@ def test_the_listings_of_commits_come_with_one_fetch() -> None:
     served.ask(main)
 
 
+def test_an_object_that_is_no_commit_of_git_gives_no_listing() -> None:
+    served = Served()
+    served.raw = lambda _body: gitpack.answer(gitsend.pack([("commit", b"tree x\n"), ("blob", ONE)]))
+
+    async def main(github: GitHubClient) -> None:
+        await gitdata.listings(github, "o/r", ["a" * 40])
+        assert await gitdata.kept(github, "o/r", "a" * 40) is None
+
+    served.ask(main)
+
+
 def test_a_listing_that_does_not_come_whole_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     served = Served()
     one = deep(served)
@@ -327,7 +380,8 @@ def test_a_listing_that_does_not_come_whole_is_not_kept(monkeypatch: pytest.Monk
 def git(*args: str, cwd: Path, data: bytes | None = None, **env: str) -> bytes:
     if shutil.which("git") is None:
         pytest.skip("no git")
-    done = subprocess.run(["git", *args], cwd=cwd, input=data, check=True, capture_output=True, env=os.environ | env)
+    done = subprocess.run(["git", *args], cwd=cwd, input=data, check=False, capture_output=True, env=os.environ | env)
+    assert done.returncode == 0 or b"mismatched object format" in done.stderr, done.stderr
     return done.stdout
 
 
@@ -388,3 +442,13 @@ def test_the_requests_have_the_form_of_the_protocol() -> None:
     for prefixes in ([], ["refs/heads/a b"], ["refs/heads/a\n"]):
         with pytest.raises(ValueError, match="ref prefixes"):
             gitwire.refs_request(prefixes)
+
+
+def test_the_double_refuses_what_github_refuses() -> None:
+    with pytest.raises(gitpack.FetchError, match="filter"):
+        gitpack.limits(gitwire.fetch_request(["a" * 40], filtered="tree:1"))
+    with pytest.raises(gitpack.FetchError, match="needs commands"):
+        gitpack.parse_push(gitwire.FLUSH)
+    lost = gitobj.tree_content([(gitobj.FILE_MODE, "a", "a" * 40)])
+    with pytest.raises(gitpack.FetchError, match="nobody has"):
+        gitpack.unpack(ObjectStore(), gitsend.pack([("tree", lost)]))

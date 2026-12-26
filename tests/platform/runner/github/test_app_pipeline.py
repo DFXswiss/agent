@@ -34,7 +34,7 @@ from ..credentials.identity_kit import ORG_A, IdentityHub, choose, deliver, iden
 from ..credentials.kit import ALICE, WALL, ck, make_record, ms
 from ..operations.kit import TASK, WG
 from .conftest import OTHER_TOKEN, PUBLIC, REPO, GitHub
-from .run10_kit import R10, refused, run10, world
+from .run10_kit import R10, refused, rest_only, run10, world
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(
@@ -456,7 +456,7 @@ def mock_client(answer: Callable[[httpx.Request], httpx.Response]) -> GitHubClie
         wall=lambda: 0.0,
         sleep=asyncio.sleep,
         gate=RateGate(),
-        transport=httpx.MockTransport(answer),
+        transport=rest_only(answer),
     )
 
 
