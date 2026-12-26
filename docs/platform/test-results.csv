@@ -21,11 +21,11 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-26T16:51:30Z,140.181,2,pass,
+hub/agents,2026-12-26T20:18:51Z,261.804,4,fail,
 
 hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
-hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
+hub/attention,2026-12-26T20:16:43Z,164.876,4,fail,2027-01-10T00:00:00Z
 
 hub/audit,2026-12-26T19:41:53Z,153.826,4,pass,
 
@@ -109,7 +109,7 @@ hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
 hub/evaluation and glance,2026-12-25T11:53:56Z,144.199,4,pass,
 
-hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
+hub/failover,2026-12-26T20:15:02Z,169.977,4,fail,2027-01-10T00:00:00Z
 
 hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
@@ -171,7 +171,7 @@ hub/operations: records,2026-12-26T18:31:59Z,386.834,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-26T18:25:40Z,436.016,2,fail,2027-01-10T00:00:00Z
 
-hub/orchestration,2026-12-26T19:34:31Z,201.704,4,pass,
+hub/orchestration,2026-12-26T20:12:53Z,157.162,4,pass,
 
 hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
 

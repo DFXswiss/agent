@@ -13,6 +13,9 @@
     "(user_id, event_at, task_id) WHERE ((ended_at IS NULL) AND (event_at IS NOT NULL))",
     "(user_id, since DESC, task_id) WHERE (ended_at IS NULL)"
   ],
+  "closed": [
+    ["event", ["idle", "question", "failed", "stopped"]]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

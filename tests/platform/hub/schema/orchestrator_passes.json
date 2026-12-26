@@ -14,13 +14,21 @@
     ["last_at", "timestamp with time zone"],
     ["last_session", "uuid"]
   ],
-  "primary_key": ["user_id"],
-  "unique": [],
-  "indexes": [],
+  "unique": [
+    "pass_id) WHERE (pass_id IS NOT NULL",
+    "last_pass) WHERE (last_pass IS NOT NULL"
+  ],
+  "closed": [
+    ["cause", ["schedule", "event"]],
+    ["last_cause", ["schedule", "event"]]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the schedule, the open and the last pass of the user's hosted orchestrator (migration 20261226180220_orchestrator_passes)"
+    ],
+    "unique": [
+      "the pass a device reports, and the repeat of a report (migration 20261226180220_orchestrator_passes)"
     ],
     "writer": ["never deleted (E-66, migration 20261226180220_orchestrator_passes)"]
   }
