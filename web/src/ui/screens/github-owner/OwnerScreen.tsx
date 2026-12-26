@@ -336,6 +336,13 @@ function ListFacts(props: { page: OwnerPage; repo: OwnerRepo; list: ListName; fi
   );
 }
 
+/** The branches in the order a change takes to production, then every other one by name. */
+const FLOW = ['develop', 'staging', 'main'];
+function inFlow(branches: OwnerRepo['branches']): OwnerRepo['branches'] {
+  const place = (name: string) => (FLOW.includes(name) ? FLOW.indexOf(name) : FLOW.length);
+  return [...branches].sort((a, b) => place(a.name) - place(b.name) || a.name.localeCompare(b.name));
+}
+
 function RepoCard({ page, repo, now }: { readonly page: OwnerPage; readonly repo: OwnerRepo; readonly now: number }) {
   const { t } = useI18n();
   const name = bareName(repo.repo);
@@ -353,7 +360,7 @@ function RepoCard({ page, repo, now }: { readonly page: OwnerPage; readonly repo
       <dl className="flex min-w-0 flex-col gap-3 px-4 pb-4">
         <Pulls org={page.org} repo={repo} />
         <Facts label={t('github-owner.ci')} testId="github-owner.ci">
-          {repo.branches.map((branch) => (
+          {inFlow(repo.branches).map((branch) => (
             <span key={branch.name} className="inline-flex items-center gap-2" data-branch={branch.name}>
               {branch.name}
               <StateLabel label={t(`github-owner.ci.${branch.ci}`)} tone={CI_TONE[branch.ci]} code={branch.ci} />

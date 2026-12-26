@@ -144,7 +144,7 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   return { status, loadMore };
 }
 
-/** How many rows match, and which repositories have no list or none that is up to date. */
+/** How many rows match while not every one is loaded, and which repositories have no list or none that is up to date. */
 function Intro({ page }: { readonly page: EntryPage }) {
   const { t } = useI18n();
   const count = useCount();
@@ -162,7 +162,8 @@ function Intro({ page }: { readonly page: EntryPage }) {
   );
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm text-gray-700">
-      {page.total !== null && (
+      {/* with every row loaded the list names its number itself */}
+      {page.total !== null && page.next !== null && (
         <p role="status" data-testid="github-owner.entries.total" data-total={page.total}>
           {count('github-owner.entries.total', page.total, true).replace('{branch}', page.branch)}
         </p>

@@ -118,6 +118,19 @@ describe('the overview', () => {
     expect(within(card).getByRole('link', { name: /12/ })).toHaveAttribute('href', `${PATH}/ignored?org=${t.org}`);
   });
 
+  it('shows the branches in the order of the release flow, then the others by name', async () => {
+    const branches = ['main', 'zeta', 'staging', 'alpha', 'develop'].map((name) => ({ name, ci: 'success' }));
+    mount(await world(page({ repos: [repo({ branches })] })), SCREEN, PATH);
+    const ci = await screen.findByTestId('github-owner.ci');
+    expect([...ci.querySelectorAll('[data-branch]')].map((item) => item.getAttribute('data-branch'))).toEqual([
+      'develop',
+      'staging',
+      'main',
+      'alpha',
+      'zeta',
+    ]);
+  });
+
   it('calls the time of an ignored endpoint neither good nor bad, as the hub does not judge it', async () => {
     const slow = entry({ list: 'response-times', state: 'ignored', duration: 185.5, result: null, slow: false });
     mount(await world(page({ ignored: [slow] })), SCREEN, PATH);
@@ -224,6 +237,9 @@ describe('the lists', () => {
     expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('first');
     fireEvent.click(screen.getByRole('button', { name: /more/i }));
     await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
+    // the whole list is there: it names its number itself, and the page does not say it a second time
+    expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
+    expect(screen.getByText('2 entries')).toBeInTheDocument();
     expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('older than 72 hours');
   });
 
