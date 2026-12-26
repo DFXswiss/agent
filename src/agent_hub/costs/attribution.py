@@ -4,12 +4,12 @@ Every task belongs to exactly one person, from stored data only (a change of the
 the next read; nothing that can change is copied):
 
 1. the assignee (`task.assignee_id`);
-2. else the person who opened the task: for a task captured by `person.request` (`task.request_operation_id` set) its
-   owner, for every other task the author of its first `task.meta` written by a user or an agent, in the receipt order
-   of the task's own workgroup (`scope_seq`; the creator rule of ADR-715, `agent_hub.sessions.starts`). That author
-   never changes and is kept with the task (`task.opener_id`, migration `20261226141110_task_opener`): written when the
-   task is created, for older tasks by the job `costs.openers` (`agent_hub.costs.openers`). A task without it has its
-   event looked up;
+2. else the person who opened the task: for a task captured by `person.request` or `task.capture`
+   (`task.request_operation_id` set) its owner, for every other task the author of its first `task.meta` written by a
+   user or an agent, in the receipt order of the task's own workgroup (`scope_seq`; the creator rule of
+   ADR-715, `agent_hub.sessions.starts`). That author never changes and is kept with the task (`task.opener_id`,
+   migration `20261226141110_task_opener`): written when the task is created, for older tasks by the job
+   `costs.openers` (`agent_hub.costs.openers`). A task without it has its event looked up;
 3. else the task's owner (`task.owner_id`, never null) - so there is no group "unknown".
 
 Each of the three is taken as the person it acts for (`responsible`, `agent_hub.agents.store.acting_user`): an agent
