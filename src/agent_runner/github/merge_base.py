@@ -826,9 +826,7 @@ async def fill(
     return source
 
 
-async def _contents(
-    github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store
-) -> str:
+async def _contents(github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store) -> str:
     """`fill` with the base's archive first (what is missing is mostly what the base changed), then the head's."""
     commits = (data["base_sha"], data["head_sha"])
     try:

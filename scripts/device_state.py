@@ -47,7 +47,7 @@ PROCESSES = ("/bin/ps", "-axo", "user=,comm=")
 ACCOUNTS = ("/usr/bin/dscl", ".", "-list", "/Users")
 MOUNTS = ("/sbin/mount",)
 OWN = frozenset({"ps", "sudo", "sshd", "sshd-session", "bash", "zsh", "sh", "python3", "Python"})
-"""Programs of the reading itself, left out for root and the account that signed in (never for the runner's accounts)."""
+"""Programs of the reading itself, left out for root and the account that signed in, never for the runner's accounts."""
 
 Run = Callable[[Sequence[str]], bytes]
 

@@ -11,7 +11,9 @@ every golden of the store that is
   yet when it fills the pool, and it is done long before the next pass,
 
 so a device keeps one golden and those its VMs still use (rule E-96, amendment of 2026-12-26). The golden before is no
-way back: nothing makes a retired golden `ready` again, a way back builds the former release's golden. And nothing at all while a release runs: an image build, adoption or retire holds the store's build lock
+way back: nothing makes a retired golden `ready` again, a way back builds the former release's golden.
+
+Nothing at all is removed while a release runs: an image build, adoption or retire holds the store's build lock
 (`golden.BUILD_LOCK`), or a row is `building`. The lock is only probed (taken and given back at once), so a build that
 starts meanwhile is never refused `image_busy` because of the clean-up; such a build cannot make a removal wrong (it
 retires only the golden that was current at the probe, which is kept, and it never names an older one again).

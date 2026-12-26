@@ -399,7 +399,8 @@ def _instance(rig: Rig, name: str) -> None:
 
 def test_superseded_images_are_retired_and_only_the_newest_stays(runner_dsn: str, rig: Rig) -> None:
     """HOT-60 review, KONZEPT E-96: after a build a device keeps one work image, however many were built; the older ones
-    lose instance, disk and clone template and are `retired` (oldest first). An image already retired and a name outside the runner's prefix are handled too."""
+    lose instance, disk and clone template and are `retired` (oldest first). An image already retired and a
+    name outside the runner's prefix are handled too."""
     assert migrate(runner_dsn).status == "applied"
     names = [f"{PREFIX}wimg-{letter}" for letter in "abcde"]
     foreign = "other-wimg-x"
