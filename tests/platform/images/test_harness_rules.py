@@ -594,8 +594,13 @@ def test_every_mode_of_the_catalogue_has_its_brief(text: str) -> None:
 
 
 def test_the_operation_list_is_the_contract_index() -> None:
+    """The list offers every type of the contract but the two questions, which stay there only so that an older runner
+    reads the refusal (ADR-2911)."""
     index = json.loads((REPO_ROOT / "contracts" / "ops" / "INDEX.json").read_text(encoding="utf-8"))
-    assert [entry["type"] for entry in index["types"]] == list(SPEC_OPERATIONS)
+    types = [entry["type"] for entry in index["types"]]
+    refused = ["human.question", "human.approval"]
+    assert [name for name in types if name in refused] == refused
+    assert [name for name in types if name not in refused] == list(SPEC_OPERATIONS)
 
 
 @pytest.mark.parametrize("operation", list(SPEC_OPERATIONS))
