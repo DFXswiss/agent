@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.measuring import repositories
+from agent_hub.measuring import repositories, rules
 
 ENTRY = {"repo": "DFXswiss/agent", "endpoints_per_vm": 20, "seconds_per_endpoint": 30}
 
@@ -36,6 +36,7 @@ def test_an_entry_names_a_repository_or_its_alias() -> None:
         {"repositories": [{**ENTRY, "alias": "agent"}]},
         {"repositories": [{**ENTRY, "repo": "invented-org/unknown"}]},
         {"repositories": [{**ENTRY, "endpoints_per_vm": 0}]},
+        {"repositories": [{**ENTRY, "endpoints_per_vm": rules.MAX_ROWS + 1}]},
         {"repositories": [{**ENTRY, "seconds_per_endpoint": True}]},
         {"repositories": [ENTRY, ENTRY]},
     ],

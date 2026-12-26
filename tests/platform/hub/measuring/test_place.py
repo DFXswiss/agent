@@ -307,13 +307,17 @@ def test_a_stop_takes_the_vm_from_its_device(scene: Moves) -> None:
 
 
 def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
-    """A run of 2,000 rows in one VM; a statement over 100 ms fails every hub test."""
+    """A run of 2,000 rows, as many per VM as one may have; a statement over 100 ms fails every hub test."""
     rows = [("response-times", f"GET /v1/{number}") for number in range(2000)]
-    run_of(scene, store.Planned(rules.TIME, 2, 60, tuple(rows)))
-    assert placed(scene) == 1
-    device, job = host(scene)
-    assert len(start(scene, device, job)["rows"]) == 2000
-    assert end(scene, device, job, rows=[line(row) for row in rows])
+    batches = [rows[at : at + rules.MAX_ROWS] for at in range(0, len(rows), rules.MAX_ROWS)]
+    run_of(scene, *(store.Planned(rules.TIME, 2, 60, tuple(batch)) for batch in batches))
+    for _ in range(len(batches) // 2):
+        assert placed(scene) == 2  # one alone on each device
+        for device in (scene.short, scene.room):
+            [job] = listed(scene, device)
+            measured = [(row["list"], row["entry"]) for row in start(scene, device, job)["rows"]]
+            assert len(measured) == rules.MAX_ROWS
+            assert end(scene, device, job, rows=[line(row) for row in measured])
     assert placed(scene) == 1
     device, job = host(scene)
     assert len(start(scene, device, job)["results"]) == 2000

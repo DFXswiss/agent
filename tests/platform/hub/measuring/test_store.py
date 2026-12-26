@@ -329,9 +329,13 @@ def test_a_whole_night_of_one_repository_is_planned_and_stopped(writer: psycopg.
     """The size of the largest repository of today, doubled; a statement over 100 ms fails every hub test."""
     tests = [store.Planned(rules.TEST, 4, number, (("test-results", f"run {number}"),)) for number in range(500)]
     times = [("response-times", f"GET /v1/{number}") for number in range(1500)]
+    batches = [tuple(times[at : at + rules.MAX_ROWS]) for at in range(0, len(times), rules.MAX_ROWS)]
     run_id = begin(writer, repo).run_id
-    assert plan(writer, run_id, [*tests, store.Planned(rules.TIME, 1, 1000, tuple(times))])
-    assert store.finished(writer, take(writer), [report(row) for row in times], NOW)
+    assert plan(writer, run_id, [*tests, *(store.Planned(rules.TIME, 1, 1000, batch) for batch in batches)])
+    for _ in batches:
+        placement = take(writer)
+        rows = store.open_rows(writer, placement.job_id)
+        assert store.finished(writer, placement, [report(row) for row in rows], NOW)
     assert len(store.results(writer, run_id)) == 1500
     for _ in range(100):
         take(writer)

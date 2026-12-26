@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import batched
 from typing import Any
 from uuid import UUID
 
@@ -422,28 +423,30 @@ def _set(connection: Connection, run_id: UUID, state: str, reason: str | None, n
 
 
 def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Sequence[Planned], now: datetime) -> None:
-    ids = [uuid7() for _ in jobs]
-    connection.execute(
-        "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, cores, seconds, waits_since)"
-        " SELECT n.id, %s, %s, n.kind, 'waiting', n.cores, n.seconds, %s"
-        " FROM unnest(%s::uuid[], %s::text[], %s::int[], %s::float8[]) AS n(id, kind, cores, seconds)",
-        (
-            org_id,
-            run_id,
-            now,
-            ids,
-            [job.kind for job in jobs],
-            [job.cores for job in jobs],
-            [job.seconds for job in jobs],
-        ),
-    )
-    rows = [(job_id, *row) for job_id, job in zip(ids, jobs, strict=True) for row in job.rows]
-    connection.execute(
-        "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id)"
-        " SELECT %s, %s, n.list, n.entry, n.job_id FROM unnest(%s::uuid[], %s::text[], %s::text[])"
-        " AS n(job_id, list, entry)",
-        (org_id, run_id, [row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows]),
-    )
+    """The VMs of a run and their rows, `rules.MAX_ROWS` per statement."""
+    placed = [(uuid7(), job) for job in jobs]
+    for some in batched(placed, rules.MAX_ROWS):
+        connection.execute(
+            "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, cores, seconds, waits_since)"
+            " SELECT n.id, %s, %s, n.kind, 'waiting', n.cores, n.seconds, %s"
+            " FROM unnest(%s::uuid[], %s::text[], %s::int[], %s::float8[]) AS n(id, kind, cores, seconds)",
+            (
+                org_id,
+                run_id,
+                now,
+                [ident for ident, _job in some],
+                [job.kind for _ident, job in some],
+                [job.cores for _ident, job in some],
+                [job.seconds for _ident, job in some],
+            ),
+        )
+    for rows in batched(((ident, *row) for ident, job in placed for row in job.rows), rules.MAX_ROWS):
+        connection.execute(
+            "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id)"
+            " SELECT %s, %s, n.list, n.entry, n.job_id FROM unnest(%s::uuid[], %s::text[], %s::text[])"
+            " AS n(job_id, list, entry)",
+            (org_id, run_id, [row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows]),
+        )
 
 
 def _advance(connection: Connection, run: Run, now: datetime) -> None:

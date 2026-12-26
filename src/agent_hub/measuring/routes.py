@@ -39,6 +39,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.measuring import orders, plan, read, settings, store
+from agent_hub.measuring.rules import MAX_ROWS
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
 from agent_hub.stream.publish import hint
@@ -95,7 +96,7 @@ class JobEnd(Closed):
     placement: Annotated[StrictInt, Field(ge=1)]
     outcome: Literal["done", "refused", "lost"]
     reason: Reason | None = None
-    rows: Annotated[list[JobRow], Field(max_length=5000)] = Field(default_factory=list)
+    rows: Annotated[list[JobRow], Field(max_length=MAX_ROWS)] = Field(default_factory=list)
     files: Annotated[list[JobFile], Field(max_length=2)] = Field(default_factory=list)
 
 

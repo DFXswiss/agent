@@ -208,7 +208,8 @@
   },
   "src/agent_hub/measuring/rules.py": {
    "MAX_LINE_BYTES": "size",
-   "MAX_LOSSES": "retry"
+   "MAX_LOSSES": "retry",
+   "MAX_ROWS": "size"
   },
   "src/agent_hub/measuring/place.py": {
    "MAX_WAITING": "page"

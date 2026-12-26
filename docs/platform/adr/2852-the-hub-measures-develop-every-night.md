@@ -25,6 +25,7 @@ Built in steps: the state of a run, its start and stop by hand and the placement
 2. The hub's clock starts at most one run per repository and night, a person any number after each other.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and a last one enters the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
+   One VM renews at most 200 rows, so that its report stays below 100 ms ([E-87](../KONZEPT.md#e-87)).
    The VM that enters the results is placed first, then the longest job.
 4. The repository's own scripts run, measure and enter.
    The hub keeps the line a script printed for a row and gives it back to the script that enters it; it knows no format of a repository beyond that.

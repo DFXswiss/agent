@@ -27,6 +27,8 @@ NOTHING_MEASURED = "nothing_measured"
 """The reason of a run without a single result: it opens no pull request."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
+MAX_ROWS = 200
+"""The most rows of one VM, and of one statement that writes rows: so a report stays below 100 ms (ADR-1191)."""
 NOT_STARTED = timedelta(minutes=15)
 """A device that did not start a VM placed on it within this time gives it back."""
 OFFLINE = timedelta(minutes=15)
