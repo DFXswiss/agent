@@ -79,12 +79,19 @@ export const STEP_WORDS: Readonly<Record<string, string>> = {
   'POST /v1/orgs/{org}/invites': 'org-admin',
 };
 
-/** The catalog key of a request's step (`STEP_WORDS`), undefined when it has none. A request that makes an admin says so
- *  on every route: the log route also takes the confirmation of an organization. */
-export const stepWords = (row: StepConfirmation): string | undefined =>
-  row.fields.some(([name, value]) => name === 'makes_admin' && value === true)
-    ? 'org-admin'
-    : STEP_WORDS[`${row.method} ${row.route}`];
+/** The routes on which a request can make an admin, and the fields the hub itself adds there (`orgs.appoint.SHOWN`).
+ *  These routes refuse a body field they do not know; on any other route a field of such a name comes from the request
+ *  and decides nothing, so it is not shown and never names the step. */
+const ADMIN_STEPS: ReadonlySet<string> = new Set(['POST /v1/orgs/{org}/log', 'POST /v1/orgs/{org}/invites']);
+const ADMIN_FIELDS: ReadonlySet<string> = new Set(['account', 'makes_admin']);
+
+/** The catalog key of a request's step (`STEP_WORDS`), undefined when it has none. The log route takes the confirmation
+ *  of an organization and an entry that makes an admin: `makes_admin` tells them apart. */
+export function stepWords(row: Pick<StepConfirmation, 'method' | 'route' | 'fields'>): string | undefined {
+  const step = `${row.method} ${row.route}`;
+  const admin = ADMIN_STEPS.has(step) && row.fields.some(([name, value]) => name === 'makes_admin' && value === true);
+  return admin ? 'org-admin' : STEP_WORDS[step];
+}
 
 const time = (value: unknown): number | null => {
   if (typeof value !== 'string') return null;
@@ -111,7 +118,9 @@ export function parseConfirmations(answer: unknown): StepConfirmation[] {
       expiresAt === null
     )
       continue;
-    found.push({ id, agentId, method, route, target, fields: fieldsOf(row.fields), createdAt, expiresAt });
+    const admin = ADMIN_STEPS.has(`${method} ${route}`);
+    const fields = fieldsOf(row.fields).filter(([name]) => admin || !ADMIN_FIELDS.has(name));
+    found.push({ id, agentId, method, route, target, fields, createdAt, expiresAt });
   }
   return found;
 }

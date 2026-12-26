@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
+import { stepWords } from '../../src/core/account/stepConfirmations';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore } from '../../src/core/store';
@@ -161,6 +162,26 @@ describe('the confirmations section', () => {
     expect(role).toHaveTextContent(`${EN.t('confirmations.field.account')}${account}`);
     expect(invite).not.toHaveTextContent(EN.t('confirmations.field.account'));
     expect(trust).toHaveTextContent(EN.t('confirmations.step.org-trust'));
+  });
+
+  it('names every other step by its method and route, whatever fields its body carries', async () => {
+    const fields = { makes_admin: true, account: '0193d5c4-8f00-7000-8000-000000000008', other: true };
+    const rows = [
+      { ...KNOWN, route: '/v1/me/agents/{agent_id}', target: `/v1/me/agents/${KNOWN.agent_id}`, fields },
+      { ...UNKNOWN, fields },
+    ];
+    mountSection({ 'GET /v1/me/step-confirmations': { confirmations: rows, cut: false } });
+    const items = await screen.findAllByTestId('confirmations.item');
+    expect(items[0]).toHaveTextContent(EN.t('confirmations.step.agent-revoke'));
+    expect(items[1]).toHaveTextContent('DELETE /v1/me/other');
+    for (const item of items) {
+      expect(item).not.toHaveTextContent(EN.t('confirmations.step.org-admin'));
+      expect(item).not.toHaveTextContent(EN.t('confirmations.field.makes_admin'));
+      expect(item).not.toHaveTextContent(EN.t('confirmations.field.account'));
+      expect(item).toHaveTextContent(`other${EN.t('confirmations.value.yes')}`);
+    }
+    const bare = { method: 'DELETE', route: '/v1/me/agents', fields: [['makes_admin', true] as const] };
+    expect(stepWords(bare)).toBe('agents-revoke');
   });
 
   it('confirms one request with a fresh passkey assertion and reads the list again', async () => {

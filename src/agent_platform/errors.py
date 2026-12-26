@@ -627,10 +627,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
     ),
     ("hub_refused", "human_only"): (
-        "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
+        "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
+        "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
         "organization that holds it for one, and shows its password only to the person's own identity, never to an "
-        "agent. A session also makes nobody an admin of an organization where the person cannot confirm it with a "
-        "passkey. The user runs the command with this tool signed in as the user (for the password `agent-platform "
+        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
         "credentials reveal-kas --org <org_id>`)."
     ),
     ("hub_refused", "kas_takeover_running"): (

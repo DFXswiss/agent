@@ -2744,8 +2744,8 @@ Only an admin of the organization moves it (for a user who is none, `move-kas` i
 it, the row's and `own_kas`'s, follows one rule: for an admin `move-kas --org <org>`, for a user who is none an admin's
 `set-kas` and then `credentials delete --kind kas`, in either case after `credentials rotate --force` when a replaced
 agent of your user wrote it.
-With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
-organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
+With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else the team organization
+the rule below takes); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
 Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
 Without `--org` the commands take only a team organization your user joined itself: the only one (whatever its role
 there), among several the only one your user is an admin of, never the private organization; `kas_org_missing` - no team
