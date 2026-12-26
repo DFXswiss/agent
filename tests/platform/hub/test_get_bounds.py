@@ -101,6 +101,8 @@ BOUNDS: dict[str, str] = {
     # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
     "/v1/orgs/{org}/github/{owner}": "capped:10",
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
+    # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
+    "/v1/orgs/{org}/release-reviews": "capped:10",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting

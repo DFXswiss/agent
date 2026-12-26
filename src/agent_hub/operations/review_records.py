@@ -149,6 +149,7 @@ from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
 from agent_hub.pulls import signals as pull_signals
 from agent_hub.records import hub_records, kinds, lists, outside, outside_light, review, store
+from agent_hub.release import review_runs
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -369,6 +370,11 @@ class Decision:
     todo_task: UUID | None = None
     """The task whose list the `task_todo` findings of an accepted review record open (`review.todo_task_of`), held
     since the decision; None when none opens a to-do (module docstring, "To-dos from findings")."""
+    run: review_runs.Run | None = None
+    """The review a person started whose result the release record is (`agent_hub.release.review_runs`), held."""
+    slotless: bool = False
+    """The dedupe slot does not decide the registration (`agent_hub.operations.dedupe`): the comment of a started
+    review's task, which the review itself keeps to one result (`agent_hub.operations.release_records`)."""
 
 
 def misplaced(operation_type: str, local_check: str, named: Mapping[str, object | None]) -> str | None:
@@ -697,7 +703,9 @@ def record(
     the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed, and the
     signal `pulls.recorded` puts the pull request into the reader's queue when its review row was written; nothing
     compares it with a review comment. A record of another kind writes its row alone (`store.insert_record`)
-    and decides nothing; a session's notice record (H3h) is one statement (`hub_records.SessionNotice.store`)."""
+    and decides nothing, but the release record of a review a person started (`Decision.run`) is that review's result
+    and sends the frame `pulls` as well; a session's notice record (H3h) is one statement
+    (`hub_records.SessionNotice.store`)."""
     if decision is None:
         return
     if decision.notice is not None:
@@ -706,7 +714,18 @@ def record(
     if decision.record is None:
         return
     if decision.record.kind != "review":
-        store.insert_record(connection, decision.record)
+        kept = store.insert_record(connection, decision.record).record
+        if decision.run is not None and kept.release is not None and kept.session is not None:
+            review_runs.finish(
+                connection,
+                decision.run,
+                passed=kept.release.outcome == "pass",
+                findings=kept.release.findings,
+                record=kept.id,
+                session=kept.session,
+                now=now,
+            )
+            effects.org_frame(kept.org, frames.FRAME, {"org_id": str(kept.org)})
         return
     # the review record with the to-dos of its findings (`records.review.store_review`): while findings open to-dos
     # (`review.classes`) the task the registration held (`todo_task`, None when no finding opens a to-do) and the

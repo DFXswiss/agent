@@ -955,6 +955,8 @@ GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,3.0,2026-12-26T10:19:07.319Z,
 
+GET /v1/orgs/{org}/release-reviews,0,0,
+
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 
 GET /v1/orgs/{org}/repo-overview,3.1,2026-12-26T11:02:53.913Z,

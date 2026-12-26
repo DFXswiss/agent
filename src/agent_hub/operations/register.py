@@ -118,10 +118,13 @@ registration runs in one transaction:
      `params_invalid` and its reason when the facts name neither a close nor a login (`notice_facts`) or the session's
      task has no link of the pull request (`not_worker`); for `not_core` and `not_kept` it is accepted as without the
      field and answers that reason; an accepted one stores the record (step 5) and answers `notice_record: {accepted:
-     true}`. H3f (release), while `pull_records` and `pull_records_release` are on, decides the release record a
-     `github.comment` names in `release_record` (`agent_hub.operations.release_records`): refused with `params_invalid`
-     and its reason, accepted with `release_record: {accepted: true, post}` - `post` false while `records_decide` is on,
-     then the device posts no comment - or with `{refused: not_core|not_kept}` and the comment posted as before.
+     true}`. H3f (release) decides the `github.comment` of the task of a review a person started
+     (`agent_hub.operations.release_records`, `agent_hub.release.review_runs`): the release record its main session
+     names in `release_record` is stored as the review's result and answers `release_record: {accepted: true, post:
+     false}`, so the device posts no comment; every other comment of the task is refused with `params_invalid` and its
+     reason; none of them asks or takes a dedupe slot (H5/H6). While `pull_records` and `pull_records_release` are
+     on, a `github.comment` of any other task that names one is refused with its reason, or accepted with `{refused:
+     not_core|not_kept}` and posted as before.
      A visual review record (`visual_record` of a `review.verdict`, the kind `visual_review`) is decided as a review
      record without `review_recorded` while `pull_records` and `pull_records_visual_review` are on, and with
      `records_decide` on as well answers `review_record: {accepted: true, decides: true}`; a `github.comment` that
@@ -1428,9 +1431,21 @@ def _record_decision(
     record with the runner version read here), H3h (`notice_records.decide_for`, a session's notice record) and H3f
     (release) (`release_records.decide`, a release record) and H3f of the kind `visual_review`
     (`review_records.decide_visual`, `review_records.decide_comment`), each only while its kind is on
-    (`agent_hub.records.kinds`); None when it names none or its kind is off."""
+    (`agent_hub.records.kinds`); None when it names none or its kind is off. H3f (release) comes first and decides
+    every `github.comment` of the task of a started review, whatever it names and whatever the switches say."""
     org, wg, session = task.org_id, task.wg_id, parent.id
     deciders: tuple[Callable[[], review_records.Decision | None], ...] = (
+        lambda: release_records.decide(
+            connection,
+            request.type,
+            request.release_record,
+            switches=switches,
+            org=org,
+            task=task.id,
+            session=session,
+            main=parent.depth == 0,
+            now=now,
+        ),
         lambda: review_records.decide(
             connection,
             request.type,
@@ -1461,17 +1476,6 @@ def _record_decision(
             request.notice_record,
             switches=switches,
             org=org,
-            task=task.id,
-            session=session,
-            now=now,
-        ),
-        lambda: release_records.decide(
-            connection,
-            request.type,
-            request.release_record,
-            switches=switches,
-            org=org,
-            wg=wg,
             task=task.id,
             session=session,
             now=now,
@@ -1602,7 +1606,7 @@ def _decide(
     if refused is not None:
         return refused[0], refused[1], None, False
     held = None
-    if request.dedupe is not None:
+    if request.dedupe is not None and not (recorded is not None and recorded.slotless):
         slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
         held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
     if held is not None:

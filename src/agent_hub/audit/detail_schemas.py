@@ -2540,6 +2540,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_release",
                         "stale_head",
                         "not_preparer",
+                        "record_required",
+                        "not_started",
                         "release_recorded",
                     ],
                 }
@@ -3290,6 +3292,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["pull", "head", "count", "checks", "part", "parts", "role", "rules_read_at"],
     },
+    "pr.release_review_run": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["started", "passed", "failed", "ended"]}],
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "type": [{"type": "string", "enum": ["release_review", "security_review"]}],
+            "reason": [
+                {"type": "string", "enum": ["task_closed", "session_failed", "session_stopped", "session_idle"]},
+                {"type": "null"},
+            ],
+            "findings": [{"type": "integer", "minimum": 0, "maximum": 1000}, {"type": "null"}],
+        },
+        "required": ["event", "pull", "type", "reason", "findings"],
+    },
     "pr.same": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3470,6 +3485,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
+    "read.org.release_reviews": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
     "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},

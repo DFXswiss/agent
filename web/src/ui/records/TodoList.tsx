@@ -39,6 +39,7 @@ import {
   finishTodo,
   readPull,
   reopenTodo,
+  REVIEW_RUNNING,
   TODO_REASONS,
   todoErrorReason,
   type TodoRow,
@@ -103,10 +104,12 @@ export const todoAttributes = (item: Item) => ({
 /** The words of a refused write: a reason of the hub with words of its own, else the error catalog's title. */
 function useWriteError(): (code: string) => string {
   const { t, error } = useI18n();
-  return (code) =>
-    (TODO_REASONS as readonly string[]).includes(code) || code === 'pull_address_invalid'
+  return (code) => {
+    if (code === REVIEW_RUNNING) return t('task.review_running');
+    return (TODO_REASONS as readonly string[]).includes(code) || code === 'pull_address_invalid'
       ? t(`records.reason.${code}`)
       : error(code).title;
+  };
 }
 
 type Translate = ReturnType<typeof useI18n>['t'];

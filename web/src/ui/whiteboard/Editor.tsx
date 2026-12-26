@@ -2,8 +2,9 @@
 // checkbox "Notify participants" (`notify:true`, 03-api.md section 4.9). The new entry is the board's inline form of the
 // DFX Work design ("New entry", no Cancel); an entry being edited has Cancel. Save is possible with 1–65 536 characters;
 // a failure shows the catalog message and keeps the text (a retry re-sends the same sealed event).
+// A task that is a running review of a release takes no entry; the hub's refusal says so in a sentence of its own.
 import { useId, useState } from 'react';
-import { sendErrorCode } from '../../core/tasks/send';
+import { isReviewRunning, sendErrorCode } from '../../core/tasks/send';
 import { validText } from '../../core/whiteboards/project';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../screens/task/look';
@@ -26,14 +27,14 @@ export function Editor({ initial, withNotify, onSave, onCancel, label, labelTest
   const [text, setText] = useState(initial);
   const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ readonly code: string; readonly review: boolean } | null>(null);
   const save = async () => {
     setBusy(true);
-    setCode(null);
+    setFailed(null);
     try {
       await onSave(text, notify);
     } catch (failure) {
-      setCode(sendErrorCode(failure));
+      setFailed({ code: sendErrorCode(failure), review: isReviewRunning(failure) });
       setBusy(false);
     }
   };
@@ -70,9 +71,11 @@ export function Editor({ initial, withNotify, onSave, onCancel, label, labelTest
           {t('whiteboard.editor.notify')}
         </label>
       )}
-      {code !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="whiteboard.editor.error" data-code={code}>
-          {t('whiteboard.editor.failed', { reason: error(code).title })}
+      {failed !== null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="whiteboard.editor.error" data-code={failed.code}>
+          {failed.review
+            ? t('task.review_running')
+            : t('whiteboard.editor.failed', { reason: error(failed.code).title })}
         </p>
       )}
       <div className="flex gap-2">

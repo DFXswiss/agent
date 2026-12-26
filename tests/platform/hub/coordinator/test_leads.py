@@ -115,6 +115,23 @@ def test_only_an_open_pull_request_of_an_open_task_in_a_core_repository_is_led(o
     assert _modes(ops, task) == []
 
 
+def test_a_running_review_of_a_release_is_never_led(ops: Ops) -> None:
+    """The driver of the mode writes prompts, and nobody puts words into a running review; once it has ended its task is
+    one like every other."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    ops.desk.execute(
+        "INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha,"
+        " from_sha, person_id, state, created_at, updated_at)"
+        " VALUES (%s, %s, %s, %s, 7, 'release_review', 'main', %s, %s, %s, %s, 'running', now(), now())",
+        *(task, ops.desk.org, ops.desk.wg, repo, "e" * 40, "f" * 40, "e" * 40, ops.scene.writer.id),
+    )
+    assert _enrol(ops) == 0
+    assert _modes(ops, task) == []
+    ops.desk.execute("UPDATE hub.release_review_run SET state = 'ended', reason = 'session_idle'")
+    assert _enrol(ops) == 1
+
+
 def test_a_task_another_transaction_holds_is_left_for_the_next_pass(ops: Ops) -> None:
     task, _session_id = ops.session()
     _pull(ops, task)

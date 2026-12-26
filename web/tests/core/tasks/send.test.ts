@@ -26,6 +26,7 @@ import {
   retryPrompt,
   sendable,
   SendError,
+  isReviewRunning,
   sendErrorCode,
   prepareFollowUp,
   sendFollowUp,
@@ -107,6 +108,18 @@ describe('rights and inputs', () => {
     expect(sendErrorCode(new HubError('no_device', 409))).toBe('no_device');
     expect(sendErrorCode(new CryptoError('log_rights'))).toBe('log_rights');
     expect(sendErrorCode(new Error('x'))).toBe('unavailable');
+  });
+
+  it('tells the refusal of a running review of a release from every other failure', () => {
+    const reason = 'release_review_running';
+    expect(isReviewRunning(new HubError('conflict', 409, { reason }))).toBe(true);
+    for (const other of [
+      new HubError('conflict', 409, { reason: 'exists' }),
+      new HubError('conflict', 409),
+      new HubError('forbidden', 403, { reason }),
+      new SendError('conflict'),
+    ])
+      expect(isReviewRunning(other)).toBe(false);
   });
 });
 

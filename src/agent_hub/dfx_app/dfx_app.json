@@ -63,6 +63,13 @@
         "statuses": "write"
       }
     },
+    "status.release": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "statuses": "write"
+      }
+    },
     "actions.dispatch": {
       "role": "coordinator",
       "permissions": {
