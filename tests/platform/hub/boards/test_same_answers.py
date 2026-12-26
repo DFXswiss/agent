@@ -7,7 +7,9 @@ view, every page of every column's cards and every page of the lanes answer valu
 before answered
 (`_before_cards`, `_before_view_figures`: the statements of develop 1ae552d, six for the view, with the sprint of a
 Scrum board and the estimate per column that WM-07 added to them, `agent_hub.workplan.store.UNIT_SQL`), for a reader and
-for an admin, with and without a lane. The view's figures come from one read of the topic now (`view._view_figures`)."""
+for an admin, with and without a lane. The view's figures come from one read of the topic now (`view._view_figures`),
+which counts the tasks per status before it places them, as the lanes (`view._lanes`) do; a column's count and page
+(`view._column_total`, `view._column_page`) read each of its statuses on its own."""
 
 from __future__ import annotations
 
@@ -88,7 +90,7 @@ def _before_view_figures(
         (*params, view.CARDS),
     ).fetchall()
     categories = dict(connection.execute(f"SELECT category, count(*) FROM ({cards}) c GROUP BY category", params))
-    lanes, total = _before_lanes(connection, board, cards, params, after=None, limit=view.LANES)
+    lanes, total = _before_lanes(connection, board, org, readable, asked, after=None, limit=view.LANES)
     wip = _before_wip(connection, board, asked)
     estimates = dict(
         connection.execute(
@@ -99,11 +101,41 @@ def _before_view_figures(
     return counts, shown, categories, lanes, total, wip, {str(key): int(value) for key, value in estimates.items()}
 
 
+def _before_total(
+    connection: Any, board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: view.Asked, *, column: str
+) -> int:
+    cards, params = _before_cards(board, org, readable, asked)
+    found = connection.execute(f"SELECT count(*) FROM ({cards}) c WHERE column_id = %s", (*params, column)).fetchone()
+    return int(found[0])
+
+
+def _before_page(
+    connection: Any,
+    board: dict[str, Any],
+    org: UUID,
+    readable: Sequence[UUID],
+    asked: view.Asked,
+    *,
+    column: str,
+    after: str | None,
+    limit: int,
+) -> list[Any]:
+    """A page of a column's cards as develop 1ae552d read it."""
+    cards, params = _before_cards(board, org, readable, asked)
+    page = "" if after is None else " AND rank > %s"
+    found: list[Any] = connection.execute(
+        f"SELECT id, rank FROM ({cards}) c WHERE column_id = %s{page} ORDER BY rank LIMIT %s",
+        (*params, column, *(() if after is None else (after,)), limit),
+    ).fetchall()
+    return found
+
+
 def _before_lanes(
     connection: Any,
     board: dict[str, Any],
-    cards: str,
-    params: list[Any],
+    org: UUID,
+    readable: Sequence[UUID],
+    asked: view.Asked,
     *,
     after: tuple[int, int, str] | None,
     limit: int,
@@ -111,6 +143,7 @@ def _before_lanes(
     """A page of the lanes as develop 1ae552d read it: the number of all lanes and the page in two statements."""
     if board["swimlane"] == "none":
         return [], 0
+    cards, params = _before_cards(board, org, readable, asked)
     grouped = f"SELECT lane, count(*) AS n FROM ({cards}) c GROUP BY lane"
     total = connection.execute(f"SELECT count(*) FROM ({grouped}) g", params).fetchone()[0]
     page = "" if after is None else " WHERE ((lane IS NULL)::int, -n, COALESCE(lane, '')) > (%s, %s, %s)"
@@ -263,7 +296,8 @@ def test_the_board_answers_what_it_answered_before(desk: Desk, monkeypatch: pyte
 
     now = taken()
     with monkeypatch.context() as before:
-        before.setattr(view, "_cards", _before_cards)
+        before.setattr(view, "_column_total", _before_total)
+        before.setattr(view, "_column_page", _before_page)
         before.setattr(view, "_view_figures", _before_view_figures)
         before.setattr(view, "_lanes", _before_lanes)
         then = taken()

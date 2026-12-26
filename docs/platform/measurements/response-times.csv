@@ -795,9 +795,9 @@ GET /v1/orgs/{org}/boards/{board}/backlog,9.1,2026-12-26T10:17:36.363Z,
 
 GET /v1/orgs/{org}/boards/{board}/backlog/tasks,3.7,2026-12-26T09:29:58.179Z,
 
-GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards,7.2,2026-12-26T10:17:36.829Z,
+GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards,15.5,2026-12-26T20:03:49.213Z,
 
-GET /v1/orgs/{org}/boards/{board}/lanes,4.2,2026-12-26T10:17:37.283Z,
+GET /v1/orgs/{org}/boards/{board}/lanes,11.1,2026-12-26T20:03:56.920Z,
 
 GET /v1/orgs/{org}/boards/{board}/reports/velocity,5.0,2026-12-26T10:17:37.929Z,
 
@@ -805,7 +805,7 @@ GET /v1/orgs/{org}/boards/{board}/sprints,2.1,2026-12-26T09:29:58.593Z,
 
 POST /v1/orgs/{org}/boards/{board}/unarchive,3.8,2026-12-26T10:21:23.126Z,
 
-GET /v1/orgs/{org}/boards/{board}/view,5.0,2026-12-26T09:29:57.708Z,
+GET /v1/orgs/{org}/boards/{board}/view,6.3,2026-12-26T20:04:13.076Z,
 
 GET /v1/orgs/{org}/catch-up,4.7,2026-12-26T11:01:39.015Z,
 
