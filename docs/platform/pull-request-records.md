@@ -1296,6 +1296,7 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   A command counts only when its author is a person's account (GitHub type `User`, never a bot or an App) with the permission `admin`, `maintain` or `write` on the repository; a session posts it only on a person's explicit order.
   It starts the named checks of `.agent/ci.json`, light or heavy, for exactly the current head of an open pull request; without names, every heavy check of the base's definition.
   A named light check runs also on a draft without the label `ci`.
+  Where records decide, the light checks start by themselves on such a draft once its Review 1 record without a merge blocker is stored (ADR-889 section 2 point 2).
   On an ordinary head every check so started, light or heavy, still waits for the head's Review 1 comment ([ADR-655](adr/655-full-suite-after-review-1.md), `src/agent_runner/ci/controller.py:705` to `src/agent_runner/ci/controller.py:708`).
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance and waits for none (`src/agent_runner/ci/controller.py:2419` to `src/agent_runner/ci/controller.py:2429`, ADR-1929 point 4).
   Within one run of the controller a check that already has a run on the head starts again only when that run ended `error`.

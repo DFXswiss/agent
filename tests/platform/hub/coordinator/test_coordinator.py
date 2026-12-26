@@ -1723,18 +1723,59 @@ def _base(ops: Ops, repo: str, tip: str) -> None:
     )
 
 
+def _throttled(ops: Ops, repo: str, now: datetime) -> None:
+    """GitHub's quota of the hub's reader is used up, as the reader writes it."""
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s WHERE id = %s",
+        now + timedelta(minutes=40),
+        repo,
+    )
+
+
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+def test_both_reviews_are_ordered_while_the_reads_are_throttled(ops: Ops) -> None:
+    """DFXswiss/app#2458 at 0cc70315 (2026-12-26): the hub held the clean merge state of the finished head, a push to
+    the base cleared `mergeable_current`, and the reader was throttled, so Review 1 waited for a read. Red on the old
+    state: `merge_unknown`, no order. A change count of an earlier head is enough as well: only a push came since."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable_current=False, changed_files=3, changed_files_head="f" * 40)
+    _throttled(ops, repo, now)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    first = _state(ops, task).order
+    assert first is not None
+    assert first.kind == "review_1"
+    assert _post(ops, str(first.id), session).status_code == 200
+    _turn(ops, session)
+    _review(ops, repo, 1, "no_defect", comment=501, at=now + timedelta(minutes=5))
+    assert _sweep(ops, now + timedelta(minutes=6)) == 1
+    second = _state(ops, task).order
+    assert second is not None
+    assert second.kind == "review_2"
+    # a head GitHub gave no answer for: the reader cannot get one now either
+    assert _post(ops, str(second.id), session).status_code == 200
+    _turn(ops, session)
+    _set(ops, repo, head_sha="e" * 40, mergeable_head_sha="f" * 40)
+    assert _sweep(ops, now + timedelta(minutes=30)) == 1
+    pushed = _state(ops, task).order
+    assert pushed is not None
+    assert (pushed.kind, pushed.head) == ("review_1", "e" * 40)
+
+
 def test_no_review_is_ordered_while_a_base_push_left_the_merge_state_unknown(ops: Ops) -> None:
     """Evidence run of #2149 (2026-12-22, head bc96745): the sweep ordered Review 1 on a head that conflicted with the
     moved base. A push to the base clears `mergeable_current` (`handoff._push`, `test_core_handoff`), and GitHub's
     fresh answer keeps its recorded base (`baseRefOid`), older than the base's tip (Round 1 of #2159). While the state
-    is not current the machine orders no review and records `merge_unknown` once; after `MERGE_WAIT` the session merges
+    is not current and the last answer for the head was a conflict the machine orders no review and records
+    `merge_unknown` once; after `MERGE_WAIT` the session merges
     the base (the job `conflict` with that reason); a fresh clean answer on the old recorded base orders the review,
     and a fresh conflicting one the job `conflict` (ADR-1417 point 4a, ADR-1469)."""
     now = _now(ops)
     task, session = _on(ops)
     recorded, tip = "1" * 40, "2" * 40
     # the base moved to `tip` and the hand-off cleared the answer computed on the recorded base
-    repo = _pull(ops, task, mergeable_base_sha=recorded, mergeable_current=False)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_base_sha=recorded, mergeable_current=False)
     _base(ops, repo, tip)
     _session(ops, session, "idle")
     switches = ops.hub.app.state.hub.config.features
@@ -1760,7 +1801,7 @@ def test_no_review_is_ordered_while_a_base_push_left_the_merge_state_unknown(ops
     _turn(ops, session)
     _session(ops, session, "idle")
     # GitHub's fresh answer, still on the old recorded base while the tip is newer: clean, and Review 1 comes
-    _set(ops, repo, mergeable_current=True)
+    _set(ops, repo, mergeable="clean", mergeable_current=True)
     with ops.hub.pool.connection() as connection:
         fresh = store.facts(connection, UUID(task), switches, now)
     assert fresh is not None

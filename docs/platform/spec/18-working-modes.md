@@ -108,6 +108,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   2026-12-22).
   The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,
   for at most 15 minutes, after which the session merges the base (ADR-1417, addendum of 2026-12-23).
+  Only a head whose last answer was a conflict, or that has no answer yet, waits so (ADR-1417, addendum "A review needs no fresh read").
+  The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last

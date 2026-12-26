@@ -7,6 +7,9 @@ The pull requests of a task are its links of a session without an outcome (the g
 `lack(pull)` is the first of these that holds:
 
 1. `pull_unread`: the hub keeps no row of the pull request (the link is not named, or its repository is not listed);
+1a. `pull_not_started`: the hub did not order the review of its head, or start its light checks after a clean Review 1,
+   in time - an error of the hub (`agent_hub.coordinator.machine.State.late`, from the state of the coordinator that
+   leads it at exactly this head for this task);
 2. `pull_draft`: it is a draft;
 3. `pull_conflict`: GitHub's last answer for exactly this head is a conflict (also while a push to the base makes the
    hub ask again);
@@ -100,6 +103,8 @@ class Pull:
     """The hub merges a head with the verdict `merge` by itself."""
     review2_after: bool = False
     """Review 2 follows the merge."""
+    late: bool = False
+    """Its review or its light checks did not start in time."""
 
 
 def _ready(pull: Pull) -> str | None:
@@ -146,6 +151,8 @@ def lack(pull: Pull) -> str:
     a person's merge is missing."""
     if not pull.kept:
         return "pull_unread"
+    if pull.late:
+        return "pull_not_started"
     if pull.draft:
         return "pull_draft"
     if pull.conflict:
@@ -192,7 +199,14 @@ def _query(page: int = 0) -> str:
         " JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = w.wg_id"
         " WHERE w.wg_id = l.wg_id AND w.enabled AND c.kind = 'github' AND c.owner_kind = 'org'"
         " AND c.owner_id = n.org_id),"
-        " p.review_decision = 'CHANGES_REQUESTED', p.changed_at > %(settling)s,"
+        " p.review_decision = 'CHANGES_REQUESTED',"
+        # the coordinator's state of the pull request at this head: the task's own one or one of its `others`
+        " EXISTS (SELECT 1 FROM hub.task_mode m CROSS JOIN LATERAL (SELECT m.driver_state AS state UNION ALL"
+        " SELECT m.driver_state -> 'others' -> (r.full_name || '#' || p.number)) s"
+        " WHERE m.task_id = k.task AND m.mode = 'coordinator' AND m.state = 'on' AND s.state ->> 'late' IS NOT NULL"
+        " AND s.state ->> 'repo' = r.full_name AND s.state ->> 'number' = p.number::text"
+        " AND s.state ->> 'head' = p.head_sha),"
+        " p.changed_at > %(settling)s,"
         " (SELECT a.reason FROM hub.task_attention a WHERE a.task_id = k.task)"
         " FROM (SELECT wg_id, epoch, tag FROM hub.pr_link WHERE task_id = k.task AND session_id IS NOT NULL"
         # literal bounds: the planner sees them also in a generic plan
@@ -215,7 +229,7 @@ def _pull(row: tuple[Any, ...]) -> Pull:
     kept, _state, draft, conflict, ci, release, coordinated, ready, first, second = row[:10]
     if not kept:
         return Pull(kept=False)
-    blockers, verdict, codes, repo, base, account, changes = row[10:]
+    blockers, verdict, codes, repo, base, account, changes, late = row[10:]
     return Pull(
         draft=bool(draft),
         conflict=bool(conflict),
@@ -231,6 +245,7 @@ def _pull(row: tuple[Any, ...]) -> Pull:
         codes=frozenset(codes or ()),
         hub_merges=selfmerge.on() and bool(account),
         review2_after=selfmerge.review2_after(str(repo), str(base)),
+        late=bool(late),
     )
 
 
@@ -238,7 +253,8 @@ def lacks_sent(connection: Connection, task_ids: Sequence[UUID], now: datetime) 
     """What the open pull requests of each task lack (`furthest`), by task; a task without an open one is left out. One
     statement for all of them, sent now, its answer read by the returned function
     (`agent_hub.attention.store.read_inputs_all`), which reads the next `LINKS` links of the tasks that have more, a
-    statement a page, until all are read, a draft is found (nothing is further from its merge) or `PAGES` were read."""
+    statement a page, until all are read, a late start is found (nothing is further from its merge) or `PAGES` were
+    read."""
     if not task_ids:
         return dict
     from agent_hub.automerge import review_columns  # noqa: PLC0415 - the automerge area reaches this package

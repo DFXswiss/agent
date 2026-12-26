@@ -150,6 +150,7 @@
   "overview.empty.pull": "No task rests with an unfinished pull request.",
   "state.pull": "Pull request open",
   "since.pull": "Waiting for {duration}",
+  "reason.pull_not_started": "Review or checks not started",
   "reason.pull_draft": "Pull request is a draft",
   "reason.pull_conflict": "Pull request has a conflict",
   "reason.pull_checks_red": "Checks failed",

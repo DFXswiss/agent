@@ -113,6 +113,7 @@ from uuid import UUID
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 ASCENDING, DESCENDING = "since_asc", "since_desc"
 PULL_LACKS = (
+    "pull_not_started",
     "pull_draft",
     "pull_conflict",
     "pull_checks_red",
@@ -127,7 +128,9 @@ PULL_LACKS = (
     "pull_hub_merge",
 )
 """Rule 6: what an open pull request of an idle task lacks when it does not wait for a person's merge, the furthest
-from its merge first (`agent_hub.attention.pulls` finds the code): it is a draft, conflicts, has a failed check, a
+from its merge first (`agent_hub.attention.pulls` finds the code): the hub did not start its review or its light checks
+in time (an error of the hub, so it stands before everything the task's agent does), it is a draft, conflicts, has a
+failed check, a
 review with defects, a missing review, checks that did not run or still run, waits for a named person, is held by
 another condition, has no decision of the hub yet, is not read by the hub, or lacks nothing and the hub merges it."""
 CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(

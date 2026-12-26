@@ -73,6 +73,7 @@ export type WorkState = (typeof WORK_STATES)[number];
  * a person's merge (`agent_hub.attention.derive.PULL_LACKS`), in the hub's order.
  */
 export const PULL_LACKS: readonly string[] = [
+  'pull_not_started',
   'pull_draft',
   'pull_conflict',
   'pull_checks_red',

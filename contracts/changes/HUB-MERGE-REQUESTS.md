@@ -35,7 +35,8 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - The entry of the assessor is `open` with `executor_unavailable` while the hub's executor cannot merge for the organization.
 - The workgroup's constraints, its switch, the freeze, the queue of the base and the last merge request are the hub's own rows, judged by the executor's own check; the checks and the merge blockers of a review are the rows the hub keeps.
 - The entry `driver` of the hub's own point says what the coordinator does or waits for to bring the pull request to its merge: `driver_job_<kind>` its current job, `driver_waits_<reason>` the named reason of its wait (ADR-1417).
-  It is `open` only when a person has to act, and no condition of the merge: once every other entry is met, or while the hub does not lead the head, it is `not_needed`.
+  `driver_late_<cause>` says that the review of the head or its light checks did not start within 15 minutes, an error of the hub (ADR-1417, addendum "A review needs no fresh read").
+  It is `open` only when a person has to act or a start is late, and no condition of the merge: once every other entry is met, or while the hub does not lead the head, it is `not_needed`.
 - A running check says since when it runs and how long its last ten successful runs usually took, in minutes the hub computes, and links to its run; one that waits for a runner says that instead.
 - A required check without a run is `open` and says why: Review 1 is not clean, the hub's start is still to come, sent or failed, or its run waits for earlier steps.
 - A run stopped by its time limit says so and is no failed test; a skipped helper job, whose workflow the trusted configuration ignores, is no check and has no entry.

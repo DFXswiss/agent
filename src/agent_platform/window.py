@@ -879,6 +879,7 @@ STATES = {
 WORKS = "The session works."
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {
+    "pull_not_started": "the hub did not start the review or the light checks of its pull request in time",
     "pull_draft": "its pull request is still a draft",
     "pull_conflict": "its pull request has a merge conflict",
     "pull_checks_red": "checks of its pull request failed",

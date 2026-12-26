@@ -119,6 +119,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       A pull request the hub knows as merged or closed does not count.
       For each the first of these holds, and with several the record names the one furthest from its merge:
       - `done/pull_unread`: the hub keeps no row of it (its repository is not listed, or the link is not named yet);
+      - `done/pull_not_started`: the hub did not start the review of its head, or its light checks after a clean Review 1, within 15 minutes (ADR-1417, addendum "A review needs no fresh read");
       - `done/pull_draft`: it is a draft;
       - `done/pull_conflict`: it has a conflict with its base;
       - `done/pull_checks_red`: a check of its head failed;
@@ -130,7 +131,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       - `done/pull_person`: a label says that it waits for a named person;
       - `done/pull_held`: another condition of the decision is open, for example a frozen organization or a protected path;
       - `done/pull_undecided`: the hub has no decision for its head yet.
-      The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
+      The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: not started, draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
       The hub reads at most 500 open links of a task, the newest first; a task with more is at best `done/pull_unread`.
       The task waits for its user only with `needs_decision/merge`; every `done/pull_*` record lies in the overview `no_agent`, asks nobody and sends no `task.attention`.
       A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps the reason its last decision gave (`merge`, `pull_hub_merge`, `pull_person`, `pull_held`) instead of `done/pull_undecided`; what the row itself says is missing is named at once.

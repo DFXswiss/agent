@@ -150,6 +150,7 @@
   "overview.empty.pull": "Kein Task ruht mit einem unfertigen Pull Request.",
   "state.pull": "Pull Request offen",
   "since.pull": "Wartet seit {duration}",
+  "reason.pull_not_started": "Review oder Checks nicht gestartet",
   "reason.pull_draft": "Pull Request ist ein Entwurf",
   "reason.pull_conflict": "Pull Request hat einen Konflikt",
   "reason.pull_checks_red": "Prüfungen fehlgeschlagen",

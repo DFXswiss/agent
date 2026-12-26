@@ -168,6 +168,57 @@ def test_a_wait_without_a_reason_is_an_error_after_two_minutes(monkeypatch: pyte
     assert (silent.wait_reason, silent.silent_since) == ("silent", NOW + MINUTE)
 
 
+def test_a_finished_head_gets_every_review_while_the_reader_is_throttled() -> None:
+    """DFXswiss/app#2458: the quick checks were delivered, then the base moved and the hub's reads were throttled."""
+    quick = delivered(step(led(), State()))
+    throttled = led(mergeable="unknown", merge_last="clean", unreadable=True)
+    review = delivered(step(throttled, quick, 8 * MINUTE))
+    assert order_of(review).kind == "review_1"
+    # Review 2 comes at once, also while the session's turn runs
+    second = replace(throttled, review1=clean(1, NOW + 20 * MINUTE), turn_ended=False)
+    assert order_of(step(second, review, 21 * MINUTE)).kind == "review_2"
+
+
+def test_a_review_that_does_not_start_is_an_error_after_the_bound() -> None:
+    """The waits for the hub's own knowledge count together; the bound is `LATE_AFTER`."""
+    unread = led(change_read=False)
+    waiting = step(unread, State())
+    assert (waiting.wait_reason, waiting.late_since, waiting.late) == ("change_unread", NOW, None)
+    unknown = step(led(mergeable="unknown"), waiting, 11 * MINUTE)
+    assert (unknown.wait_reason, unknown.late_since, unknown.late) == ("merge_unknown", NOW, None)
+    assert step(led(mergeable="unknown"), unknown, machine.LATE_AFTER).late is None
+    late = step(led(mergeable="unknown"), unknown, machine.LATE_AFTER + MINUTE)
+    assert (late.order, late.late) == (None, "merge_unknown")
+    assert State.of(late.json(NOW)) == late
+    # a job, a turn, a person, a new head and the end of the pull request end it
+    for ended in (
+        led(),
+        led(mergeable="unknown", turn_ended=False),
+        led(mergeable="unknown", held=True),
+        led(head=OTHER, mergeable="unknown"),
+        led(open=False),
+    ):
+        assert step(ended, late, 17 * MINUTE).late is None
+    # Review 2 whose model is not read has no bound of its own
+    second = led(review1=clean(1), review2_unread=True)
+    held = step(second, State())
+    assert step(second, held, machine.LATE_AFTER + MINUTE).late == "review2_unread"
+    # an order auto-fix works on is work
+    fixing = led(mergeable="unknown", fix_open=True)
+    assert step(fixing, step(fixing, State()), machine.LATE_AFTER + MINUTE).late is None
+
+
+def test_light_checks_that_do_not_start_after_review_1_are_an_error_after_the_bound() -> None:
+    absent = led(review1=clean(1, NOW), light_absent=True)
+    review = delivered(step(absent, State()))
+    assert step(absent, review, machine.LATE_AFTER).late is None
+    late = step(absent, review, machine.LATE_AFTER + MINUTE)
+    assert (late.late, late.wait_reason) == ("light_missing", "review_running")
+    assert step(replace(absent, light_absent=False), late, 17 * MINUTE).late is None
+    assert step(led(light_absent=True), State(), 17 * MINUTE).late is None  # before a clean Review 1 none starts
+    assert set(machine.LATE_CAUSES) == {*machine.LATE_WAITS, "light_missing"}
+
+
 def test_the_text_of_the_quick_checks_names_the_repository_s_own_test() -> None:
     order = order_of(step(led(), State()))
     own = texts.text(order, "DFXswiss/agent", 7)
@@ -270,7 +321,8 @@ def test_an_order_auto_fix_gave_before_is_waited_for() -> None:
     unknown = step(led(mergeable="unknown", fix_open=True), State())
     held = step(led(mergeable="unknown", fix_open=True), unknown, machine.MERGE_WAIT + MINUTE)
     assert (held.order, held.wait_reason) == (None, "merge_unknown")
-    assert order_of(step(led(mergeable="unknown"), unknown, machine.MERGE_WAIT + MINUTE)).kind == "conflict"
+    ended = led(mergeable="unknown", merge_last="conflict")
+    assert order_of(step(ended, unknown, machine.MERGE_WAIT + MINUTE)).kind == "conflict"
 
 
 @pytest.mark.parametrize(

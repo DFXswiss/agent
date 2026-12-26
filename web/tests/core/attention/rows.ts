@@ -45,6 +45,7 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'working/starting': served('starting', 'starting', 'working', 'working'),
   'working/quota_wait': served('paused', 'paused', 'working', 'working'),
   'done/closed': served('closed', 'done', null, null),
+  'done/pull_not_started': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_draft': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_conflict': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_checks_red': served('pull', 'pull', 'no_agent', 'pull'),
