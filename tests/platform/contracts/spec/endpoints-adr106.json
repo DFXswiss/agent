@@ -1,12 +1,14 @@
 {
-  "description": "Endpoints added by ADR-106: the two ends of a VNC tunnel to a sandbox's screen (03-api.md sections 4.10 and 6.1).",
+  "description": "Endpoints added by ADR-106: the two ends of a VNC tunnel to a sandbox's screen, the pass the person's web page hands to the local helper and the client end the helper opens with it (03-api.md sections 4.10 and 6.1).",
   "rights": [
     "owner",
-    "device_addressed"
+    "device_addressed",
+    "anon"
   ],
   "auth": [
     "browser",
-    "device"
+    "device",
+    "anon"
   ],
   "endpoints": [
     {
@@ -14,6 +16,22 @@
       "path": "/v1/vnc/{request}",
       "rights": [
         "owner"
+      ],
+      "section": "4.10"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vnc/{request}/passes",
+      "rights": [
+        "owner"
+      ],
+      "section": "4.10"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vnc/{request}/helper",
+      "rights": [
+        "anon"
       ],
       "section": "4.10"
     },

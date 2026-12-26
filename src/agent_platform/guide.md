@@ -1091,6 +1091,8 @@ waiting, and the window says that).
 button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
 `dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
 nothing.
+The same handler serves the button "Bildschirm übernehmen" of an open platform browser (tab "Browser" of a session): your user presses it, signed in on the web as usual, macOS Screen Sharing opens, and your user types the one-time password shown beside the button.
+You cannot take a screen over, and you never ask your user for that password.
 `window log <task_id>` shows the text log.
 Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
@@ -2487,9 +2489,8 @@ agent-platform subscriptions add-many --file subscriptions.json --wait 120   # s
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
-agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens the screen by VNC for the user by itself
-agent-platform vnc --login <request_id>   # the user takes the screen of a check for humans over (Screen Sharing on macOS; never a model)
-agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of an open platform browser, for its task owner
+agent-platform subscriptions add --name "Ada" --automatic --vnc   # only a tool signed in as the user itself (a pairing from before ADR-082): a check for humans opens its screen
+agent-platform vnc --session <session_id>   # or --task <task_id>: opens the page of an open platform browser, where its task owner presses "Bildschirm übernehmen" (Screen Sharing on macOS; never a model)
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider

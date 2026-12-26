@@ -3,7 +3,13 @@
 | Route | Right |
 |---|---|
 | `GET /v1/vnc/{request}` (WebSocket) | `owner`: the user of an active `vnc.open` root of the user's own identity |
+| `POST /v1/vnc/{request}/passes` | `owner`: the same, and never an agent (`agent_hub.agents.scope.EXCEPTIONS`) |
+| `GET /v1/vnc/{request}/helper` (WebSocket) | `anon`: whoever presents the unused pass of the request |
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the serving device of an active `vnc.open` root |
+
+The pass is how the person's web page hands exactly one screen to the helper on the same computer
+(`agent_hub.vnc.passes`, ADR-106 section 3a). The helper sends it in the header `PASS_HEADER`, never in the URL, so no
+access log holds it.
 
 The device end is admitted by the rule every device request is kept by (`agent_hub.requests.store.serves`): a device
 eligible for the user's `CK`, or for an admin's `vnc.open` of an organization's login (ADR-1892) a device that holds
@@ -29,18 +35,24 @@ from starlette.websockets import WebSocket
 
 from agent_hub.agents.identity import actor
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.auth.fields import Empty
+from agent_hub.auth.keys import Principal
 from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.http.context import CurrentPrincipal, HubContext
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests import store
 from agent_hub.vnc import relay
+from agent_hub.vnc.passes import PASS_BYTES, PASS_SECONDS, PASSES
 
 router = HubRouter()
 KIND = "vnc.open"
+PASS_HEADER = "Agent-Screen-Pass"
 
 
 def hub_context(websocket: WebSocket) -> HubContext:
@@ -134,6 +146,38 @@ async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, reque
     """The owner's end of a VNC tunnel."""
     user, own = user_id(principal), actor(principal).kind == "user"
     await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: client_row(c, user, r, now, own=own))
+
+
+def _issue(context: HubContext, principal: Principal, request: str) -> dict[str, Any]:
+    user, own, now = user_id(principal), actor(principal).kind == "user", context.clock()
+    with transaction(context.pool) as connection:
+        row = client_row(connection, user, parse_id(request), now, own=own)
+    return {"pass": b64u_encode(PASSES.issue(row.id, now)), "expires_in": PASS_SECONDS}
+
+
+@router.post("/v1/vnc/{request}/passes", auth="browser", right="owner")
+async def issue_pass(_body: Empty, request: str, principal: CurrentPrincipal, context: Context) -> dict[str, Any]:
+    """A pass to this one screen for the helper on the person's computer."""
+    return await asyncio.to_thread(_issue, context, principal, request)
+
+
+def passed_row(connection: Any, request_id: UUID | None, token: str, now: datetime) -> store.RequestRow:
+    """The request whose unused pass is `token`; the pass is used up."""
+    row = open_root(connection, request_id, now)
+    try:
+        presented = b64u_decode(token, PASS_BYTES)
+    except CryptoError:
+        raise HubError("not_found") from None
+    if not PASSES.spend(row.id, presented, now):
+        raise HubError("not_found")
+    return row
+
+
+@router.hub_websocket("/v1/vnc/{request}/helper", auth="anon", right="anon")
+async def helper_tunnel(websocket: WebSocket, request: str) -> None:
+    """The owner's end of a VNC tunnel, held by the helper the person's web page gave the pass."""
+    token = websocket.headers.get(PASS_HEADER, "")
+    await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: passed_row(c, r, token, now))
 
 
 @router.hub_websocket("/v1/device/vnc/{request}", auth="device", right="device_addressed")

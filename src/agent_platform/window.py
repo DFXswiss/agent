@@ -26,6 +26,8 @@ switched-off computer never stop, pause or change the session; opening it again 
   `dfx-agent://open?task=<task_id>&session=<session_id>` (both UUIDv7, `parse_link`) and refuses anything else; it
   opens a new Terminal window running `window open <task_id> --session <session_id>` and nothing else. It asks the hub
   nothing itself: the window it opens does, and the hub decides the rights as for every window.
+  The other form, `dfx-agent://screen?request=...&pass=...&key=...` of the button "Bildschirm übernehmen", opens the
+  screen of a platform browser in Screen Sharing (`agent_platform.screenlink`, ADR-106 section 3a).
 - `window open TASK [--session SESSION]`: the window of any task the person may read, also one not created here and
   on another computer; with `--session`, the window of that session of the task - a subagent's as well as the main
   session (E-56, change of 2026-12-04); it ends when that session ends (the hub's `running` is false) instead of
@@ -73,7 +75,7 @@ from pathlib import Path
 from typing import Any
 from xml.parsers.expat import ExpatError
 
-from agent_platform import sessions, tasks, terminal, weblinks, windowfiles
+from agent_platform import screenlink, sessions, tasks, terminal, weblinks, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -1004,8 +1006,14 @@ def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[
 
 
 def _url(args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    """`window url` needs no account: it asks the hub nothing (module docstring)."""
-    return window_url(local_for(context.environ), args.link)
+    """`window url` needs no account: for a session's link it asks the hub nothing, for a screen's link it uses only the
+    person's pass in the link (module docstring)."""
+    if args.link == "-":
+        return screenlink.serve(context.home, context.read_stdin(screenlink.LINK_CHARS))
+    local = local_for(context.environ)
+    if args.link.startswith(screenlink.PREFIX):
+        return screenlink.start(local.program, context.home, args.link)
+    return window_url(local, args.link)
 
 
 def _log(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -1055,12 +1063,13 @@ def register(tree: Tree) -> None:
         group,
         "url",
         _url,
-        "open the window a link of the web's button names (dfx-agent://open?task=...&session=...) in Terminal",
+        "open what a link of the web's buttons names: a session's window (dfx-agent://open?task=...&session=...) in "
+        "Terminal, or the screen the person takes over (dfx-agent://screen?...) in Screen Sharing",
         common=False,
         example="agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'",
         words="tmuxknopf tmuxbutton link knopf button handler url " + WORDS,
     )
-    sub.add_argument("link", help="the link, exactly dfx-agent://open?task=<task_id>&session=<session_id>")
+    sub.add_argument("link", help="the link exactly as the web's button follows it (- reads a screen's link on stdin)")
     sub = tree.command(
         group,
         "log",

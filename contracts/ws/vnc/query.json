@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/ws/vnc/query.json",
-  "title": "GET /v1/vnc/{request} and GET /v1/device/vnc/{request} query",
-  "description": "The signed upgrade request has no query parameters (ADR-106).",
+  "title": "GET /v1/vnc/{request}, GET /v1/vnc/{request}/helper and GET /v1/device/vnc/{request} query",
+  "description": "The upgrade request has no query parameters (ADR-106); the pass of GET /v1/vnc/{request}/helper is the header Agent-Screen-Pass, never part of the URL.",
   "type": "object",
   "properties": {},
   "additionalProperties": false
