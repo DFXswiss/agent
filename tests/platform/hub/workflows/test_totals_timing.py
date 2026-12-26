@@ -211,6 +211,7 @@ def test_the_totals_and_pages_answer_within_100_ms_at_volume(
         return clock(name, partial(browser.get, path, params={"limit": "10", **params}))
 
     for _run in range(RUNS):
+        desk.hub.clock.advance(5)  # refills the request budget of the session key (`agent_hub.http.limits`)
         path = f"/v1/tasks/{busy}/operations"
         first = get(f"{OPERATIONS} ten", path)
         assert (len(first["operations"]), first["total"]) == (10, operations.TOTAL_MAX)
