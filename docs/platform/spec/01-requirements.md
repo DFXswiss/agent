@@ -1644,7 +1644,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
-  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history).
+  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history; since 2026-12-26 except the read values of two lists, ADR-2784).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
     The deletions by hand of the owner's decision of 2026-12-15 under E-66 may take stored checkpoints above 32 MiB sealed before 2026-12-11 and stored logs, both of tasks no session works on.
