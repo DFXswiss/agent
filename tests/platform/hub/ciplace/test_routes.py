@@ -29,8 +29,10 @@ from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
 
 BASE = "/v1/device/ci-placements"
-FULL = {**ROOM, "vm_slots_free": 0}
-"""A device without a free VM slot: no room for a check."""
+FULL = {**ROOM, "memory_free_mib": 1000}
+"""A device whose free RAM holds no check: no room, although its former VM count says 7 free."""
+FITTING = {**ROOM, "cpus": 8, "disk_container_free_mib": 200_000, "disk_container_growth_mib": 0}
+"""A device with CPU, RAM and disk for a check of two cores, each figure measured."""
 ORDER = "c2VhbGVkLW9yZGVy"
 RESULT = "c2VhbGVkLXJlc3VsdA"
 
@@ -176,7 +178,7 @@ def test_among_equally_occupied_devices_the_free_figure_orders_while_every_one_h
     of equal occupancy comes first, not the lower score; with the switch off (no figure) the lower score comes first as
     before, and so it does while one device lacks a figure."""
     announce(scene)
-    room = Capacity(vm_memory_budget_mib=16384, vm_slots_free=1)
+    room = Capacity(vm_memory_budget_mib=16384)
     busy = Load(score=80, measured_at=scene.now())
     idle = Load(score=10, measured_at=scene.now())
     freer = Candidate(device_id=scene.short.id, online=True, capacity=room, load=busy, free_milli=900)
@@ -576,12 +578,12 @@ def test_the_job_never_places_a_request_that_carries_a_cancel(scene: Moves) -> N
 
 def test_a_claimed_check_keeps_its_room_until_the_capacity_sample_shows_its_vm(scene: Moves) -> None:
     """Review 1 pass 4, defect 1: the target claims a check (`running`) before its VM exists, so the capacity sample
-    the hub holds still shows the slot free. Until a sample taken after the claim comes, the claimed check keeps its
-    room: no second check is placed into the same slot, and the room route says no."""
+    the hub holds still shows the RAM free. Until a sample taken after the claim comes, the claimed check keeps its
+    room: no second check is placed into the same RAM, and the room route says no."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    one_slot = {**ROOM, "vm_slots_free": 1}
-    scene.desk.online(scene.room, one_slot)
+    one_check = {**ROOM, "memory_free_mib": 6000}  # the RAM of one check of two cores (4096 MiB), not of two
+    scene.desk.online(scene.room, one_check)
     client = scene.fleet.client(scene.short)
 
     def room() -> bool:
@@ -598,14 +600,14 @@ def test_a_claimed_check_keeps_its_room_until_the_capacity_sample_shows_its_vm(s
         )
 
     clock = scene.desk.hub.clock
-    sampled(scene.now() - timedelta(seconds=10), one_slot)
+    sampled(scene.now() - timedelta(seconds=10), one_check)
     assert room() is True
     answer = placed(scene, session, 1)
     assert answer["target_id"] == scene.room.id
-    assert room() is False  # placed: its slot is taken
+    assert room() is False  # placed: its RAM is taken
     clock.advance(5)
     scene.desk.online(scene.short, FULL)
-    scene.desk.online(scene.room, one_slot)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
+    scene.desk.online(scene.room, one_check)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
     assert report(scene, scene.room, answer["id"], "running").json()["claimed"] is True
     assert room() is False  # claimed, no VM yet, the sample older than the claim: it keeps its room
     second = placed(scene, session, 2)
@@ -613,11 +615,33 @@ def test_a_claimed_check_keeps_its_room_until_the_capacity_sample_shows_its_vm(s
     # the device's next report after the claim shows the check's VM: the sample decides alone
     clock.advance(5)
     scene.desk.online(scene.short, FULL)
-    scene.desk.online(scene.room, one_slot)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
-    sampled(scene.now(), {**one_slot, "vm_slots_free": 0})
+    scene.desk.online(scene.room, one_check)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
+    sampled(scene.now(), {**one_check, "memory_free_mib": 1900})
     assert room() is False
-    sampled(scene.now(), {**one_slot, "vm_slots_free": 1})  # another slot came free beside the check's VM
+    sampled(scene.now(), one_check)  # RAM came free beside the check's VM
     assert room() is True
+
+
+@pytest.mark.parametrize(
+    ("change", "cpu", "fits"),
+    [
+        ({"vm_slots_free": 0}, 10, True),  # the former count said full, the resources hold the check
+        ({"vm_slots_free": 7}, 90, False),  # 0.8 of 8 cores free
+        ({"vm_slots_free": 7, "memory_free_mib": 4000}, 10, False),  # below the 4096 MiB of two cores
+        ({"vm_slots_free": 7, "disk_container_free_mib": 100}, 10, False),
+    ],
+    ids=["room and a count of zero", "full by CPU", "full by RAM", "full by disk"],
+)
+def test_a_check_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(
+    scene: Moves, change: dict[str, int], cpu: int, fits: bool
+) -> None:
+    """ADR-2928: a device takes a check of two cores exactly when its own CPU, RAM and disk hold it, whatever the
+    count of VMs in its report says."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, {**FITTING, **change}, load=(cpu, 10))
+    found = placed(scene, session)
+    assert (found["state"], found["target_id"]) == (("placed", scene.room.id) if fits else ("gone", None))
 
 
 def test_a_request_the_job_cannot_place_ends_unplaced_after_the_hub_s_bound(
