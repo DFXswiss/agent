@@ -201,7 +201,7 @@ hub/scheduler: placement and reach,2026-12-26T20:46:47Z,188.530,4,pass,
 
 hub/sessions,2026-12-26T19:35:46Z,87.333,2,fail,2027-01-09T00:00:00Z
 
-hub/sessions: device state and recovery,2026-12-25T17:36:39Z,115.404,2,pass,
+hub/sessions: device state and recovery,2026-12-26T20:36:02Z,167.158,4,pass,
 
 hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
