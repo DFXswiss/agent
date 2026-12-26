@@ -383,6 +383,11 @@ describe('accounts and access', () => {
     const hidden = within(bob).getByTestId('members.accounts.detail.agent.used');
     expect(hidden).toHaveTextContent('Private');
     expect(hidden).toHaveAttribute('data-private', 'true');
+    expect(within(bob).getByText('Only the person sees these times.')).toBeInTheDocument();
+    closeAccess();
+    // the full reason is behind the (i) of the card's title
+    fireEvent.click(screen.getByTestId('members.accounts.info'));
+    expect(screen.getByTestId('members.accounts.info.text')).toHaveTextContent('activity across the whole account');
   });
 
   it('shows "–" and no details for a member the hub did not send', async () => {

@@ -4,6 +4,7 @@
 // = they act for no task. Its own texts load with the settings section (the mailbox texts load lazily with theirs).
 import '../../../../core/i18n/lazy/github';
 import { releaseGithub } from '../../../../core/github/release';
+import { Info } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { ReleaseChoice } from '../../ReleaseChoice';
@@ -16,6 +17,11 @@ export function GithubRelease({ wgs }: { readonly wgs: readonly string[] }) {
       wgs={wgs}
       save={(chosen) => releaseGithub(app.tasks, chosen)}
       testId="github.release"
+      info={
+        <Info topic={t('github.release.label')} testId="github.release.info">
+          {t('github.release.label.info')}
+        </Info>
+      }
       texts={{
         label: t('github.release.label'),
         intro: t('github.release.intro'),

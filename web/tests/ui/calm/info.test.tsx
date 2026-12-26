@@ -4,15 +4,20 @@
 // explanation. Every restored text is wired to the (i) of its place and opens there, in English and German.
 import '../../../src/core/i18n/lazy/combination';
 import '../../../src/core/i18n/lazy/costs';
+import '../../../src/core/i18n/lazy/credentials';
 import '../../../src/core/i18n/lazy/devices';
+import '../../../src/core/i18n/lazy/github';
 import '../../../src/core/i18n/lazy/handling';
 import '../../../src/core/i18n/lazy/identities';
+import '../../../src/core/i18n/lazy/login-check';
+import '../../../src/core/i18n/lazy/mailbox';
 import '../../../src/core/i18n/lazy/members';
 import '../../../src/core/i18n/lazy/merge';
 import '../../../src/core/i18n/lazy/milestone';
 import '../../../src/core/i18n/lazy/model';
 import '../../../src/core/i18n/lazy/monitoring';
 import '../../../src/core/i18n/lazy/monitors';
+import '../../../src/core/i18n/lazy/orgskills';
 import '../../../src/core/i18n/lazy/platform-fleet';
 import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
@@ -20,7 +25,9 @@ import '../../../src/core/i18n/lazy/repos';
 import '../../../src/core/i18n/lazy/subscriptions';
 import '../../../src/core/i18n/lazy/subusage';
 import '../../../src/core/i18n/lazy/support';
+import '../../../src/core/i18n/lazy/telegram-bot';
 import '../../../src/core/i18n/lazy/value';
+import '../../../src/core/i18n/lazy/vault-view';
 import '../../../src/core/i18n/lazy/wg-settings';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -44,7 +51,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/wg-settings/WgSettingsScreen.tsx', 'wg-settings.repositories.info', 'wg-settings.repositories.hint'],
   ['src/ui/screens/wg-settings/ProductionLogsSection.tsx', 'wg-settings.logs.info', 'wg-settings.logs.intro'],
   ['src/ui/screens/wg-settings/ProfilesSection.tsx', 'wg-settings.profiles.info', 'profiles.hint'],
-  ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.intro'],
+  ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.title.info'],
   ['src/ui/screens/wg-settings/AgentDefaultSection.tsx', 'wg-settings.agent-default.info', 'combination.wg.intro'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.approve.info', 'merge.approve.note'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.intro'],
@@ -88,6 +95,35 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
   ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
   ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],
+  ['src/ui/settings/sections/github/Release.tsx', 'github.release.info', 'github.release.label.info'],
+  ['src/ui/settings/sections/credentials/HumanCheck.tsx', 'claude.verify.info', 'login-check.verify.about'],
+  ['src/ui/settings/sections/credentials/OrgKas.tsx', 'orgkas.info', 'credentials.orgkas.intro'],
+  ['src/ui/settings/sections/passkeys/AccountCode.tsx', 'passkeys.account-code.info', 'passkeys.account-code.about'],
+  ['src/ui/settings/sections/vault/VaultPolicy.tsx', 'vault.policy.personal', 'vault-view.policy.personal'],
+  ['src/ui/settings/sections/vault/VaultReveal.tsx', 'vault.reveal.info', 'vault-view.reveal.intro'],
+  ['src/ui/settings/sections/vault/VaultVm.tsx', 'vault.vm.info', 'vault-view.vm.task.info'],
+  ['src/ui/settings/sections/vault/VaultVm.tsx', 'vault.confirm.info', 'vault-view.confirm.session.info'],
+  ['src/ui/settings/sections/github/ConnectFlow.tsx', 'github.token.info', 'github.token.intro'],
+  ['src/ui/settings/sections/mailboxes/MailboxCard.tsx', 'mbcard.provider.info', 'mailbox.provider.again'],
+  ['src/ui/settings/sections/telegram/TelegramView.tsx', 'telegram.accounts.info', 'telegram-bot.accounts.about'],
+  ['src/ui/settings/sections/org-skills/index.tsx', 'skills.info', 'orgskills.source.info'],
+  ['src/ui/settings/sections/billing/index.tsx', 'billing.market.info', 'billing.market.about'],
+  ['src/ui/shell/CreateOrgDialog.tsx', 'org-switcher.create.platform-note', 'orgs.create.platform-note'],
+  ['src/ui/screens/wg-settings/GithubDefault.tsx', 'wg-settings.github.info', 'identities.wg-default.intro'],
+  ['src/ui/screens/wg-settings/GithubDefault.tsx', 'wg-settings.github.info', 'identities.wg-default.none.about'],
+  [
+    'src/ui/screens/wg-settings/AutoMergeSection.tsx',
+    'wg-settings.auto-merge.account.info',
+    'wg-settings.auto-merge.account.hint',
+  ],
+  [
+    'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
+    'company-github.private.info',
+    'identities.company.private.about',
+  ],
+  ['src/ui/screens/members/AccessParts.tsx', 'members.accounts.info', 'members.accounts.restricted.note'],
+  ['src/ui/screens/invite/InviteScreen.tsx', 'invite.display-name.info', 'invite.name.hint'],
+  ['src/ui/screens/invite/org/OrgInvite.tsx', 'invite.display-name.info', 'invite.name.hint'],
 ];
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */

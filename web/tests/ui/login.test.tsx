@@ -202,10 +202,10 @@ describe('LoginScreen', () => {
     expect([...bundles.keys()]).toEqual(['recovery']);
   });
 
-  it('shows the heading, the instruction and the button only: no header link, no switch, no recovery', async () => {
+  it('shows the heading and the button only, no sentence that repeats the button: no header link, no switch, no recovery', async () => {
     await loginPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in');
-    expect(screen.getByText('Sign in with your passkey.')).toBeInTheDocument();
+    expect(screen.queryByText('Sign in with your passkey.')).toBeNull();
     expect(screen.getByTestId('login.submit')).toHaveTextContent('Sign in with passkey');
     expect(screen.getByTestId('shell.brand')).toHaveTextContent('Agent');
     // neither in the DOM nor in the accessibility tree

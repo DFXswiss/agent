@@ -1,6 +1,5 @@
 {
   "title": "Security",
-  "intro": "agent.dfx.swiss encrypts your content in this browser before it leaves your device. This page shows which build the server delivered and what the server can and cannot see.",
   "loading": "Loading…",
   "unavailable": "Not available – the build manifest could not be loaded.",
   "build.title": "Delivered build",
@@ -10,7 +9,6 @@
   "build.root-key": "Platform root key fingerprint (SHA-256)",
   "build.hub-key": "Hub key ID",
   "build.mismatch": "Warning: the build manifest names a different platform root key than the code running in this browser. Do not sign in and contact support.",
-  "build.compare": "The build hash is the SHA-256 of build-manifest.json as the server delivers it, computed here by the delivered code itself – so this page can confirm a build, but cannot prove it against a dishonest server. To check independently, download build-manifest.json from this address with a separate tool (for example curl and sha256sum) and compare its hash with the one published for this version. Anyone can reproduce a release: check out the commit and run npm ci and npm run build with VITE_PLATFORM_ROOT_KEY set to the published platform root key; the files and the build hash are byte-identical.",
   "sees.title": "What the server sees",
   "sees.body": "To route data, enforce rights and show status, the hub stores the following in plaintext:",
   "sees.ids": "IDs of organizations, workgroups, tasks, sessions, operations, devices, users, events and whiteboard entries",

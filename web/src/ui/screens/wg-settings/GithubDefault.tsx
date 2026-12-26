@@ -2,7 +2,7 @@
 // company accounts of the workgroup's organization that an admin enabled for this workgroup (as the hub lists them for
 // the workgroup, `choices`, E-58), chosen by its admins and
 // the writers of the workgroup; "none" lets the organization's default apply where it is enabled, else the task
-// owner's own account, where released (ADR-636). Readers see the current choice. A `409 peer_outdated` names the
+// owner's own account, where released (ADR-636), which the (i) of the heading explains. Readers see the current choice. A `409 peer_outdated` names the
 // devices to update. In a private organization there is no choice: a line says that every GitHub action uses the task
 // owner's released own account. A company
 // account whose newest version a replaced or disconnected agent wrote is not offered; when it is the current default
@@ -17,6 +17,7 @@ import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/identities';
 import { CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 
 const NONE = '';
 
@@ -64,15 +65,24 @@ export function GithubDefault({
   const shown = chosen === undefined ? t('identities.wg-default.none') : text(chosen);
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.github" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className={CARD_TITLE}>
-        {t('identities.wg-default.title')}
-      </h2>
-      {log.private ? (
+      <InfoRow
+        info={
+          !log.private && (
+            <Info topic={t('identities.wg-default.title')} testId="wg-settings.github.info">
+              {t('identities.wg-default.intro')}
+              {t('identities.wg-default.none.about')}
+            </Info>
+          )
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('identities.wg-default.title')}
+        </h2>
+      </InfoRow>
+      {log.private && (
         <p className="text-sm text-gray-700" data-testid="wg-settings.github.private">
           {t('identities.wg-default.private')}
         </p>
-      ) : (
-        <p className="text-sm text-gray-700">{t('identities.wg-default.intro')}</p>
       )}
       {log.private ? null : editable ? (
         <>

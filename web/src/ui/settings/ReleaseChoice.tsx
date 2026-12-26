@@ -4,7 +4,7 @@
 // a release the user can no longer give can still be switched off); `save` stores the chosen ones, nothing checked =
 // released nowhere. Each caller brings its own texts (the mailbox texts load lazily with the mailbox screens, the
 // GitHub texts with the settings section) and its test-ID prefix.
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { releasableWorkgroups } from '../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../core/requests/client';
@@ -63,6 +63,7 @@ export function WorkgroupLabel({
 
 export interface ReleaseTexts {
   readonly label: string;
+  /** How far the release reaches: a consent, so it stays in the open (C15). */
   readonly intro?: string;
   readonly none: string;
   readonly save: string;
@@ -77,12 +78,15 @@ export function ReleaseChoice({
   onSaved,
   testId,
   texts,
+  info,
 }: {
   readonly wgs: readonly string[];
   readonly save: (chosen: readonly string[]) => Promise<void>;
   readonly onSaved?: () => void;
   readonly testId: string;
   readonly texts: ReleaseTexts;
+  /** The (i) of the label. */
+  readonly info?: ReactNode;
 }) {
   const reason = useReason();
   const releasable = useReleasable();
@@ -112,7 +116,11 @@ export function ReleaseChoice({
   };
   return (
     <fieldset className="flex flex-col gap-1" data-testid={testId}>
-      <legend>{texts.label}</legend>
+      {/* the (i) stands beside the label's text, so the legend may wrap and the button keeps its place */}
+      <legend className="flex items-center gap-x-1">
+        <span>{texts.label}</span>
+        {info}
+      </legend>
       {texts.intro !== undefined && <p className="text-sm text-gray-700">{texts.intro}</p>}
       {shown.length === 0 && <p data-testid={`${testId}.none`}>{texts.none}</p>}
       {shown.map((wg) => (

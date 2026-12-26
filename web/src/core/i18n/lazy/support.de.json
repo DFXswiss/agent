@@ -1,6 +1,6 @@
 {
   "section.title": "DFX-Support",
-  "section.intro": "Gib diese Workgroup dem DFX-Support frei, damit er dir helfen kann. Ohne Freigabe hat der Support keinen Zugriff.",
+  "section.title.info": "Gib diese Workgroup dem DFX-Support frei, damit er dir helfen kann. Ohne Freigabe hat der Support keinen Zugriff.",
   "section.none": "Nicht für den Support freigegeben.",
   "section.read": "Für den Support freigegeben: Lesen (seit {since}).",
   "section.write": "Für den Support freigegeben: Lesen und Schreiben (seit {since}).",
@@ -34,7 +34,6 @@
   "dialog.confirm.revoke": "Widerrufen",
   "dialog.cancel": "Abbrechen",
   "area.title": "Support",
-  "area.intro": "Workgroups, die Organisationen für den DFX-Support freigegeben haben.",
   "area.loading": "Die Freigaben werden geladen …",
   "area.empty": "Zurzeit hat keine Organisation eine Workgroup freigegeben.",
   "area.none": "Dieses Konto ist nicht als Support freigeschaltet.",

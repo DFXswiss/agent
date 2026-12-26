@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { createOrg, displayName, prepareOrg, type PreparedOrg } from '../../core/account/genesis';
 import { selectOwnName } from '../../core/org/members';
 import { SESSION_VM_CPUS_DEFAULT } from '../../core/vmsize';
+import { Info, InfoRow } from '../calm/Info';
 import { VmCpusSelect } from '../vm/VmCpusSelect';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -61,9 +62,17 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
       }}
       onClose={onClose}
     >
-      <label htmlFor={ids.name} className="font-medium">
-        {t('orgs.create.name')}
-      </label>
+      <InfoRow
+        info={
+          <Info topic={t('orgs.create.title')} testId="org-switcher.create.platform-note">
+            {t('orgs.create.platform-note')}
+          </Info>
+        }
+      >
+        <label htmlFor={ids.name} className="font-medium">
+          {t('orgs.create.name')}
+        </label>
+      </InfoRow>
       <input
         id={ids.name}
         className="min-h-11 rounded border border-gray-300 px-2"
@@ -89,9 +98,6 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
         label={t('workvm.size.session')}
         testId="org-switcher.create.session-vm-cpus"
       />
-      <p role="note" className="text-sm text-gray-700" data-testid="org-switcher.create.platform-note">
-        {t('orgs.create.platform-note')}
-      </p>
     </ActionDialog>
   );
 }

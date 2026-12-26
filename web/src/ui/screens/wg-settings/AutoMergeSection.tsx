@@ -125,13 +125,21 @@ export function AutoMergeSection({
               {release.enabled ? t('wg-settings.auto-merge.switch-off') : t('wg-settings.auto-merge.switch-on')}
             </button>
           )}
-          {admin ? (
-            <label htmlFor={`${id}-account`} className="font-medium">
-              {t('wg-settings.auto-merge.account')}
-            </label>
-          ) : (
-            <p className="font-medium">{t('wg-settings.auto-merge.account')}</p>
-          )}
+          <InfoRow
+            info={
+              <Info topic={t('wg-settings.auto-merge.account')} testId="wg-settings.auto-merge.account.info">
+                {t('wg-settings.auto-merge.account.hint')}
+              </Info>
+            }
+          >
+            {admin ? (
+              <label htmlFor={`${id}-account`} className="font-medium">
+                {t('wg-settings.auto-merge.account')}
+              </label>
+            ) : (
+              <p className="font-medium">{t('wg-settings.auto-merge.account')}</p>
+            )}
+          </InfoRow>
           {admin ? (
             <select
               id={`${id}-account`}
@@ -156,7 +164,6 @@ export function AutoMergeSection({
           ) : (
             <p data-testid="wg-settings.auto-merge.account.view">{account}</p>
           )}
-          <p className="text-sm text-gray-700">{t('wg-settings.auto-merge.account.hint')}</p>
         </>
       )}
     </section>

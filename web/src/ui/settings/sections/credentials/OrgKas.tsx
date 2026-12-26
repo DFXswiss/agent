@@ -37,7 +37,7 @@ import { formatNumber } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { type Action, ActionGroup } from '../../../calm/ActionGroup';
 import { CopyButton } from '../../../calm/CopyButton';
-import { Disclosure } from '../../../calm/Disclosure';
+import { Info, InfoRow } from '../../../calm/Info';
 import { FullListPage } from '../../../calm/FullListPage';
 import { COPIED_MS } from '../../../calm/NameWithId';
 import { Overview, OverviewList } from '../../../calm/Overview';
@@ -437,13 +437,20 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       data-status={found?.status ?? load.kind}
       data-private={privateOrg}
     >
-      <h3 className="font-semibold">
-        {t('credentials.orgkas.title')} – {orgLabel}
-      </h3>
-      {/* the explanation is detail, closed until asked for (ADR-796 C6) */}
-      <Disclosure summary={t('credentials.orgkas.about')} testId="orgkas.about">
-        <p className="text-sm text-gray-600">{t('credentials.orgkas.intro')}</p>
-      </Disclosure>
+      {/* the explanation stands behind the (i) of the heading (ADR-796 C6) */}
+      <InfoRow
+        info={
+          <Info topic={t('credentials.orgkas.title')} testId="orgkas.info">
+            {t('credentials.orgkas.intro')}
+          </Info>
+        }
+      >
+        <h3 className="font-semibold">
+          {t('credentials.orgkas.title')} – {orgLabel}
+        </h3>
+      </InfoRow>
+      {/* who can read the login stays in the open (C15) */}
+      <p data-testid="orgkas.readers">{t('credentials.orgkas.readers')}</p>
       {load.kind === 'loading' && <p data-testid="orgkas.loading">{t('credentials.orgkas.loading')}</p>}
       {/* a failed read of the hub (also of the key wraps after the record was read, `loadOrgKas`): its reason and
           "Reload", as the shared read state (06-web.md section 9), never "replace or delete it" */}

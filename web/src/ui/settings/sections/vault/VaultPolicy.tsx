@@ -16,6 +16,7 @@ import {
   VM_TOOLS,
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
+import { Info } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
@@ -179,13 +180,15 @@ export function VaultPolicy({
   };
   return (
     <div className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4" data-testid="vault.policy">
-      {item.meta.scope === CRED && (
-        <p className="text-sm text-gray-700" data-testid="vault.policy.personal">
-          {t('vault-view.policy.personal')}
-        </p>
-      )}
       <fieldset className="flex flex-col gap-1">
-        <legend className="font-medium">{t('vault-view.policy.wgs.label')}</legend>
+        <legend className="flex items-center gap-x-1 font-medium">
+          <span>{t('vault-view.policy.wgs.label')}</span>
+          {item.meta.scope === CRED && (
+            <Info topic={t('vault-view.policy.wgs.label')} testId="vault.policy.personal">
+              {t('vault-view.policy.personal')}
+            </Info>
+          )}
+        </legend>
         {shown.length === 0 && <p data-testid="vault.policy.no-wgs">{t('vault-view.policy.no-wgs')}</p>}
         {shown.map((wg) => (
           <label key={wg} className="flex min-h-11 items-center gap-2">

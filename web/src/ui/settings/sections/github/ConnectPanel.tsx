@@ -4,6 +4,7 @@
 import '../../../../core/i18n/lazy/github';
 import { useId, useState } from 'react';
 import type { ConnectOptions } from '../../../../core/github/connection';
+import { Info } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { type ConnectMethod, ConnectFlow } from './ConnectFlow';
 import '../../../../core/i18n/lazy/identities';
@@ -54,6 +55,9 @@ export function ConnectPanel({
           data-testid={`${testId}.signing`}
         />
         <label htmlFor={id}>{t('identities.signing-key')}</label>
+        <Info topic={t('identities.signing-key')} testId={`${testId}.signing.info`}>
+          {t('identities.signing-key.about')}
+        </Info>
       </div>
       <p className="text-sm text-gray-700">{t('identities.signing-key.hint')}</p>
       <div className="flex flex-wrap gap-2">

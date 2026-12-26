@@ -1,5 +1,4 @@
 {
-  "intro": "Schreibe deinem Hosted Orchestrator über einen eigenen Telegram-Bot. Telegram ist ein zweiter Kanal desselben Gesprächs: Was ein verknüpftes Konto dem Bot schreibt, erscheint in der Aufgabe des Orchestrators, und seine Antworten erreichen diesen Telegram-Chat als Text.",
   "loading": "Dein Telegram-Bot wird gelesen …",
   "load-failed": "Dein Telegram-Bot konnte nicht gelesen werden: {reason}",
   "notice.title": "Bevor du einen Bot verbindest",
@@ -30,7 +29,8 @@
   "status.blocked": "Antworten, die Telegram abgewiesen hat, weil ein verknüpftes Konto den Bot blockiert: {count}",
   "status.failed": "Der Zustand des Bots konnte nicht gelesen werden: {reason}",
   "accounts.title": "Verknüpfte Telegram-Konten",
-  "accounts.empty": "Noch kein Telegram-Konto ist verknüpft. Nur verknüpfte Konten erreichen deinen Orchestrator.",
+  "accounts.about": "Nur verknüpfte Konten erreichen deinen Orchestrator.",
+  "accounts.empty": "Noch kein Telegram-Konto ist verknüpft.",
   "accounts.item": "Telegram-Nutzer {id}",
   "accounts.linked": "Verknüpft {time}",
   "accounts.remove": "Entfernen",

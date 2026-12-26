@@ -29,6 +29,7 @@ import {
 } from '../../../../core/credentials/telegram';
 import { catalogs, formatClock, type Locale, translate } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
@@ -295,7 +296,15 @@ function Accounts({
   };
   return (
     <div className="flex flex-col gap-2" data-testid="telegram.accounts">
-      <p className="font-medium">{t('telegram-bot.accounts.title')}</p>
+      <InfoRow
+        info={
+          <Info topic={t('telegram-bot.accounts.title')} testId="telegram.accounts.info">
+            {t('telegram-bot.accounts.about')}
+          </Info>
+        }
+      >
+        <p className="font-medium">{t('telegram-bot.accounts.title')}</p>
+      </InfoRow>
       {record.accounts.length === 0 ? (
         <p data-testid="telegram.accounts.empty">{t('telegram-bot.accounts.empty')}</p>
       ) : (

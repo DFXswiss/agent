@@ -22,6 +22,7 @@ import {
 import { requestErrorCode } from '../../../../core/requests/client';
 import { orgEntry } from '../../../../core/store/slices/orgs';
 import type { SettingsSection } from '../../../registries/settings-sections';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useDirectory } from '../../../screens/tasks/hooks';
@@ -91,7 +92,6 @@ export function OrgSkills({ org }: { readonly org: string }) {
   };
   return (
     <div className="flex flex-col gap-4" data-testid="skills.section">
-      <p className="text-sm text-gray-600">{t('orgskills.intro')}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="skills.sources">
         <dt className="font-medium">{t('orgskills.org')}</dt>
         <dd>
@@ -187,9 +187,8 @@ export function OrgSkills({ org }: { readonly org: string }) {
         </p>
       )}
       <p className="text-sm" data-testid="skills.audit">
-        {t('orgskills.audit')}{' '}
         <Link
-          className="underline"
+          className="inline-flex min-h-11 items-center underline"
           to={`/o/${encodeURIComponent(org)}/audit?action=${AUDIT_ACTION}`}
           data-testid="skills.audit-link"
         >
@@ -202,10 +201,19 @@ export function OrgSkills({ org }: { readonly org: string }) {
 
 export function OrgSkillsSection() {
   const { app } = useAppEnv();
+  const { t } = useI18n();
   const org = useStore((state) => state.session.activeOrg, app.store);
   return (
     <div className="flex flex-col gap-4" data-testid="skills.root">
-      <ActiveOrg testId="skills.org" />
+      <InfoRow
+        info={
+          <Info topic={t('settings.skills.title')} testId="skills.info">
+            {t('orgskills.source.info')}
+          </Info>
+        }
+      >
+        <ActiveOrg testId="skills.org" />
+      </InfoRow>
       {org !== null && <OrgSkills key={org} org={org} />}
     </div>
   );

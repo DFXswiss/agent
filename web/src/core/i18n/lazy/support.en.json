@@ -1,6 +1,6 @@
 {
   "section.title": "DFX support",
-  "section.intro": "Release this workgroup to DFX support so that it can help you. Without a release support has no access.",
+  "section.title.info": "Release this workgroup to DFX support so that it can help you. Without a release support has no access.",
   "section.none": "Not released to support.",
   "section.read": "Released to support: read (since {since}).",
   "section.write": "Released to support: read and write (since {since}).",
@@ -34,7 +34,6 @@
   "dialog.confirm.revoke": "Revoke",
   "dialog.cancel": "Cancel",
   "area.title": "Support",
-  "area.intro": "Workgroups that organizations released to DFX support.",
   "area.loading": "Loading the releases …",
   "area.empty": "No organization has released a workgroup at the moment.",
   "area.none": "This account is not enabled for support.",

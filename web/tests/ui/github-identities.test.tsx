@@ -280,6 +280,13 @@ describe('own accounts in the settings', () => {
     const panel = screen.getByTestId('github.accounts.add-panel');
     fireEvent.click(within(panel).getByTestId('github.accounts.add-panel.close'));
     fireEvent.click(screen.getByTestId('github.accounts.add'));
+    // who can use the key stays on the page; what the key does stands behind the (i)
+    expect(screen.getByTestId('github.accounts.add-panel')).toHaveTextContent('can use the key');
+    fireEvent.click(screen.getByTestId('github.accounts.add-panel.signing.info'));
+    expect(screen.getByTestId('github.accounts.add-panel.signing.info.text')).toHaveTextContent(
+      'signs commits with it',
+    );
+    fireEvent.click(screen.getByTestId('github.accounts.add-panel.signing.info.close'));
     fireEvent.click(screen.getByTestId('github.accounts.add-panel.signing'));
     fireEvent.click(screen.getByTestId('github.accounts.add-panel.device-flow'));
     fireEvent.click(await screen.findByTestId('github.start'));
@@ -613,6 +620,53 @@ describe('which account writes (ADR-113)', () => {
     );
   });
 
+  it('chooses none for an account every workgroup uses, says a refused save and closes with Escape', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    // the simulated hub serves this route itself: refuse it in front of the hub
+    t.client.request = (
+      (original) =>
+      async (method: string, target: string, options: { body?: unknown } = {}) => {
+        if (method === 'PUT' && target.endsWith('/workgroups')) throw new HubError('identity_forbidden', 403);
+        return original(method, target, options);
+      }
+    )(t.client.request);
+    companyPage(t);
+    const item = await screen.findByTestId('company-github.item');
+    expect(within(item).getByTestId('company-github.workgroups')).toHaveTextContent('Every workgroup');
+    fireEvent.click(within(menu(item)).getByTestId('company-github.workgroups.edit'));
+    for (const option of screen.getAllByTestId('company-github.workgroups.option')) expect(option).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('company-github.workgroups.save'));
+    const form = screen.getByTestId('company-github.workgroups.form');
+    expect(await within(form).findByTestId('company-github.failed')).toHaveAttribute('data-code', 'identity_forbidden');
+    fireEvent.keyDown(form, { key: 'Escape' });
+    expect(screen.queryByTestId('company-github.workgroups.form')).toBeNull();
+  });
+
+  it('orders the company accounts by name, status and workgroups', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
+    company(hub, SECOND);
+    hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: SECOND, set_by: t.me.id, set_at: TS }];
+    // the workgroup has no name here: its ID stands before "Not enabled for any workgroup"
+    hub.enablement = [{ identity_id: SECOND, wg_id: t.wg }];
+    companyPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
+    const order = () => screen.getAllByTestId('company-github.item').map((row) => row.dataset.identity);
+    const sortBy = (column: string) =>
+      fireEvent.click(
+        screen.getAllByTestId('company-github.list.sort').find((button) => button.dataset.column === column)!,
+      );
+    sortBy('name'); // "Company account …" before "GitHub App …"
+    expect(order()).toEqual([SECOND, COMPANY]);
+    sortBy('status'); // "connected" before "default"
+    expect(order()).toEqual([COMPANY, SECOND]);
+    sortBy('workgroups');
+    expect(order()).toEqual([SECOND, COMPANY]);
+    sortBy('workgroups');
+    expect(order()).toEqual([COMPANY, SECOND]);
+  });
+
   it('orders workgroups of the same name by their ID', async () => {
     const { t, hub } = await setup();
     company(hub, COMPANY);
@@ -668,6 +722,9 @@ describe('which account writes (ADR-113)', () => {
     company(hub, COMPANY);
     companyPage(t);
     expect(await screen.findByTestId('company-github.private')).toHaveTextContent('private organization');
+    fireEvent.click(screen.getByTestId('company-github.private.info'));
+    expect(screen.getByTestId('company-github.private.info.text')).toHaveTextContent('the own GitHub account');
+    fireEvent.click(screen.getByTestId('company-github.private.info.close'));
     expect(screen.queryByTestId('company-github.register')).toBeNull();
     mount(t, wgRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
     expect(await screen.findByTestId('wg-settings.github.private')).toBeVisible();
@@ -676,7 +733,8 @@ describe('which account writes (ADR-113)', () => {
     mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
-    expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
+    fireEvent.click(screen.getByTestId('composer.identity.info'));
+    expect(screen.getByTestId('composer.identity.info.text')).toHaveTextContent(
       "always use the task owner's own GitHub account, where the owner released it",
     );
   });
@@ -691,9 +749,10 @@ describe('which account writes (ADR-113)', () => {
     mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
     const select = await screen.findByTestId('composer.identity');
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3));
-    expect(screen.queryByTestId('composer.identity.company')).toBeNull();
+    expect(screen.queryByTestId('composer.identity.info')).toBeNull();
     fireEvent.change(select, { target: { value: COMPANY } });
-    expect(screen.getByTestId('composer.identity.company')).toHaveTextContent('co-author');
+    fireEvent.click(screen.getByTestId('composer.identity.info'));
+    expect(screen.getByTestId('composer.identity.info.text')).toHaveTextContent('co-author');
   });
 });
 
@@ -771,6 +830,9 @@ describe('workgroup default', () => {
       hub.defaults = [{ scope: 'wg', scope_id: readOnly, identity_id: COMPANY, set_by: t.ada.id, set_at: TS }];
     mount(t, wgRoutes as never, `/o/${t.org}/w/${readOnly}/settings`);
     expect(await screen.findByTestId('wg-settings.github.view')).toHaveTextContent(text);
+    // what applies without a default is behind the (i) of the heading, not part of the value
+    fireEvent.click(screen.getByTestId('wg-settings.github.info'));
+    expect(screen.getByTestId('wg-settings.github.info.text')).toHaveTextContent('Without a default the one of');
   });
 });
 

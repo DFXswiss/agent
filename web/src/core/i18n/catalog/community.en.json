@@ -1,7 +1,6 @@
 {
   "nav": "Community",
   "title": "Community",
-  "intro": "The group chat of all users of agent.dfx.swiss.",
   "loading": "Loading the community…",
   "absent": "The community is not available on this server.",
   "retry": "Try again",

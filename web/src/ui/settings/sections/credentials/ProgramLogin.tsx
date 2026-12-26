@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { programLoginProgress, startProgramLogin } from '../../../../core/credentials/login';
 import { programLoginDevices } from '../../../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -53,7 +54,15 @@ export function ProgramLoginRequest({
       )}
       {progress.step === 'authorize' && (
         <div className="flex flex-col gap-2" data-testid={`${TEST_ID}.authorize`}>
-          <p>{t('credentials.program-login.authorize')}</p>
+          <InfoRow
+            info={
+              <Info topic={t('credentials.program-login.title')} testId={`${TEST_ID}.info`}>
+                {t('credentials.program-login.stored')}
+              </Info>
+            }
+          >
+            <p>{t('credentials.program-login.authorize')}</p>
+          </InfoRow>
           <a
             className={`${PRIMARY} flex items-center`}
             href={progress.url}

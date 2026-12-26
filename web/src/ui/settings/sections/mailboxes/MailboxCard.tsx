@@ -12,6 +12,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { CopyButton } from '../../../calm/CopyButton';
+import { Info } from '../../../calm/Info';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 import { MailboxCheck } from './MailboxCheck';
@@ -95,6 +96,9 @@ export function MailboxCard({
                 copiedLabel={t('mailbox.provider.copied')}
                 testId="mbcard.provider.copy"
               />
+              <Info topic={t('mailbox.provider.copy')} testId="mbcard.provider.info">
+                {t('mailbox.provider.again')}
+              </Info>
             </div>
           )}
           {item.purpose !== null && (
