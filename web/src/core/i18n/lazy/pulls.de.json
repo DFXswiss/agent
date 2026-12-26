@@ -240,6 +240,8 @@
   "auto-merge.detail.remaining": "{count} Punkte übrig",
   "auto-merge.detail.no-cause": "keine Ursache genannt",
   "auto-merge.reason.closed": "der Pull Request ist geschlossen",
+  "auto-merge.reason.waits_for": "wartet auf die Person, die das Label waits-for nennt, bis das Label weg ist",
+  "auto-merge.reason.earlier_open": "wartet auf einen früheren Pull Request aus der Zeile Merge order, der noch offen ist",
   "auto-merge.reason.draft": "der Pull Request ist ein Entwurf",
   "auto-merge.reason.fork": "Pull Request aus einem Fork, eine Person merget ihn",
   "auto-merge.reason.release_base": "Release-Branch, eine Person merget ihn – oder der Hub konnte seine Freigaberegeln nicht laden",
