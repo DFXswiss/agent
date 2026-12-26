@@ -53,6 +53,7 @@ from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import session_event
+from agent_runner.sync.hints import at_once
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -400,6 +401,7 @@ def _wake(context: Any) -> asyncio.Event:
     return found
 
 
+@at_once
 async def hint(context: Any, _hint: Mapping[str, object]) -> None:
     """The hint `fix_order_now {}`: the orders are fetched at once (`run`). It carries nothing and is never trusted."""
     _wake(context).set()
