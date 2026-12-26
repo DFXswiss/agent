@@ -8,9 +8,13 @@ import {
   type DragState,
   IDLE,
   isPending,
+  isRankRefusal,
   placeOf,
+  RANK_RESEND_PAUSE_MS,
+  RANK_RESENDS,
   refusalOf,
   stepTarget,
+  withRankResend,
 } from '../../../src/core/work/dnd';
 
 const run = (actions: readonly DragAction[], from: DragState = IDLE): DragState => actions.reduce(dragReducer, from);
@@ -115,6 +119,69 @@ describe('the refusal of a move', () => {
     expect(refusalOf(new HubError('not_found', 404)).reason).toBe('not_found');
     expect(refusalOf(new HubError('unavailable', 503)).reason).toBe('failed');
     expect(refusalOf(new Error('network')).reason).toBe('failed');
+  });
+
+  it('names a refused rank in its own words, after the resends', () => {
+    expect(refusalOf(new HubError('conflict', 409, { reason: 'rank' }))).toEqual({ reason: 'rank', conditions: [] });
+    expect(isRankRefusal(new HubError('conflict', 409, { reason: 'rank' }))).toBe(true);
+    expect(isRankRefusal(new HubError('conflict', 409, { reason: 'transition' }))).toBe(false);
+    expect(isRankRefusal(new HubError('conflict', 409))).toBe(false);
+    expect(isRankRefusal(new Error('rank'))).toBe(false);
+  });
+});
+
+describe('the resend of a refused rank', () => {
+  const rank = () => new HubError('conflict', 409, { reason: 'rank' });
+
+  it('sends a move again while the hub answers 409 rank, with a growing pause, and answers its success', async () => {
+    const pauses: number[] = [];
+    let sent = 0;
+    const answer = await withRankResend(
+      async () => {
+        sent += 1;
+        if (sent < 3) throw rank();
+        return 'moved';
+      },
+      async (ms) => {
+        pauses.push(ms);
+      },
+    );
+    expect(answer).toBe('moved');
+    expect(sent).toBe(3);
+    expect(pauses).toEqual([RANK_RESEND_PAUSE_MS, 2 * RANK_RESEND_PAUSE_MS]);
+  });
+
+  it('stops after the bound and throws the last refusal', async () => {
+    let sent = 0;
+    const refusal = withRankResend(
+      async () => {
+        sent += 1;
+        throw rank();
+      },
+      async () => undefined,
+    );
+    await expect(refusal).rejects.toMatchObject({ code: 'conflict', detail: { reason: 'rank' } });
+    expect(sent).toBe(RANK_RESENDS + 1);
+  });
+
+  it('never sends again for any other refusal', async () => {
+    for (const error of [
+      new HubError('conflict', 409, { reason: 'transition' }),
+      new HubError('forbidden', 403),
+      new Error('network'),
+    ]) {
+      let sent = 0;
+      await expect(
+        withRankResend(
+          async () => {
+            sent += 1;
+            throw error;
+          },
+          async () => undefined,
+        ),
+      ).rejects.toBe(error);
+      expect(sent).toBe(1);
+    }
   });
 });
 

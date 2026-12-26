@@ -230,7 +230,9 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
         "pulls.store.stored_pulls (the reader's reconciliation)": lambda c: pulls_store.stored_pulls(
             c, repo, records=True
         ),
-        "ghmirror.compare.REVIEWS": lambda c: c.execute(compare.REVIEWS, (compare.FIRST, compare.PAGE)).fetchall(),
+        "ghmirror.compare.REVIEWS": lambda c: c.execute(
+            compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
+        ).fetchall(),
     }
 
 

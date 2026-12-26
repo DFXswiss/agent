@@ -236,32 +236,50 @@ class Verdict:
 
 _LINKS = (
     "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id,"
+    " (SELECT t.state FROM hub.task t WHERE t.id = l.task_id) = 'closed', l.outcome, l.outcome_at,"
+    " (SELECT true FROM hub.pr_link_outcome_booking b WHERE b.wg_id = l.wg_id AND b.epoch = l.epoch AND b.tag = l.tag)"
+    " IS NOT NULL AND ((SELECT c.covered FROM hub.pr_link_outcome_compare c"
+    " WHERE c.wg_id = l.wg_id AND c.epoch = l.epoch AND c.tag = l.tag) IS NOT FALSE OR l.outcome = 'merged'),"
     " (SELECT d.kind = 'platform' FROM hub.device d WHERE d.id = s.device_id)"
     " FROM unnest(%b::uuid[], %b::int[], %b::text[])"
     " WITH ORDINALITY AS k(session_id, epoch, tag, n) JOIN hub.session s ON s.id = k.session_id"
     " LEFT JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = k.epoch AND l.tag = k.tag AND l.session_id = s.id"
 )
-"""The session of each item with the task of its link (none without one) and whether it ran on a platform device, in one
-statement for the whole page."""
+"""The session of each item with the task of its link (none without one), in one statement for the whole page; with
+what `_quiet` decides by, read without a lock in the same statement, so that decision costs no wait of its own: whether
+the link's task is closed, the link's kept outcome and its time, and whether the hub holds the link's outcome (the
+expression of `_HELD`); and whether the session ran on a platform device. The task, the booking, the comparison and
+the device are scalar subqueries by their primary keys, one index probe per item each: a scalar subquery is never
+hashed or pulled up into a join, so no plan reads a whole table for them. As joins of the page they let the first
+report of a hub take 257.7 ms for a page of 50 tasks at production's volume, with one wait of 160.1 ms on this
+statement (`test_merge_obligations_timing`, ADR-1191)."""
+Quiet = tuple[bool, str | None, datetime | None, bool]
+"""What `_LINKS` read of an item's link without a lock (`_quiet`): its task is closed, its kept outcome and that
+outcome's time, and whether the hub holds the outcome (`_HELD`)."""
 
 
 def _links(
     connection: Connection, view: DeviceView, device: UUID, items: Sequence[Item], *, root_key: bytes | None
-) -> list[tuple[UUID, UUID, UUID] | None]:
+) -> tuple[list[tuple[UUID, UUID, UUID] | None], dict[int, Quiet]]:
     """`(org, workgroup, task)` of each item's link when the calling device may report it (module docstring), read for
     all items at once (`_LINKS`, ADR-1191): a session of the calling device in a workgroup it reads, or, for a central
     executor, a session of a platform device in a workgroup it serves. Whether the caller is one is asked once, and only
-    for a page with such a session (`root_key`: none for a caller that does not judge central certificates)."""
+    for a page with such a session (`root_key`: none for a caller that does not judge central certificates). And by the
+    item's index what `_LINKS` read of its link for `_quiet` (none for a link of a central executor, which `_quiet`
+    never counts quiet)."""
     arrays = ([item.session_id for item in items], [item.epoch for item in items], [item.tag for item in items])
     rows = {int(row[0]) - 1: row for row in connection.execute(_LINKS, arrays).fetchall() if view.reads_wg(row[2])}
-    central_rows = any(row[3] != device and row[5] for row in rows.values())
+    central_rows = any(row[3] != device and row[9] for row in rows.values())
     executor = central_rows and root_key is not None and central.is_executor(connection, device, root_key)
     scopes: list[tuple[UUID, UUID, UUID] | None] = []
+    facts: dict[int, Quiet] = {}
     for index in range(len(items)):
         row = rows.get(index)
-        served = row is not None and (row[3] == device or (executor and row[5]))
+        served = row is not None and (row[3] == device or (executor and row[9]))
         scopes.append((row[1], row[2], row[4]) if row is not None and served and row[4] is not None else None)
-    return scopes
+        if row is not None and row[3] == device and row[4] is not None:
+            facts[index] = (bool(row[5]), row[6], row[7], bool(row[8]))
+    return scopes, facts
 
 
 def _store(connection: Connection, link: tuple[UUID, int, str], outcome: str, at: datetime, now: datetime) -> bool:
@@ -353,6 +371,43 @@ def _outcomes_sent(
         return kept, booked
 
     return read
+
+
+def _quiet(
+    items: Sequence[Item],
+    scopes: Sequence[tuple[UUID, UUID, UUID] | None],
+    facts: Mapping[int, Quiet],
+    *,
+    booking: bool,
+) -> set[UUID]:
+    """The tasks of a report that it answers without a lock (`_report`): closed, and every item of them changes nothing
+    - its link keeps the same outcome at the same time (`_record`), it carries no review facts and no instruction, it
+    names no core pull request of a merge (`_oblige`), and the hub does not count it for the day (`booked`, a write).
+    Such a task is `closed` in the answer (`ALREADY_CLOSED`), as `complete_all` answers it, and nothing of it is
+    written, so it takes neither its row nor the global audit lock (Review 1 of #2562, ADR-1191). Decided from what the
+    page's first statement read without a lock (`_LINKS`, `facts`), so it costs no wait; a task closed or reopened
+    meanwhile is decided by the device's next report, as if this one had come a moment earlier. An open task is never
+    quiet: the report refreshes and may close it."""
+    closed: set[UUID] = set()
+    loud: set[UUID] = set()
+    for index, (item, scope) in enumerate(zip(items, scopes, strict=True)):
+        if scope is None:
+            continue
+        fact = facts.get(index)
+        final = item.outcome in FINAL_OUTCOMES
+        if (
+            fact is None
+            or (booking and fact[3])
+            or item.reviews is not None
+            or item.instructed is not None
+            or (item.outcome == "merged" and item.pull is not None)
+            or fact[1] != (item.outcome if final else None)
+            or (final and fact[2] != item.at)
+        ):
+            loud.add(scope[2])
+        elif fact[0]:
+            closed.add(scope[2])
+    return closed - loud
 
 
 def _agrees(item: Item, kept: tuple[str | None, datetime | None, datetime | None]) -> bool:
@@ -814,15 +869,20 @@ def _report(
     root_key: bytes | None,
     booking: bool = False,
 ) -> dict[str, Any]:
-    scopes = _links(connection, view, device, items, root_key=root_key)
-    tasks = sorted({scope[2] for scope in scopes if scope is not None})
+    scopes, facts = _links(connection, view, device, items, root_key=root_key)
+    every = sorted({scope[2] for scope in scopes if scope is not None})
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
+    # read with the links, without a lock: a closed task whose items change nothing is answered as before without its
+    # row and without the global audit lock (`_quiet`, Review 1 of #2562, ADR-1191); only the other tasks are locked
+    quiet = _quiet(items, scopes, facts, booking=booking)
+    tasks = [task_id for task_id in every if task_id not in quiet]
     ordered = [(item, scope) for task_id in tasks for item, scope in found if scope[2] == task_id]
     # one lock order for every request: by task ID. What is known of the page - the links of every found item, the
     # obligations its items can meet, the core pull requests they name and the kept outcomes - is read once for all of
     # them under their tasks' locks (ADR-1191: set queries, not one per item) and kept current by the writes below; the
     # lock and these reads go out together, and the server runs the reads after the lock is held, so they cost one wait.
-    # The main sessions and the core repositories, which only the answer needs, go with them.
+    # No task to lock: no lock at all (`lock_tasks_sent`). The main sessions (of every task of the page, quiet ones
+    # too) and the core repositories, which only the answer needs, go with them.
     # The core repositories are those of every organization of the device, whatever organizations this page's items are
     # of: every answer names the whole list, so the device may take the newest one
     orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for _item, scope in found}
@@ -831,7 +891,7 @@ def _report(
         connection, [(scope[1], item.epoch, item.tag) for item, scope in found], tasks, _named(found)
     )
     outcomes = _outcomes_sent(connection, ordered, booking=booking)
-    sessions_read = obligations.main_sessions_sent(connection, tasks, device)
+    sessions_read = obligations.main_sessions_sent(connection, every, device)
     core_read = obligations.core_repos_sent(connection, orgs)
     locked = locking()
     kept = knowing()
@@ -848,6 +908,7 @@ def _report(
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     held = settling()
     verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
+    verdicts.update({task_id: Verdict(ALREADY_CLOSED) for task_id in quiet})
     # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed
     mark_frames(connection, effects, [task_id for task_id in sorted(moved) if verdicts[task_id].state != COMPLETED])
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
