@@ -27,6 +27,7 @@ import { isRecord } from '../registry';
 import type { ScopeEvents } from '../store/slices/events';
 import { changeOrgEvent, refEntries, refLocked } from '../tasks/org-events';
 import type { TasksContext } from '../tasks/pull';
+import { SendError } from '../tasks/send';
 import { QueryError, parse } from '../query/parse';
 import { isCategory } from './codes';
 import { BOARD_KIND } from './names';
@@ -458,8 +459,8 @@ export async function writeBoardProfile(
 ): Promise<boolean> {
   try {
     await changeOrgEvent(context, org, BOARD_KIND, board, (state) => {
-      // a locked profile never comes here: `changeOrgEvent` refused it (`locked`) before it asked for the change
       const held = boardProfile(state.events[org], board);
+      if (held.kind === 'locked') throw new SendError('locked');
       const next = change(held.kind === 'set' ? held.profile : null);
       if (next === null) throw new Unchanged();
       return profileBody(next);

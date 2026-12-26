@@ -10,8 +10,6 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-import pytest
-
 from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox.pull import inbox_for
 from agent_runner.operations import settings
@@ -91,7 +89,9 @@ def test_a_deliverer_without_a_daemon_context_fetches_nothing(rig: Rig) -> None:
 
 
 def test_a_prompt_fetch_never_waits_for_a_running_pull(rig: Rig) -> None:
-    """While an inbox pull holds the inbox, a routed prompt below the position is fetched and routed at once."""
+    """While an inbox pull holds the inbox, the fetch of a routed prompt below the position gives up after the bound
+    of the routing's own pull (`REFRESH_TIMEOUT_S`): the routing returns, is said and refuses nothing, and a later
+    round delivers the prompt once the inbox is free."""
 
     async def body(env: Any) -> None:
         env.world.heads = True
@@ -111,77 +111,12 @@ def test_a_prompt_fetch_never_waits_for_a_running_pull(rig: Rig) -> None:
         assert inbox is not None
         async with inbox.lock:  # a pull that runs
             await asyncio.wait_for(sc.pk.deliverer.route([Routing(**routing)]), 30)
-            assert (await sc.pk.rows())[first] == "pending"
         said = "\n".join(sc.pk.lines)
-        assert "route_fetch_failed" not in said
-        assert "route_waiting" not in said
+        assert f"route_fetch_failed session_id={sc.sid} event_id={first} scope={WG2} seq=50 error=TimeoutError" in said
+        assert "refused" not in (await sc.pk.rows()).values()
         sc.routed.append(routing)
         await sc.rounds()
         assert sc.delivered(request) == [first]
-
-    run(rig, body)
-
-
-FOREIGN = 40_000
-
-
-@pytest.mark.parametrize("way", ["hint", "device state"])
-def test_a_prompt_never_waits_behind_the_events_of_other_sessions(rig: Rig, way: str) -> None:
-    """2026-12-26: a device stood 38,000 events behind its workgroup, and a prompt reached its waiting session after 20
-    minutes. Here tens of thousands of events of other sessions and the prompts of other tasks lie before the prompt,
-    and a pull that never ends holds the inbox: the prompt reaches the session at once, after the earlier prompt of its
-    task this device was never told of, and with the setting that limits its rights in force. The pull passes both later
-    and nothing is delivered twice."""
-
-    async def body(env: Any) -> None:
-        env.world.heads = True
-        sc = await scene(env)
-        spec = sc.spec
-        sc.assign_with_wrap()
-        await sc.reconcile()
-        request = await sc.start()
-        await sc.rounds()
-        inbox = inbox_for(env.context)
-        assert inbox is not None
-        begun = (await env.rows("SELECT scope_seq FROM runner.inbox_cursor WHERE scope_id = %s", WG2))[0][0]
-        at = begun + 1
-        events = env.world.events.setdefault(WG2, [])
-        events.extend((seq, {"header": {"kind": "session.tool"}}) for seq in range(at, at + FOREIGN))
-        at += FOREIGN
-        for seq in range(at, at + 30):
-            other = seal(spec, "alice", "prompt", scope_id=WG2, lh=sc.n, label=f"o{seq}", task=pid(f"task/o{seq}"))
-            env.world.add_event(WG2, seq, other)
-        at += 30
-        env.world.add_event(WG2, at, seal(spec, "alice", "settings.workgroup", scope_id=WG2, label="s", body=LIMITED))
-        first = sc.prompt(at + 1, "first")
-        unnamed = sc.routed.pop()  # the hub's hint of it was lost
-        second = sc.prompt(at + 2, "second")
-        named = sc.routed.pop()
-        sent = env.hub.pulled_events
-        async with inbox.lock:  # a pull that never comes to its end
-            if way == "hint":
-                await asyncio.wait_for(sc.pk.deliverer.hinted(sc.sid, WG2, at + 2), 1.5)
-            else:
-                await asyncio.wait_for(sc.pk.deliverer.route([Routing(**named)]), 1.5)
-            assert await sc.pk.rows() == {second: "pending"}
-            # the earlier prompt is known here, so the later one never overtakes it (`HOLD_S`)
-            stored = await env.rows("SELECT event_id::text FROM runner.prompt_event ORDER BY scope_seq")
-            assert stored == [(first,), (second,)]
-            await asyncio.wait_for(sc.pk.deliverer.route([Routing(**unnamed)]), 1.5)
-            await sc.pk.deliverer.run_once()
-            assert sc.pk.guest.sent() == [first]
-            async with env.pool.connection() as conn:
-                found = await settings.load(conn, env.sync.storage_key, WG2)
-            assert found.repositories == frozenset({"example-org/example-repo"})
-        assert env.hub.pulled_events - sent <= 6  # none of the events of other sessions
-        await sc.journal("prompt_accepted", prompt_id=first)
-        await sc.journal("idle")
-        await inbox.pull_all()
-        await sc.pk.deliverer.run_once()
-        assert sc.delivered(request) == [first, second]
-        cursor = await env.rows("SELECT scope_seq FROM runner.inbox_cursor WHERE scope_id = %s", WG2)
-        assert cursor == [(at + 2,)]
-        assert [a for a in await env.audits() if a["action"] == "runner.inbound_rejected"] == []
 
     run(rig, body)
 
@@ -203,7 +138,7 @@ def test_a_prompt_whose_fetch_fails_is_not_refused_and_comes_again(rig: Rig) -> 
         down = [True]
 
         def route(method: str, target: str, body: Any) -> Any:
-            if down[0] and f"cursor={WG2}:" in target and "&kinds=prompt&" in target:
+            if down[0] and f"cursor={WG2}:49&kinds=prompt&limit=1" in target:
                 return 503, {"error": "unavailable"}
             return original(method, target, body)
 

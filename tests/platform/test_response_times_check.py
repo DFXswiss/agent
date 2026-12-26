@@ -62,13 +62,13 @@ def out(root: Path) -> dict[str, object]:
     return found
 
 
-def test_it_passes_with_every_route_measured(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_it_passes_with_every_route_measured_and_says_until_when(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A measurement of exactly 72 hours still counts: there is no margin."""
     assert judged(root, *ROWS) == 0
-    printed = capsys.readouterr().out
-    first = printed.splitlines()[0]
-    assert first == "All 3 routes measured within 72 h, 0 ignored; 0 over 100 ms"
-    assert "valid until" not in printed
+    first = capsys.readouterr().out.splitlines()[0]
+    assert first == ("All 3 routes measured within 72 h, 0 ignored; 0 over 100 ms; valid until 2026-12-27T12:00:00Z")
     assert out(root) == {
         "schema": "response-times-check/v1",
         "verdict": "passed",
@@ -77,6 +77,7 @@ def test_it_passes_with_every_route_measured(root: Path, capsys: pytest.CaptureF
         "max_age_hours": 72,
         "routes": 3,
         "oldest": LIMIT,
+        "valid_until": "2026-12-27T12:00:00.000Z",
         "reasons": {},
         "over_budget": {},
         "rows_without_route": [],
@@ -107,6 +108,7 @@ def test_each_reason_does_not_pass_and_names_the_route(
     assert judged(root, ROWS[0], *([row] if row else []), ROWS[2]) == 1
     found = out(root)
     assert found["reasons"] == {reason: [B]}
+    assert found["valid_until"] is None
     printed = capsys.readouterr().out
     assert printed.startswith(f"Response times: 0 ignored, 1 {check.REASONS[reason][0]}; oldest ")
     assert f"## 1 {check.REASONS[reason][0]}\n\nWhat to do: {check.REASONS[reason][1]}.\n\n- `{B}`\n" in printed
@@ -121,7 +123,7 @@ def test_a_duration_over_the_bound_is_named_and_does_not_decide(root: Path, caps
     assert judged(root, f"{A},100.1,{FRESH}", *ROWS[1:]) == 0
     assert out(root)["over_budget"] == {A: "100.1"}
     printed = capsys.readouterr().out
-    assert printed.splitlines()[0].endswith("; 1 over 100 ms")
+    assert printed.splitlines()[0].endswith("; 1 over 100 ms; valid until 2026-12-27T12:00:00Z")
     assert f"## 1 over 100 ms\n\nThey do not decide this check.\n\n- `{A}`: 100.1 ms\n" in printed
 
 
@@ -149,14 +151,17 @@ def test_an_ignored_row_holds_nothing_back_and_is_named(
 ) -> None:
     assert judged(root, ROWS[0], f"{B},{row},{IN_30_DAYS}", ROWS[2]) == 0
     found = out(root)
+    # the next measurement gets too old before the row counts again
+    assert found["valid_until"] == "2026-12-30T11:00:00.000Z"
     assert str(found["message"]).startswith("2 of 3 routes measured within 72 h, 1 ignored; ")
+    assert str(found["message"]).endswith("; valid until 2026-12-30T11:00:00Z")
     assert found["ignored"] == {B: {"result": result, "until": IN_30_DAYS}}
     assert f"\n## 1 ignored\n\n- `{B}`: {result}, ignored until {IN_30_DAYS}\n" in capsys.readouterr().out
 
 
-def test_a_time_a_second_ahead_still_counts_and_every_row_may_be_ignored(root: Path) -> None:
+def test_a_green_verdict_ends_when_the_first_ignored_row_counts_again(root: Path) -> None:
     assert judged(root, ROWS[0], f"{B},0,0,2026-12-27T12:00:01Z", ROWS[2]) == 0
-    assert out(root)["ignored"] == {B: {"result": "not measured", "until": "2026-12-27T12:00:01Z"}}
+    assert out(root)["valid_until"] == "2026-12-27T12:00:01.000Z"
     assert judged(root, *(f"{name},0,0,{IN_30_DAYS}" for name in (A, B, WS))) == 0
     assert str(out(root)["message"]).startswith("0 of 3 routes measured within 72 h, 3 ignored; ")
 
@@ -228,9 +233,13 @@ def test_it_writes_no_file_without_the_option(root: Path) -> None:
 
 def test_the_message_fits_a_commit_status_with_every_reason() -> None:
     names = [f"GET /{number}" for number in range(999)]
-    verdict = check.Verdict(NOW, 999, dict.fromkeys(check.REASONS, names), NOW, dict.fromkeys(names, "101.0"), [], {})
+    verdict = check.Verdict(
+        NOW, 999, dict.fromkeys(check.REASONS, names), NOW, dict.fromkeys(names, "101.0"), [], {}, NOW
+    )
     assert len(check.message(verdict)) <= check.MESSAGE
-    many = check.Verdict(NOW, 9999, dict.fromkeys(check.REASONS, names * 2), NOW, dict.fromkeys(names, "101.0"), [], {})
+    many = check.Verdict(
+        NOW, 9999, dict.fromkeys(check.REASONS, names * 2), NOW, dict.fromkeys(names, "101.0"), [], {}, NOW
+    )
     assert len(check.message(many)) == check.MESSAGE
 
 

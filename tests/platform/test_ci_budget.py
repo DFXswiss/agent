@@ -156,6 +156,8 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (CHECK, "check"): (9, "51677963302"),
         # its head check and one shell step since ADR-2775: the runs 51930693701 and 51934544641 (2 s each)
         (STATIC, "static"): COLD_UPDATE[(STATIC, "static")],
+        # the Review 1 comment and the dispatched runs start it; its condition skips it
+        (GATE, "gate"): (0, SKIPPED),
     },
     # the one job `check` of a push before the split did exactly the work of the part `platform`, with the step
     # scripts/due_tests.py check; the static checks since ADR-2775 (`PLATFORM_BASIS`)
@@ -167,6 +169,8 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (OPEN, "create-release-pr"): (10, "51635180184"),
         # the release pull request into staging that the push updates
         (SOURCE, "source"): (29, "51637569614"),
+        # the push runs of the light workflows start it; its condition skips every branch but staging
+        (GATE, "gate"): (0, SKIPPED),
     },
     # staging and main hold the step scripts/due_tests.py check only after the next release: a push run there measures
     # it then and replaces its figure
@@ -178,7 +182,8 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (OPEN, "create-release-pr"): (10, "51635180184"),
         # the release pull request into main that the push updates
         (SOURCE, "source"): (29, "51637569614"),
-        # that release pull request
+        # that release pull request; the push runs of the light workflows start it as well, and its condition skips
+        # their first attempt
         (GATE, "gate"): (32, "51623419108"),
     },
     "main": {
@@ -186,6 +191,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
+        (GATE, "gate"): (0, SKIPPED),
     },
 }
 """Every automatic job of every event with its longest measured running time in seconds and the run that measured it
@@ -498,12 +504,20 @@ def test_the_gate_dispatches_exactly_the_light_workflows(files: dict[str, Any]) 
 
 
 def test_the_skipped_runs_take_no_runner(files: dict[str, Any]) -> None:
-    """A job counted with 0 s is a canceller's."""
+    """A job counted with 0 s is a canceller's, or the release gate's, whose condition admits only the release pull
+    request into main, a release record, a schedule or a dispatch on main, and a light run on staging after its first
+    push attempt."""
     for event, jobs in INVENTORY.items():
         for (name, _job), (_seconds, run) in jobs.items():
             if run != SKIPPED:
                 continue
-            assert ci_workflows.is_canceller(files[name], files), (event, name)
+            if name == GATE:
+                condition = " ".join(str(files[GATE]["jobs"]["gate"]["if"]).split())
+                assert "github.event.workflow_run.head_branch == 'staging'" in condition, event
+                assert "<!-- A38-RELEASE-RECORD:v1 " in condition, event
+                assert "github.head_ref == 'staging' && github.base_ref == 'main'" in condition, event
+            else:
+                assert ci_workflows.is_canceller(files[name], files), (event, name)
 
 
 LIMIT_SECONDS = BUDGET_SECONDS - MARGIN_SECONDS
@@ -744,13 +758,11 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     assert automatic == {CHECK, STATIC, REVIEW, OPEN, SOURCE, GATE}
     assert {name for jobs in INVENTORY.values() for name, _job in jobs} == automatic | {CANCEL}
     assert not ci_workflows.PLATFORM_CI
-    # neither the run of every heavy suite, the check of its results (ADR-2559) nor the heavy test runs a branch touches
-    # (ADR-2968) cost an event a minute
-    for name in ("due-tests.yml", "heavy-results.yml", "platform-heavy-results-check.yml"):
+    # neither the run of every heavy suite nor the check of its results costs an event a minute (ADR-2559)
+    for name in ("heavy-results.yml", "platform-heavy-results-check.yml"):
         assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
     assert files[GATE]["permissions"]["actions"] == "read"
-    # the pull request into main alone starts it: an event of develop or of a pull request into develop costs nothing
-    assert set(ci_workflows.triggers(files[GATE])) == {"pull_request"}
+    assert "workflow_run.run_attempt == 1" in files[GATE]["jobs"]["gate"]["if"]
     assert "extended" not in (WORKFLOWS / REVIEW).read_text("utf-8")
     # ADR-1478: the coordinator can start both before Review 1; the gate checks the dispatch history for each and only
     # starts missing workflows (test_ci_start_rule runs the script)

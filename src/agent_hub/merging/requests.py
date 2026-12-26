@@ -782,23 +782,6 @@ def enqueue_automatic(
     return view(row)
 
 
-EXECUTE_JOB = "merging.execute"
-"""The job of the merge executor (`merging.jobs`), woken by whoever gave it something to do (`agent_hub.jobs.wake`)."""
-_FACTS_KEPT = (
-    "UPDATE hub.merge_request SET looked_at = NULL WHERE id IN (SELECT m.id FROM hub.merge_request m"
-    " WHERE m.org_id = %s AND m.repo = %s AND m.number = %s AND m.state = 'queued' AND m.enqueued_at IS NULL"
-    " AND m.reason = %s AND m.looked_at IS NOT NULL FOR UPDATE SKIP LOCKED)"
-)
-
-
-def facts_kept(connection: Connection, org: UUID, repo: str, number: int) -> bool:
-    """The facts of the pull request were just kept: its live request that waits for them (`policy.FACTS_PENDING`) is
-    due in the executor's next pass, not only `executor.FACTS_RECHECK_SECONDS` after its last look. Whether there was
-    one (the unique index `merge_request_live`); one the executor holds right now is left to its own recheck."""
-    done = connection.execute(_FACTS_KEPT, (org, repo, number, policy.FACTS_PENDING))
-    return bool(done.rowcount)
-
-
 def _settled(row: tuple[Any, ...]) -> bool:
     """A cancel changes nothing of the request `row`: it ended, or it runs or waits in its base's merge queue
     (`enqueued_at`) and is marked `cancel_requested` already."""

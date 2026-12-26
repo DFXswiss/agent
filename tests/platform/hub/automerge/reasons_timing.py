@@ -46,7 +46,7 @@ from agent_hub.automerge import review_columns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from tests.platform.hub.autofix.test_autofix_timing import SEEDED_PULLS, Timer, figures
-from tests.platform.hub.automerge.support import LINK_ONLY, by_admin
+from tests.platform.hub.automerge.support import LINK_ONLY
 from tests.platform.hub.automerge.test_decision import facts, merge_item, ready, setting
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
@@ -139,14 +139,6 @@ def prepare(
             params = {"org": org, "user": scene.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
     task, session, _identity = ready(checkpoints)
-    # every pull request is an admin's (`agent_hub.automerge.admins`), so the reasons after `not_admin` are measured:
-    # the owner of the links' task is one, and so is the owner of the seed's tasks, the organization's own ID
-    by_admin(checkpoints, task)
-    owner.execute(
-        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
-        " VALUES (%(org)s, %(org)s, 'user', 'admin', 0)",
-        {"org": org},
-    )
     wg = str(checkpoints.outbox.desk.wg)
     values = {"org": org, "wg": wg, "task": task, "session": session, "sealed": SEALED, "tag": TAG}
     recorded = {**values, "at": now, "number": NUMBER, "count": CANDIDATES, "repo": REPO}
@@ -166,7 +158,7 @@ def prepare(
     )
     owner.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
-        " at) SELECT %(id)s, org_id, repo_id, number, %(task)s, %(session)s, %(id)s, 'created', 'operation', now()"
+        " at) SELECT %(id)s, org_id, repo_id, number, %(task)s, %(session)s, %(id)s, 'pushed', 'operation', now()"
         " FROM hub.core_pull WHERE org_id = %(org)s AND number = %(number)s"
         " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)",
         {**values, "id": tie, "number": NUMBER, "repo": REPO},
@@ -271,7 +263,7 @@ def candidates(
         )
         owner.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
-            " source, at) SELECT %(id)s, org_id, repo_id, number, %(task)s, %(session)s, %(id)s, 'created',"
+            " source, at) SELECT %(id)s, org_id, repo_id, number, %(task)s, %(session)s, %(id)s, 'pushed',"
             " 'operation', now() FROM hub.core_pull WHERE org_id = %(org)s AND number = %(number)s"
             " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)",
             {**values, "id": tie, "number": number, "repo": REPO},

@@ -370,8 +370,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `event`
 - Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
   - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong),
-    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself)
-    Amended on 2026-12-26 (#2887): `budget_unknown` (the pass's last reading of the App's budget was missing) is no reason any more, since a missing reading no longer slows the comparison or the redelivery (ADR-2032)
+    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself), `budget_unknown` (the pass's last reading of the App's budget was missing)
   - Hooks: those the job compares now (the switch on, a current source), and as `not_compared` alone an expected hook - an App the hub is configured for while the switch is on, whose provider is refused or unverified or whose installation's setting is incomplete - and a compared one without a row yet;
     a row of a former source or of a switch turned off shows no line, so no alarm stays raised for it
   - Type: gauge
@@ -1349,8 +1348,7 @@ The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, i
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
 A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.
 The 5-minute rollup keeps these cores as `cpu_ratio_avg` and `cpu_ratio_max`, so the runner usage per person (§6.3), these hours and a task's measured CPU count a work VM as they count a session; a sample with neither value has none, never 0.
-Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`).
-What a core hour is stands behind the i symbol beside the heading (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
+Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), below the intro that says what a core hour is.
 A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
 An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
 

@@ -64,12 +64,11 @@ def stale(rows: str) -> str:
     """Whether a run of the review columns of `p` with a result at the head rests on the other source (module
     docstring): a column without a result, or of another head, is no such run. `rows` is the alias of the aggregate
     with `held_columns`: a statement over every pull request of a repository looks its reviews up once each, and never
-    as an `EXISTS` per run, for which the planner reads the reviews of every repository into a hash (ADR-1191).
-    `at_head` stands in both places, as in `held`: a result without a head of its own is unknown (NULL) either way."""
-    runs = []
-    for run in (1, 2):
-        at_head = f"p.review{run}_head_sha = p.head_sha"
-        runs.append(f"(p.review{run}_result IS NOT NULL AND {at_head} AND NOT ({at_head} AND {rows}.held{run}))")
+    as an `EXISTS` per run, for which the planner reads the reviews of every repository into a hash (ADR-1191)."""
+    runs = (
+        f"(p.review{run}_result IS NOT NULL AND p.review{run}_head_sha = p.head_sha AND NOT {rows}.held{run})"
+        for run in (1, 2)
+    )
     return "(" + " OR ".join(runs) + ")"
 
 

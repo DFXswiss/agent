@@ -3,7 +3,7 @@ location (`agent_hub.operations.placement.device_for`, `order`, `usable`).
 
 The tests run the real order (`agent_hub.capacity.room.eligible` with `agent_hub.scheduler.core.judge` and
 `room_key`) over scenes without a database (the fixture `placed` of this directory's `conftest.py`), as
-`test_child_strain.py` does: room is the capacity warning off, `older`
+`test_child_strain.py` does: room is the really free RAM, `older`
 names the devices whose runner has not announced `capacity.move`, `below` those below the minimum runner version.
 Every scene is placed once with the parent on each of its devices: the parent's location may change the answer only
 where protocol compatibility or "no eligible device at all" decide, never where the order decides.
@@ -60,8 +60,8 @@ def test_a_strained_parent_and_a_strained_other_are_ordered_alike(placed: Any) -
     """The parent's device had to be free of strain to keep a child; another device was taken strained. Now both pass
     the same key (`room_key`): of two strained devices with room the less strained takes it, wherever the parent
     runs."""
-    one_queued = device(STUDIO, studio(vms_queued=1), 5)
-    three_queued = device(ULTRA, studio(vms_queued=3), 1)
+    one_queued = device(STUDIO, studio(memory_queued_mib=8192), 5)
+    three_queued = device(ULTRA, studio(memory_queued_mib=24576), 1)
     assert _each_parent(placed, one_queued, three_queued) == {UUID(STUDIO)}
 
 

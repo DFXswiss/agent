@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/tasks/{task}/links` | browser | plain | partly measured [P-PR2825](../P-PR2825.md) |
+| GET | `/v1/tasks/{task}/links` | browser | plain | partly measured [P-PR2900](../P-PR2900.md) |

@@ -3,7 +3,6 @@
 Status: Accepted (2026-12-15; order of the owner).
 Behind the feature switch `start_device_capacity` (ADR-906 §11; its switches are in `src/agent_hub/features.json`).
 While the switch is on it amends [ADR-1189](1189-start-page-net-free.md) §1 (what stands on the start page) and §7 (one place of each view), [ADR-796](796-calm-pages.md) §9 (C2 and C6 on the start page) and [08-monitoring.md](../spec/08-monitoring.md) §6.3 (the charts of the monitoring page).
-Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): what the figure of the devices' chart is stands behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -118,7 +117,6 @@ Decision:
 - Which devices count in a step, the sampling, the rollups and the gaps stay as they were: a step without a device, or with a device without a figure or without positive cores, is null, never 0.
 - The hub computes it at read time for every range and both paths (the Python loop of at most three devices and the database's arrays for more), so the whole stored history reads by the new rule and nothing stored is rewritten.
 - The chart's total line and data table column are named "All devices (weighted by cores)", and the chart says that its figure is measured headroom, not schedulable capacity, on the monitoring page and on the start page alike.
-  Amended 2026-12-26: the chart says so behind the i symbol beside its heading (criterion C15).
 - The subscriptions' "Net free" (ADR-1189), the hourly charts of section 3 and the scheduler are not changed.
 
 The rule is in [08-monitoring.md](../spec/08-monitoring.md) §6.3.

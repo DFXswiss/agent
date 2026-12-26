@@ -22,7 +22,6 @@ import {
   LaneName,
   laneCount,
   noticed,
-  onlyOf,
   useBoardName,
   useBoardProfile,
   useQuickFilters,
@@ -110,17 +109,16 @@ function LanesList() {
     loadLanes(app.tasks, org, boardId, { query, sprint, cursor: cursor.at, limit: LANES_PAGE }).then(
       (page) =>
         live &&
-        setRead(
-          onlyOf(readOf, (was) => ({
-            of: readOf,
-            status: 'ready',
-            lanes: [...was.lanes, ...page.lanes],
-            next: page.next,
-          })),
+        setRead((was) =>
+          was.of !== readOf
+            ? was
+            : { of: readOf, status: 'ready', lanes: [...was.lanes, ...page.lanes], next: page.next },
         ),
       (failure: unknown) =>
         live &&
-        setRead(onlyOf(readOf, (was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at }))),
+        setRead((was) =>
+          was.of !== readOf ? was : { ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at },
+        ),
     );
     return () => {
       live = false;

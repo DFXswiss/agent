@@ -95,7 +95,7 @@
   "open.history.range": "Period",
   "open.history.loading": "Reading the history of the open pull requests…",
   "open.history.failed": "The history of the open pull requests could not be read: {reason}",
-  "open.history.empty": "No snapshot taken yet.",
+  "open.history.empty": "No snapshot yet: the hub takes one every 30 minutes once the setting names a repository; a slot without a complete count is a gap.",
   "open.history.one": "One snapshot so far: {count} open at {at}. The line starts with the second one.",
   "open.history.none-complete": "No complete count in this period: every slot is a gap.",
   "open.age.label": "Age",
@@ -141,6 +141,6 @@
   "open.repo.uncounted": "The Agent holds no current read of this repository, so it shows no pull request.",
   "open.person": "Responsible person",
   "open.person.mine": "Mine",
-  "open.person.hint": "A pull request counts when its responsible task is the chosen person's and stands in a workgroup you can read.",
+  "open.person.hint": "Only the open pull requests whose responsible task, in a workgroup you can read, is this person's.",
   "open.repo.capped": "Only the newest {count} open pull requests are loaded; the order covers those."
 }

@@ -6,8 +6,8 @@ org, workgroup and sessions, and the orgs they name - IDs and operational values
 
 from __future__ import annotations
 
+import asyncio
 import json
-import logging
 import threading
 import time
 from datetime import timedelta
@@ -18,12 +18,12 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
+from agent_hub.errors import HubError
 from agent_hub.health import restarts
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.platform import fleet, fleet_store, routes
+from agent_hub.platform import fleet, routes
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
-from tests.platform.hub.fleet_beat import builds, built
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
@@ -54,8 +54,6 @@ def admin(watch: Watch, role: str = "operator") -> Actor:
 
 
 def read(user: Actor, **kwargs: Any) -> dict[str, Any]:
-    """The answer once a build that began after the test's changes is stored (`fleet_beat.built`)."""
-    built(user.browser)
     response = user.browser.get("/v1/platform/fleet", **kwargs)
     assert response.status_code == 200, response.text
     return dict(response.json())
@@ -708,174 +706,156 @@ def test_the_summary_of_the_lists_is_the_count_of_the_database(watch: Watch) -> 
     assert (counted["memory_alarms"], counted["paused"], counted["groups"]["ci"]) == (1, 1, 1)
 
 
-ROUTE = "/v1/platform/fleet"
-
-
-class HeldBuild:
-    """The build of the answer (`routes._fleet_build`, which the builder calls by its name) held until `released`:
-    counts its calls, signals each start and raises `fail` once (`install` puts it in place)."""
+class HeldOverview:
+    """The route's read of the answer (`routes._fleet_overview`) held open until `release`: counts its calls, signals
+    each start and raises `fail` once (`install` puts it in place)."""
 
     def __init__(self) -> None:
         self.calls = 0
         self.started = threading.Event()
         self.released = threading.Event()
         self.fail: Exception | None = None
-        self.real = routes._fleet_build
+        self.real = routes._fleet_overview
 
-    def __call__(self, context: Any, connection: Any, now: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def hold(self) -> None:
         self.calls += 1
         self.started.set()
-        assert self.released.wait(30), "the held build was never released"
+        assert self.released.wait(30), "the held overview was never released"
         if self.fail is not None:
             failure, self.fail = self.fail, None
             raise failure
-        return self.real(context, connection, now)
+
+    async def __call__(self, context: Any, now: Any, online: int, cap: int | None = None) -> routes.FleetAnswer:
+        await asyncio.to_thread(self.hold)
+        return await self.real(context, now, online, cap)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(routes, "_fleet_build", self)
+        monkeypatch.setattr(routes, "_fleet_overview", self)
 
 
-def stored_row(watch: Watch) -> tuple[Any, ...] | None:
-    """The row of the stored answer: when the newest build began, whether a reader asked since, when it was built."""
-    with watch.hub.pool.connection() as connection:
-        row = connection.execute("SELECT began_at, wanted, built_at FROM hub.fleet_answer").fetchone()
-    return None if row is None else tuple(row)
+def in_thread(call: Any) -> tuple[threading.Thread, list[Any]]:
+    found: list[Any] = []
+    thread = threading.Thread(target=lambda: found.append(call()))
+    thread.start()
+    return thread, found
 
 
-def settled(user: Actor, timeout: float = 30.0) -> fleet_store.Builds:
-    """The app's builder once its task ended: no reader asks any more, and no build runs."""
-    deadline = time.monotonic() + timeout
-    while True:
-        found = builds(user.browser)
-        assert found is not None, "nobody read the fleet yet"
-        if found._task is None or found._task.done():
-            return found
-        assert time.monotonic() < deadline, "the builder did not end"
-        time.sleep(0.01)
-
-
-def test_nothing_is_built_without_a_reader_and_the_first_read_asks_for_it(watch: Watch) -> None:
-    """ADR-1191 sections 4 and 7 (`agent_hub.platform.fleet_store`): a hub nobody reads the fleet from builds nothing;
-    the first read of a database finds no answer, gets `503 unavailable` with `Retry-After: 1` and has asked for the
-    first build; once readers stop, the builder ends and builds nothing more."""
-    reader = admin(watch)
-    scene(watch)
-    time.sleep(fleet_store.TICK_SECONDS + 0.2)
-    assert (stored_row(watch), builds(reader.browser)) == (None, None)
-    refused(watch.member)  # a caller without the right asks for nothing
-    assert (stored_row(watch), builds(reader.browser)) == (None, None)
-    first = reader.browser.get(ROUTE)
-    assert (first.status_code, first.json()["error"], first.headers["retry-after"]) == (503, "unavailable", "1")
-    found = read(reader)
-    assert found["devices"]
-    assert found["outdated"] is False
-    assert found["built_at"] == format_time(watch.hub.clock())
-    builder = settled(reader)
-    row, stored = stored_row(watch), builder.stored
-    assert row is not None
-    assert row[1] is False  # no reader asked since the newest build began
-    time.sleep(fleet_store.TICK_SECONDS + 0.5)
-    assert (stored_row(watch), builder.stored) == (row, stored)  # no reader, no build
-
-
-def test_readers_get_the_stored_answer_at_once_while_a_build_runs(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A read never waits for a build: while one runs, every platform admin gets the answer stored last at once, and a
-    caller without the right is refused at once; the read during the build asked for the next one."""
+def test_reads_at_the_same_time_share_one_computation(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 section 7: a platform admin who reads while the answer is computed waits for that computation instead
+    of starting another; a caller without the right is refused at once, also while one runs; nothing is kept after the
+    computation, so the next read computes again."""
     first, second = admin(watch), admin(watch, "inviter")
     scene(watch)
-    before = read(first)
-    settled(first)
-    held = HeldBuild()
+    held = HeldOverview()
     held.install(monkeypatch)
-    try:
-        assert first.browser.get(ROUTE).status_code == 200  # asks: the next build begins and is held
-        assert held.started.wait(30)
-        during = second.browser.get(ROUTE)
-        assert during.status_code == 200
-        assert during.json()["devices"] == before["devices"]
-        refused(watch.member)
-    finally:
-        held.released.set()
-    settled(first)
-    assert held.calls >= 1
-    assert read(second)["devices"] == before["devices"]
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert held.started.wait(30)
+    two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
+    refused(watch.member)  # no right: refused while the computation runs, never handed its answer
+    time.sleep(0.2)  # the second read is waiting for the running computation
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert [response.status_code for response in (*answers, *joined)] == [200, 200]
+    assert answers[0].content == joined[0].content
+    assert held.calls == 1
+    assert not routes._FLEET_RUNNING  # nothing kept after the computation
+    assert read(first)["devices"]
+    assert held.calls == 2
 
 
-def test_one_build_at_a_time_and_at_most_one_a_second_across_builders(
+def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_again(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The builders of every hub process on one database build one at a time (the session advisory lock
-    `fleet_store.LOCK_KEY`) and begin at most once a second by the database's clock: a second builder - another
-    process's - finds the lock taken while a build runs, waits for the second to pass after it, and then builds."""
-    reader = admin(watch)
-    read(reader)
-    settled(reader)
-    context = watch.hub.app.state.hub
-    other = fleet_store.Builds(
-        watch.hub.pool, watch.hub.clock, lambda connection, now: routes._fleet_build(context, connection, now)
-    )
-    held = HeldBuild()
+    first, second = admin(watch), admin(watch, "inviter")
+    held = HeldOverview()
+    held.fail = HubError("unavailable")
     held.install(monkeypatch)
-    try:
-        assert reader.browser.get(ROUTE).status_code == 200
-        assert held.started.wait(30)
-        assert other._step(True) == ("busy", fleet_store.TICK_SECONDS)  # the sign stands, the build is the other's
-    finally:
-        held.released.set()
-    settled(reader)
-    row = stored_row(watch)
-    assert row is not None
-    outcome, wait = other._step(True)
-    if outcome == "wait":
-        assert 0 < wait <= fleet_store.TICK_SECONDS
-        time.sleep(wait)
-        outcome, wait = other._step(False)
-    assert (outcome, wait) == ("built", 0.0)
-    after = stored_row(watch)
-    assert after is not None
-    assert after[0] - row[0] >= timedelta(seconds=fleet_store.TICK_SECONDS)
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert held.started.wait(30)
+    two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
+    time.sleep(0.2)
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert [response.status_code for response in (*answers, *joined)] == [503, 503]
+    assert (held.calls, routes._FLEET_RUNNING) == (1, {})
+    assert read(second)["devices"]
+    assert held.calls == 2
 
 
-def test_a_failed_build_is_logged_and_readers_keep_the_answer_stored_before(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watch) -> None:
+    """The computation runs shielded: cancelling one waiting caller leaves it to the others, and it is forgotten when
+    it ends (`_fleet_ended`)."""
+
+    async def scenario() -> tuple[routes.FleetAnswer, bool]:
+        loop = asyncio.get_running_loop()
+        gate = asyncio.Event()
+
+        async def compute() -> routes.FleetAnswer:
+            await gate.wait()
+            return b"answer", []
+
+        task = routes._FLEET_RUNNING[loop] = loop.create_task(compute())
+        task.add_done_callback(lambda done: routes._fleet_ended(loop, done))
+        leaving, staying = asyncio.shield(task), asyncio.shield(task)
+        await asyncio.sleep(0)
+        leaving.cancel()
+        gate.set()
+        answer = await staying
+        await asyncio.sleep(0)
+        return answer, loop in routes._FLEET_RUNNING
+
+    assert asyncio.run(scenario()) == ((b"answer", []), False)
+
+
+class Ended:
+    """A computation that has ended but is still registered (its done callback has not run yet)."""
+
+    def done(self) -> bool:
+        return True
+
+
+class StillRegistered(dict[Any, Any]):
+    """`_FLEET_RUNNING` in which every loop still names an ended computation until a new one takes its place."""
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        return super().get(key, Ended())
+
+
+def test_a_read_after_an_ended_computation_computes_again(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A computation that ended but is still registered is not joined: the read starts a new one, which takes its
+    place and is forgotten when it ends."""
     reader = admin(watch)
-    before = read(reader)
-    settled(reader)
-    held = HeldBuild()
-    held.fail = RuntimeError("the held build failed")
+    registered = StillRegistered()
+    monkeypatch.setattr(routes, "_FLEET_RUNNING", registered)
+    held = HeldOverview()
     held.released.set()
     held.install(monkeypatch)
-    with caplog.at_level(logging.ERROR, logger="agent_hub.platform"):
-        assert reader.browser.get(ROUTE).status_code == 200
-        settled(reader)
-        assert held.calls == 1
-        assert "a build of the answer failed" in caplog.text
-        kept = reader.browser.get(ROUTE)
-    assert (kept.status_code, kept.json()["devices"]) == (200, before["devices"])
-    assert read(reader)["devices"] == before["devices"]  # the next reader's build builds again
-    assert held.calls >= 2
+    assert read(reader)["devices"]
+    assert held.calls == 1
+    assert dict(registered) == {}
 
 
-def test_an_outdated_answer_says_so_and_is_logged_once(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    reader = admin(watch)
-    before = read(reader)
-    settled(reader)
-    held = HeldBuild()
-    held.install(monkeypatch)
-    try:
-        watch.hub.clock.advance(fleet_store.OUTDATED_SECONDS + 1)
-        with caplog.at_level(logging.WARNING, logger="agent_hub.platform"):
-            answers = [reader.browser.get(ROUTE).json() for _ in range(3)]
-        assert [(found["outdated"], found["built_at"]) for found in answers] == [(True, before["built_at"])] * 3
-        assert caplog.text.count("the stored answer is outdated") == 1
-    finally:
-        held.released.set()
-    assert read(reader)["outdated"] is False
+def test_an_ended_computation_leaves_the_newer_one_in_place() -> None:
+    """`_fleet_ended` of a computation that a newer one replaced already removes nothing."""
+
+    async def scenario() -> bool:
+        loop = asyncio.get_running_loop()
+
+        async def compute() -> routes.FleetAnswer:
+            return b"answer", []
+
+        older, newer = loop.create_task(compute()), loop.create_task(compute())
+        await asyncio.gather(older, newer)
+        routes._FLEET_RUNNING[loop] = newer
+        try:
+            routes._fleet_ended(loop, older)
+            return routes._FLEET_RUNNING.get(loop) is newer
+        finally:
+            routes._FLEET_RUNNING.pop(loop, None)
+
+    assert asyncio.run(scenario())
 
 
 MIGRATIONS = Path(__file__).parents[4] / "src/agent_hub/db/migrations"

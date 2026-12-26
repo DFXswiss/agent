@@ -136,13 +136,7 @@ def test_the_queue_lists_the_waiting_prompts_in_event_order(desk: Desk, publishe
         }
         for event, row in zip((first, second), found, strict=True)
     ]
-    assert queue(desk, task, desk.scene.reader) == {
-        "task_id": task,
-        "prompts": expected,
-        "next_after": None,
-        "total": 2,
-        "withdrawals": [],
-    }
+    assert queue(desk, task, desk.scene.reader) == {"task_id": task, "prompts": expected, "withdrawals": []}
     desk.offline(device)
     assert states(desk, task) == [(first, "waiting_for_device"), (second, "waiting_for_device")]
     desk.online(device)
@@ -706,55 +700,3 @@ def test_the_queue_is_capped(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Non
     found = queue(desk, task, desk.scene.reader)
     assert [entry["event_id"] for entry in found["prompts"]] == [first]
     assert found["truncated"] is True
-    assert (found["next_after"], found["total"]) == (found["prompts"][0]["scope_seq"], 2)
-
-
-def _page(desk: Desk, task: str, **params: Any) -> Json:
-    response = desk.scene.reader.browser.get(f"/v1/tasks/{task}/queue", params=params)
-    assert response.status_code == 200, response.text
-    return dict(response.json())
-
-
-def test_the_queue_answers_the_page_asked_for_and_its_total(desk: Desk) -> None:
-    """#2825: `limit` prompts behind `after`, the cursor of the next page and the length of the whole queue on every
-    page; a page is never `truncated`. A prompt delivered between two pages leaves the queue and its total, and the
-    next page goes on behind the cursor all the same."""
-    task, session = desk.started()
-    events = [first_prompt(desk, task), follow(desk, task), follow(desk, task)]
-    whole = queue(desk, task)
-    assert ([entry["event_id"] for entry in whole["prompts"]], whole["next_after"], whole["total"]) == (events, None, 3)
-    page = _page(desk, task, limit="2")
-    assert (page["prompts"], page["next_after"], page["total"]) == (
-        whole["prompts"][:2],
-        whole["prompts"][1]["scope_seq"],
-        3,
-    )
-    assert "truncated" not in page
-    last = _page(desk, task, limit="2", after=str(page["next_after"]))
-    assert (last["prompts"], last["next_after"], last["total"]) == (whole["prompts"][2:], None, 3)
-    exact = _page(desk, task, limit="3")
-    assert (len(exact["prompts"]), exact["next_after"]) == (3, None)
-    desk.walk(session, "prompt_delivering", "working")
-    rest = _page(desk, task, limit="1", after=str(whole["prompts"][0]["scope_seq"]))
-    assert ([entry["event_id"] for entry in rest["prompts"]], rest["total"]) == (events[1:2], 2)
-    assert rest["next_after"] == whole["prompts"][1]["scope_seq"]
-    beyond = _page(desk, task, limit="1", after=str(whole["prompts"][2]["scope_seq"]))
-    assert (beyond["prompts"], beyond["next_after"], beyond["total"]) == ([], None, 2)
-
-
-@pytest.mark.parametrize("name", ["limit", "after"])
-@pytest.mark.parametrize("value", ["", "-1", "x", "9" * 400, "9" * 5000], ids=["empty", "sign", "text", "400", "5000"])
-def test_the_queue_refuses_a_bound_or_cursor_out_of_form(desk: Desk, name: str, value: str) -> None:
-    """Also an empty text and a number of any length, which is refused before it is converted."""
-    task, _session = desk.started()
-    reader = desk.scene.reader.browser
-    response = reader.get(f"/v1/tasks/{task}/queue", params={name: value}, extensions={"contract": False})
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-
-
-@pytest.mark.parametrize("limit", ["0", "201"])
-def test_the_queue_refuses_a_page_out_of_bounds(desk: Desk, limit: str) -> None:
-    task, _session = desk.started()
-    reader = desk.scene.reader.browser
-    response = reader.get(f"/v1/tasks/{task}/queue", params={"limit": limit}, extensions={"contract": False})
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")

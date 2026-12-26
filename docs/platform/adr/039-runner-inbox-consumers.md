@@ -1,9 +1,6 @@
 # ADR-039: Runner inbox consumers
 
 Status: Accepted (2026-11-21)
-Amended 2026-12-26: the pull asks only for the kinds with a consumer, and a named fetch hands an event over ahead of
-the cursor; the section "Amendment of 2026-12-26" replaces what the text below says about every event, the order per
-scope and a repeated event ID.
 
 - [KONZEPT](../KONZEPT.md): §6
 - Deviates from DESIGN.md: no
@@ -38,22 +35,6 @@ The inbox discovers consumers with `registry.discover` (areas in sorted order), 
   ID it already handled in this daemon (`event_conflict`), and every consumer MUST key its effects on `event_id`
   (prompts: `prompt_delivery.event_id`; "latest wins" kinds such as `settings.workgroup` compare the signed header,
   never the arrival order), so a replay across restarts has no effect either.
-
-## Amendment of 2026-12-26
-A device stood 38,000 events behind its workgroup, and every prompt waited behind them.
-Since then (05-runner.md §2.3, `agent_runner/inbox/pull.py`):
-
-- The pull names the kinds that have a consumer.
-  Events of other kinds are neither received nor verified by the runner; the cursor passes them in one step.
-- What a session waits for (a routed prompt, a child's `operation.params`, an awaited `operation.result`) is fetched
-  by its own key, also ahead of the cursor and while a pull runs.
-  Its hand-over is a transaction of its own that leaves the cursor where it is.
-- The order per scope therefore holds within the pull only.
-  A consumer may get a later event before an earlier one, and MUST NOT take the last arrival for the latest event.
-- An event ID handled at the same `scope_seq` is passed without a second hand-over; at another `scope_seq` it is
-  refused (`event_conflict`) as before.
-  A pull and a fetch may check one event side by side, so this is judged again right before the hand-over, one at a
-  time per event ID.
 
 ## Consequences
 - RUN-05 and later packages add `consumers.py` in their own area and never edit the inbox.

@@ -362,28 +362,6 @@ def test_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixt
     ]
 
 
-def test_what_the_workflow_starts(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
-    base = repository.commit()
-    assert call(repository, "select", "--base", base) == 0
-    assert capfd.readouterr().out == "runs=[]\nsuites=[]\n"
-    repository.write("tests/test_a.py", TESTS + "\n")
-    repository.write(PAGE, "it('adds', () => {});\n\n")
-    assert call(repository, "select", "--base", base, "--runs", " ") == 0
-    touched = json.dumps([GROUP, ONE, UNITS])
-    assert capfd.readouterr().out == f'runs={touched}\nsuites=["unit", "web"]\n'
-    # named runs, also ones the change does not touch, each once and in the order given
-    assert call(repository, "select", "--base", base, "--runs", f"{PAGES}; {ONE};{PAGES};") == 0
-    assert capfd.readouterr().out == f'runs={json.dumps([PAGES, ONE])}\nsuites=["platform-web-e2e", "unit"]\n'
-    assert call(repository, "select", "--base", base, "--runs", f"{ONE}; unit/none") == 2
-    out, err = capfd.readouterr()
-    assert (out, err) == ("", "no such run in tests/platform/heavy-suites.json: unit/none\n")
-    assert rows(repository) == {}
-
-
-def test_no_name_of_a_run_holds_the_separator() -> None:
-    assert not [run.name for run in due.heavy.load(ROOT).runs if ";" in run.name or run.name != run.name.strip()]
-
-
 def test_the_check_of_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
     base = repository.commit()
     repository.git("branch", "develop")

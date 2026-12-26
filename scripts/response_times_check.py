@@ -10,7 +10,8 @@ of `staging` -> `main`.
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
-There is no margin: the verdict holds for the moment of the run and names no time until which it does.
+There is no margin: `valid_until` is the time at which the oldest measurement of a passed check gets older than that or
+the first ignored row counts again, and whoever uses the verdict later compares that time with the clock.
 
 A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, whatever its measurement says
 (`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
@@ -96,10 +97,17 @@ class Verdict(NamedTuple):
     """The rows without a route."""
     ignored: dict[str, tuple[str, datetime]]
     """The ignored routes, each with its result and the time it counts again."""
+    ends: datetime | None
+    """When the first row changes: its measurement gets too old, or it is no longer ignored."""
 
     @property
     def passed(self) -> bool:
         return not self.problems
+
+    @property
+    def valid_until(self) -> datetime | None:
+        """Until when a passed check holds."""
+        return self.ends if self.passed else None
 
 
 def rows_of(text: str) -> dict[str, Any]:
@@ -131,6 +139,7 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
     measured: list[datetime] = []
     over: dict[str, str] = {}
     ignored: dict[str, tuple[str, datetime]] = {}
+    ends: list[datetime] = []
     wanted = sorted(set(routes), key=lambda name: name.partition(" ")[::-1])
     for name in wanted:
         reason = reason_of(rows[name], now) if name in rows else "no_row"
@@ -140,8 +149,11 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
             problems[wrong].append(name)
         if until:
             ignored[name] = (REASONS[reason][0] if reason else f"{row.duration_ms} ms", until)
+            ends.append(until)
         elif reason:
             problems[reason].append(name)
+        else:
+            ends.append(row.measured_at + timedelta(hours=MAX_AGE_HOURS))
         if row is not None and row.measured_at is not None:
             measured.append(row.measured_at)
             if float(row.duration_ms) > BUDGET_MS:
@@ -154,18 +166,20 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
         over=over,
         others=sorted(rows.keys() - set(wanted)),
         ignored=ignored,
+        ends=min(ends, default=None),
     )
 
 
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound
-    and, while the check does not pass, the oldest one."""
+    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
+    the oldest one while the check does not pass, and at the end until when a passed one holds."""
     over = f"{len(verdict.over)} over {BUDGET_MS:.0f} ms"
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
     ignored = f"{len(verdict.ignored)} ignored"
-    if verdict.passed:
+    if verdict.valid_until:
         count = f"{verdict.routes - len(verdict.ignored)} of" if verdict.ignored else "All"
-        return f"{count} {verdict.routes} routes measured within {MAX_AGE_HOURS} h, {ignored}; {over}"
+        text = f"{count} {verdict.routes} routes measured within {MAX_AGE_HOURS} h, {ignored}; {over}"
+        return f"{text}; valid until {verdict.valid_until:%Y-%m-%dT%H:%M:%SZ}"
     counts = ", ".join(f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items())
     return f"Response times: {ignored}, {counts}; {oldest}; {over}"[:MESSAGE]
 
@@ -180,6 +194,8 @@ def summary(verdict: Verdict) -> str:
     ]
     if verdict.oldest:
         lines.append(f"The oldest measurement is of {times.written(verdict.oldest)}.")
+    if verdict.valid_until:
+        lines.append(f"The verdict is valid until {times.written(verdict.valid_until)}.")
     for reason, names in verdict.problems.items():
         words, remedy = REASONS[reason]
         lines += ["", f"## {len(names)} {words}", "", f"What to do: {remedy}.", ""]
@@ -207,6 +223,7 @@ def document(verdict: Verdict) -> dict[str, Any]:
         "max_age_hours": MAX_AGE_HOURS,
         "routes": verdict.routes,
         "oldest": times.written(verdict.oldest) if verdict.oldest else None,
+        "valid_until": times.written(verdict.valid_until) if verdict.valid_until else None,
         "reasons": verdict.problems,
         "over_budget": verdict.over,
         "rows_without_route": verdict.others,
@@ -272,7 +289,7 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
         print(line)
         if args.json:
             with contextlib.suppress(OSError):  # the file that cannot be written may be this one
-                write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line})
+                write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
         return 2
     print(message(verdict), summary(verdict), sep="\n\n", end="")
     return 0 if verdict.passed else 1

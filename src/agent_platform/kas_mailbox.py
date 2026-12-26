@@ -5,7 +5,7 @@ Only the user's own identity runs it (`vnc.human_only`, reason `owner_only`): it
 
 Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switches `org_kas` and
 `org_subscriptions` are both on (`orgkas.org_kas_on`; "the switch" below means both) the KAS login is the
-organization's (`agent_platform.orgkas`; `--org`, else the one `orgkas.team_org` takes), every active
+organization's (`agent_platform.orgkas`; `--org`, else the caller's only team organization), every active
 admin runs the command alike, and the candidates are the organization's subscriptions only, each opened with the
 organization's key; their mailboxes are stored and checked as the organization's (the check names it). A further
 subscription of the user's own is no candidate then (`--id` of one is `invalid_argument` `kas_not_org`): the owner

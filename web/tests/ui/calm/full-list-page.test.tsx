@@ -8,11 +8,9 @@ import {
   type FullListBodyProps,
   FullListPage,
   type FullListPageProps,
-  FullListSection,
   type ListView,
   type SortDef,
 } from '../../../src/ui/calm/FullListPage';
-import { Info } from '../../../src/ui/calm/Info';
 import { address, mount } from './harness';
 
 interface Sub {
@@ -97,44 +95,6 @@ describe('FullListPage', () => {
     const main = screen.getByRole('main');
     const order = [...main.children].map((node) => (node as HTMLElement).dataset.testid ?? node.tagName);
     expect(order.slice(0, 3)).toEqual(['HEADER', 'calm.list.intro', 'calm.filter']);
-  });
-
-  it('sets the (i) of the caller beside the heading, of a page and of a section', () => {
-    const info = (
-      <Info topic="All subscriptions" testId="list.info">
-        Every subscription you may see.
-      </Info>
-    );
-    const name = 'About “All subscriptions”';
-    const view = mount(page({ info }));
-    const heading = screen.getByRole('heading', { level: 1, name: 'All subscriptions' });
-    expect(heading.parentElement).toContainElement(screen.getByRole('button', { name }));
-    expect(screen.queryByText('Every subscription you may see.')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name }));
-    expect(screen.getByTestId('list.info.text')).toHaveTextContent('Every subscription you may see.');
-    fireEvent.click(screen.getByTestId('list.info.close'));
-    view.update(page());
-    expect(screen.queryByRole('button', { name })).toBeNull();
-    const section = (props: { readonly info?: typeof info }) => (
-      <FullListSection<Sub>
-        id="subs"
-        title="All subscriptions"
-        listId="tasks.list"
-        items={SUBS}
-        getKey={getKey}
-        Row={Row}
-        text={text}
-        empty={null}
-        {...props}
-      />
-    );
-    view.update(section({ info }));
-    // the (i) stands beside the heading, so the name of the section stays the heading's
-    expect(screen.getByRole('region', { name: 'All subscriptions' })).toBe(screen.getByTestId('calm.list'));
-    const second = screen.getByRole('heading', { level: 2, name: 'All subscriptions' });
-    expect(second.parentElement).toContainElement(screen.getByRole('button', { name }));
-    view.update(section({}));
-    expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
   it('searches through the fragment of the address and says when nothing matches', () => {

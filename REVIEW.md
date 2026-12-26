@@ -201,7 +201,7 @@ Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in 
 Bug zu bewerten.“
 A page of the web client opens with a compact overview; the full list is shown only on request, on a
 sub-page of its own; nothing is removed; function and content do not change.
-The criteria C1–C15 are in
+The criteria C1–C14 are in
 [06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages), their reasons in
 [ADR-796](docs/platform/adr/796-calm-pages.md).
 A landing page is what a route shows when it is opened without a
@@ -249,11 +249,6 @@ For a change of the web client each of these is a defect:
 - A German text mixes the form of address, uses a second term for one thing, writes "ß", formats a number, a
   percentage or a date by hand instead of through `Intl`, or writes a plural as "VM(s)"; or the English catalog is not
   changed in step (C10).
-- A text the change adds or rewrites explains how a page, a figure, a filter or a control works and is visible on the page instead of behind an i symbol beside the thing it explains (C15).
-  It is a `merge_blocker` with the harm `rule`.
-  So is an i symbol that does not work with mouse, touch and keyboard, has no name for screen readers or does not close with Escape, and a second symbol at one heading or control.
-  So is a text hidden behind the symbol that has to stay visible: a state, an error and what to do about it, a warning before an action that cannot be undone or costs money, a consent, or the one sentence of an empty list.
-  A text behind the symbol that is longer than it needs to be is a `hint`.
 - A command or an internal code is the only way to do something or the only explanation (C11).
 - The document scrolls sideways at either size, or a box inside `main` scrolls sideways that is not a code, terminal
   or Markdown block or marked `data-scroll-ok` with a reason (C12).
@@ -277,7 +272,6 @@ it worse against any criterion.
 The web client is brought to the limit of 10 entries and to loading while scrolling area by area.
 Until the guard's list of open places is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
 The guard's list of open places only shrinks; an entry added to it is a defect.
-Not a defect of the pull request either: a visible explanation (C15) that was on the page before and that the change does not touch; it is open work and moves in a pull request of its own.
 
 ## The hub does not delete (E-66)
 
@@ -469,7 +463,6 @@ Each of these is a blocking defect, whoever ordered the change:
 - A change records an exception to E-96 or weakens its text; only the owner changes the rule.
 
 Not a defect: the update service of the platform's own runner software ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), the owner's own exception of 2026-12-25; it covers that update and nothing else.
-Its entry in `SERVICES` of `tests/platform/test_runner_only_hosts_vms.py` belongs to it and is no defect.
 Not a defect either: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
 ## A device decides nothing (E-76)

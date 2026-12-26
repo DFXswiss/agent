@@ -4,7 +4,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
-import { stepWords } from '../../src/core/account/stepConfirmations';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore } from '../../src/core/store';
@@ -135,53 +134,6 @@ describe('the confirmations section', () => {
     expect(release).toHaveTextContent(`${EN.t('confirmations.field.minutes')}30`);
     expect(release).toHaveTextContent(`${EN.t('confirmations.field.task_id')}${EN.t('confirmations.value.empty')}`);
     expect(release).toHaveTextContent(`other${EN.t('confirmations.value.yes')}`);
-  });
-
-  it('says that a request makes an admin and of which account, on the log route and for an invitation', async () => {
-    const org = '0193d5c4-8f00-7000-8000-000000000009';
-    const account = '0193d5c4-8f00-7000-8000-000000000008';
-    const asked = (part: string, id: string, fields: Record<string, unknown>) => ({
-      ...KNOWN,
-      confirmation_id: id,
-      method: 'POST',
-      route: `/v1/orgs/{org}/${part}`,
-      target: `/v1/orgs/${org}/${part}`,
-      fields,
-    });
-    const rows = [
-      asked('log', KNOWN.confirmation_id, { expected_seq: 4, makes_admin: true, account }),
-      asked('invites', UNKNOWN.confirmation_id, { makes_admin: true }),
-      asked('log', '0193d5c4-8f00-7000-8000-000000000007', { expected_seq: 4 }),
-    ];
-    mountSection({ 'GET /v1/me/step-confirmations': { confirmations: rows, cut: false } });
-    const [role, invite, trust] = await screen.findAllByTestId('confirmations.item');
-    for (const item of [role, invite]) {
-      expect(item).toHaveTextContent(EN.t('confirmations.step.org-admin'));
-      expect(item).toHaveTextContent(`${EN.t('confirmations.field.makes_admin')}${EN.t('confirmations.value.yes')}`);
-    }
-    expect(role).toHaveTextContent(`${EN.t('confirmations.field.account')}${account}`);
-    expect(invite).not.toHaveTextContent(EN.t('confirmations.field.account'));
-    expect(trust).toHaveTextContent(EN.t('confirmations.step.org-trust'));
-  });
-
-  it('names every other step by its method and route, whatever fields its body carries', async () => {
-    const fields = { makes_admin: true, account: '0193d5c4-8f00-7000-8000-000000000008', other: true };
-    const rows = [
-      { ...KNOWN, route: '/v1/me/agents/{agent_id}', target: `/v1/me/agents/${KNOWN.agent_id}`, fields },
-      { ...UNKNOWN, fields },
-    ];
-    mountSection({ 'GET /v1/me/step-confirmations': { confirmations: rows, cut: false } });
-    const items = await screen.findAllByTestId('confirmations.item');
-    expect(items[0]).toHaveTextContent(EN.t('confirmations.step.agent-revoke'));
-    expect(items[1]).toHaveTextContent('DELETE /v1/me/other');
-    for (const item of items) {
-      expect(item).not.toHaveTextContent(EN.t('confirmations.step.org-admin'));
-      expect(item).not.toHaveTextContent(EN.t('confirmations.field.makes_admin'));
-      expect(item).not.toHaveTextContent(EN.t('confirmations.field.account'));
-      expect(item).toHaveTextContent(`other${EN.t('confirmations.value.yes')}`);
-    }
-    const bare = { method: 'DELETE', route: '/v1/me/agents', fields: [['makes_admin', true] as const] };
-    expect(stepWords(bare)).toBe('agents-revoke');
   });
 
   it('confirms one request with a fresh passkey assertion and reads the list again', async () => {

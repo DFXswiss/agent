@@ -108,17 +108,13 @@ def _reset(text: str) -> datetime:
     return parse_time(text)
 
 
-def _moment(resets: object) -> datetime:
-    """`_reset` of a reset text; anything else is refused by `parse_time` directly (it may be unhashable)."""
-    return _reset(resets) if isinstance(resets, str) else parse_time(resets)
-
-
 def _used_now(window: dict[str, Any], now: datetime) -> float:
     """The use of a window at `now`: 0 once its reset has passed."""
     resets, used = window["resets_at"], cast(float, window["used_percent"])
     if resets is None:
         return used
-    return 0 if _moment(resets) <= now else used
+    moment = _reset(resets) if isinstance(resets, str) else parse_time(resets)
+    return 0 if moment <= now else used
 
 
 def binding_window(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any] | None:
@@ -154,7 +150,7 @@ def subscription_state(
         return now
     releases = [
         moment
-        for moment in (_moment(window["resets_at"]) for window in used_up if window["resets_at"] is not None)
+        for moment in (parse_time(window["resets_at"]) for window in used_up if window["resets_at"] is not None)
         if moment > now
     ]
     if limited and (until is None or until > now):

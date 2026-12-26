@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -713,13 +713,11 @@ def test_the_ledger_sends_nothing_below_the_budget_floor(scene: Scene) -> None:
     assert ledger.BUDGET_FLOOR == 5 * 200
 
 
-def test_without_a_budget_reading_a_pass_reads_its_pages_and_the_row_records_it(
+def test_without_a_budget_reading_the_ledger_reads_one_page_a_pass_and_says_so(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No reading slows no walk: a pass reads up to `WALK_PAGES` pages, the row records the missing reading, and it is
-    no reason of an unhealthy hook."""
+    """Defect 4 of Review 1's second pass: no reading, no floor - so no catching up either, and the hook shows it."""
     monkeypatch.setattr(listing, "PER_PAGE", 20)
-    monkeypatch.setattr(ledger, "WALK_PAGES", 3)
     scene.push()
     scene.run()
     scene.down = True
@@ -729,64 +727,20 @@ def test_without_a_budget_reading_a_pass_reads_its_pages_and_the_row_records_it(
     scene.source.left = None
     pages = scene.source.pages
     scene.later()
-    assert scene.source.pages - pages == 3
+    assert scene.source.pages - pages == 1
     assert scene.health()["walk_cursor"] is not None
     assert scene.health()["budget_unknown"] is True
-    assert scene.reasons() == ["missing"]
+    assert "budget_unknown" in scene.reasons()
     scene.source.failure = "unreachable"
     scene.later()
     assert scene.health()["budget_unknown"] is True  # also a failed list request records it
     scene.source.failure = None
+    scene.source.left = READING
     pages = scene.source.pages
     scene.later()
-    assert scene.source.pages - pages == 1  # the walk ends
-    assert scene.health()["walk_cursor"] is None
-    assert scene.health()["budget_unknown"] is True  # and the end of a walk
-    scene.source.left = READING
-    scene.later()
+    assert scene.source.pages - pages == 3  # with a reading the walk catches up
     assert scene.health()["budget_unknown"] is False
-
-
-def test_the_ledger_s_own_bound_stands_in_for_a_missing_reading(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a reading the ledger sends `OWN_PER_HOUR` requests in any 60 minutes, those sent with a reading counted
-    too: at the bound the walk is kept, the hook shows `throttled`, and it goes on as the hour rolls or at once with a
-    reading."""
-    monkeypatch.setattr(listing, "PER_PAGE", 20)
-    monkeypatch.setattr(ledger, "OWN_PER_HOUR", 3)
-    scene.push()
-    scene.run()  # the first request, with a reading
-    scene.down = True
-    for index in range(1, 101):
-        scene.push(after=f"{index:040x}")
-    scene.down = False
-    scene.source.left = None
-    scene.later()
-    assert scene.source.pages == 3
-    health = scene.health()
-    assert (health["error"], health["walk_cursor"] is not None, health["walk_missing"]) == ("throttled", True, 40)
-    assert "list_failed" in scene.reasons()
-    scene.later(3600 - ledger.PASS_SECONDS - 1)
-    assert scene.source.pages == 3  # a second early
-    scene.later(1)
-    assert scene.source.pages == 4  # the first request is an hour old: room for one more
-    assert scene.health()["error"] == "throttled"
-    scene.source.left = READING  # with a reading the floor decides alone
-    scene.later()
-    assert scene.source.pages > 4
-    health = scene.health()
-    assert (health["error"], health["walk_cursor"], health["open_failed"]) == (None, None, 100)
-
-
-def test_the_own_requests_are_counted_per_identity_and_forgotten_after_an_hour(stats: ledger.Stats) -> None:
-    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
-    assert stats.sent_within_hour(HOOK, now) == 0
-    stats.sending(HOOK, now)
-    stats.sending(HOOK, now + timedelta(minutes=30))
-    stats.sending("app:1", now + timedelta(minutes=30))
-    assert stats.sent_within_hour(HOOK, now + timedelta(minutes=59, seconds=59)) == 2
-    assert stats.sent_within_hour(HOOK, now + timedelta(minutes=60)) == 1
-    assert stats.sent_within_hour(HOOK, now + timedelta(minutes=90)) == 0
-    assert (len(stats.sent[HOOK]), len(stats.sent["app:1"])) == (0, 1)
+    assert "budget_unknown" not in scene.reasons()
 
 
 def test_the_operator_route_shows_each_hook_and_the_newest_open_gaps(scene: Scene) -> None:
@@ -1335,7 +1289,7 @@ def test_nothing_below_the_first_walk_s_floor_is_compared_or_counted_later(scene
 
 def test_a_reading_later_in_the_pass_clears_budget_unknown(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """Finding 8 of the third pass: the hook records whether the pass's last reading was missing; the first request
-    had none, its answer brought one, so the hook's row does not record `budget_unknown`."""
+    had none, its answer brought one, so the pass reads on and the hook does not show `budget_unknown`."""
     monkeypatch.setattr(listing, "PER_PAGE", 1)
     scene.push()
     scene.push(after="b" * 40)
@@ -1343,6 +1297,7 @@ def test_a_reading_later_in_the_pass_clears_budget_unknown(scene: Scene, monkeyp
     scene.source.budget = lambda now: next(answers)  # type: ignore[method-assign]
     scene.run()
     assert scene.health()["budget_unknown"] is False
+    assert "budget_unknown" not in scene.reasons()
 
 
 def test_a_failing_hook_does_not_stop_the_next_hook_s_pass(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1352,7 +1307,6 @@ def test_a_failing_hook_does_not_stop_the_next_hook_s_pass(scene: Scene, monkeyp
     class Broken:
         kind: str = "app"
         hook: str = "app:1"
-        identity: str = "app:1"
 
         def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
             raise RuntimeError("a defect of one source")

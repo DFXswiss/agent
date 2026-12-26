@@ -26,7 +26,6 @@ import {
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { Disclosure } from '../calm/Disclosure';
-import { Info, InfoRow } from '../calm/Info';
 import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
@@ -164,17 +163,10 @@ function Settings({ link }: { readonly link: PullLink }) {
     ) : null;
   return (
     <div className="flex flex-col gap-2 text-sm" data-testid="pulls.auto-merge.form">
-      <InfoRow
-        info={
-          <Info topic={t('pulls.auto-merge.setting.label')} testId="pulls.auto-merge.info">
-            {t('pulls.auto-merge.intro')}
-          </Info>
-        }
-      >
-        <label htmlFor={ids.setting} className="font-medium">
-          {t('pulls.auto-merge.setting.label')}
-        </label>
-      </InfoRow>
+      <p className="text-gray-700">{t('pulls.auto-merge.intro')}</p>
+      <label htmlFor={ids.setting} className="font-medium">
+        {t('pulls.auto-merge.setting.label')}
+      </label>
       <select
         id={ids.setting}
         className={FIELD}

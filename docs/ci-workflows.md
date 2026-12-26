@@ -5,7 +5,7 @@
 | [platform-static](../.github/workflows/platform-static.yml) | push | push | push + PR after Review 1 | 01:32 |
 | [platform-pr-check](../.github/workflows/platform-pr-check.yml) | push | push | push + PR after Review 1 | 04:28 |
 | [Release source branch](../.github/workflows/platform-release-source.yml) | PR | PR + CI dispatch | CI dispatch | 00:18 |
-| [Release gate](../.github/workflows/platform-release-gate.yml) | release PR | — | — | 00:09 |
+| [Release gate](../.github/workflows/platform-release-gate.yml) | release PR | — | schedule + comment + CI run | 00:27 |
 | [heavy results check](../.github/workflows/platform-heavy-results-check.yml) | — | — | — | — |
 | [test](../.github/workflows/test.yml) | — | — | — | 05:45 |
 | [platform-runner](../.github/workflows/platform-runner.yml) | — | — | — | — |
@@ -14,7 +14,6 @@
 | [platform-web-e2e](../.github/workflows/platform-web-e2e.yml) | — | — | — | — |
 | [platform-hub-volume](../.github/workflows/platform-hub-volume.yml) | — | — | — | — |
 | [heavy-results](../.github/workflows/heavy-results.yml) | — | — | — | — |
-| [due-tests](../.github/workflows/due-tests.yml) | — | — | — | — |
 | agent-core: [DEV](../.github/workflows/agent-core-dev.yaml), [PRD](../.github/workflows/agent-core-prd.yaml) | — | — | — | — |
 | Cancel: [ci cancel](../.github/workflows/ci-cancel.yml), [nothing](../.github/workflows/ci-cancel-nothing.yml) | — | — | — | — |
 | Cancel link: [test](../.github/workflows/ci-cancel-test.yml) | — | — | — | — |

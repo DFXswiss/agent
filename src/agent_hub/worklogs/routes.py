@@ -4,8 +4,8 @@ belongs to the feature `work_management`: while it is off the route does not exi
 
 | Route | Right | |
 |---|---|---|
-| `GET /v1/tasks/{task}/worklogs?before&limit` | `task:read` | → `{worklogs, next_before, total, time}`, every log of
-  the task, live and voided, newest first |
+| `GET /v1/tasks/{task}/worklogs?before&limit` | `task:read` | → `{worklogs, next_before, time}`, every log of the task,
+  live and voided, newest first |
 | `POST /v1/tasks/{task}/worklogs` | `task:write` | `{worklog_id, started_at, seconds, user_id?, adjust?,
   remaining_seconds?, replaces_id?}` → `{worklog, time}`; `replaces_id` is the edit of a log |
 | `POST /v1/tasks/{task}/worklogs/{worklog}/void` | `task:write` | `{remaining_seconds?}` → `{worklog, time}` |
@@ -22,9 +22,8 @@ database still chose such a transaction for (the previous hub code during a roll
 conflict` with `detail.reason` `hierarchy` (`agent_hub.workitems.store.concurrent`), never a `5xx`, and the request may
 be sent again.
 
-The list is newest first with the cursor of the other lists (`next_before`), `limit` 1 to 200 (default 50), and
-names on every page the number of logs over all of them (`total`, at most `store.LOGS_TOTAL_MAX` + 1: more than
-`store.LOGS_TOTAL_MAX`). The read log `read.task.worklogs` is written by the pipeline.
+The list is newest first with the cursor of the other lists (`next_before`), `limit` 1 to 200 (default 50). The read
+log `read.task.worklogs` is written by the pipeline.
 """
 
 from __future__ import annotations
@@ -36,7 +35,6 @@ from uuid import UUID
 from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
-from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -69,15 +67,6 @@ class VoidRequest(Strict):
     """Body of `POST /v1/tasks/{task}/worklogs/{worklog}/void`."""
 
     remaining_seconds: Estimate | None = None
-
-
-def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
-    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
-    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
-    which does not convert a text of thousands of digits."""
-    if text is not None and len(text) > len(str(maximum)):
-        raise HubError("request_invalid")
-    return parse_count(text, default, minimum, maximum)
 
 
 def _list(context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int) -> dict[str, Any]:
@@ -130,7 +119,7 @@ def _void(
 async def get_worklogs(
     context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
-    count = _count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
+    count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_list, context, user, path_id(task), before, count)
 

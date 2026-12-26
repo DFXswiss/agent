@@ -8,7 +8,6 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Profiler, type ProfilerOnRenderCallback } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Secret } from '../../src/core/crypto/secret';
-import { VerifiedLog } from '../../src/core/log/verify';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
@@ -28,7 +27,7 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { frames as connectionFrames } from '../../src/core/store/slices/connection';
-import { blockOrg, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
+import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
@@ -270,16 +269,6 @@ async function addOrg(
   return { org: world.org, moves };
 }
 
-/** The world's team organization as one an admin added the user to (`admit`, ADR-060: `consented` false). */
-function addedByAdmin(w: KasWorld): void {
-  const log = w.t.world.log!;
-  const member = log.state.principals.get(w.t.me.id)!;
-  const state = log.state.with({
-    principals: new Map(log.state.principals).set(member.id, { ...member, consented: false }),
-  });
-  setLog(w.t.store, w.t.org, new VerifiedLog(log.entries, [...log.states.slice(0, -1), state]));
-}
-
 /** The radio of `org` in the move's choice (the shared `Picker`). */
 async function target(org: string): Promise<HTMLInputElement> {
   return (await screen.findByTestId(`credentials.item.kas.move.org.${org}`)) as HTMLInputElement;
@@ -332,57 +321,6 @@ describe('the organization a KAS login moves to', () => {
     await waitFor(() => expect(second.moves).toHaveLength(1));
     expect(w.kas.stored).toBeNull();
   });
-
-  it('preselects no organization an admin added the user to: it moves there only after a choice', async () => {
-    const w = await kasWorld();
-    addedByAdmin(w);
-    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
-    show(w);
-    expect(await target(w.t.org)).not.toBeChecked();
-    const move = screen.getByTestId('credentials.item.kas.move');
-    expect(move).toBeDisabled();
-    fireEvent.click(move);
-    expect(w.t.client.calls.some((call) => call.target.endsWith('/kas/move'))).toBe(false);
-    fireEvent.click(await target(w.t.org));
-    expect(move).toBeEnabled();
-    fireEvent.click(move);
-    await waitFor(() => expect(w.kas.stored).not.toBeNull());
-  });
-
-  it('preselects the one team organization the user joined itself beside one an admin added it to', async () => {
-    const w = await kasWorld();
-    addedByAdmin(w);
-    const joined = await addOrg(w, false);
-    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
-    show(w);
-    expect(await target(joined.org)).toBeChecked();
-    expect(await target(w.t.org)).not.toBeChecked();
-  });
-
-  it.each(['missing', 'blocked'] as const)(
-    'preselects nothing while the log of another organization of the user is %s: the choice stays possible',
-    async (gap) => {
-      const w = await kasWorld();
-      const own = await addOrg(w, true);
-      if (gap === 'blocked') {
-        blockOrg(w.t.store, own.org, { code: 'signature_invalid', stored: null, served: null, lh: null });
-      } else {
-        w.t.store.update('orgs', (orgs) => ({
-          ...orgs,
-          byId: { ...orgs.byId, [own.org]: { ...orgs.byId[own.org]!, log: null } },
-        }));
-      }
-      await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
-      show(w);
-      expect(await target(w.t.org)).not.toBeChecked();
-      const move = screen.getByTestId('credentials.item.kas.move');
-      expect(move).toBeDisabled();
-      fireEvent.click(await target(w.t.org));
-      expect(move).toBeEnabled();
-      fireEvent.click(move);
-      await waitFor(() => expect(w.kas.stored).not.toBeNull());
-    },
-  );
 
   it('never moves to another organization when the chosen one stops being a target before "Move"', async () => {
     const w = await kasWorld();

@@ -133,7 +133,6 @@ The hub's job `pulls.reconcile` reads every listed repository completely every 6
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
 Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
-Amended on 2026-12-26: [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) adds the job `pulls.ready`, which builds the facts a merge waits for beside the reader, under the same rate guard.
 Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
 It also proposes that a lost delivery is found on GitHub's list of deliveries within 30 seconds of GitHub listing it and that this reconciliation becomes the anchor of its section 7.
 

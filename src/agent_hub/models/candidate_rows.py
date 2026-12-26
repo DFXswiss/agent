@@ -55,6 +55,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.rows import dict_row
 
 from agent_hub import signals
 from agent_hub.credentials.records import IDENTITY_COLUMNS, ORG, SUBSCRIPTION, identity_of
@@ -147,10 +148,7 @@ COLUMNS = (
     "fetched_at",
     "device_id",
 )
-"""The columns of `ROWS` that `read` takes, in the order it takes them apart; the last four are the reading's."""
-HEAD_WIDTH = 2 * len(VERSIONS) + 3
-"""The columns of the list in a row of `READ`, before those of the candidate (`COLUMNS`): each version with its stored
-one, then the stored number of releases, MAC and key ID."""
+"""The columns of `ROWS` that `read` takes, by name."""
 READ = (
     "WITH head AS ("
     + HEAD
@@ -394,39 +392,37 @@ def read(
         return current(connection, org, platform)
     mode = platform is not None
     params = {"org": org, "org_text": str(org), "platform": mode, "key_id": key.key_id}
-    # plain rows, taken apart by place: a dict per candidate is a measurable part of the decision (ADR-1191)
-    rows = connection.execute(READ, params).fetchall()
-    head = rows[0][:HEAD_WIDTH]
-    versions = tuple(head[: 2 * len(VERSIONS) : 2])
-    found_versions = tuple(head[1 : 2 * len(VERSIONS) : 2])
-    stored_releases, stored_mac, stored_key_id = head[2 * len(VERSIONS) :]
+    with connection.cursor(row_factory=dict_row) as cursor:
+        found = cursor.execute(READ, params).fetchall()
+    first = found[0]
+    versions = tuple(first[name] for name in VERSIONS)
     stored = None
-    if found_versions[VERSIONS.index("uses")] is not None and stored_key_id == key.key_id:
-        expected = list_mac_of(key, mode, org, found_versions, stored_releases)
-        if hmac.compare_digest(expected, bytes(stored_mac)):
-            stored = (*found_versions, stored_releases)
+    if first["stored_uses"] is not None and first["stored_key_id"] == key.key_id:
+        found_versions = tuple(first[f"stored_{name}"] for name in VERSIONS)
+        expected = list_mac_of(key, mode, org, found_versions, first["stored_releases"])
+        if hmac.compare_digest(expected, bytes(first["stored_mac"])):
+            stored = (*found_versions, first["stored_releases"])
     named, pooled = (str(org),), platform_granted(platform, org)
-    # the first column of a candidate is its record: a single row of the versions alone has none
-    found = rows if rows[0][HEAD_WIDTH] is not None else []
     # every row that holds: (release, verdict, reading) in the rule's order
     held: dict[UUID, Held] = {}
     order: list[UUID] = []
     broken = False
-    for row in found:
-        record, owner, is_named, is_pooled, verdict, author_key, row_mac, holds, digest, basis = row[HEAD_WIDTH:-4]
+    for row in found if first["credential_id"] is not None else ():
+        record, owner = row["credential_id"], row["owner_id"]
         order.append(record)
-        if not holds or basis is None:
+        if not row["current"] or row["basis"] is None:
             broken = True
             continue
-        mac = mac_of(key, mode, record, owner, verdict, digest, author_key, basis)
-        if not hmac.compare_digest(mac, bytes(row_mac)):
+        mac = mac_of(key, mode, record, owner, row["verdict"], row["digest"], row["author_key"], row["basis"])
+        if not hmac.compare_digest(mac, bytes(row["mac"])):
             broken = True
             continue
-        release = Release(record, owner, named if is_named else (), pooled if is_pooled else ())
-        windows, unreadable, fetched_at, device = row[-4:]
-        reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
-        held[record] = (release, verdict, reading)
-    rows_found = len(found)
+        release = Release(record, owner, named if row["named"] else (), pooled if row["pooled"] else ())
+        reading = None
+        if row["fetched_at"] is not None:
+            reading = further_reading(row["windows"], row["unreadable"], row["fetched_at"], row["device_id"])
+        held[record] = (release, row["verdict"], reading)
+    rows_found = 0 if first["credential_id"] is None else len(found)
     moved = broken or stored != (*versions, rows_found)
     releases = released_in(connection, [str(org)], platform) if moved else [held[record][0] for record in order]
     asked = [

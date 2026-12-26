@@ -184,7 +184,6 @@ ALLOWED: dict[str, str] = {
     "github/migration_numbers.py::_repairs": "the first duplicate migration number of a series",
     "github/migration_numbers.py::_with_ids": "the highest migration ID of a series and its new files by name",
     "github/migration_numbers.py::assess": "the findings about a branch's migrations in a stable order",
-    "inbox/pull.py::Inbox._read_kinds": "the kinds a pull asks the hub for, as one sorted text",
     "inbox/pull.py::Inbox.pending": "the kinds of inbox items of a pull request to the hub, as one sorted text",
     "install/release.py::Manifest.document": "the files of a release manifest in path order",
     "mail/mailboxes.py::choose": "the released mailbox a mail operation names",

@@ -213,8 +213,6 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session, after the `404` rule, `403 forbidden` with reason `human_only`.
 - `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for such an agent.
 - `POST /v1/orgs/{org}/credentials/rotate` is `403 forbidden` `human_only` for such an agent while the organization holds its `kas` record: the rotation must carry every record, all or nothing, and a session never holds this one; without a `kas` record its rotation is the one of before.
-- Every active admin reads the record, so a new admin is the person's decision: an agent paired to a session makes one only with the person's step confirmation, whether the organization holds a `kas` record or not (ADR-1528 section 3).
-  Whoever stores the login gives it to the admins the organization has, and to those who accept an admin's invitation that is still open: before storing it, an admin checks the open invitations and revokes the ones not wanted.
 - The hub's list of routes refused to an agent paired to a session, `agents.scope.ORCHESTRATOR_EXCEPTIONS`, is not used for this, for three reasons.
   Its gate (`agent_hub.http.pipeline.check_auth`) refuses before the handler runs, so before the `404` rule of `rights.require`, while this order needs the `404` first and `403 human_only` after it.
   While `step_confirmation` is on, the person's step confirmation lifts that gate for the hosted orchestrator (`scope.steps_confirmable`, `pipeline.step_gated`), which would break "never to a session".
@@ -226,12 +224,12 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 
 ### `subscriptions mailbox --from-kas`
 
-- While the switch is on it takes the organization's KAS login only (`--org`, else the team organization the tool takes without it, "Private organizations" below), for every active admin alike, and the organization's subscriptions only, each opened with `OCK`; their mailboxes are stored and checked as the organization's.
+- While the switch is on it takes the organization's KAS login only (`--org`, else the caller's only team organization), for every active admin alike, and the organization's subscriptions only, each opened with `OCK`; their mailboxes are stored and checked as the organization's.
 - A further subscription of the user's own is no candidate then (`--id` of one is `kas_not_org`): the owner decided "the organization's login only", so it moves to the organization first (`subscriptions transfer`).
   Its mailbox still counts as `in_use`.
 - Without the organization's KAS login the command is `invalid_argument` with reason `org_kas_login_missing` (its `next` names `credentials set-kas` and `credentials move-kas`); on the user's own path of before it stays `kas_missing`.
 - `--org` belongs to `--from-kas`: without it `--org` is `invalid_argument` `kas_org_option`, and while the organization's KAS login is off `--org` is `hub_refused` `org_kas_off`.
-- The other reasons of the tool for the KAS login: `kas_org_missing` (no team organization), `kas_org_unconfirmed` (none the user joined itself; name one with `--org`) and `kas_org_ambiguous` (several team organizations and an admin of several of them or of none; name one with `--org`), `org_kas_missing` (no record, or no active admin), `org_kas_exists` (a move while the organization holds one).
+- The other reasons of the tool for the KAS login: `kas_org_missing` (no team organization) and `kas_org_ambiguous` (several team organizations and an admin of several of them or of none; name one with `--org`), `org_kas_missing` (no record, or no active admin), `org_kas_exists` (a move while the organization holds one).
   Also `kas_unverifiable` (the own record does not open on this computer, so it is not moved), `kas_resign_first` (a replaced agent of the user wrote the own record: `credentials rotate --force` signs it again first, then the move; `credentials list` names both in this order), `org_owned` (the hub refuses an own record while the organization's KAS login is on).
   `kas_not_admin`: only an admin moves a login to the organization, so `move-kas` of a user who is none is refused before the own record is read, and that user's row of `credentials list` names an admin's `set-kas` and then the delete of the own record (after `credentials rotate --force` for a record a replaced agent wrote).
   In a run of `--from-kas` a write refused for a changed owner or a mailbox set meanwhile is `store_failed` with the error `hub_refused` (`owner_changed`, `mailbox_present`).
@@ -278,11 +276,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 ### Private organizations
 
 - The hub treats a private organization like any organization: its only member is its admin, so its `kas` record is that person's in effect.
-- The tool's organization without `--org`: only a team organization the caller joined by its own act counts (`trust.agreed`), as for the user's own credentials.
-  An organization that admitted the caller (`admit`, ADR-060), or one a replaced agent joined and the person has not confirmed since (ADR-082 section 9.1), is taken only when `--org` names it.
-  The web preselects the target of a move by the same rule; such an organization stays an explicit choice there.
-- No team organization at all is `kas_org_missing`, and none the caller joined itself is `kas_org_unconfirmed`.
-  Of those the caller joined itself exactly one is taken whatever the caller's role there (the hub answers a member that is no admin `404`); among several the only one the caller is an admin of is taken, and an admin of several of them or of none is `kas_org_ambiguous`.
+- The tool's organization without `--org`: none of the caller's team organizations is `kas_org_missing`; exactly one is taken whatever the caller's role there (the hub answers a member that is no admin `404`); among several the only one the caller is an admin of is taken, and an admin of several of them or of none is `kas_org_ambiguous`.
   A private organization is never the default; it is taken only when `--org` names it.
 
 ### Order of deployment

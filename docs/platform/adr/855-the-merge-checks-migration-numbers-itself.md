@@ -137,16 +137,3 @@ Answered by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-g
   series; through the response cache, ADR-370) and, for a company account's App without a gate that reads the pull
   request, one more token.
 - The duplicates already on develop (hub 0100, 0101) are not repaired by this change: that is a repair of ADR-504 §7.
-
-## Addendum 2026-12-26: The hub judges the migrations itself
-
-The hub's merge executor (ADR-1688) reads the fact `migrations` of the head, and until this day that fact was only the commit status `agent/migrations`.
-Only the CI controller of a device writes that status, so a pull request with a migration waited for ever where none did: DFXswiss/agent#2735 was merged by hand for that reason.
-The owner's order: the hub judges the migrations itself, or whoever should set the status does so again; the check is never dropped.
-
-- The hub's build of the facts judges the changed files against the tip of the base with the rules of the status (`agent_hub.automerge.rules.migrations.judged`); a parity test holds it to `migration_numbers.assess`.
-- A status that is there and not `success` decides as before, and a green one passes only together with the hub's judgement, since it may be older than the base's tip.
-- A judgement that cannot read holds the head until the next build; what the hub cannot judge, such as a list of files GitHub cut, keeps the word of the status.
-- The tie-break between open pull requests that add the same ID (ADR-504 §6) stays with the status: the hub merges one after the other and judges the second one again on the base the first one changed.
-  Right after its own merge, and before the base takes the next request, the executor marks the other open pull requests of the base as changed, but those whose head changes no migration (`merging.executor._base_moved`): no decision takes their older judgement, however late GitHub's push event comes.
-- The hub names no finding, only that the migrations hold the head; `scripts/check_migrations.py` names what the loader refuses, and an edited, renamed or removed migration of the base is restored from the base.

@@ -19,8 +19,7 @@ counted `error` and never stops the comparison).
    Only a read within `ADDRESS_SECONDS` that found this hub's address lets a pass ask: after a
    failed read, and once a reading is older than `ADDRESS_SECONDS` while no new one can be made,
    nothing is asked.
-   No read starts after the pass's deadline or below the budget floor (without a reading of the App's budget the
-   ledger's own bound takes the floor's place here and before each ask, `ledger.OWN_PER_HOUR`).
+   No read starts after the pass's deadline or below the budget floor.
 3. **No ask while the hook is held** (`ask_hold_until`, below).
 4. **Which gaps.** A `failed` or `unstored` gap is due when it opens. A `signature` gap is due only once the hook
    accepted a delivery sent after it (`accepted_at`: the newest delivery the hub stored that GitHub lists accepted, kept
@@ -44,8 +43,6 @@ counted `error` and never stops the comparison).
    until GitHub's `Retry-After` or reset where it names one, else `HOLD_SECONDS` doubling with each hold in a row up to
    `MAX_HOLD_SECONDS` - so nothing is asked every pass. A request the source did not send (its own hold, a refused,
    unverified or busy provider) is counted `not_sent`, its ask taken back, and ends the pass's asks.
-   The identity's hour keeps that ask, so a provider busy in every pass costs at most one ask a pass, 120 of the 240 of
-   an hour, and never stops the redelivery of a provider that is free again.
    An ask GitHub accepts clears the hook's holds in a row, also for an answer of the hook later in the same pass.
    The provider of DFX Agent admits each request under its lock right before it is sent, never while it is refused or
    unverified, also for a source kept across its refusal, and never while another thread holds that lock - a
@@ -171,7 +168,6 @@ def _ours_until(run: Any, claimed: store.Claimed, address: str | None) -> dateti
     if run.late() or run.budget() == "low":
         return None
     state: str | None
-    run.sending()
     try:
         found = run.source.address()
     except listing.Failed as failure:
@@ -208,7 +204,6 @@ def _arm(run: Any, claimed: store.Claimed, accepted: datetime) -> None:
 def _send(run: Any, gap: askstore.Due) -> tuple[listing.Answered | None, str]:
     """The request of one ask: GitHub's answer and its outcome; no answer is `no_answer` after the request may have
     left (`SENT_CODES`) and `not_sent` otherwise."""
-    run.sending()
     try:
         answer = run.source.redeliver(gap.attempt_id)
     except listing.Failed as failure:
@@ -288,6 +283,7 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> No
     """Step 5's loop: the due gaps in their order while the pass's and the hour's bounds have room; a request leaves
     only before the pass's deadline and before `until`, the end of the reading that found this hub's address."""
     identity = run.source.identity
+    sent = 0
     holds = claimed.ask_holds
     while not run.late() and spent.used(identity) < PER_PASS:
         with run.write() as connection:
@@ -295,8 +291,9 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> No
         if not found:
             return
         gap = found[0]
-        if run.budget() == "low":
-            return  # below the floor, or without a reading at the ledger's own bound (`ledger` docstring)
+        budget = run.budget()
+        if budget == "low" or (budget == "unknown" and sent >= 1):
+            return  # below the floor nothing; without a reading one ask a pass (`ledger` docstring)
         now = run.now_of()
         try:
             with run.write() as connection:
@@ -321,6 +318,7 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> No
             _record(run, gap, None, "not_sent", holds=holds, sent_at=now)  # nothing leaves; the gap's ask is back
             return
         spent.add(identity)
+        sent += 1
         answer, outcome = _send(run, gap)
         _record(run, gap, answer, outcome, holds=holds, sent_at=now)
         if outcome in HOOK_OUTCOMES or outcome == "not_sent":

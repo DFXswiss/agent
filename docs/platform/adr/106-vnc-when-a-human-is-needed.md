@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-26)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the login VM runs on the central executor's host instead of a runner device (one VM per login, isolated from the executor's keys, its `xvfb` and `x11vnc` as described here), and `vnc.open {kind: "login"}` is routed to the central executor;
 the tunnel through the hub, the owner-only rule and the end-to-end encryption stay (§2, §4, P2).
-Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (ADR-538 §4a).
+Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (§4a).
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -125,15 +125,6 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   `subscriptions add|login --vnc` puts
   `vnc: true` into the login and, when `needs_human` arrives with `vnc_available`, opens the connection on its own and
   then follows the login again: the owner's control session opens VNC by itself when a human is needed.
-
-### 4a. The browser waits for the person (amendment of 2026-12-26)
-- The owner's order of 2026-12-26: while a person is in control, the browser must not close as idle, and the session must not act in it at the same time.
-- From the moment the device offers the screen of a session's platform browser until the connection ended (`Browsers.person`, `Offer.hold`):
-  - the idle pass leaves the browser open, and its idle time starts again at the end;
-  - an action of the session that already runs ends first, then every action answers `ok: false` with a sentence that a person has the screen, and the record keeps the attempt, a typed text masked because no one looked at its field;
-  - `browser.close` of the session, and its `browser.open` with a `url`, fail with the same sentence.
-- The end of the session, of its task or of the organization's credit still closes the browser; the person then sees `ended`.
-- The hold ends by itself with the connection: after 120 s without a viewer or without input, and after 15 minutes at the latest (section 3).
 
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).

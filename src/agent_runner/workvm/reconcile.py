@@ -17,10 +17,6 @@ Both credit passes wait while the volume of the slot homes is away (`WorkVms.vol
 state after it is back stops and closes them.
 
 The hub is untrusted (00-overview.md section 3): it can only make the device give up its own VMs early.
-
-Reconcile step `work_placements` (order 77, after the sessions and the placed test runs): the device carries out the
-work VMs the hub placed on it and ends those it no longer lists (`agent_runner.workvm.placed_target`, ML-18, rule E-92).
-A desired state without the section ends the placements that live here; on a device without any it changes nothing.
 """
 
 from __future__ import annotations
@@ -33,7 +29,6 @@ from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.workvm import records
 from agent_runner.workvm.manager import OWNED_SCOPES, WorkVms
-from agent_runner.workvm.placed_target import SECTION, existing_placed_target, placed_target_for
 from agent_runner.workvm.service import browsers_of, existing, runs_of
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -83,13 +78,4 @@ async def step(run: Run) -> None:
     await credit_pass(workvms)
 
 
-async def placements_step(run: Run) -> None:
-    if run.desired is None:
-        return
-    orders = run.desired.get(SECTION) or []
-    target = placed_target_for(run.context) if orders else existing_placed_target(run.context)
-    if target is not None:
-        target.follow(orders)
-
-
-STEPS = [ReconcileStep(45, "workvm", step), ReconcileStep(77, SECTION, placements_step)]
+STEPS = [ReconcileStep(45, "workvm", step)]

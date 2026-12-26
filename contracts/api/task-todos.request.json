@@ -2,16 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-todos.request.json",
   "title": "GET /v1/tasks/{task}/todos request",
-  "description": "query parameters: after, the position after which the page starts (next_after of the page before); limit, the most to-dos of the page, 1 to 50 (default 50; #2825)",
+  "description": "query parameters: after, the position after which the page starts (next_after of the page before)",
   "type": "object",
   "properties": {
     "after": {
       "type": "string",
       "pattern": "^(0|[1-9][0-9]{0,9})$"
-    },
-    "limit": {
-      "type": "string",
-      "pattern": "^([1-9]|[1-4][0-9]|50)$"
     }
   },
   "additionalProperties": false

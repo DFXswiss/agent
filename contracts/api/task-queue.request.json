@@ -2,15 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-queue.request.json",
   "title": "GET /v1/tasks/{task}/queue request",
-  "description": "Query of GET /v1/tasks/{task}/queue (03-api.md section 4.6): after, next_after of the page before (the scope_seq behind which the page starts); limit, the most prompts of the page, 1 to 200 (#2825). Without limit the answer holds at most 10 000 prompts.",
+  "description": "Query of GET /v1/tasks/{task}/queue (03-api.md section 4.6): no parameters.",
   "type": "object",
-  "properties": {
-    "after": {
-      "$ref": "../common.json#/$defs/q_seq"
-    },
-    "limit": {
-      "$ref": "../common.json#/$defs/q_limit_list"
-    }
-  },
+  "properties": {},
   "additionalProperties": false
 }

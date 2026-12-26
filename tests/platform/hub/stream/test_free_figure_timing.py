@@ -34,7 +34,6 @@ from agent_hub.scheduler import diskroom
 from agent_hub.stream import presence
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
@@ -215,8 +214,6 @@ def test_the_free_figure_answers_within_100_ms_at_production_volume(
             assert binding == "disk"
             assert 0 <= free < 20 * GIB * 1000 // SIZE
     browser = scene.writer.browser
-    if not BASE:
-        built(browser)  # the stored answer of the fleet (`agent_hub.platform.fleet_store`)
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

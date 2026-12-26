@@ -230,58 +230,6 @@ def test_the_target_of_a_placed_run_reports_the_runs_vm(outbox: Outbox) -> None:
     ) == [(outbox.device.id, source)]
 
 
-def _placed_work_vm(outbox: Outbox, session: str, target: str, source: str) -> str:
-    """A running work VM of `session` the hub placed on `target` (ML-18): its ticket and its placement, as the hub
-    writes them; answers the placement."""
-    ((task,),) = outbox.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
-    placement = new_id()
-    ((seq,),) = outbox.desk.rows(
-        "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
-        " expires_at, retry_at, closed_at) VALUES (%s, %s, %s, 'work', 1, 2048, 15360, now(), now(), now(), now())"
-        " RETURNING seq",
-        session,
-        placement.replace("-", "")[-16:],  # a ticket of its own for every placement
-        source,
-    )
-    outbox.desk.execute(
-        "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
-        " disk_mib, state, created_at, expires_at, accepted_at, started_at) VALUES (%s, %s, %s, %s, %s, %s, 1, 2048,"
-        " 15360, 'running', now(), now(), now(), now())",
-        placement,
-        seq,
-        session,
-        task,
-        source,
-        target,
-    )
-    return placement
-
-
-def test_the_target_of_a_placed_work_vm_reports_it(outbox: Outbox) -> None:
-    """The hub placed a session's work VM on this device (ML-18): the target holds the VM under that session, which runs
-    on another device in a workgroup not assigned here; its samples are accepted while the placement lives and once it
-    ended (the VM is sampled while it goes). A placement on another device grants this device nothing."""
-    other, scene = outbox.scene.other_device, outbox.scene
-    _task, source = scene.start_session(other, wg=scene.draft.default_wg)
-    vm = sample("workvm", "wvm-0000000b", outbox.now(), session_id=source)
-    _placed_work_vm(outbox, source, target=other.id, source=other.id)
-    assert outbox.statuses(item(1, "metrics", {"samples": [vm]})) == [(1, "rejected", "forbidden")]
-    placement = _placed_work_vm(outbox, source, target=outbox.device.id, source=other.id)
-    device = sample("device", outbox.device.id, outbox.now())
-    assert outbox.statuses(item(2, "metrics", {"samples": [vm, device]})) == [(2, "ok", None)]
-    outbox.desk.execute(
-        "UPDATE hub.work_placement SET state = 'ended', reason = 'withdrawn', ended_at = now() WHERE id = %s", placement
-    )
-    going = sample("workvm", "wvm-0000000b", outbox.now(5), session_id=source, state="stopping")
-    assert outbox.statuses(item(3, "metrics", {"samples": [going]})) == [(3, "ok", None)]
-    assert (
-        outbox.desk.rows(
-            "SELECT device_id::text, session_id::text FROM hub.metric_sample WHERE entity_id = 'wvm-0000000b'"
-        )
-        == [(outbox.device.id, source)] * 2
-    )
-
-
 def test_vm_and_work_vm_samples_carry_their_vcpus(outbox: Outbox) -> None:
     """The optional `cpus` of a work VM (or VM) sample is stored for the platform overview; no other sample has it."""
     _task, session = outbox.session()

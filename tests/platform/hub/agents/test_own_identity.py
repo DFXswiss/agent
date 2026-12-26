@@ -637,17 +637,12 @@ def test_the_conversion_is_checked_like_a_confirmation(world: World) -> None:
     assert refused.value.code == "key_revoked"
 
 
-@pytest.mark.parametrize("refused", ["invite_revoke", "role"])
-def test_a_conversion_batch_holds_only_entries_the_log_route_takes(world: World, refused: str) -> None:
-    """Neither an entry of the invitation routes nor one that makes an admin (`orgs.appoint`)."""
+def test_a_conversion_batch_holds_only_entries_the_log_route_takes(world: World) -> None:
     hub = world.hub
     draft, agent = holding_agent(world)
     user = draft.founder
     client = agent.client(hub)
-    if refused == "invite_revoke":
-        draft.add("invite_revoke", user, invite_id=new_id())
-    else:
-        draft.add("role", user, subject=world.user().id, role="admin")
+    draft.add("invite_revoke", user, invite_id=new_id())
     confirm = confirm_body(hub, agent, user, [draft])
     body = {key: confirm.body[key] for key in OWN_KEYS}
     # the entry breaks the request schema on purpose: the hub's own refusal is under test

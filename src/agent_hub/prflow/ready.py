@@ -80,9 +80,7 @@ MODE = "hub"
 READY, REVERT = "ready", "draft_hold"
 """The kinds this job carries out: the hub's Ready and its compensation back to draft (`live.GitHubWriter` writes both
 through `pull.lifecycle`)."""
-JOB = "prflow.ready"
 INTERVAL_SECONDS = 10.0
-"""The period without a wake: a decision that recorded a Ready wakes the job at once (`hubdecide`, ADR-2939)."""
 LIMIT = 50
 PAGES = 10
 """The most pages of `LIMIT` pending intents one pass reads (`live.PAGES`), so intents deferred for want of fresh facts
@@ -679,4 +677,4 @@ def sweep(context: Any) -> dict[str, int]:
     return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock)
 
 
-JOBS = (Job(JOB, INTERVAL_SECONDS, sweep, wakeable=True),)
+JOBS = (Job("prflow.ready", INTERVAL_SECONDS, sweep),)

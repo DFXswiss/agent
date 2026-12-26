@@ -4,7 +4,7 @@ every call of `agent-hub release update` stays below 100 ms on a real PostgreSQL
 Volume, like production's and beyond: the estate of `test_runner_version_timing.py` (300 further online devices of the
 workgroup, 100,000 tasks and 520,000 main sessions) and `UPDATES` ended updates of `REQUESTS` other release requests.
 Calls (each `CALLS` times after `WARM`): the order of a device with one, the answer for a device without one, each kind
-of report - the write log's repeat and one after the time limit included - and the command."""
+of report - the write log's repeat included - and the command."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ ANALYZE hub.release_request, hub.release_update
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_every_call_of_an_update_stays_below_100_ms(  # noqa: PLR0915 - one measurement per call
+def test_every_call_of_an_update_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:
@@ -107,15 +107,6 @@ def test_every_call_of_an_update_stays_below_100_ms(  # noqa: PLR0915 - one meas
     measure("POST report (repeated)", reported("started"))
     measure("POST report (done)", reported("done", exit=0, runner=COMMIT), fresh)
     measure("POST report (failed)", reported("failed", reason="signature_invalid"), fresh)
-
-    def overdue() -> None:
-        fresh()
-        late = (hub.clock() - update.START_MAX, COMMIT)
-        owner.execute("UPDATE hub.release_update SET ordered_at = %s WHERE commit_sha = %s", late)
-
-    measure("POST report (late)", reported("started"), overdue)
-    ended = owner.execute("SELECT state, reason FROM hub.release_update WHERE commit_sha = %s", (COMMIT,)).fetchall()
-    assert ended == [("failed", "not_started")]
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: [round(v * 1000, 1) for v in seen if v >= BOUND_SECONDS] for name, seen in measured.items()}

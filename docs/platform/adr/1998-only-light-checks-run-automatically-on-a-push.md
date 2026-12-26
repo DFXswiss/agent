@@ -243,7 +243,7 @@ Changed by the amendment on runners of their own (below): every light job has a 
 ### Alternatives
 
 - One job for the release source and the release gate on `staging`: it would free a minute, but the rulesets of `staging` and `main` require both results by name.
-- No release gate run on the update of the release pull request: the new head would have no `release gate` status until a person re-runs the check.
+- No release gate run on the update of the release pull request: the new head would have no `release gate` status until the next event or the schedule.
 
 ## Amendment of 2026-12-24: a manual run of `check` on `staging` runs what its push run runs
 

@@ -351,19 +351,11 @@ class Browsers:
         self.shell_calls: list[list[str]] = []
 
         async def shell(argv: Any, **kw: Any) -> ShellResult:
-            assert self.held == [SESSION]  # the session stands still as long as the screen is served
             self.shell_calls.append(list(argv))
             return ShellResult(0, b'{"ok":true}', False)
 
         self.workvms = SimpleNamespace(deps=SimpleNamespace(shell_for=lambda vm: shell))
         self.db = self
-        self.held: list[str] = []
-
-    @contextlib.asynccontextmanager
-    async def person(self, session_id: str) -> AsyncIterator[None]:
-        self.held.append(session_id)
-        yield
-        self.held.remove(session_id)
 
     async def running(self, session_id: str) -> Any:
         assert session_id == SESSION
@@ -403,7 +395,6 @@ def test_the_platform_browser_of_a_session_is_offered_to_its_task_owner_only(mon
         ["sudo", "-n", "/usr/local/bin/workvm-vnc", "start"],
         ["sudo", "-n", "/usr/local/bin/workvm-vnc", "stop"],
     ]
-    assert browsers.held == []
     gone = Browsers("alice", (None, vm), None)
     assert final(_session(monkeypatch, gone)) == {"step": "done", "reason": "ended"}  # the browser session closed
 

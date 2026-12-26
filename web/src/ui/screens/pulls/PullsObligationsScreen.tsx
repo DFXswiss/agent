@@ -5,14 +5,13 @@
 // (`state=open`) never show it; this page reads exactly the links whose obligation the hub keeps as open
 // (`state=obligation`) and shows each as the other lists do (`PullRow`, with its line "Merged, review pending" or
 // "Merged, fix pending"). In the shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's
-// name and what the list is behind its (i), the level bar of the workgroups the user reads (the same list of another
+// name, one sentence what the list is, the level bar of the workgroups the user reads (the same list of another
 // workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4) and "Load more" while the hub
 // has further pages. The client decides nothing: which links are listed and their state are the hub's (CONTRIBUTING
 // "The frontend shows what the database holds").
 import { useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { FullListPage } from '../../calm/FullListPage';
-import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
@@ -39,24 +38,20 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
     [items, org, writer],
   );
   const failedAbove = !locked && list.status === 'error' && items.length > 0;
-  const title = t('pulls.obligations.title', { wg: scope.wgName(wg) });
-  const levels = scope.workgroups.length > 1;
-  const intro = (levels || failedAbove) && (
+  const intro = (
     <>
-      {levels && <Levels scope={scope} all="obligations" />}
+      <p className="text-sm text-gray-700" data-testid="pulls.obligations.explain">
+        {t('pulls.obligations.intro')}
+      </p>
+      {scope.workgroups.length > 1 && <Levels scope={scope} all="obligations" />}
       {failedAbove && <LinkError links={links} />}
     </>
   );
   return (
     <FullListPage<LinkEntry>
-      title={title}
-      info={
-        <Info topic={title} testId="pulls.obligations.info">
-          {t('pulls.obligations.intro')}
-        </Info>
-      }
+      title={t('pulls.obligations.title', { wg: scope.wgName(wg) })}
       back={{ to: scope.path(wg), label: t('pulls.all.back') }}
-      {...(intro !== false && { intro })}
+      intro={intro}
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       listId="pulls"

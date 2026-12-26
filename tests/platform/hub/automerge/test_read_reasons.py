@@ -18,9 +18,8 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import reads, selfmerge, store
+from agent_hub.automerge import reads, store
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import HUB_SELF_MERGE, Switches
 from agent_hub.pulls import store as pulls
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_decision import (
@@ -416,47 +415,3 @@ def test_the_head_of_a_told_reason_is_the_last_head_the_hub_had_facts_of(checkpo
     [answer] = full(checkpoints, merge_item(None))
     assert (answer["tell"]["reason"], answer["tell"]["head_key"]) == ("not_read_yet", HEAD)
     assert events(checkpoints) == [("waiting", "guard", None), ("waiting", "not_read_yet", None)]
-
-
-def test_the_condition_named_without_facts_is_audited_once_per_change(checkpoints: Checkpoints) -> None:
-    """ADR-2939: the reader's row names the missing condition before the facts are fresh. Each new one is audited - the
-    fresh facts that confirm it audit only what differs from the shown reason -, and the task is not told of it."""
-    task, session, _identity = ready(checkpoints)
-    core(checkpoints, task, session)
-    desk = checkpoints.outbox.desk
-    selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
-    try:
-        named = []
-        for ci, mergeable in (("pending", "clean"), ("pending", "clean"), ("success", "conflict")):
-            desk.execute(
-                "UPDATE hub.core_pull SET draft = false, review1_on_head = true, review1_result = 'no_defect',"
-                " review2_on_head = true, review2_result = 'no_defect', ci = %s, mergeable = %s,"
-                " mergeable_current = true",
-                ci,
-                mergeable,
-            )
-            [answer] = full(checkpoints, merge_item(None))
-            assert answer["tell"] is None
-            named.append(answer["reason"])
-    finally:
-        selfmerge.bind(Switches("prd"))
-    assert named == ["checks", "checks", "not_mergeable"]
-    assert read_rows(checkpoints) == [
-        {"event": "waiting", "reason": "checks"},
-        {"event": "waiting", "reason": "not_mergeable"},
-    ]
-
-
-def test_a_members_pull_request_waits_for_a_person_with_and_without_facts(checkpoints: Checkpoints) -> None:
-    """The row names `not_admin` first, as the facts do, so the reason stays the same between two builds and is audited
-    once; a person's merge order lifts it there too."""
-    task, session, _identity = ready(checkpoints)
-    core(checkpoints, task, session)
-    support.by_admin(checkpoints, task, admin=False)
-    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET draft = false, ci = 'pending'")
-    selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
-    try:
-        assert [full(checkpoints, merge_item(None))[0]["reason"] for _ in range(2)] == ["not_admin", "not_admin"]
-    finally:
-        selfmerge.bind(Switches("prd"))
-    assert read_rows(checkpoints) == [{"event": "waiting", "reason": "not_admin"}]

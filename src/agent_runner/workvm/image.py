@@ -398,8 +398,8 @@ def list_images(dsn: str) -> list[Image]:
 
 KEEP_READY = 1
 """Ready work images kept after a build: the new one alone. The boot image is the only thing of the work VMs a device
-holds before a start (KONZEPT E-96), once. `WorkVms._replaced` says when a start whose image was retired
-meanwhile makes its clone once more, from the new one."""
+holds before a start (KONZEPT E-96), once. A start whose base or clone fails because its image was retired
+meanwhile is made once more, from the new one, except for an entry of the warm pool (`WorkVms._replaced`)."""
 
 
 def retire_superseded(

@@ -44,8 +44,7 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   its order, lease, retry time, grant and close in `hub.work_start` (its own record, never deleted), and a runner polls
   every waiting ticket every two seconds, so an audit row each would only repeat that table; a release of the session
   it asks for is recorded on the session as every release of ADR-631 is (`hub.session.release_*`, the mark
-  `release_requested` of `agent_hub.capacity.marks`). Its write log row waits for its place in the chain while another
-  transaction holds the audit lock (`agent_hub.audit.readwait.WORK_START_ROUTES`), so no request waits for it;
+  `release_requested` of `agent_hub.capacity.marks`);
 * it is the periodic report of the minimal VM launcher of a runner device: `POST /v1/device/launcher/report`
   (ADR-2020 section 3 point 4, ML-03) stores the newest report of the device in `hub.launcher_report` (its own record,
   the changes of the device's state kept by its history trigger), and a launcher reports every 15 seconds, so an audit
@@ -69,8 +68,7 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it is a step of a placed run (rule E-92, ADR-1776): a target's report of an attempt and a source's cancel of it
   (`POST /v1/device/run-placements/report`, `/cancel`) are recorded in `hub.run_placement` (its own record, never
   deleted) with every change of state kept in `hub.row_history`, and a target renews its attempt's lease every thirty
-  seconds, so an audit row each would only repeat that table; the `test.run` itself is audited by its registration.
-  Their write log rows wait for their place in the chain the same way as the work start's (`WORK_START_ROUTES`);
+  seconds, so an audit row each would only repeat that table; the `test.run` itself is audited by its registration;
 * it is a step of a CI check the hub placed on another device (ML-20, `agent_hub.ciplace`): the question for room, the
   placement, the controller's poll and cancel and the target's report (`POST /v1/device/ci-placements`, `/room`,
   `/poll`, `/cancel`, `/report`) are kept in `hub.ci_placement` (its own record, never deleted, every change of its

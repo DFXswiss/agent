@@ -12,10 +12,9 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   `decisions.browser.search_url` (or `ok: false` while it is off), `browser_upload` copies the workspace files into the
   VM (`UPLOADS/<random>/<n>/<name>`, passed as `files`), the helper runs the action (`workvm-browser call`, untrusted
   answer, `browser_helper`), a download or screenshot is brought into the workspace (`WorkVms.fetch_file`), the
-  `browser.action` event records it as text (password text and the text of a failed typing masked, one-time
-  `code`/`state` of a URL redacted - `redact_url`; no picture of the page: the hub stores no pictures, ADR-085
-  amendment of 2026-12-12) and the answer carries `browser_id` and `seq`. A failed action is `ok: false`,
-  not a tool error.
+  `browser.action` event records it as text (password text masked, one-time `code`/`state` of a URL redacted -
+  `redact_url`; no picture of the page: the hub stores no pictures, ADR-085 amendment of 2026-12-12) and the answer
+  carries `browser_id` and `seq`. A failed action is `ok: false`, not a tool error.
 - **failure and restart**: a call that runs into its time limit is `ok: false` `timeout` and keeps the VM; only a VM
   that then fails the `selftest` probe (10 s), or whose helper answered outside the closed schema, is deleted
   (`vm_lost`). The next call of an open browser session without a running VM (lost, or deleted by a runner restart or
@@ -26,11 +25,6 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   (`credit_exhausted`) close the browser session with that reason; the VM is deleted with it, shielded from
   cancellation (a failed Lima deletion stays `deleting` for the sweep). A restart deletes the VMs but keeps the rows.
 
-- **a person on the screen** (`person`, ADR-106 section 4a): from the offer of the screen until the connection ended,
-  the idle pass leaves the browser open, every action of the session answers `ok: false` with `PERSON_ERROR` and
-  `browser.close` and a `browser.open` with a `url` fail with it, so the session and the person never act at the same
-  time. The end of the session, of its task or of the credit still closes the browser.
-
 Calls of one session are serialised (one browser, one page); the teardowns do not wait for a running call.
 Log lines `runner.browser opened|restarted|closed|lost ...`.
 """
@@ -38,12 +32,11 @@ Log lines `runner.browser opened|restarted|closed|lost ...`.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import secrets
 import tarfile
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -101,10 +94,6 @@ FAILED_ERROR = "The browser did not answer as expected."
 BROKEN_ERROR = "The action did not complete on the runner."
 TIMEOUT_ERROR = "timeout"
 CLOSED_TEXT = "The browser session was closed. Try again."
-PERSON_ERROR = (
-    "A person has taken over the screen of this browser, so the action did not run. Wait and try again: the browser "
-    "stays open until the person is done."
-)
 BLANK = "about:blank"
 MASK = "••••"
 CALL_TIMEOUT = 27.0
@@ -220,8 +209,6 @@ class Browsers:
     live: Any = None
     """The live picture (`browser_live.LiveStreams`; stopped when a browser session closes or loses its VM)."""
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
-    persons: dict[str, int] = field(default_factory=dict)
-    """The sessions whose browser's screen a person has now, with the number of connections (`person`)."""
 
     @property
     def db(self) -> Any:
@@ -246,27 +233,6 @@ class Browsers:
         if self.live is not None:
             self.live.stop(session_id)
 
-    @contextlib.asynccontextmanager
-    async def person(self, session_id: str) -> AsyncIterator[None]:
-        """A person has the screen of the session's browser (module docstring). An action that runs now ends first; the
-        idle time starts again at the end."""
-        async with self._lock(session_id):
-            self.persons[session_id] = self.persons.get(session_id, 0) + 1
-        try:
-            yield
-        finally:
-            try:  # before the hold goes, so no idle pass sees the old time in between
-                row = await rows.open_of(self.db, session_id)
-                if row is not None:
-                    await rows.update(self.db, row.browser_id, last_call_at=self.now())
-            finally:
-                left = self.persons[session_id] - 1
-                if left:
-                    self.persons[session_id] = left
-                else:
-                    del self.persons[session_id]
-                self._prune(session_id)
-
     # -- executors ---------------------------------------------------------------------------------------------
 
     async def open(self, ctx: OperationContext) -> dict[str, Any]:
@@ -287,8 +253,6 @@ class Browsers:
             if row is None:
                 row, vm = await self._create(session, operation_id=ctx.operation.id, idle_seconds=idle)
             else:
-                if "url" in params and session.id in self.persons:
-                    raise OperationFailed("upstream_error", message=PERSON_ERROR)
                 if "idle_seconds" in params:
                     await rows.update(self.db, row.browser_id, idle_seconds=idle)
                     row = replace(row, idle_seconds=idle)
@@ -334,8 +298,6 @@ class Browsers:
         session = ctx.session
         async with self._lock(session.id):
             row = await rows.open_of(self.db, session.id)
-            if row is not None and session.id in self.persons:
-                raise OperationFailed("upstream_error", message=PERSON_ERROR)
             closed = None if row is None else await self._close(row, "browser_closed")
             last = closed or await rows.last_of(self.db, session.id)
         self._prune(session.id)
@@ -401,21 +363,17 @@ class Browsers:
         seq = await rows.next_seq(self.db, row.browser_id, self.now())
         if seq is None:
             raise CallFailed("unavailable", CLOSED_TEXT)
-        file: dict[str, Any] | None = None
         try:
             if session.id in moves.leaving:
                 raise _Moved
-            if session.id in self.persons:  # it never goes to the browser VM: not in flight and no effect of the task
-                answer = _blank(BLANK if restarted else row.url, PERSON_ERROR)
-            else:
-                moves.act_began(session.task_id)  # in flight from here: a decision answers `busy` until it ends
-                try:
-                    moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
-                    answer, file = await self._perform(
-                        env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
-                    )
-                finally:
-                    moves.act_ended(session.task_id)
+            moves.act_began(session.task_id)  # in flight from here: a decision answers `busy` until it ends
+            try:
+                moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
+                answer, file = await self._perform(
+                    env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
+                )
+            finally:
+                moves.act_ended(session.task_id)
         except BaseException as error:  # the used seq still gets its entry: the record has no gaps
             # a refused action records the text its caller gets (`moving.MOVING`)
             broken = _blank(row.url, moving.MOVING if isinstance(error, _Moved) else BROKEN_ERROR)
@@ -592,17 +550,15 @@ class Browsers:
         duration_ms: int,
     ) -> None:
         """The `browser.action` entry of `seq`: text only, never a picture of the page (ADR-085 amendment of
-        2026-12-12). Only the helper sees whether the typed field is a password field, so the text of a `browser_type`
-        that did not succeed (refused, timed out, lost, no such field) is masked as well."""
+        2026-12-12)."""
         action, target, text = describe(tool, arguments)
-        masked = answer.masked or (tool == "browser_type" and not answer.ok)
         body = {
             "browser_id": row.browser_id,
             "seq": seq,
             "tool": tool,
             "action": clean(action, ACTION_LIMIT),
             "target": _short(target),
-            "text": MASK if masked and text is not None else _short(text),
+            "text": MASK if answer.masked and text is not None else _short(text),
             "url": redact_url(answer.url),
             "title": answer.title,
             "tab": answer.tab,
@@ -787,17 +743,15 @@ class Browsers:
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now or whose screen a person has is skipped. Then browser VMs no open browser session refers to go
-        (`sweep`). Nothing while the volume of the slot homes is away (`WorkVms.volume_away`): a deletion would count
-        as done and mark the VM deleted while its disk stays; the next round closes them."""
+        runs now is skipped. Then browser VMs no open browser session refers to go (`sweep`). Nothing while the volume
+        of the slot homes is away (`WorkVms.volume_away`): a deletion would count as done and mark the VM deleted
+        while its disk stays; the next round closes them."""
         if await self.workvms.volume_away():
             return []
         now = self.now()
         closed = await self._close_all(
             "browser_idle",
-            lambda row: (
-                row.session_id not in self.persons and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
-            ),
+            lambda row: now - row.last_call_at >= timedelta(seconds=row.idle_seconds),
             wait=False,
         )
         await self.sweep()

@@ -42,11 +42,11 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.tasks.support import audit_rows
 
 
-def queued(checkpoints: Checkpoints, number: int, engine: Engine | None = None, read: Any = None) -> str:
-    """A queued request of the writer for pull request `number` (read at `read`), pinned to the engine's version."""
+def queued(checkpoints: Checkpoints, number: int, engine: Engine | None = None) -> str:
+    """A queued request of the writer for pull request `number`, pinned to the engine's policy version."""
     policy.configure(assessor=engine or Engine())
     writer = checkpoints.scene.writer
-    pull(checkpoints, number, read=read)
+    pull(checkpoints, number)
     if not checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_grant WHERE person_id = %s", writer.id):
         assert grant(checkpoints, writer.id)[0] == 200
     status, body = ask(checkpoints, writer, number)
@@ -1028,32 +1028,6 @@ def test_a_request_assessed_pending_again_goes_back_without_a_second_requeued_ro
     [(looked,)] = checkpoints.outbox.desk.rows("SELECT looked_at FROM hub.merge_request WHERE id = %s", ident)
     assert looked == now - timedelta(seconds=executor.RECHECK_SECONDS - executor.FACTS_RECHECK_SECONDS)
     assert writer.calls == []
-
-
-def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(checkpoints: Checkpoints) -> None:
-    """Review 2 of #2914: two pull requests that add the same number are each sound on the base before the merge.
-    Red on the old state: the second one's facts stayed fresh until GitHub's push event came. Now the merge itself
-    makes them old, so the second one waits for a build on the new base; a head without a migration keeps its facts."""
-    engine, writer = Engine(), Writer()
-    first = queued(checkpoints, 93, engine)
-    checkpoints.outbox.hub.clock.advance(1)
-    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
-    read = now - timedelta(minutes=1)  # on the hub's clock: a row's `changed_at` never goes back afterwards
-    kinds = (("true", 94), ("false", 95), ("null", 96))
-    others = {name: queued(checkpoints, number, engine, read) for name, number in kinds}
-    for ident in others.values():
-        built(checkpoints, ident)
-    for name, number in kinds:
-        facts = f'{{"migration_files": {name}}}'
-        desk.execute("UPDATE hub.core_pull_facts SET facts = %s::jsonb WHERE number = %s", facts, number)
-    old = "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull_facts f USING (repo_id, number)"
-    old += " WHERE p.changed_at > f.source_read_at ORDER BY 1"
-    assert desk.rows(old) == []
-    checkpoints.outbox.hub.clock.advance(1)
-    run(checkpoints, engine, writer)
-    assert state(checkpoints, first)[0] == "merged"
-    assert [state(checkpoints, ident)[0] for ident in others.values()] == ["queued"] * 3
-    assert desk.rows(old) == [(94,), (96,)]
 
 
 @dataclass

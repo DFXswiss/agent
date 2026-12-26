@@ -44,7 +44,6 @@ from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
@@ -458,7 +457,6 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
     figures["GET /v1/orgs/{org}/devices"], _client = _at_hub(
         hub_time, lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices"))
     )
-    built(browser)  # the stored answer of the estate (`agent_hub.platform.fleet_store`)
     figures["GET /v1/platform/fleet"], _client = _at_hub(hub_time, lambda: _ok(browser.get("/v1/platform/fleet")))
     # #2397, seeded after the figures above so their statements read the estate they always read
     figures.update(_admin_measured(desk, owner, migrated_db, candidates))

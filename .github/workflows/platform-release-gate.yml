@@ -13,8 +13,9 @@
 # status, job or workflow name of it contains the name of the standard.
 #
 # An item status (`release gate / release review`, `release gate / Cloudflare security review`) is created on no head,
-# and no ruleset requires one. A head that already carries one (posted by an older gate file) keeps it updated under
-# the same rules; GitHub deletes no status.
+# and no ruleset requires one. A head that already carries one (posted by an older gate file, such as the one a
+# dispatch on main ran before this file was released there) keeps it updated under the same rules, so it never stands
+# stale; GitHub deletes no status.
 #
 # The states of an item, in the summary and with the deciding run (or comment) as its link: a light check without a
 # counted run is `pending` ("not started - start the workflow by hand on staging"), its newest counted run queued,
@@ -27,7 +28,7 @@
 # the head could not be read. The item `response times` is judged the same way for the measurement of every endpoint of
 # the hub (scripts/response_times_check.py, docs/platform/measurements/response-times.csv); a duration over 100 ms is
 # named there and does not decide. A row of either list that is ignored until a time ahead (ADR-2777) holds neither item
-# back; both count and name these rows.
+# back; both count and name these rows, and a green status ends when the first one counts again.
 # A record kind without any entry is `pending` ("not recorded yet"), one that passes
 # the record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall
 # `release gate` is `success` only when every item (the light checks and the head included) is `success`, `failure`
@@ -66,37 +67,49 @@
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
 # as data and runs nothing of them, and which finds each heavy test in the source of the head, so a run without a
 # fresh pass and a test that belongs to no run hold the release. The script itself is checked out from the commit of
-# this workflow file (`github.workflow_sha`), whichever head it judges.
-#
-# When it judges: like an ordinary check, when the release pull request staging -> main of this repository is opened or
-# reopened and when a commit is pushed to it (`opened`, `reopened`, `synchronize`), and when a person re-runs the newest
-# run with GitHub's own button (owner's order of 2026-12-26). Nothing else starts it: no schedule, no comment, no run of
-# another workflow and no dispatch. GitHub holds the `opened` run of a pull request the release automation opened until
-# a person approves it (the header of auto-release-pr.yaml).
-#
-# What changes after the push changes no status by itself: the two review records, which people post after the push, a
-# light check that ends later or runs again, and a result, a measurement or an ignored row whose time ends. So the
-# run of the push ends with `pending` as a rule, and whoever merges re-runs this check once both records stand and the
-# light checks ended. The 72 hours and `ignored_until` hold at the moment of that run. A green status names no time and
-# stands until the next run, so whoever merges later re-runs the check first.
-#
-# Which file runs: the `pull_request` run of the release pull request runs the file and the scripts of its merge ref
+# this workflow file
+# (`github.workflow_sha`), whichever head it judges; the end of this paragraph says which commit that is. The first
+# judgement after a result got too old (`max_age_hours` of tests/platform/heavy-suites.json) turns a green status to
+# `failure`, on every event listed below. Residual: between two of these events nothing ends a green status, and GitHub
+# starts far fewer scheduled runs than the cron line asks for (ADR-2559 point 14 names the measured gap).
+# The description names the time until which the status is valid, and a dispatch on main judges at once; before the
+# first release that brings this file to main, such a dispatch still runs the older gate of main and judges no results.
+# Which file runs: the `pull_request` run of the release pull request runs the file and the script of its merge ref
 # `refs/pull/<n>/merge`, whose tree for a release pull request is the tree of staging (run 50496656518 of #1805: event
-# `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); a re-run uses the same commit
-# again. Every commit of staging came through a reviewed pull request, the job judges no other head branch, and
-# `release source branch` fails every pull request into main from another one, so no pull request brings a gate of its
-# own that lets it into main.
+# `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); comment, `workflow_run` and
+# schedule runs use the file and the script of the default branch, develop; a dispatch on main uses those of main.
 #
-# Every judging run looks up the open release pull requests staging -> main of this repository through the API, judges
-# each, posts the statuses that changed and ends green; with none it posts nothing.
+# Every judging run also ends a green status `heavy results check` on the head of the release pull request develop ->
+# staging once its time is reached. A person may start that check by hand (platform-heavy-results-check.yml), and no
+# merge waits for it (ADR-2559, amendment of 2026-12-24); this gate never starts it, never sets its status green and
+# posts nothing on a head that has no green one.
+#
+# When it judges: (a) the release pull request staging -> main of this repository is opened, reopened, synchronized,
+# edited or marked ready; (b) a comment on a pull request is created, edited or deleted whose body holds the record
+# marker, or held it before the edit (`changes.body.from`, so editing the marker out of a record judges again); (c) a
+# run of one of the two light workflows on staging of this repository is requested, in progress or completed, also a
+# run that names no pull request (a manual run) - except the first attempt of a light check's `push` run (default CI
+# budget, 2026-12-19): those two runs belong to the staging push itself, and their six events judged nothing that
+# waits for them, since a release head passes only after its two reviews, whose record comments judge the head again,
+# as the schedule does; their job is skipped and takes no runner. A re-run of a light check (attempt 2 or later) and a
+# light run a person dispatched are judged at once, so a head that passed never keeps a stale `success` while a newer
+# run of a light check runs or failed; (d) a dispatch on main by a person (Actions -> release gate -> Run workflow,
+# branch main); (e) the schedule, four times an hour by its cron line and in fact far less often, off the full hour on
+# the default branch, independent of any push: it ends a green status whose results got too old, and it is the
+# fallback for an event GitHub delayed or dropped (the status then stays pending until it, which can take hours); a
+# dispatch of the gate on main judges at once. Every other event gives a skipped job. Every judging run looks up the
+# open release pull requests staging -> main of this repository through the API, judges each, posts the statuses that
+# changed and ends green; with none it posts nothing. (b), (c) and (e) run the workflow file of the default branch,
+# (a) the one of the pull request's merge ref (for a release pull request the tree of staging), (d) the one of main; a
+# dispatch on any other branch is skipped, and its script refuses it as well.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
-# them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest staging commit, and
+# them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest commit (the runs of
+# `workflow_run` and `issue_comment` show on the newest commit of develop, the required run on the staging head), and
 # that commit would be red without any failure. The script keeps the order itself: a judging run first waits until no
 # older judging run of this workflow is queued or running, and a run that finds a newer judging run - at its start or
 # before any status it posts - stops at once and ends green ("superseded; run N judges"). So the newest run judges
 # last and only it posts after a newer one started; a judging run is one whose job `release gate run` was not skipped.
-# A re-run keeps the ID of its run, so a re-run of an older run ends as superseded: the newest run is the one to re-run.
 # A run that breaks anywhere - an API error, a wait longer than ORDER_WAIT_SECONDS for an older run, or a judgement
 # that is not done JUDGE_SECONDS after the start of the script - sets the overall status of every open release pull
 # request it can read to pending before it ends red (fail closed), so an older run it superseded never leaves an older
@@ -105,7 +118,8 @@
 # names the time limit when it ran out. Both end before the limit of the job, because a run the job limit kills posts
 # nothing.
 # Residual: when GitHub also does not answer in the closing time, that run posts nothing and only ends red, and a run
-# GitHub kills or never starts posts nothing either; an older `success` then stands until the next judgement.
+# GitHub kills or never starts posts nothing either; an older `success` then stands until the next judgement. The end
+# of a green `heavy results check` shares this time and can be missed the same way.
 # Runs that GitHub skipped or cancelled are passed
 # over by their run conclusion without reading their jobs, which keeps the workflow token's request budget. A read
 # that GitHub answers with HTTP 502, 503 or 504 is read again a bounded number of times (RETRIES) before it counts as
@@ -149,8 +163,8 @@
 # `blocked` comment of that recorder; the kind passes only when no recorder's newest entry is a `fail` or `blocked`
 # and at least one is a `pass`. A recorder corrects their own mistake and lifts their own block by posting a newer
 # clean record; another recorder's `pass` never overrides a `fail` or a block. Residual: a record comment deleted (by
-# its poster or a token with issues write) leaves no trace, and deleting a `fail` lets any `pass` count at the next
-# judgement. Residual: `updated_at` has a resolution of one second, so an edit within the second of the creation is
+# its poster or a token with issues write) leaves no trace; the deletion judges again, and deleting a `fail` lets any
+# `pass` count. Residual: `updated_at` has a resolution of one second, so an edit within the second of the creation is
 # not seen. The platform checks of .agent/ci.json do not count here: they test a selection of the change and skip a
 # change outside their paths, and there is no platform check of the end-to-end suite.
 name: release gate
@@ -158,7 +172,15 @@ name: release gate
 on:
   pull_request:
     branches: [main]
-    types: [opened, reopened, synchronize]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_run:
+    workflows: [platform-static, platform-pr-check]
+    types: [requested, in_progress, completed]
+  workflow_dispatch:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
 
 permissions:
   # reads the runs and their jobs; it dispatches nothing
@@ -175,10 +197,19 @@ jobs:
     # counts as passed) on every pull request into main that is no release pull request.
     name: release gate run
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.head_ref == 'staging' && github.base_ref == 'main'
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'staging' && github.base_ref == 'main') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') ||
+      contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'staging' &&
+      !(github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.name == 'platform-static' || github.event.workflow_run.name == 'platform-pr-check')))
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 3 }}
     steps:
       # the checks of the two lists, of the commit of this workflow file, whichever head they judge
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,14 +226,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
-          # Bound the wait for older judgments. An undecided head stays pending until this check runs again.
-          ORDER_WAIT_SECONDS: "15"
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          # Bound the wait for older judgments. An undecided head stays pending for the next event.
+          ORDER_WAIT_SECONDS: ${{ github.event_name == 'pull_request' && 15 || 120 }}
           # The judgement has to end so many seconds after the start of the script, the wait above, the checks of
           # both lists and every call of GitHub included. What is left up to the job's limit is for the job's setup
           # before it and, after a judgement that broke, for the `pending` it posts (CLOSING_SECONDS). Measured on
           # 2026-12-24 on a machine with one core: the heavy results check takes 16 to 18 s per head, half of
           # it the fetch, the response times check 1 to 2 s.
-          JUDGE_SECONDS: "40"
+          JUDGE_SECONDS: ${{ github.event_name == 'pull_request' && 40 || 150 }}
           POLL_SECONDS: "3"
           RETRY_SECONDS: "1"
           SCRIPTS: ${{ github.workspace }}/scripts
@@ -211,9 +244,10 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           import hashlib, json, os, re, subprocess, sys, tempfile, time
+          from datetime import datetime, timezone
 
           STARTED = time.monotonic()
-          JUDGE_SECONDS = float(os.environ.get("JUDGE_SECONDS", "40"))
+          JUDGE_SECONDS = float(os.environ.get("JUDGE_SECONDS", "150"))
           # what a run that broke has after JUDGE_SECONDS to set the overall status pending
           CLOSING_SECONDS = 10
           ends_at = STARTED + JUDGE_SECONDS
@@ -230,6 +264,10 @@ jobs:
               (HEAVY, HEAVY_KIND, "heavy_results_check.py", "docs/platform/test-results.csv"),
               (RESPONSE, RESPONSE_KIND, "response_times_check.py", "docs/platform/measurements/response-times.csv"),
           )
+          # the status a person's run of platform-heavy-results-check.yml posts on the head of the release pull request
+          # develop -> staging, with the time in its description until which it holds; this gate only ends it
+          STAGING_CONTEXT = "heavy results check"
+          VALID_UNTIL = re.compile(r"valid until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$")
           KINDS = {"release-review": "release review", "cloudflare-security-review": "Cloudflare security review"}
           RESULTS = ("pass", "fail")
           MARKER = "<!-- A38-RELEASE-RECORD:v1 "
@@ -238,6 +276,7 @@ jobs:
           SHA = re.compile(r"[0-9a-f]{40}")
           LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
           WRITERS = {"write", "maintain", "admin"}
+          DISPATCH_REF = "refs/heads/main"
           EDITED = "edited record - post a new record comment"
           VIA_APP = "record posted through an App - post a new record comment"
           MALFORMED = "malformed record - post a new record comment"
@@ -263,8 +302,8 @@ jobs:
           TRANSIENT = re.compile(r"\bHTTP 50[234]\b")
           RETRIES = 3
           RETRY_SECONDS = 5
-          NOT_JUDGED = "could not judge this head; re-run this check"
-          OUT_OF_TIME = f"not judged: the time limit of {JUDGE_SECONDS:g} s ran out; re-run this check"
+          NOT_JUDGED = "could not judge this head; it is judged again on the next event"
+          OUT_OF_TIME = f"not judged: the time limit of {JUDGE_SECONDS:g} s ran out; it is judged again on the next event"
 
 
           class Superseded(Exception):
@@ -573,7 +612,7 @@ jobs:
               """The item of one of the two lists, the file `path` of exactly this head: the results of the heavy tests
               or the response times. The check `script` comes from the commit of this workflow file and reads the head
               as data; it starts no test and measures nothing. A head that could not be read is pending, which holds
-              the merge as well, and is read again when this check runs again.
+              the merge as well, and is read again on the next event.
               A check that is not done in time breaks the run, which then posts `pending` before its job is killed."""
               server = os.environ.get("SERVER", "https://github.com")
               url = f"{server}/{repo}/blob/{head}/{path}"
@@ -588,11 +627,43 @@ jobs:
                       raise RuntimeError(f"the {name} check broke: {done.stderr[-2000:]}")
                   with open(answer, encoding="utf-8") as file:
                       verdict = json.load(file)
-              passed = done.returncode == 0 and verdict["verdict"] == "passed"
+              passed = done.returncode == 0 and verdict["verdict"] == "passed" and outdated(verdict["message"]) is False
               if verdict["verdict"] != "error" and not passed:
                   summarize(done.stdout)
               state = "success" if passed else "pending" if verdict["verdict"] == "error" else "failure"
               return item(name, None, state, verdict["message"], url, kind)
+
+
+          def end_of(text):
+              """The time a green text of a list's check names, the end of the limit; None for a text without a time."""
+              found = VALID_UNTIL.search(text)
+              if found is None:
+                  return None
+              try:
+                  return datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+              except ValueError:
+                  return None
+
+
+          def outdated(text):
+              """Whether the time a green text names is reached; None for a text without such a time or with one no
+              calendar has, which never counts as ahead."""
+              end = end_of(text)
+              return None if end is None else datetime.now(timezone.utc) >= end
+
+
+          def expire(repo):
+              """End a green `heavy results check` on the head of the release pull request develop -> staging once its
+              time is reached. A person starts that check by hand: this never sets it green, never judges the results
+              and posts nothing on a head that has no green one."""
+              for pull in release_pulls(repo, "develop", "staging"):
+                  head = pull["head"]["sha"]
+                  current = statuses(repo, head)
+                  state, description, _url = current.get(STAGING_CONTEXT, ("", "", ""))
+                  if state == "success" and outdated(description) is not False:
+                      text = "The results are too old now: enter new ones, then start the heavy results check again"
+                      post(repo, head, item(STAGING_CONTEXT, STAGING_CONTEXT, "failure", text, os.environ.get("RUN_URL", "")), current)
+                      print(f"release gate: {head} {STAGING_CONTEXT}: ended, its time is reached")
 
 
           def record_items(repo, pull, allowed):
@@ -676,8 +747,9 @@ jobs:
                   passed = len(items) - len(waiting)
                   text = f"{passed} of {len(items)} passed; waiting for: " + ", ".join(waiting)
                   return item(CONTEXT, CONTEXT, "pending", text, url, "")
-              lists = "; ".join(entry["description"] for entry in items if entry["name"] in (HEAVY, RESPONSE))
-              return item(CONTEXT, CONTEXT, "success", lists, url, "")
+              # the list whose time ends first says until when the head may be merged
+              first = min((entry["description"] for entry in items if entry["name"] in (HEAVY, RESPONSE)), key=end_of)
+              return item(CONTEXT, CONTEXT, "success", f"both records passed; {first}", url, "")
 
 
           def judge(repo, pull, allowed):
@@ -742,7 +814,7 @@ jobs:
                       out.append(f"- {cell(name)}: `{cell(job)}` {cell(conclusion)}{log}")
               open_records = [entry["name"] for entry in items if entry["kind"] == RECORD_KIND and entry["state"] == "pending"]
               if open_records:
-                  out += ["", f"Open reviews ({', '.join(open_records)}) are pending, not failed: a listed recorder posts the record comment on the pull request, then a person re-runs this check."]
+                  out += ["", f"Open reviews ({', '.join(open_records)}) are pending, not failed: a listed recorder posts the record comment on the pull request."]
               summarize("\n".join(out))
 
 
@@ -773,14 +845,14 @@ jobs:
               sys.exit(1)
 
 
-          def release_pulls(repo):
-              """The open release pull requests staging -> main of this repository (also when the API ignored the
-              filter, only open pull requests into main)."""
+          def release_pulls(repo, head="staging", base="main"):
+              """The open release pull requests `head` -> `base` of this repository (also when the API ignored the
+              filter, only open pull requests into `base`)."""
               owner = repo.split("/", 1)[0]
-              query = f"repos/{repo}/pulls?state=open&base=main&head={owner}:staging&per_page=100"
+              query = f"repos/{repo}/pulls?state=open&base={base}&head={owner}:{head}&per_page=100"
               return [
                   pull for pull in lines(query)
-                  if pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
+                  if pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == base
               ]
 
 
@@ -817,16 +889,30 @@ jobs:
 
 
           def main():
+              repo, event = os.environ["REPO"], os.environ.get("EVENT")
+              if event == "workflow_dispatch" and os.environ.get("REF") != DISPATCH_REF:
+                  stop(f"a dispatch runs only on {DISPATCH_REF}, not {os.environ.get('REF')}; nothing posted")
+              broken = []
               try:
-                  judge_all(os.environ["REPO"])
+                  # each step also runs after the other one broke, so no green status of a release outlives its time
+                  for step in (judge_all, expire):
+                      try:
+                          step(repo)
+                      except Superseded:
+                          raise
+                      except Exception as error:
+                          print(f"release gate: {step.__name__} broke: {type(error).__name__}")
+                          broken.append(error)
               except Superseded as newer:
                   # a newer run judges the same state later; this run ends green, never cancelled, so no cancelled
                   # check run stays on the newest commit
                   print(f"release gate: superseded; run {newer.args[0]} judges")
                   summarize(f"Superseded: the newer run {newer.args[0]} of the release gate judges; this run posted nothing more.")
                   return
-              # the required run ends green (owner's choice "c" of 2026-12-16): the merge into main is held by the
-              # status `release gate`, never by this run's check
+              if broken:
+                  raise broken[0]
+              # every event ends green here, the required run included (owner's choice "c" of 2026-12-16): the merge
+              # into main is held by the status `release gate`, never by this run's check
               print("release gate: judged; the status release gate holds the merge")
 
 

@@ -431,11 +431,6 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no `workvm.state` events, no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
-PLACED_SCOPE = "placed"
-"""The work VM the hub placed on this device for a session of any device (ML-18, `agent_runner.workvm.placed_target`).
-Not an owned scope: it idles, stops, keeps its disk and gives way like the device's own work VMs, by its last call. Its
-session need not have a row here, so no pass asks for one (`_unused`, `_needed`); it sends no `workvm.state` (the
-session's device does, `_emit_state`), and a restart of the daemon never takes it up again (`_adoptable`)."""
 
 
 def lima_reason(detail: str) -> str:
@@ -1347,10 +1342,6 @@ class WorkVms:
         named the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
         (`agent_runner.ci.area`; the samples report it, `metrics.workvm.assignment_of`). In memory: after a restart
         the work VM reconciliation deletes the CI VMs left over, so no entry outlives its VM."""
-        self.placed_jobs: set[str] = set()
-        """The placed VMs (`PLACED_SCOPE`) in which a job runs as far as this device knows (`executing_placed`): the
-        session's device keeps the jobs' records, so a VM enters with the call that started a job (`placed_target`) and
-        enters or leaves with the job list of every answered ask of the health pass (`_note_jobs`)."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -1373,23 +1364,6 @@ class WorkVms:
         """A job runs in the VM now: a job of a work VM call or `test.run` (`runs`), or the check of a CI VM
         (`ci_checks`). Read by the samples (`metrics.workvm.assignment_of`)."""
         return workvm_id in self.ci_checks or any(run.workvm_id == workvm_id for run in self.runs.values())
-
-    def executing_placed(self, vm: WorkVm) -> bool:
-        """`executing` of a placed VM (`PLACED_SCOPE`), whose jobs have no record here: it runs, and a call of its
-        session is in progress (`calls`) or a job runs in it (`placed_jobs`, at most one health pass old, or as old as
-        the hub's `own_ask_max_s` lets an answer be)."""
-        return vm.state == "running" and (self.calls[vm.id] > 0 or vm.id in self.placed_jobs)
-
-    def _note_jobs(self, vm: WorkVm, answer: jobs.ShellResult) -> None:
-        """Whether a job runs in a placed VM by the job list its ask of the health pass answered, so knowing it costs no
-        further process in the guest or on the host (E-96). A list that cannot be read changes nothing."""
-        if vm.scope != PLACED_SCOPE:
-            return
-        with contextlib.suppress(WorkVmError):
-            if any(job["state"] == "running" for job in jobs.parse_list(answer)):
-                self.placed_jobs.add(vm.id)
-            else:
-                self.placed_jobs.discard(vm.id)
 
     def _count_in_admission(self) -> None:
         """The active work, browser and test VMs count for the order of the kinds in the device's admission; the
@@ -1471,8 +1445,7 @@ class WorkVms:
         empty, a job list fails and a deletion counts as done. Every pass that stops or deletes VMs changes nothing
         meanwhile: `slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, `pool_pass`, the pool part of
         `give_way` (`capacity.reclaim`), the test runs' `TestRuns.reconcile`, the credit pass of the reconcile step
-        `reconcile.credit_pass`, the browser's `Browsers.idle_pass`, `Browsers.sweep` and `Browsers.credit_pass`, and
-        the pass of the VMs the hub placed here (`PlacedTarget._pass`).
+        `reconcile.credit_pass`, and the browser's `Browsers.idle_pass`, `Browsers.sweep` and `Browsers.credit_pass`.
         The one exception is `guard_pass`: a boundary that no longer holds tears every VM down at once (spec 13
         section 6.4). Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause
         or the end of its session, the end of its task, test run, login or CI job, the failed start of a new VM, a
@@ -2755,8 +2728,8 @@ class WorkVms:
 
     async def _clone_and_start(self, probe: WorkVm, phases: dict[str, float] | None = None) -> WorkVm:
         """Clone, start and wait for the VM; the seconds of each phase go into `phases` when given. Returns the VM with
-        the disk its clone really got (`_clone_disk`). A base or clone that failed is made once more, from
-        the image that is ready now, when `_replaced` allows it."""
+        the disk its clone really got (`_clone_disk`). A clone whose image was replaced meanwhile is made once more,
+        from the image that is ready now (`_replaced`)."""
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
         async with self._base_lock(probe.slot):  # no `_end_bases` between the base and its clone
@@ -2781,11 +2754,11 @@ class WorkVms:
 
     async def _replaced(self, lima: Lima, probe: WorkVm, error: LimaError | WorkVmError) -> WorkVm:
         """The VM of the failed clone with the image that is ready now, or `error` again when its image was not
-        replaced or what the clone left cannot be deleted. A device keeps one work image (`image.KEEP_READY`), so a
-        build may retire the image of a start at any moment until its clone ended: before its base is looked up
-        (`workvm_image_missing`), while Lima creates the base from the exported disk or, in self mode, while it clones
-        the image instance. What the clone left goes, and the row names the new image. A pool entry fails instead
-        (`POOL_PROBE_ID`, no row yet), and the next refill makes it."""
+        replaced. A device keeps one work image (`image.KEEP_READY`), so a build may retire the image of a start at any
+        moment until its clone ended: before its base is looked up (`workvm_image_missing`), while Lima creates the base
+        from the exported disk or, in self mode, while it clones the image instance. What the clone left goes, and the
+        row names the new image. A pool entry fails instead (`POOL_PROBE_ID`, no row yet), and the next refill makes
+        it."""
         if probe.id == POOL_PROBE_ID or (isinstance(error, WorkVmError) and error.code != "workvm_image_missing"):
             raise error
         ready = await records.ready_image(self.deps.db)
@@ -3502,7 +3475,6 @@ class WorkVms:
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
         self.ci_checks.pop(vm.id, None)
-        self.placed_jobs.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
             self._end(job_id, Ended(vm.id, vm.task_id, "deleted", reason, by))
@@ -3538,12 +3510,6 @@ class WorkVms:
     # -- events ------------------------------------------------------------------------------------------------
 
     async def _emit_state(self, vm: WorkVm, state: str, *, reason: str | None = None) -> None:
-        """The event `workvm.state` of the VM; none for a placed one (`PLACED_SCOPE`): its session's device writes the
-        session's events."""
-        if vm.scope == PLACED_SCOPE:
-            if state == "deleted":
-                self.requested.pop(vm.id, None)
-            return
         ended = self.deps.now() if state in ("deleted", "stopped") else None
         runtime = 0 if ended is None else max(0, int((ended - vm.created_at).total_seconds() * 1000))
         body = {
@@ -3798,12 +3764,9 @@ class WorkVms:
 
     async def _unused(self, vm: WorkVm) -> bool:
         """No use for `decisions.idle.workvm_s`, or no working session (not final, not suspended) that may use the VM:
-        its own session for a session VM, any session of the task for a task VM. A placed VM (`PLACED_SCOPE`) is unused
-        by the time alone: whether its session works is not known here."""
+        its own session for a session VM, any session of the task for a task VM."""
         if self.deps.now() - self._last_use(vm) >= timedelta(seconds=self.deps.settings.idle_seconds):
             return True
-        if vm.scope == PLACED_SCOPE:
-            return False
         return await records.working_sessions(self.deps.db, vm.task_id, session_id=vm.session_id) == 0
 
     async def stop(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
@@ -4291,10 +4254,7 @@ class WorkVms:
 
     async def _needed(self, vm: WorkVm) -> bool:
         """A session of this device may still use the VM: its own session (scope `session`), else any session of the
-        task that has not ended. A placed VM (`PLACED_SCOPE`) is needed until its placement ends: `placed_target`
-        deletes it then."""
-        if vm.scope == PLACED_SCOPE:
-            return True
+        task that has not ended."""
         if vm.session_id is not None:
             return await records.session_live(self.deps.db, vm.session_id)
         return await records.active_sessions(self.deps.db, vm.task_id) > 0
@@ -4376,7 +4336,6 @@ class WorkVms:
         for gone in set(self.silent) - live:
             del self.silent[gone]
         self.alerted &= live
-        self.placed_jobs &= live
         for gone in set(self.asked) - live:
             del self.asked[gone]
         self._keep_running_links(live)
@@ -4415,7 +4374,6 @@ class WorkVms:
                 raise
             if result.returncode == 0:
                 self.asked[vm.id] = self.deps.now()
-                self._note_jobs(vm, result)
                 if carried:  # the ask that carried the code answered: only now is it handed over
                     self.linked.add(vm.id)
                 self.heard(vm)
@@ -4946,9 +4904,8 @@ class WorkVms:
 
     @staticmethod
     def _adoptable(vm: WorkVm) -> bool:
-        """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case, a placed
-        VM too: what ran in it was known to the former daemon only (`placed_target`, "After a restart")."""
-        return vm.scope not in OWNED_SCOPES | {PLACED_SCOPE} and vm.state in ("running", "stopped", "stopping")
+        """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case."""
+        return vm.scope not in OWNED_SCOPES and vm.state in ("running", "stopped", "stopping")
 
     async def _adopt(self, vm: WorkVm, statuses: dict[str, str] | None) -> bool:
         """Whether a VM left over from before a restart is taken up again (`reconcile`); a running VM whose instance

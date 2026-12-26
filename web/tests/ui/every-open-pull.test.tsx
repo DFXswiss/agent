@@ -14,7 +14,6 @@ import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { STATES } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
-import { explained } from './explained';
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const TASK = '0190f000-0000-7000-8000-0000000000a1';
@@ -183,14 +182,12 @@ describe('every open pull request on the one page', () => {
     expect(within(release).getByTestId('pulls.every.release.total')).toHaveTextContent('1 open');
     expect(within(release).getByTestId('pulls.every.next')).toHaveTextContent('A person merges');
     expect(release).toHaveTextContent('Release into staging');
-    expect(explained('pulls.every.release.info', release)).toContain('A person merges it.');
-    expect(screen.queryByTestId('pulls.every.feature.info')).toBeNull();
     expect(feature.compareDocumentPosition(release) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the workgroup's linked list with its actions stays below, under its own title
     const linked = screen.getByTestId('pulls.all');
     expect(section.compareDocumentPosition(linked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(linked).getByTestId('pulls.all.title')).toHaveTextContent('Linked to tasks of');
-    expect(explained('pulls.all.info', linked)).toContain('Only the pull requests linked to a task of this workgroup');
+    expect(within(linked).getByTestId('pulls.every.linked.intro')).toHaveTextContent('with their actions');
   });
 
   it('sends the filters, the order and the chosen person to the hub and keeps them in the address', async () => {

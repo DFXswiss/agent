@@ -176,6 +176,7 @@ class OKit:
     hub: OpsHub
     pipeline: Pipeline
     notified: list[str]
+    refreshed: list[int]
     seq: int = 0
     scope_seq: int = 0
 
@@ -329,6 +330,7 @@ async def setup(
     executors: Mapping[str, Executor] | None = None,
     prechecks: Mapping[str, Precheck] | None = None,
     notify: Notify | bool | None = True,
+    refresh: Callable[[], Awaitable[object]] | None = None,
     guest: OpGuest | None = None,
 ) -> OKit:
     guest = guest or OpGuest()
@@ -336,9 +338,14 @@ async def setup(
     hub = OpsHub(env)
     hub.install()
     notified: list[str] = []
+    refreshed: list[int] = []
 
     async def record(_context: Any, operation: records.Operation) -> None:
         notified.append(operation.id)
+
+    async def pulled() -> object:
+        refreshed.append(1)
+        return await pull(env)
 
     pipeline = Pipeline(
         found.session_env,
@@ -347,10 +354,11 @@ async def setup(
         executors=executors if executors is not None else {},
         prechecks=prechecks,
         notify=record if notify is True else (notify or None),
+        refresh=refresh or pulled,
         sleep=env.clock.sleep,
         random=lambda: 0.5,
     )
-    return OKit(env=env, kit=found, guest=guest, hub=hub, pipeline=pipeline, notified=notified)
+    return OKit(env=env, kit=found, guest=guest, hub=hub, pipeline=pipeline, notified=notified, refreshed=refreshed)
 
 
 def run(rig: Any, body: Callable[[Env], Awaitable[None]], world: Any = None) -> None:

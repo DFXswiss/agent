@@ -83,15 +83,6 @@ LIVE_MAX = 2000
 """The most live logs of one task (`413 quota_exceeded`, scope `task`, in logs). With `LOG_MAX` it bounds the time
 spent on a task to 1 209 600 000 seconds, and with the 500 children of a parent every sum below 2^53."""
 LIST_DEFAULT, LIST_MAX = 50, 200
-LOGS_TOTAL_MAX = 10_000
-"""The most logs the total of a task's list counts exactly: the live logs are bounded (`LIVE_MAX`), the voided ones the
-list shows with them are not, so the count reads at most one log more and a total of `LOGS_TOTAL_MAX` + 1 says "more
-than `LOGS_TOTAL_MAX`" (the contract's `maximum`; the rule of `agent_hub.automation.store.RUNS_TOTAL_MAX`)."""
-LOGS_TOTAL = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.work_log WHERE task_id = %s ORDER BY created_at DESC, id DESC LIMIT %s) c"
-)
-"""The bounded number of a task's logs, live and voided: at most the second value's entries of the range of
-`work_log_list` the list reads, in that index's order."""
 AUTO, SET, LEAVE = "auto", "set", "leave"
 ADJUSTS = (AUTO, SET, LEAVE)
 EARLIEST, LATEST = datetime(1900, 1, 1, tzinfo=UTC), datetime(3000, 1, 1, tzinfo=UTC)
@@ -410,8 +401,7 @@ def void(
 
 def list_logs(connection: Connection, task: TaskRow, *, before: str | None, limit: int) -> dict[str, Any]:
     """`GET /v1/tasks/{task}/worklogs`: every log of the task, live and voided, newest first (`created_at`, then the
-    log's ID, both descending), at most `limit`, with the cursor of the next page, the number of logs over all pages
-    (`total`, bounded: `LOGS_TOTAL_MAX`) and the task's `time`."""
+    log's ID, both descending), at most `limit`, with the cursor of the next page and the task's `time`."""
     values: dict[str, Any] = {"task": task.id, "limit": limit + 1}
     page = ""
     if before is not None:
@@ -423,11 +413,9 @@ def list_logs(connection: Connection, task: TaskRow, *, before: str | None, limi
         values,
     ).fetchall()
     shown = [_log(row) for row in found[:limit]]
-    counted = cast(tuple[int], connection.execute(LOGS_TOTAL, (task.id, LOGS_TOTAL_MAX + 1)).fetchone())
     return {
         "worklogs": [log.json() for log in shown],
         "next_before": encode_cursor(shown[-1].created_at, shown[-1].id) if len(found) > limit else None,
-        "total": counted[0],
         "time": time_of(connection, task.id),
     }
 

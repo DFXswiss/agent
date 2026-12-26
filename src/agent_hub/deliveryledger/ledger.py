@@ -67,12 +67,10 @@ show, as in S1a.
 source's `budget`, its own reading of the App's JWT limit, and sends nothing while fewer than `BUDGET_FLOOR` points are
 left (`throttled`). The provider's source also answers 0 while the provider's rate guard admits no request (a low
 window of the provider's own answers): the ledger then sends nothing either. Without a reading (an answer without
-GitHub's rate headers, or none yet) the hub's own bound takes the place of the floor: `STATS` counts the ledger's own
-requests per identity (`Source.identity`: list pages, reads of the address, redeliveries, each right before it is
-sent), and the ledger sends nothing while the last 60 minutes hold `OWN_PER_HOUR` of them (`throttled` as well). The
-count is the process's and begins anew with it. So a missing reading slows nothing the design allows and is no reason of
-an unhealthy hook; the hook's row records whether the last reading of the pass was missing (`budget_unknown`). A rate
-limit answer to its own request holds only the ledger.
+GitHub's rate headers, or none yet) it reads one page a pass and no more, and the hook shows `budget_unknown` while the
+last reading of the pass is missing; a hook listing more than one page in `PASS_SECONDS + RECENT_SECONDS` (about 4 000
+attempts an hour) then falls behind and shows `not_compared` as well. A rate limit answer to its own request holds
+only the ledger.
 
 Requests: one list request per page with the App's JWT (the App's own limit, not the installation's `core`), counted by
 `agent_hub.github_calls` (`caller` `job deliveryledger.compare`, endpoint `GET /app/hook/deliveries`). For a hook
@@ -97,7 +95,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -142,11 +139,6 @@ token mints and the verification of the providers: one mint per kept token key (
 repository, permissions) about once an hour, and the guard of the App's clients pauses every request below
 `PAUSE_BELOW` (200). The ledger stops 800 points above that pause, four times its reserve, which carries 800 mints in
 the hour of one reading; S0's counter measures the mints (`POST /app/installations/*/access_tokens`)."""
-OWN_PER_HOUR = int(3600 / PASS_SECONDS) * (WALK_PAGES + 1 + redelivery.PER_PASS)
-"""The ledger's own requests of one identity in any 60 minutes while GitHub names no remaining budget (2 040): the most
-its own design sends, 120 passes with `WALK_PAGES + 1` pages (1 560) and `redelivery.PER_PASS` redeliveries (480, more
-than any 60 minutes hold); the one read of the address an hour lies within it. Of the 5 000 requests an hour assumed
-for the App's JWT it leaves 2 960 to the token mints and the verification, nearly three times `BUDGET_FLOOR`."""
 REQUEST_SECONDS = 5 * int(TIMEOUT_SECONDS)
 """The longest one list request of a source lasts (100 s): the provider's client takes up to its timeout of 20 seconds
 for each of the pool, the connect, the send, the headers and the first piece of the body before its body's deadline is
@@ -171,8 +163,7 @@ OTHER = "(other)"
 
 @dataclass
 class Stats:
-    """The counts of the hub process since its start, by hook, and the ledger's own requests of the last hour, by
-    identity (`sent`; module docstring); safe for the hub's threads."""
+    """The counts of the hub process since its start, by hook (module docstring); safe for the hub's threads."""
 
     opened: dict[tuple[str, str], int] = field(default_factory=dict)
     closed: dict[tuple[str, str], int] = field(default_factory=dict)
@@ -180,21 +171,7 @@ class Stats:
     beyond: dict[tuple[str, str], int] = field(default_factory=dict)
     asked: dict[tuple[str, str], int] = field(default_factory=dict)
     arrived: dict[str, tuple[float, int, float]] = field(default_factory=dict)
-    sent: dict[str, deque[datetime]] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-
-    def sending(self, identity: str, now: datetime) -> None:
-        """The ledger sends a request GitHub counts against `identity` (module docstring, the App's budget)."""
-        with self.lock:
-            self.sent.setdefault(identity, deque()).append(now)
-
-    def sent_within_hour(self, identity: str, now: datetime) -> int:
-        """The ledger's own requests of `identity` in the 60 minutes before `now`; older ones are forgotten."""
-        with self.lock:
-            times = self.sent.get(identity, deque())
-            while times and now - times[0] >= timedelta(hours=1):
-                times.popleft()
-            return len(times)
 
     def _hook(self, hook: str) -> str:
         known = {key[0] for key in (*self.opened, *self.closed, *self.listed, *self.beyond, *self.asked)}
@@ -316,19 +293,13 @@ class _Pass:
         return self.now_of() - self.started >= timedelta(seconds=DEADLINE_SECONDS)
 
     def budget(self) -> str:
-        """`low` below `BUDGET_FLOOR` or, without a reading, at the ledger's own bound (`OWN_PER_HOUR`), else `ok`; the
-        hook's row records whether the last call of the pass had no reading (`budget_unknown`), so an answer that
-        brought one clears it."""
-        now = self.now_of()
-        left = self.source.budget(now.timestamp())
+        """`low` below `BUDGET_FLOOR`, `unknown` without a reading, else `ok`; the hook's row records whether the last
+        call of the pass had no reading (`budget_unknown`), so an answer that brought one clears it."""
+        left = self.source.budget(self.now_of().timestamp())
         self.budget_unknown = left is None
         if left is None:
-            return "low" if STATS.sent_within_hour(self.source.identity, now) >= OWN_PER_HOUR else "ok"
+            return "unknown"
         return "low" if left < BUDGET_FLOOR else "ok"
-
-    def sending(self) -> None:
-        """Count a request of the pass right before it is sent, with and without a reading (`Stats.sending`)."""
-        STATS.sending(self.source.identity, self.now_of())
 
     @contextmanager
     def write(self) -> Iterator[Any]:
@@ -483,10 +454,12 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
     restarted = False
     pages = 0
     while pages < WALK_PAGES and not run.late():
-        if run.budget() == "low":
+        budget = run.budget()
+        if budget == "low":
             _stop(run, claimed, walk, "throttled", compared=pages > 0)
             return
-        run.sending()
+        if budget == "unknown" and pages >= 1:
+            break  # without a reading one page a pass, no catching up (module docstring)
         try:
             status, body, link = run.source.page(walk.cursor)
             page = listing.parse_page(status, body, link)
@@ -683,7 +656,8 @@ def reasons_of(item: store.Health, now: datetime) -> list[str]:
     (`not_compared`), a list request failed since the last answered one (`list_failed`), `failed` gaps are open
     (`missing`), `signature` gaps are open (`signature`: the hook's secret is wrong), `unstored` gaps are open
     (`unstored`: GitHub lists an answer `2XX` for a delivery the hub does not hold), a walk asked for an import within
-    `IMPORT_SECONDS` (`import`). A missing reading of the App's budget is no reason (module docstring)."""
+    `IMPORT_SECONDS` (`import`), the last reading of the App's budget in the last pass was missing
+    (`budget_unknown`)."""
     found = []
     if item.compared_at is None or now - item.compared_at > timedelta(seconds=COMPARED_SECONDS):
         found.append("not_compared")
@@ -697,10 +671,12 @@ def reasons_of(item: store.Health, now: datetime) -> list[str]:
         found.append("unstored")
     if item.import_at is not None and now - item.import_at < timedelta(seconds=IMPORT_SECONDS):
         found.append("import")
+    if item.budget_unknown:
+        found.append("budget_unknown")
     return found
 
 
-REASONS = ("not_compared", "list_failed", "missing", "signature", "unstored", "import")
+REASONS = ("not_compared", "list_failed", "missing", "signature", "unstored", "import", "budget_unknown")
 """Every reason of `reasons_of`."""
 UNHEALTHY_NAME = "agent_hub_github_hook_unhealthy"
 AGE_NAME = "agent_hub_github_hook_compared_age_seconds"

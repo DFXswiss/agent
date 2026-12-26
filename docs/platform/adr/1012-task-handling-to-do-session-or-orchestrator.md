@@ -5,7 +5,6 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 [ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4).
 Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
 2026-12-13).
-Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): what each of the three choices does (section 5) stands behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
@@ -273,7 +272,6 @@ orchestrator session delegates to a subagent.
   `default_handling` once it is read (before, and after a failed read with "Try again", no option is selected and no
   handling is sent: the form "New task" sends the task with its prompt and the hub decides, the capture dialog
   captures a plain to-do and starts no agent); "To-do only" sends no prompt (a captured task), the other two send `handling`.
-  Amended 2026-12-26: the sentences of the three choices are not visible; they stand behind one i symbol beside the name of the group (criterion C15).
   The task page
   (tab "Details") shows the handling and, while no main session runs, lets a writer change it.
   The task overview shows

@@ -688,23 +688,6 @@ def _while_held(studio: Studio, hold: Callable[[Any], None], request: Callable[[
     return answer
 
 
-def _first_store(studio: Studio, connection: Any, record: Json) -> None:
-    """The first store of the KAS login for `_while_held`: the organization's row as `orgkas.put` locks it, then its
-    record as it inserts it."""
-    connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
-    connection.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, now(), 'org', now(), true)",
-        (
-            record["header"]["id"],
-            studio.org,
-            canonical(record["header"]).decode("ascii"),
-            b64u_decode(record["ct"]),
-            b64u_decode(record["sig"]),
-        ),
-    )
-
-
 WRITES = ("put", "delete", "move", "reveal")
 
 
@@ -839,11 +822,23 @@ def test_a_session_rotation_that_waited_for_the_first_kas_login_is_refused_as_hu
     session = _in_session(studio, agent)
     readers = [scene.device, scene.other_device, admin, agent]
     record = _org_record(studio, uuid7(), 1, admin, body=STORED_BODY)
-    answer = _while_held(
-        studio,
-        lambda connection: _first_store(studio, connection, record),
-        lambda: _rotate_as(studio, session, 2, readers, []),
-    )
+
+    def first_store(connection: Any) -> None:
+        # the organization's row as `orgkas.put` locks it, then its record as it inserts it
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " owner_kind, created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, now(), 'org', now(), true)",
+            (
+                record["header"]["id"],
+                studio.org,
+                canonical(record["header"]).decode("ascii"),
+                b64u_decode(record["ct"]),
+                b64u_decode(record["sig"]),
+            ),
+        )
+
+    answer = _while_held(studio, first_store, lambda: _rotate_as(studio, session, 2, readers, []))
     assert (answer.status_code, answer.json()) == (403, HUMAN_ONLY)
     assert studio.org_epoch() == 1
 

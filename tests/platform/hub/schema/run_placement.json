@@ -20,15 +20,8 @@
     ["started_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"]
   ],
-  "indexes": [
-    "(session_id, target)"
-  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
-    "indexes": [
-      "ML-18, migration 20261226000102_run_placement_session_target: a session's runs on a device, for the samples its",
-      "target pushes, one index entry per session"
-    ],
     "columns": [
       "one row per attempt of a test run the hub placed on a device: IDs, devices, size, states and times only, never",
       "the order, the workspace or the result (ADR-1776, rule E-67, migration 20261219103000_run_placement)"

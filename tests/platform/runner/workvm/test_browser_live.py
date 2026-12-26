@@ -406,7 +406,7 @@ def test_the_hint_starts_the_stream_of_a_valid_session(monkeypatch: pytest.Monke
 
     found: dict[str, Any] = {"browsers": None}
     monkeypatch.setattr(hints, "browsers_for", lambda context: found["browsers"])
-    assert {"browser": hints.watch, "work.call": hints.join_calls} == hints.HANDLERS
+    assert {"browser": hints.watch} == hints.HANDLERS
     asyncio.run(hints.watch(None, {"type": "browser", "session_id": SESSION}))  # no work VMs
     found["browsers"] = SimpleNamespace(live=None)
     asyncio.run(hints.watch(None, {"type": "browser", "session_id": SESSION}))  # no live picture

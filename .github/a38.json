@@ -156,11 +156,6 @@
       "reason": "The hub calls at a volume like production's (make platform-volume, ADR-1191 section 7) on GitHub's hosted runner with its JSON report as an artifact; runs only on a manual start, of a ref a person names or called by heavy-results.yml, never on a pull request, a label, a push, a comment or a schedule (ADR-889); a shared runner, not the dedicated runner ADR-1191 section 7 asks for; not part of the author report."
     },
     {
-      "workflow": ".github/workflows/due-tests.yml",
-      "job": "due-tests",
-      "reason": "The heavy test runs a branch touches, or the ones a person names, one after the other on one GitHub-hosted runner (scripts/due_tests.py, ADR-2968); only when a person starts that workflow or orders its start (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; its results are rows of docs/platform/test-results.csv the author enters, not part of the author report."
-    },
-    {
       "workflow": ".github/workflows/heavy-results.yml",
       "job": "commit",
       "reason": "Fixes the commit of develop that heavy-results.yml tests and refuses one that is not on develop; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
@@ -238,7 +233,7 @@
     {
       "workflow": ".github/workflows/platform-release-gate.yml",
       "job": "gate",
-      "reason": "Release gate of stage 3 (ADR-1065): only on the release pull request into main when it is opened, reopened or gets a commit, it starts no suite, reads the release pull request, its runs, its records and its two lists of results and posts the one status release gate with every item in its job summary (ADR-1065 section 10, ADR-2559); checks out only its own script, runs nothing of the change."
+      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts no suite, reads the release pull request, its runs, its records and its two lists of results and posts the one status release gate with every item in its job summary (ADR-1065 section 10, ADR-2559); checks out only its own script, runs nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-heavy-results-check.yml",

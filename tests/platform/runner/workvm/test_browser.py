@@ -586,19 +586,6 @@ def test_typed_text_is_masked_for_a_password_field_and_cut_in_the_record(world: 
     assert all("secret" not in json.dumps(body) for body in events(world, "browser.action"))
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [browser_answer(ok=False, error="No element e2."), ShellResult(EXIT_TIMEOUT, b"", False)],
-    ids=["refused", "timed out"],
-)
-def test_typed_text_that_did_not_arrive_is_masked(world: World, failure: Any) -> None:
-    """Without the helper's word nobody knows whether the field was a password field."""
-    world.browser.script.append(failure)
-    call(world, "browser_type", {"target": "e2", "text": "secret"})
-    (action,) = events(world, "browser.action")
-    assert (action["ok"], action["text"]) == (False, "••••")
-
-
 def test_no_event_carries_a_picture_of_the_page(world: World) -> None:
     """The hub stores no pictures (ADR-085 amendment of 2026-12-12): the answer of a helper of an older work image still
     carries the page as JPEG, yet neither the `browser.action` entry nor the answer to the session holds it, on success,
@@ -1013,75 +1000,6 @@ def test_the_idle_pass_closes_a_browser_without_calls(world: World) -> None:
     assert (skipped, closed, later) == ([], [first["browser_id"]], [second["browser_id"]])
     assert (first["close_reason"], second["close_reason"]) == ("browser_idle", "browser_idle")
     assert all(vm["delete_reason"] == "browser_idle" for vm in vm_rows(world))
-
-
-def test_while_a_person_has_the_screen_the_browser_stays_open_and_the_session_waits(world: World) -> None:
-    """ADR-106 section 4a: no idle close, no action and no `browser.close` of the session meanwhile; an action that runs
-    ends first, a second connection keeps the hold, and the idle time starts again at the end."""
-
-    async def body(vms: WorkVms) -> None:
-        browsers = make(vms)
-        opened = await browsers.open(ctx({"idle_seconds": 60}))
-        first = browsers.person(SESSION)
-        async with browsers._lock(SESSION):  # an action runs
-            entering = asyncio.ensure_future(first.__aenter__())
-            await asyncio.sleep(0.01)
-            assert (entering.done(), browsers.persons) == (False, {})
-        await entering
-        async with browsers.person(SESSION):
-            assert browsers.persons == {SESSION: 2}
-        assert browsers.persons == {SESSION: 1}
-        await first.__aexit__(None, None, None)
-        assert browsers.persons == {}
-        async with browsers.person(SESSION):
-            world.now += timedelta(minutes=5)
-            assert await browsers.idle_pass() == []
-            sent = len(world.browser.requests)
-            refused = await browsers.call("env", session(), "browser_click", {"target": "e1"})
-            assert (refused["ok"], refused["error"]) == (False, browser.PERSON_ERROR)
-            assert (await browsers.open(ctx({}, OP_B)))["browser_id"] == opened["browser_id"]  # it acts on nothing
-            for operation in (browsers.open(ctx({"url": "https://b.test/"}, OP_B)), browsers.close(ctx({}, OP_B))):
-                with pytest.raises(OperationFailed) as kept:
-                    await operation
-                assert (kept.value.code, kept.value.message) == ("upstream_error", browser.PERSON_ERROR)
-            assert len(world.browser.requests) == sent  # nothing reached the page
-            world.now += timedelta(minutes=5)
-        assert (browsers.persons, browsers.locks) == ({}, {})
-        assert await browsers.idle_pass() == []  # the idle time began again
-        assert (await browsers.call("env", session(), "browser_click", {"target": "e1"}))["ok"] is True
-        async with browsers.person(SESSION):
-            assert await browsers.session_ended(SESSION) == [opened["browser_id"]]  # the session's end closes it
-        assert browsers.persons == {}
-
-    world.run(body)
-    assert [body["error"] for body in events(world, "browser.action")] == [browser.PERSON_ERROR, None]
-
-
-def test_an_action_refused_for_a_person_records_no_typed_text_and_is_no_effect(world: World) -> None:
-    """No helper looked at the field of a refused typing, so its text - it may be a password - stays masked; the action
-    never went to the browser VM, so it is no effect of the task and was never in flight (ADR-631 section 6)."""
-    context = SimpleNamespace()
-    env = SimpleNamespace(context=context)
-
-    async def body(vms: WorkVms) -> list[bool]:
-        browsers = make(vms)
-        await browsers.open(ctx({}))
-        reached: list[bool] = []
-        async with browsers.person(SESSION):
-            with moving.watch() as found:
-                refused = await browsers.call(env, session(), "browser_type", {"target": "e2", "text": "secret"})
-            assert (refused["ok"], refused["error"]) == (False, browser.PERSON_ERROR)
-            reached.append(bool(found))
-        with moving.watch() as found:
-            await browsers.call(env, session(), "browser_type", {"target": "e2", "text": "hello"})
-        reached.append(bool(found))
-        return reached
-
-    assert world.run(body) == [False, True]
-    actions = events(world, "browser.action")
-    assert [action["text"] for action in actions] == ["••••", "hello"]
-    assert "secret" not in json.dumps(actions)
-    assert moving.moves_of(context).acting == {}
 
 
 def test_session_end_task_close_and_credit_close_the_browser(world: World) -> None:

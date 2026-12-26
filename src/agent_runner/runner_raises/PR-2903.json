@@ -1,1 +1,0 @@
-{"kind": "rule", "reason": "an older runner closes a browser as idle and lets its session act in it while a person has its screen"}

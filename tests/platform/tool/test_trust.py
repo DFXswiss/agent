@@ -89,21 +89,6 @@ def test_an_org_a_superseded_agent_joined_waits_for_the_persons_confirmation() -
     assert nameless["command"] == f'agent-platform org catch-up --org {v.ORG} --trust "<org name>"'
 
 
-def test_an_organization_counts_as_agreed_until_the_agent_that_joined_it_is_replaced() -> None:
-    stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()})
-    assert trust.agreed(stub, [v.ORG, v.ORG_B]) == {v.ORG_B}  # type: ignore[arg-type]
-    # no log revokes the agent
-    assert trust.agreed(stub, [v.ORG]) == {v.ORG}  # type: ignore[arg-type]
-    # an organization whose log cannot be read is no answer
-    with pytest.raises(PlatformError):
-        trust.agreed(stub, [v.ORG_B, v.W1])  # type: ignore[arg-type]
-    # the person confirmed it since
-    confirmed = v.LogBuilder(v.ORG, founded_by_agent().entries)
-    confirmed.add("trust", "alice", subject=ALICE)
-    stub.logs[v.ORG] = verify_log(confirmed.entries, v.sig_pk("alice"))
-    assert trust.agreed(stub, [v.ORG, v.ORG_B]) == {v.ORG, v.ORG_B}  # type: ignore[arg-type]
-
-
 def test_org_trust_plans_the_trust_entry_only_where_it_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = planned(monkeypatch)
     stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, {v.ORG: "Acme", v.ORG_B: "Beta"})

@@ -29,10 +29,8 @@ export interface StepConfirmation {
 }
 
 /** Every decisive field a step of the person can show, each with a name in words (`confirmations.field.<name>`);
- *  `tests/platform/hub/stepconfirm` holds it equal to the fields of the steps' request contracts, those the hub adds for
- *  a request that makes an admin (`makes_admin`, `account`) and to the catalog. */
+ *  `tests/platform/hub/stepconfirm` holds it equal to the fields of the steps' request contracts and to the catalog. */
 export const FIELD_WORDS: ReadonlySet<string> = new Set([
-  'account',
   'allow',
   'business',
   'ceremony_id',
@@ -40,7 +38,6 @@ export const FIELD_WORDS: ReadonlySet<string> = new Set([
   'epoch',
   'expected_seq',
   'gen',
-  'makes_admin',
   'minutes',
   'pairing_id',
   'session_vm_cpus',
@@ -76,22 +73,7 @@ export const STEP_WORDS: Readonly<Record<string, string>> = {
   'POST /v1/sessions/{session}/orchestrator': 'session-orchestrator',
   'POST /v1/agent-pairings/{pairing_id}/orchestrator-handover': 'orchestrator-handover',
   'POST /v1/orgs/{org}/log': 'org-trust',
-  'POST /v1/orgs/{org}/invites': 'org-admin',
 };
-
-/** The routes on which a request can make an admin, and the fields the hub itself adds there (`orgs.appoint.SHOWN`).
- *  These routes refuse a body field they do not know; on any other route a field of such a name comes from the request
- *  and decides nothing, so it is not shown and never names the step. */
-const ADMIN_STEPS: ReadonlySet<string> = new Set(['POST /v1/orgs/{org}/log', 'POST /v1/orgs/{org}/invites']);
-const ADMIN_FIELDS: ReadonlySet<string> = new Set(['account', 'makes_admin']);
-
-/** The catalog key of a request's step (`STEP_WORDS`), undefined when it has none. The log route takes the confirmation
- *  of an organization and an entry that makes an admin: `makes_admin` tells them apart. */
-export function stepWords(row: Pick<StepConfirmation, 'method' | 'route' | 'fields'>): string | undefined {
-  const step = `${row.method} ${row.route}`;
-  const admin = ADMIN_STEPS.has(step) && row.fields.some(([name, value]) => name === 'makes_admin' && value === true);
-  return admin ? 'org-admin' : STEP_WORDS[step];
-}
 
 const time = (value: unknown): number | null => {
   if (typeof value !== 'string') return null;
@@ -118,9 +100,7 @@ export function parseConfirmations(answer: unknown): StepConfirmation[] {
       expiresAt === null
     )
       continue;
-    const admin = ADMIN_STEPS.has(`${method} ${route}`);
-    const fields = fieldsOf(row.fields).filter(([name]) => admin || !ADMIN_FIELDS.has(name));
-    found.push({ id, agentId, method, route, target, fields, createdAt, expiresAt });
+    found.push({ id, agentId, method, route, target, fields: fieldsOf(row.fields), createdAt, expiresAt });
   }
   return found;
 }

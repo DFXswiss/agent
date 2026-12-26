@@ -3,7 +3,7 @@
 // its number, invariant 16), a figure in the board's unit, and a sprint's health, whose one place is the board
 // (`BoardScreen.tsx`). The backlog (`BacklogScreen.tsx`), the full list of a part of it (`BacklogPartScreen.tsx`), the
 // board's choice of a sprint and the sprint of a task (`task/work/SprintField.tsx`) use them.
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { formatNumber, type Locale } from '../../../core/i18n';
 import { ORG, USER } from '../../../core/log/state';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -69,30 +69,38 @@ export function useSprintNames(org: string): {
 }
 
 /** The open sprints of a stored Scrum board (`loadOpenSprints`: the active one, then the planned ones by number), read
- *  at every visit; nothing is read for another board (`board` null). */
+ *  at every visit and on `reload`; nothing is read for another board (`board` null). */
 export function useOpenSprints(
   org: string,
   board: string | null,
-): { readonly sprints: readonly Sprint[] | null; readonly error: string | null } {
+): {
+  readonly sprints: readonly Sprint[] | null;
+  readonly error: string | null;
+  readonly reload: () => void;
+} {
   const { app } = useAppEnv();
-  const [read, setRead] = useState<{ readonly sprints: readonly Sprint[] | null; readonly error: string | null }>(
-    UNREAD,
-  );
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{
+    readonly of: string;
+    readonly sprints: readonly Sprint[] | null;
+    readonly error: string | null;
+  }>({ of: '', sprints: null, error: null });
+  const of = `${board ?? ''} ${attempt}`;
   useEffect(() => {
     if (board === null) return;
     let live = true;
     loadOpenSprints(app.tasks, org, board).then(
-      (sprints) => live && setRead({ sprints, error: null }),
-      (failure: unknown) => live && setRead({ sprints: null, error: sendErrorCode(failure) }),
+      (sprints) => live && setRead({ of, sprints, error: null }),
+      (failure: unknown) => live && setRead((was) => ({ of, sprints: was.sprints, error: sendErrorCode(failure) })),
     );
     return () => {
       live = false;
     };
-  }, [app, org, board]);
-  return board === null ? UNREAD : read;
+  }, [app, org, board, of]);
+  const reload = useCallback(() => setAttempt((was) => was + 1), []);
+  if (board === null) return { sprints: null, error: null, reload };
+  return { sprints: read.sprints, error: read.of === of ? read.error : null, reload };
 }
-
-const UNREAD = { sprints: null, error: null };
 
 /** Whether the signed-in person plans in `org`, exactly as the hub checks it (`_member` of `agent_hub.workplan.store`:
  *  `org:member`, an active person of the organization, admin or member; its `write` only makes a refusal `403`). A

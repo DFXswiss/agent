@@ -680,7 +680,7 @@ def process_scope() -> Scope | None:
     return _Process.scope
 
 
-def client_for(config: Any, *, outside: bool = False, parallel: bool = False) -> GitHubApp | None:
+def client_for(config: Any, *, outside: bool = False) -> GitHubApp | None:
     """A scoped read client of the installation this hub reads with (module docstring), None without one: every job of
     the hub that reads GitHub takes its client here and nowhere else (`agent_hub.pulls.reader.app_of`). With the one
     App of DFX Agent it is the provider's role `reader` (`dfx_app.scoped_reader.ScopedReaderApp`, ADR-1759 section 7),
@@ -688,12 +688,10 @@ def client_for(config: Any, *, outside: bool = False, parallel: bool = False) ->
     of the provisioning record at its API. Each job keeps its own (one per event loop), and all share the one scope;
     each job checks the organization it acts for with `Scope.permits` before it calls. With `outside` (only the read of
     the pull requests outside the core repositories, `agent_hub.records.outside_read`) the client is bound to what the
-    installation reaches (`Scope.reaches`) instead of the listed scope, with the same read permissions. With `parallel`
-    (only the job `pulls.ready`) its requests run beside each other whichever App it reads with
-    (`dfx_app.reader_app`, "parallel")."""
+    installation reaches (`Scope.reaches`) instead of the listed scope, with the same read permissions."""
     _made(config)
     scope = _Process.scope
-    return None if scope is None else _client(scope.reaches if outside else scope.covers, parallel=parallel)
+    return None if scope is None else _client(scope.reaches if outside else scope.covers)
 
 
 def linked_client_for(config: Any) -> GitHubApp | None:
@@ -706,7 +704,7 @@ def linked_client_for(config: Any) -> GitHubApp | None:
     return None if scope is None else _client(scope.reaches)
 
 
-def _client(covered: Callable[[str], bool], *, parallel: bool = False) -> GitHubApp | None:
+def _client(covered: Callable[[str], bool]) -> GitHubApp | None:
     """A read client of the process's installation bound to `covered` (`client_for`, `linked_client_for`)."""
     installation = _Process.installation
     if installation is None:
@@ -714,7 +712,7 @@ def _client(covered: Callable[[str], bool], *, parallel: bool = False) -> GitHub
         from agent_hub.dfx_app.scoped_reader import ScopedReaderApp  # noqa: PLC0415
 
         provider = shared.current()
-        return None if provider is None else ScopedReaderApp(provider, covered, parallel=parallel)
+        return None if provider is None else ScopedReaderApp(provider, covered)
     from agent_hub.pulls.github_app import READ_PERMISSIONS, GitHubApp  # noqa: PLC0415 - imports the configuration
 
     # a token of exactly the reads, never the installation's own permissions: also a `writer=yes` installation lends

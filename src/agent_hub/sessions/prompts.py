@@ -618,14 +618,13 @@ def was_delivered(found: Mapping[str, Routed], event_id: str) -> bool:
 
 def via_agent(connection: Connection, event_ids: Sequence[str]) -> set[str]:
     """The prompts among `event_ids` the hub received from their author's agent: the audit row `event.append` of the
-    event names the agent (`agent_id`, ADR-056; ADR-083 section 1). A queue asks for up to 10,000 of them at once, so
-    the IDs go as one array literal and come back as text, without a conversion per ID in the hub (ADR-1191)."""
+    event names the agent (`agent_id`, ADR-056; ADR-083 section 1)."""
     found = connection.execute(
-        "SELECT DISTINCT event_id::text FROM hub.audit WHERE event_id = ANY(%s::uuid[]) AND action = 'event.append'"
+        "SELECT DISTINCT event_id FROM hub.audit WHERE event_id = ANY(%s::uuid[]) AND action = 'event.append'"
         " AND agent_id IS NOT NULL",
-        (uuid_array(event_ids),),
+        (list(event_ids),),
     ).fetchall()
-    return {row[0] for row in found}
+    return {str(row[0]) for row in found}
 
 
 def withdrawing(connection: Connection, event_ids: Sequence[str]) -> set[str]:
@@ -635,15 +634,6 @@ def withdrawing(connection: Connection, event_ids: Sequence[str]) -> set[str]:
         (list(event_ids),),
     ).fetchall()
     return {str(row[0]) for row in found}
-
-
-def withdrawing_of_task(connection: Connection, task_id: UUID | str) -> set[str]:
-    """`withdrawing` of every prompt of the task: a withdrawal keeps the task of its prompt, so one range of
-    `prompt_withdrawal_task` answers it, however many prompts wait."""
-    found = connection.execute(
-        "SELECT event_id::text FROM hub.prompt_withdrawal WHERE task_id = %s AND withdrawn_at IS NULL", (task_id,)
-    ).fetchall()
-    return {row[0] for row in found}
 
 
 def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:

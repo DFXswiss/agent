@@ -1,6 +1,5 @@
 """The job of the merge executor (ADR-1660 sections 4 and 7): `merging.execute` every 10 seconds, first after 30
-seconds and at once when the hub queued a request or kept the facts one waits for (`agent_hub.jobs.wake`, ADR-2939),
-runs one pass of `executor.run_pass`. While the feature `merge_executor` of `features.json` is off it does
+seconds, runs one pass of `executor.run_pass`. While the feature `merge_executor` of `features.json` is off it does
 nothing.
 
 With it on, the hub's start has put the assessor in place (`agent_hub.mergepolicy.engine.install`, ADR-1688), and the
@@ -42,7 +41,6 @@ from agent_hub.features import MERGE_EXECUTOR
 from agent_hub.jobs import Job
 from agent_hub.merging import executor, policy
 from agent_hub.merging.github_writer import AppWriter
-from agent_hub.merging.requests import EXECUTE_JOB
 from agent_hub.release import gate as release_gate
 
 LOG = logging.getLogger("agent_hub.merging")
@@ -176,4 +174,4 @@ def execute(context: Any) -> int:
     return moved
 
 
-JOBS = (Job(EXECUTE_JOB, INTERVAL_SECONDS, execute, initial_delay_seconds=DELAY_SECONDS, wakeable=True),)
+JOBS = (Job("merging.execute", INTERVAL_SECONDS, execute, initial_delay_seconds=DELAY_SECONDS),)

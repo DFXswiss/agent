@@ -139,7 +139,10 @@ def child_device(
     also for a parent's device below the minimum runner version (KONZEPT E-89, `placement.below_minimum`) - is its
     decision by the switch `child_anywhere` (`agent_hub.operations.placement`, module docstring)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
-    # `device_for` answers None for both outdated parents first, so they are not asked here as well (ADR-1191)
+    if placement.outdated_parent(connection, task, parent.device_id):
+        return None
+    if setting and placement.outdated_for_setting(connection, parent.device_id):
+        return None
     return placement.device_for(
         connection,
         task,

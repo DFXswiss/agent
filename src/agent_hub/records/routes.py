@@ -3,9 +3,8 @@ the feature `task_todos`: while it is off the route does not exist (`404 not_fou
 
 | Route | Right | |
 |---|---|---|
-| `GET /v1/tasks/{task}/todos?after&limit` | `task:read` | → `{todos, next_after, open_todos, review_runs, total}`,
-  `limit` (1 to 50, default 50) by position, with the run of each review record of the page (#2413) and the number of
-  the task's to-dos over all pages (#2825) |
+| `GET /v1/tasks/{task}/todos?after` | `task:read` | → `{todos, next_after, open_todos, review_runs}`, 50 by
+  position, with the run of each review record of the page (#2413) |
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` | `org:member` | → `{todos, next_before}`, the
   to-dos the pull request left, newest first, 50 a page |
 | `POST /v1/tasks/{task}/todos` | `task:write` | `{todo_id}` → `{todo, open_todos}`, a person's to-do (origin
@@ -25,12 +24,12 @@ not_found` otherwise, also for one the hub reads only for the overview, ADR-1516
 Each route is one transaction of a bounded number of statements, each one index range or primary key
 (`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, the
 store's read of the owning row's organization by its key, one page (`lists.PAGE` + 1 rows of `task_todo_item_position`
-or `task_todo_item_pull`), the names of the page's repositories, the task's kept count and its highest position, which
-is the list's total (`store.todos_total`); a write reads the right and the task, then the store's three or four
-statements (module docstring of the store), one audit row and the answer's two reads. The store's refusals answer as
-they are (`404`, `409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its
-`params_invalid` as `400 request_invalid`. The hub call inventory (docs/platform/hub-call-inventory/) names every
-statement with its measured time.
+or `task_todo_item_pull`), the names of the page's repositories and the task's kept count; a write reads the right and
+the task, then the store's three or four statements (module docstring of the store), one audit row and the answer's
+two reads. The store's refusals answer as they are (`404`, `409 conflict` with `todo_state` or
+`todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its `params_invalid` as `400 request_invalid`. The hub
+call
+inventory (docs/platform/hub-call-inventory/) names every statement with its measured time.
 
 The records of a pull request (03-api.md section 4.20) belong to the feature `pull_records`; while it is off each
 answers as an unknown route:
@@ -105,7 +104,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import overview
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import contained, lists, operations, outside, store, todos
+from agent_hub.records import contained, operations, outside, store, todos
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks import repairs
 from agent_hub.tasks.links import readable_task
@@ -186,26 +185,15 @@ def _write(
     return _run(context, run)
 
 
-def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
-    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
-    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
-    which does not convert a text of thousands of digits."""
-    if text is not None and len(text) > len(str(maximum)):
-        raise HubError("request_invalid")
-    return parse_count(text, default, minimum, maximum)
-
-
 @router.get("/v1/tasks/{task}/todos", auth="browser", right="task:read", read_resource="task.todos", feature=TASK_TODOS)
 async def get_task_todos(
-    context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None, limit: str | None = None
+    context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None
 ) -> dict[str, Any]:
     user, task_id = cast(UUID, principal.principal_id), path_id(task)
-    position = _count(after, 0, 0, POSITION_MAX)
-    count = _count(limit, lists.PAGE, 1, lists.PAGE)
+    position = parse_count(after, 0, 0, POSITION_MAX)
 
     def work(connection: Any) -> dict[str, Any]:
-        found = _member_task(connection, user, task_id)
-        return operations.listed(connection, found, position, limit=count, route=True)
+        return operations.listed(connection, _member_task(connection, user, task_id), position, runs=True)
 
     return await asyncio.to_thread(_run, context, work)
 

@@ -12,14 +12,6 @@
       },
       "minItems": 0,
       "maxItems": 1000
-    },
-    "next_before": {
-      "$ref": "../common.json#/$defs/next_before",
-      "description": "the cursor of the next page, null at the end; absent from a hub before #2825"
-    },
-    "total": {
-      "$ref": "../common.json#/$defs/count",
-      "description": "the links over all pages, only those whose other task the caller reads, the same on every page; absent from a hub before #2825"
     }
   },
   "required": [

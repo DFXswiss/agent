@@ -2238,31 +2238,3 @@ def test_params_whose_fetch_fails_are_said_and_not_taken(rig: Rig) -> None:
         assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
 
     run(rig, body)
-
-
-def test_a_request_the_pull_has_not_reached_is_asked_for_by_its_operation(rig: Rig) -> None:
-    """2026-12-26: children placed on a device stood `requested` for 20 minutes, since their requests lay behind the
-    events of other sessions. The request is fetched by its operation above the scope's cursor and while a pull runs."""
-
-    async def body(env: Any) -> None:
-        from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - as `remote` does
-
-        found = await setup(env)
-        child, request = uuid7(), uuid7()
-        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
-        inbox = inbox_for(env.context)
-        assert inbox is not None
-        async with env.pool.connection() as conn:  # the workgroup's scope has begun
-            await conn.execute(
-                "INSERT INTO runner.inbox_cursor (scope_id, scope_seq) VALUES (%s, 1)"
-                " ON CONFLICT (scope_id) DO NOTHING",
-                (WG,),
-            )
-        async with inbox.lock:  # a pull that runs
-            await found.controller.reconcile(placed_state(found, child, prompts), Book())
-            await asyncio.wait([found.controller.remote.placing[child]], timeout=30)
-        asked = [t for t in env.hub.targets("/v1/device/pull") if f"ref={request}" in t]
-        assert [("kinds=operation.params" in t, "heads=true" in t) for t in asked] == [(True, False)]
-        assert not any("params_fetch_failed" in line for line in found.lines)
-
-    run(rig, body)

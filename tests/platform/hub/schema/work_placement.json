@@ -20,8 +20,7 @@
   "indexes": [
     "(work_start) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))",
     "(work_start, created_at)",
-    "(target, created_at) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))",
-    "(session_id, target)"
+    "(target, created_at) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))"
   ],
   "closed": [
     ["state", ["placed", "accepted", "running", "ended", "refused", "lost", "cancelled"]]
@@ -34,8 +33,7 @@
     ],
     "indexes": [
       "ML-18, migration 20261222222426_work_placement: one live placement per ticket, a ticket's placements and the",
-      "live placements of a target (`work_placements` of the desired state), each one probe; migration",
-      "20261226000100_work_placement_session: a session's placements on a device, for the samples its target pushes"
+      "live placements of a target (`work_placements` of the desired state), each one probe"
     ],
     "writer": [
       "an ended placement stays (E-66, migration 20261222222426_work_placement)"

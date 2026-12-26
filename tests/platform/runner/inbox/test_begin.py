@@ -20,8 +20,6 @@ from ..reconcile.rig import CERT_SEQ, DEVICE, Env, OrgSpec, Rig, World, pid, pro
 from .test_pull import Recorder, cursors, ready, rejections
 
 KINDS = frozenset({"prompt", "settings.workgroup", "task.meta"})
-BEGIN = f"&kinds={','.join(BEGIN_KINDS)}&heads=true"
-"""What a begin asks the hub with; the pull names the kinds of the consumers."""
 SETTINGS = {"repositories": ["example-org/example-repo"], "protected_branches": [], "pr_draft_default": True}
 
 
@@ -51,11 +49,11 @@ async def begun(env: Env) -> tuple[Inbox, Recorder]:
 
 
 def fail_begins(env: Env) -> Callable[[], None]:
-    """The hub answers every begin with 503 until the returned function is called."""
+    """The hub answers every begin (`heads=true`) with 503 until the returned function is called."""
     original = env.hub.route
 
     def unavailable(method: str, target: str, body: Any) -> Any:
-        if BEGIN in target:
+        if "heads=true" in target:
             return 503, {"error": "unavailable"}
         return original(method, target, body)
 
@@ -91,7 +89,7 @@ def test_a_new_device_begins_a_long_scope_at_its_present_position_without_its_hi
             # the org scope is pulled from its start
             assert {s: q for s, q in (await start_rows(env)).items() if s in own} == {wg: head}
             assert wg in inbox.drained
-            begin = [t for t in env.hub.targets("/v1/device/pull") if BEGIN in t]
+            begin = [t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t]
             assert begin == [f"/v1/device/pull?cursor={wg}:0&kinds={','.join(BEGIN_KINDS)}&heads=true&limit=200"]
             assert f"runner.inbox begun scope={wg} at={head} state_events=3" in env.log()
             assert await rejections(env) == []
@@ -102,9 +100,8 @@ def test_a_new_device_begins_a_long_scope_at_its_present_position_without_its_hi
             return int(env.hub.pulled_events)
 
     async def body() -> None:
-        # three state events and the new prompt - whatever the length of the history (the org scope's profile has no
-        # consumer here and is not sent)
-        assert await pulled(20, "a") == await pulled(600, "b") == 4
+        # three state events, the org scope's profile and the new prompt - whatever the length of the history
+        assert await pulled(20, "a") == await pulled(600, "b") == 5
 
     asyncio.run(body())
 
@@ -172,7 +169,7 @@ def test_a_begin_that_fails_moves_nothing_and_is_tried_again(rig: Rig) -> None:
             failing = [True]
 
             def flaky(method: str, target: str, body: Any) -> Any:
-                if failing[0] and BEGIN in target:
+                if failing[0] and "heads=true" in target:
                     return 503, {"error": "unavailable"}
                 return original(method, target, body)
 
@@ -199,7 +196,7 @@ def test_a_hub_that_names_position_0_has_the_scope_pulled_from_its_start(rig: Ri
             _inbox, recorder = await begun(env)
             assert len(recorder.seen) == head
             assert await start_rows(env) == {}
-            assert await cursors(env) == {spec.default_wg: head}
+            assert await cursors(env) == {spec.default_wg: head, spec.org: 1}
             assert f"runner.inbox begun scope={spec.default_wg} at=0 state_events=0" in env.log()
 
     asyncio.run(body())
@@ -207,18 +204,15 @@ def test_a_hub_that_names_position_0_has_the_scope_pulled_from_its_start(rig: Ri
 
 def test_a_hub_that_names_no_positions_fails_the_begin_visibly(rig: Rig) -> None:
     """An answer without `heads` (an older hub) is no path of the device's own (rule E-76): the begin fails, said in
-    the log, the scope keeps no cursor and takes no event, and the pull of the other scopes raises as well."""
+    the log, the scope keeps no cursor and takes no event, and the other scopes are pulled."""
 
     async def body() -> None:
         world, spec, _head = history(3)
         world.heads = None
         async with rig.env(world) as env:
-            recorder = Recorder(KINDS)
-            inbox = await ready(env, recorder)
-            with pytest.raises(wire.ResponseInvalid):
-                await inbox.pull_all()
+            _inbox, recorder = await begun(env)
             assert recorder.seen == []
-            assert await cursors(env) == {}
+            assert await cursors(env) == {spec.org: 1}
             assert await start_rows(env) == {}
             assert f"runner.inbox begin_failed scope={spec.default_wg}" in env.log()
 
@@ -270,7 +264,7 @@ def test_a_begin_reads_the_state_kinds_page_by_page(rig: Rig) -> None:
                 (2, "task.meta"),
                 (13, "settings.workgroup"),
             ]
-            assert len([t for t in env.hub.targets("/v1/device/pull") if BEGIN in t]) == 3
+            assert len([t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t]) == 3
             assert (await cursors(env))[wg] == head
             assert await rejections(env) == []
 
@@ -297,7 +291,7 @@ async def begin_rows(env: Env) -> dict[str, int]:
 
 def asked(env: Env, scope_id: str) -> list[int]:
     """The positions the begin of the scope asked the hub from."""
-    found = [t for t in env.hub.targets("/v1/device/pull") if BEGIN in t and f"cursor={scope_id}:" in t]
+    found = [t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t and f"cursor={scope_id}:" in t]
     return [int(t.split(f"cursor={scope_id}:")[1].split("&", maxsplit=1)[0]) for t in found]
 
 
@@ -315,7 +309,7 @@ def test_a_begin_longer_than_one_pull_goes_on_with_the_next_one(rig: Rig, monkey
             monkeypatch.setattr(pull, "MAX_ROUNDS", 3)
             recorder = Recorder(KINDS)
             inbox = await ready(env, recorder)
-            for handled, position in ((3, 3), (3, 6)):  # the org scope's profile has no consumer: only its cursor moves
+            for handled, position in ((3 + 1, 3), (3, 6)):  # the first pull reads the org scope as well
                 inbox.trigger.clear()
                 assert await inbox.pull_all() == handled
                 assert inbox.trigger.is_set()
@@ -579,7 +573,7 @@ def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> 
         world.pull_page = 1
         one = pid("a/wg/one")
         async with rig.env(world) as env:
-            recorder = Recorder(KINDS | {"org.profile"})
+            recorder = Recorder(KINDS)
             inbox = await ready(env, recorder)
             spec.log.add("device_assign", "alice", device=pid(DEVICE), wg=one, platform_seq=CERT_SEQ)
             world.wraps.append(wrap_for("alice", "wg", one, 1))
@@ -736,7 +730,7 @@ def test_a_device_in_operation_keeps_its_cursors(rig: Rig) -> None:
                 await conn.execute("INSERT INTO runner.inbox_cursor (scope_id, scope_seq) VALUES (%s, 5)", (wg,))
             _inbox, recorder = await begun(env)
             assert [e.scope_seq for e in recorder.seen] == list(range(6, head + 1))
-            assert not [t for t in env.hub.targets("/v1/device/pull") if BEGIN in t]
+            assert not [t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t]
             assert await start_rows(env) == {}
 
     asyncio.run(body())

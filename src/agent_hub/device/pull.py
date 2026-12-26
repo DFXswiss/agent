@@ -64,8 +64,7 @@ however many scopes the device reads; a scope with events after its cursor is re
 `pull_page` also names the scopes of the request that are drained: no matching event is left after the returned ones.
 A scope that left events behind is not drained. A scope after the one that ended the page is probed for one event: it
 is drained when it has none left, and the first one that has an event ends the probing, so it and every scope after it
-are not drained. For a pull with cursors and without `kinds` (an
-older runner's; the present one always names its kinds, so nothing is recorded for it) the route
+are not drained. For a pull in the runner's form (cursors, no `kinds`) the route
 stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read).
 The write stays, because the data stays (E-66), but the placement has no reader of it any more: the scheduler orders
 the devices by their load score alone (ADR-819 section 4) and no longer prefers a drained device. A connect clears the

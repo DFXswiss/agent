@@ -2,13 +2,12 @@
 // answers of the topic's boards checked against their contracts, the newest `board.profile` in form as the reader sees
 // it, the drafts of a board's columns and quick filters with their bounds, the body of the hub's `PUT` with the version
 // the page read, and the sealed profile written over the newest one.
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../../src/core/crypto/event';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { parse } from '../../../src/core/query/parse';
 import {
   type Board,
   boardOf,
@@ -43,11 +42,6 @@ import { putSealed, sealed } from './fixtures';
 import defaultFixture from '../../../../contracts/fixtures/api/org-topic-boards.response/valid/default.json';
 import storedFixture from '../../../../contracts/fixtures/api/org-topic-boards.response/valid/stored.json';
 import putFixture from '../../../../contracts/fixtures/api/org-board-put.response/valid/basic.json';
-
-vi.mock('../../../src/core/query/parse', async (original) => {
-  const real = await original<typeof import('../../../src/core/query/parse')>();
-  return { ...real, parse: vi.fn(real.parse) };
-});
 
 const TOPIC = '0190f000-0000-7000-8000-0000000c0001';
 const BOARD = '0190f000-0000-7000-8000-0000000e0001';
@@ -134,10 +128,6 @@ describe('the answers of the boards', () => {
       board({ unmapped: ['later'] }),
       board({ unmapped: undefined }),
       board({ archived_at: 5 }),
-      board({ board_id: '' }),
-      board({ topic_id: null }),
-      board({ computed: 'yes' }),
-      board({ columns: [column('', ['todo'])] }),
     ]) {
       expect(boardOf(broken)).toBeNull();
     }
@@ -169,8 +159,6 @@ describe('the statuses of a topic as its boards show them', () => {
       'inProgress',
       'completed',
     ]);
-    // no live board to start from: no statuses
-    expect(templateKeys(boardsOf({ boards: [board({ archived_at: AT })], live: 0, archived: 1 })!)).toEqual([]);
   });
 
   it('gives a new board one column per status, the first ten, the rest on no column', () => {
@@ -234,10 +222,6 @@ describe('a board settings change', () => {
     await expect(
       putBoard(t.context, t.org, BOARD, settingsBody(stored(), { mode: 'kanban', swimlane: 'none', unit: 'tasks' })),
     ).rejects.toThrow(HubError);
-    t.client.on(`PUT /v1/orgs/${t.org}/boards/${BOARD}`, () => 'stored');
-    await expect(
-      putBoard(t.context, t.org, BOARD, settingsBody(stored(), { mode: 'kanban', swimlane: 'none', unit: 'tasks' })),
-    ).rejects.toThrow(HubError);
   });
 });
 
@@ -286,9 +270,6 @@ describe('the columns of a board', () => {
     }
     expect(found.columns).toHaveLength(10);
     expect(withColumnAdded(found, '0190f000-0000-7000-8000-0000000e1999')).toBeNull();
-    // fifty stored columns at most, the archived ones among them
-    const many = { ...draft(), archived: Array.from({ length: 48 }, (_, index) => `archived-${index}`) };
-    expect(withColumnAdded(many, COL_OLD)).toBeNull();
     const one = withColumnArchived(draft(), COL_A);
     expect(withColumnArchived(one, COL_B)).toBe(one);
   });
@@ -351,10 +332,6 @@ describe('the sealed profile of a board', () => {
       { name: 'Team', quick_filters: [{ id: FILTER, name: 'Mine', query: '' }] },
       { name: 'Team', quick_filters: Array.from({ length: 11 }, () => profile.quick_filters[0]) },
       { name: 'Team', other: 1 },
-      { name: 'Team', columns: 'Open' },
-      { name: 'Team', quick_filters: [{ ...profile.quick_filters[0], colour: 'red' }] },
-      { name: 'Team', quick_filters: [{ ...profile.quick_filters[0], id: 'x' }] },
-      { name: 'Team', quick_filters: [{ ...profile.quick_filters[0], pinned: 'yes' }] },
     ]) {
       expect(parseBoardProfile(broken)).toBeNull();
     }
@@ -490,12 +467,5 @@ describe('a quick filter', () => {
         problem: 'order',
       },
     );
-  });
-
-  it('hides no fault of the parser behind a refusal of the query', () => {
-    vi.mocked(parse).mockImplementationOnce(() => {
-      throw new TypeError('broken');
-    });
-    expect(() => checkedFilter({ id: FILTER, name: 'Open', query: 'status = todo', pinned: false })).toThrow(TypeError);
   });
 });

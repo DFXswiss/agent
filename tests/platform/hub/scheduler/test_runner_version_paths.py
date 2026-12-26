@@ -24,7 +24,6 @@ from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, request
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.tasks.support import Desk
@@ -93,7 +92,6 @@ def test_what_a_runner_names_decides_its_candidacy_and_the_overview(
     desk.online(desk.scene.other_device)
     _connect(desk, device, header)
     assert _below(desk)[device] is (shown["state"] == runner_version.BELOW_MINIMUM_VERSION), name
-    built(desk.scene.writer.browser)
     answer = desk.scene.writer.browser.get("/v1/platform/fleet")
     assert answer.status_code == 200, answer.text
     row = next(item for item in answer.json()["devices"] if item["device_id"] == device)

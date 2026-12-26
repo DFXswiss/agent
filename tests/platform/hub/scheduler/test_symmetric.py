@@ -24,7 +24,7 @@ import pytest
 
 from agent_hub.capacity import balance
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.scheduler.core import (
     Candidate,
     Capacity,
@@ -280,6 +280,23 @@ def test_the_pending_count_of_the_candidates_names_the_states_of_its_index() -> 
     assert "vm_id IS NULL" in predicate
     named = predicate.split("IN (", 1)[1].rsplit(")", 1)[0]
     assert [part.strip().strip("'") for part in named.split(",")] == list(occupancy.OCCUPYING)
+
+
+def test_the_awaited_sessions_of_the_reservations_name_the_states_of_their_index() -> None:
+    """The reservations of every placement (`diskroom.RESERVED_SQL`) read a device's sessions without a VM by the states
+    and the time of the partial index `session_device_awaited`, and the index holds every column they read: a drift
+    would drop the index silently and bring back the walk of every pending session of every candidate (ADR-2928)."""
+    migrations = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations"
+    (path,) = migrations.glob("*_session_device_awaited.sql")
+    index = path.read_text().split("CREATE INDEX CONCURRENTLY session_device_awaited", 1)[1].split(";", 1)[0]
+    assert "(device_id, (coalesce(placed_at, created_at)))" in index
+    assert "INCLUDE (wg_id, parent_session_id, state, placed_at, created_at)" in index
+    assert "vm_id IS NULL" in index
+    named = index.split("state IN (", 1)[1].rsplit(")", 1)[0]
+    assert [part.strip().strip("'") for part in named.split(",")] == list(occupancy.OCCUPYING)
+    states = ", ".join(repr(state) for state in occupancy.OCCUPYING)
+    assert f"s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({states})" in diskroom.RESERVED_SQL
+    assert "AND coalesce(s.placed_at, s.created_at) > %(pending)s GROUP BY s.wg_id" in diskroom.RESERVED_SQL
 
 
 def test_the_turn_rotates_by_the_round() -> None:

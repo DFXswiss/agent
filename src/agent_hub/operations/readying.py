@@ -37,7 +37,7 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
 - the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; the reader's row
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
-  `facts_unavailable`; the refusal asks for no build, the job `pulls.ready` builds them by itself (ADR-2939);
+  `facts_unavailable`;
 - the refusal of the facts (`refusal_of`, the rule of ADR-1298 as ADR-1905 left it: who asks is no condition, so the
   trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
   a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it, and
@@ -751,9 +751,9 @@ def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str,
     if moved is not None or not pull.view.draft:
         return moved or "facts_unavailable"
     assessment = FactsAssessor().assess(connection, pull)
-    found: str | None = "facts_unavailable"
-    if assessment is not None and assessment.head_sha == head_sha:
-        found = refusal_of(assessment, own)
+    if assessment is None or assessment.head_sha != head_sha:
+        return "facts_unavailable"
+    found = refusal_of(assessment, own)
     return "hub_writer_unavailable" if found is None and not writes_for(pull.org_id) else found
 
 

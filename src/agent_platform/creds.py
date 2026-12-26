@@ -968,7 +968,7 @@ def register(tree: Tree) -> None:
 
 def _register_kas(tree: Tree, group: Any) -> None:
     """The commands of the organization's KAS login (`agent_platform.orgkas`; ADR-418 as amended on 2026-12-23)."""
-    org_help = "the organization (default: the only team organization you joined yourself)"
+    org_help = "the organization (default: your only team organization)"
     sub = tree.command(
         group,
         "set-kas",

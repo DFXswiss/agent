@@ -19,9 +19,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
-from agent_hub.models import access, candidate_rows, limits, quotas, verdict_key
-from agent_hub.scheduler import settings
-from agent_hub.scheduler.settings import AccessSettings
+from agent_hub.models import access, limits, quotas
 from agent_hub.subscriptions import summary, verdict
 from agent_hub.subscriptions.shared import Shared, released_in
 from agent_hub.subscriptions.store import FURTHER_READINGS, readings_of
@@ -97,23 +95,13 @@ def test_the_rows_with_the_reads_of_the_decision_are_the_rows_read_by_themselves
         assert {row.key for row in passed} == set(found)
 
 
-@pytest.mark.parametrize("prepared", [False, True], ids=["judged in the request", "prepared list"])
 def test_a_decision_reads_the_limits_and_readings_of_the_subscriptions_once(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, prepared: bool
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The readings come from their own statement (`readings_of`) or, with the key of the stored verdicts, from the
-    statement of the prepared list (`candidate_rows.READ`), never from both. Which one is the settings of the process
-    (`scheduler.settings`), which an earlier test may have left bound: the test names them itself."""
-    config = keys.hub.config
-    key = verdict_key.derive(config.signing_key, config.hub_key_id) if prepared else None
-    bound = AccessSettings(config.platform_root_key, config.model_catalog, config.features, key)
-    monkeypatch.setattr(settings, "access", lambda: bound)
     _settings(keys, "subscription")
     reader = keys.bill.scene.reader.id
     for used in (10.0, 20.0, 30.0):
         _further(keys, reader, used)
-    if prepared:
-        _decide(keys, _session(keys), keys.hub.clock())  # builds the list, which the decision below only reads
     texts: list[str] = []
     original = timing.statement_done
 
@@ -129,11 +117,7 @@ def test_a_decision_reads_the_limits_and_readings_of_the_subscriptions_once(
     # the statement of `store.readings_of` (`FURTHER_READINGS`), by its start: a shape's text may be shortened
     start = FURTHER_READINGS.split(" FROM ", 1)[0]
     readings = [text for text in texts if text.startswith(start)]
-    lists = [text for text in texts if text == timing.shape_of(candidate_rows.READ).text]
-    assert (len(readings), len(lists)) == ((0, 1) if prepared else (1, 0)), texts
-    # the limits that hold for the same subscriptions (`limits.active`) serve their states and the session's marks
-    held = [text for text in texts if text.startswith("SELECT l.access_key, l.kind, l.at")]
-    assert len(held) == 1, texts
+    assert len(readings) == 1, texts
 
 
 def _program_login(keys: Keys, owner: str) -> UUID:

@@ -3,10 +3,6 @@
 // of each read, the rows and readers in the store (never after a sign-out), the acts on a sprint and their bodies, the
 // planning write, the points as typed, the sealed names, the days of a start and the hub's refusals the pages name.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openEvent } from '../../../src/core/crypto/event';
-import { b64uDecode } from '../../../src/core/encoding/b64u';
-import { fromUtf8 } from '../../../src/core/encoding/bytes';
-import { epochKey, ORG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { boardViewOf } from '../../../src/core/work/board';
 import { selectReader } from '../../../src/core/work/reader';
@@ -29,21 +25,17 @@ import {
   loadSprint,
   planTask,
   pointsOf,
-  readSprintNames,
   sprintDaysProblem,
   sprintOf,
   sprintOfRow,
   sprintPath,
-  sprintProfile,
   sprintRefusal,
-  sprintsOf,
   sprintsPath,
   startSprint,
   typedPoints,
-  writeSprintProfile,
 } from '../../../src/core/work/sprints';
 import { taskRow, taskWorld, type TaskWorld } from '../tasks/world';
-import { putSealed, sealed, TOPIC } from './fixtures';
+import { TOPIC } from './fixtures';
 
 const BOARD = '0190f000-0000-7000-8000-00000000b001';
 const SPRINT_1 = '0190f000-0000-7000-8000-00000000c001';
@@ -188,14 +180,6 @@ describe('the backlog', () => {
       backlogOf({ ...empty, sprints: [{ sprint: sprint(SPRINT_2, 0, 'planned'), count: 0, estimate: 0, tasks: [] }] }),
     ).toBeNull();
     expect(backlogOf({ ...empty, board: null })).toBeNull();
-    const { sprint: planned, ...rest } = empty.sprints[0]!;
-    for (const bad of [
-      null,
-      { ...empty, sprints: ['a sprint'] },
-      { ...empty, sprints: [{ ...rest, sprint: planned, tasks: [7] }] },
-    ]) {
-      expect(backlogOf(bad)).toBeNull();
-    }
   });
 
   it('puts its tasks and readers into the store, writes nothing after a sign-out, and fails on another form', async () => {
@@ -240,26 +224,6 @@ describe('the backlog', () => {
     const target = t.client.of(path)[0]!.target;
     expect(new URLSearchParams(target.split('?')[1]).get('sprint')).toBe(SPRINT_1);
     expect(backlogPageOf({ tasks: [], next_cursor: 'no cursor!', total: 0, estimate: 0, more: false })).toBeNull();
-    expect(backlogPageOf(null)).toBeNull();
-    expect(backlogPageOf({ tasks: 'none', next_cursor: null, total: 0, estimate: 0, more: false })).toBeNull();
-    // without a number of tasks the hub's own page size holds
-    expect(await loadBacklogTasks(t.context, t.org, BOARD, { sprint: null })).toMatchObject({ ids: [B] });
-    expect(new URLSearchParams(t.client.of(path)[1]!.target.split('?')[1]).has('limit')).toBe(false);
-    t.client.on(path, () => ({ tasks: [] }));
-    await expect(loadBacklogTasks(t.context, t.org, BOARD, { sprint: null })).rejects.toMatchObject({
-      code: 'unavailable',
-    });
-  });
-
-  it('writes no page of a part into the store after a sign-out', async () => {
-    const t = await taskWorld();
-    t.client.on(`GET /v1/orgs/${t.org}/boards/${BOARD}/backlog/tasks`, () => {
-      const rows = [taskRow(t, { task_id: B })];
-      t.store.reset();
-      return { tasks: rows, readers: [], next_cursor: null, total: 1, estimate: 0, more: false };
-    });
-    expect((await loadBacklogTasks(t.context, t.org, BOARD, { sprint: null })).ids).toEqual([B]);
-    expect(t.store.getState().tasks.tasks[B]).toBeUndefined();
   });
 
   it('names the board, the part, the query, the page and the zone it is read for', () => {
@@ -295,9 +259,6 @@ describe('the open sprints of a board', () => {
         .map((call) => call.target.split('?')[1])
         .sort(),
     ).toEqual(['state=active&limit=1', 'state=planned&limit=20']);
-    expect(sprintsOf({ sprints: [sprint(SPRINT_1, 0, 'active')] })).toBeNull();
-    t.client.on(path, () => null);
-    await expect(loadOpenSprints(t.context, t.org, BOARD)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 
@@ -317,15 +278,8 @@ describe('the acts on a sprint', () => {
     await completeSprint(t.context, t.org, SPRINT_2, null);
     expect(t.client.of(`POST ${base}/complete`).map((call) => call.body)).toEqual([{ to_sprint_id: SPRINT_3 }, {}]);
     expect((await archiveSprint(t.context, t.org, SPRINT_2)).toBacklog).toBe(2);
-    // an answer without its counts, or without its sprint, is none
     t.client.on(`POST ${base}/complete`, () => ({ sprint: sprint(SPRINT_2, 2, 'closed') }));
     await expect(completeSprint(t.context, t.org, SPRINT_2, null)).rejects.toMatchObject({ code: 'unavailable' });
-    t.client.on(`POST ${base}/archive`, () => ({ sprint: sprint(SPRINT_2, 2, 'planned') }));
-    await expect(archiveSprint(t.context, t.org, SPRINT_2)).rejects.toMatchObject({ code: 'unavailable' });
-    for (const answer of [null, { sprint: null }]) {
-      t.client.on(`PUT ${base}`, () => answer);
-      await expect(createSprint(t.context, t.org, BOARD, SPRINT_2)).rejects.toMatchObject({ code: 'unavailable' });
-    }
   });
 
   it("name the hub's refusals the pages say in their own words", () => {
@@ -399,55 +353,5 @@ describe('planning and story points', () => {
     expect(checkedSprintName('x'.repeat(61))).toBeNull();
     expect(checkedGoal('')).toBe('');
     expect(checkedGoal('x'.repeat(1001))).toBeNull();
-  });
-});
-
-describe('the sealed name and goal of a sprint', () => {
-  const KIND = 'sprint.profile';
-  const profileOf = (t: TaskWorld) => sprintProfile(t.store.getState().events[t.org], SPRINT_1);
-
-  it('are the newest ones in their form; a body out of it is none, and one this browser cannot open is locked', async () => {
-    expect(sprintProfile(undefined, SPRINT_1)).toEqual({ kind: 'none' });
-    const t = await taskWorld();
-    let seq = 0;
-    const newest = (body: unknown) => putSealed(t.store, t.org, [sealed(t.org, (seq += 1), KIND, SPRINT_1, body)]);
-    for (const bad of [
-      'Refunds',
-      { goal: 'No name' },
-      { name: 'a\nb' },
-      { name: 'Refunds', color: 'red' },
-      { name: 'Refunds', goal: '' },
-      { name: 'Refunds', goal: 'x'.repeat(1001) },
-    ]) {
-      newest(bad);
-      expect(profileOf(t)).toEqual({ kind: 'none' });
-    }
-    newest({ name: 'Refunds' });
-    expect(profileOf(t)).toEqual({ kind: 'named', name: 'Refunds', goal: null });
-    newest({ name: 'Refunds', goal: 'Within a day' });
-    expect(profileOf(t)).toEqual({ kind: 'named', name: 'Refunds', goal: 'Within a day' });
-    const entry = sealed(t.org, 100, KIND, SPRINT_1, null, 'locked');
-    (entry.event as { header: Record<string, unknown> }).header.ref = SPRINT_1;
-    putSealed(t.store, t.org, [entry]);
-    expect(profileOf(t)).toEqual({ kind: 'locked' });
-  });
-
-  it('are read to the start, and sealed for the organization with the goal only where there is one', async () => {
-    const t = await taskWorld();
-    const read = `GET /v1/scopes/${t.org}/events`;
-    t.client.on(read, () => ({ events: [], next_before: null }));
-    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9000 }] }));
-    await readSprintNames(t.context, t.org);
-    expect(t.client.of(read).length).toBeGreaterThan(0);
-    await writeSprintProfile(t.context, t.org, SPRINT_1, 'Refunds', 'Within a day');
-    await writeSprintProfile(t.context, t.org, SPRINT_2, 'Payouts', '');
-    const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
-    const bodies = await Promise.all(
-      t.client.of('POST /v1/events').map(async (call) => {
-        const { event } = (call.body as { events: { event: unknown }[] }).events[0]!;
-        return JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig)))) as unknown;
-      }),
-    );
-    expect(bodies).toEqual([{ name: 'Refunds', goal: 'Within a day' }, { name: 'Payouts' }]);
   });
 });

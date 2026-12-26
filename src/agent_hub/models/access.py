@@ -695,16 +695,13 @@ class Scope:
 @dataclass(frozen=True)
 class OrgReads:
     """The organization's further subscriptions as `_shared` reads them before it judges them for one session: the
-    releases, the hub's verdict of each record (in the same order), every limit that holds for them (`limits.active`:
-    the state each has for everybody, and the marks `candidates` reads for one session), those whose token needs a
-    login, and their newest readings by record. Nothing of it depends on the session; the releases and
+    releases, the hub's verdict of each record (in the same order), the limits the hub keeps for them, those whose
+    token needs a login, and their newest readings by record. Nothing of it depends on the session; the releases and
     verdicts come from the organization's prepared candidate list (`agent_hub.models.candidate_rows`, ADR-1963)."""
 
     releases: list[Any]
-    keys: list[str]
-    """The access keys of `releases`, in the same order: a record's ID as text, made once."""
     verdicts: list[str]
-    active: dict[str, list[limits.Limit]]
+    held: dict[str, Any]
     stale: set[Any]
     readings: dict[UUID, dict[str, Any]]
 
@@ -834,13 +831,12 @@ def _read_at(reading: dict[str, Any] | None) -> tuple[Sequence[dict[str, Any]] |
     """The windows of a readable reading and its time (`Draft`), none for a missing or unreadable one."""
     if reading is None or reading.get("unreadable") or reading.get("fetched_at") is None:
         return None, None
-    # the time's text is parsed once and remembered (`summary.ms_text`): a reading stands until the next one
-    return list(reading["windows"]), summary.EPOCH + timedelta(milliseconds=summary.ms_text(reading["fetched_at"]))
+    return list(reading["windows"]), parse_time(reading["fetched_at"])
 
 
 NEEDS_LOGIN = (
     "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
-    " WHERE n.credential_id = ANY(%b) AND (n.cause IN ('token_expired', 'token_refused')"
+    " WHERE n.credential_id = ANY(%s) AND (n.cause IN ('token_expired', 'token_refused')"
     " OR (n.cause = 'renewal_failed' AND c.kind = 'openai_subscription')) AND n.fetched_at >= c.updated_at"
 )
 """The records whose measuring device reported that their token expired or was refused (`quota.need`, 05-runner.md
@@ -851,10 +847,7 @@ with a refused renewal as well: its record holds no token any more, and no readi
 
 
 def needing_login(connection: Connection, records: Sequence[UUID]) -> set[str]:
-    """Those of `records` whose current version needs a login (`NEEDS_LOGIN`), by ID; one statement for all, none
-    without a record (an empty list names no element type in the binary format)."""
-    if not records:
-        return set()
+    """Those of `records` whose current version needs a login (`NEEDS_LOGIN`), by ID; one statement for all."""
     return {row[0] for row in connection.execute(NEEDS_LOGIN, (list(records),)).fetchall()}
 
 
@@ -876,26 +869,8 @@ def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
         prepared = candidate_rows.admin_read(connection, scope.org, scope.platform, scope.now, key, admin=scope.admin)
     else:
         prepared = candidate_rows.read(connection, scope.org, scope.platform, scope.now, key)
-    keys = [str(release.id) for release in prepared.releases]
-    active = limits.active(connection, keys, scope.now)
-    return OrgReads(prepared.releases, keys, prepared.verdicts, active, prepared.stale, prepared.readings)
-
-
-def _org_key(scope: Scope) -> tuple[Any, ...]:
-    """The key `_shared` keeps the organization's reads (`OrgReads`) under in `Scope.shared`."""
-    return ("org", scope.org, scope.admin, scope.platform is None, scope.now)
-
-
-def _active(connection: Connection, scope: Scope, keys: Sequence[str]) -> dict[str, list[limits.Limit]]:
-    """The limits that hold for the candidates `keys` (`limits.active`): those of the organization's further
-    subscriptions as `_shared` read them for this decision or pass (`OrgReads.active`), and of the other candidates -
-    the token files, a subscription that is no longer released - read here (ADR-1191: no second read of the same
-    rows)."""
-    reads = None if scope.shared is None else scope.shared.get(_org_key(scope))
-    if reads is None:
-        return limits.active(connection, keys, scope.now)
-    read = set(reads.keys)
-    return {**reads.active, **limits.active(connection, [key for key in keys if key not in read], scope.now)}
+    held = limits.states(connection, [str(release.id) for release in prepared.releases], scope.now)
+    return OrgReads(prepared.releases, prepared.verdicts, held, prepared.stale, prepared.readings)
 
 
 def _no_row() -> summary.Row | None:
@@ -910,11 +885,11 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     drafts with the owners the device may open once per device and model family; every read covers all subscriptions
     in one statement (ADR-1191 section 4: no statement per subscription and session)."""
     kept = {} if scope.shared is None else scope.shared
-    org_key = _org_key(scope)
+    org_key = ("org", scope.org, scope.admin, scope.platform is None, scope.now)
     reads = kept.get(org_key)
     if reads is None:
         reads = kept[org_key] = _org_reads(connection, scope)
-    releases, verdicts, stale, readings = reads.releases, reads.verdicts, reads.stale, reads.readings
+    releases, verdicts, held, stale, readings = reads.releases, reads.verdicts, reads.held, reads.stale, reads.readings
     # the drafts depend on the session only by its device (eligibility) and its model's family (`subscription_state`)
     drafts_key = ("drafts", *org_key, scope.device, scope.family)
     if drafts_key in kept:
@@ -922,9 +897,9 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     owners = [release.owner for release, verdict in zip(releases, verdicts, strict=True) if verdict == summary.VERIFIED]
     # the one release rule of an organization's subscriptions (`released_owners`, ADR-1882 amendment of 2026-12-23)
     eligible = released_owners(connection, scope.device, owners)
-    held = limits.states_in(reads.active)
     found = []
-    for key, release, verdict in zip(reads.keys, releases, verdicts, strict=True):
+    for release, verdict in zip(releases, verdicts, strict=True):
+        key = str(release.id)
         reading = readings.get(release.id)
         windows = [] if reading is None else reading["windows"]
         limit = held.get(key)
@@ -938,7 +913,7 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
         row = partial(summary.shared_row, shared, verdict, reading, limit, scope.now)
         reason = _first(
             # a record the hub's verdict does not verify is in no figure of "My subscriptions", nor here
-            (verdict != summary.VERIFIED or release.owner not in eligible, NOT_ELIGIBLE),
+            (verdict != summary.VERIFIED or UUID(str(release.owner)) not in eligible, NOT_ELIGIBLE),
             (key in stale, TOKEN),
             (kind == limits.BLOCKED, BLOCKED),
             (until is not None, USED_UP),
@@ -1028,10 +1003,10 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
 
 PLACED = (
     "SELECT k.n, count(l.key), max(l.decided_at) FILTER (WHERE l.runs AND l.decided_at >= k.since)"
-    " FROM unnest(%b::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
+    " FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
     " LEFT JOIN (SELECT a.key, a.wait IS NULL AS runs, a.decided_at"
     " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
-    " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%b) AND a.session_id <> %s) l"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%s) AND a.session_id <> %s) l"
     " ON l.key = k.key GROUP BY k.n"
 )
 """The other live sessions placed on some subscriptions, read from the partial index `session_live` and counted by
@@ -1039,11 +1014,9 @@ the database, one row per subscription with its position (from 1): how many ther
 the current order of one that runs on it (its order does not wait) holds (`decided_at`: a session that waited on it
 runs on it from then), among those since the subscription's probation began (None without a probation or without such
 a session; `_on_probation`). An ended session's order stays in `hub.session_access` for good (E-66), so the ended ones
-are never read here: they count only after a reading (`PLACED_SINCE`). The keys go in the binary format as in
-`limits._ACTIVE`; the times stay text, because mostly every one is None, and a binary array of nothing but None names
-no element type."""
+are never read here: they count only after a reading (`PLACED_SINCE`)."""
 PLACED_SINCE = (
-    "SELECT k.n, x.placed FROM unnest(%b::text[], %b::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
+    "SELECT k.n, x.placed FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
     " CROSS JOIN LATERAL (SELECT count(*) AS placed FROM hub.session_access a"
     " WHERE a.key = k.key AND a.key IS NOT NULL AND a.applied AND COALESCE(a.placed_at, a.decided_at) > k.since"
     " AND a.session_id <> %s AND (SELECT true FROM hub.session s WHERE s.id = a.session_id)) x"
@@ -1123,9 +1096,6 @@ def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
 def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     """Every candidate of a session with its reason, figure, counted placements and release, by key (module
     docstring)."""
-    if scope.shared is None:
-        # a decision outside a pass keeps its reads for itself, so what it read once serves it to the end
-        scope = replace(scope, shared={})
     drafts = [*_shared(connection, scope), *_files(connection, scope)]
     drafts += _former(connection, scope, {draft.key for draft in drafts})
     # what excludes a candidate for this session only: a model it refused, a refusal of this device's runner
@@ -1133,16 +1103,16 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     # one read of the limits that hold serves both marks; in a pass of `decide_again` the limits and the records on
     # probation of the same keys are read once (`Scope.shared`: no decision writes a limit)
     kept = {} if scope.shared is None else scope.shared
-    held = _kept(kept, ("active", tuple(sorted(set(keys))), scope.now), lambda: _active(connection, scope, keys))
+    held = _kept(
+        kept, ("active", tuple(sorted(set(keys))), scope.now), lambda: limits.active(connection, keys, scope.now)
+    )
     marks = limits.marks_in(held, model=scope.model, device=scope.device, session=scope.session)
     refusals = limits.refusals_in(held, model=scope.model)
     # the subscriptions that refused this session itself with a `429` lately: it leaves them (`RATE_LIMITED`)
-    # sent before the records on probation are read, so within a pipeline both wait for the database once (ADR-1191)
-    refused = limits.rate_limited_sent(connection, scope.session, keys, scope.now)
+    limited = limits.rate_limited(connection, scope.session, keys, scope.now)
     unproven = _kept(
         kept, ("probation", tuple(sorted(set(keys))), scope.now), lambda: limits.probation(connection, keys, scope.now)
     )
-    limited = refused()
     live = placements(connection, scope.session, keys, unproven)
     judged = []
     for draft in drafts:

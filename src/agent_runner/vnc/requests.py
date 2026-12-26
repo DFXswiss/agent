@@ -23,8 +23,7 @@ client and then joins the VNC server (`workvm-vnc connect`) with the tunnel (`ag
 connection ends when the process the screen was offered for goes on or ends (`ended`: the check passed, the login or
 the browser session ended), after `idle` seconds without input (`idle`), when the viewer or the server closes it
 (`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`). The VNC server is
-stopped on every path; the final response `{step: "done", reason}` names why. Meanwhile the platform browser of a
-session stays open and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
+stopped on every path; the final response `{step: "done", reason}` names why.
 """
 
 from __future__ import annotations
@@ -116,8 +115,7 @@ async def session_offer(flow: Flow, session_id: str, opts: VncOptions) -> tuple[
     async def spawn(argv: Any) -> Any:
         return await spawn_process(shell, argv)
 
-    screen = VmScreen(shell, spawn)
-    offer = Offer("session", session_id, flow.user, screen, hold=lambda: browsers.person(session_id))
+    offer = Offer("session", session_id, flow.user, VmScreen(shell, spawn))
 
     async def watch() -> None:
         while True:
@@ -235,12 +233,6 @@ async def vnc_open(flow: Flow) -> None:
     if offer is None:
         await _fail(flow, "no_screen")
         return
-    async with offer.hold():
-        await _offered(flow, offer, watch, opts)
-
-
-async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptions) -> None:
-    """Start the screen's VNC server, answer the person and serve the connection until it ends."""
     password, key = one_time_password(), new_key()
     try:
         await offer.screen.start(password)
@@ -250,7 +242,7 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
         return
     watcher = asyncio.ensure_future(watch()) if watch is not None else None
     try:
-        _line(flow, f"offered kind={offer.kind}")
+        _line(flow, f"offered kind={kind}")
         idle = max(1, round(opts.idle))
         body = {"step": "vnc", "key": b64u_encode(key), "password": password, "idle_seconds": idle}
         await flow.respond(body)

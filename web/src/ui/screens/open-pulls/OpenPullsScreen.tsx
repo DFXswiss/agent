@@ -140,9 +140,9 @@ export function usePersonFilter(org: string): FilterDef {
   }, [t, choice, people, directory]);
 }
 
-/** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), after it the (i)
- *  with what it filters (`hint`, by default the sentence of this page); with a second filter beside it (`aside`) one (i)
- *  after both, for both. */
+/** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), and what the chosen
+ *  filter counts in one sentence (`hint`, by default the one of this page, while a person is chosen; with `children`,
+ *  the one page's choices with their numbers, the sentence stands always, below them). */
 export function PersonBar({
   org,
   hint,
@@ -154,25 +154,18 @@ export function PersonBar({
   /** A second filter of the page beside the bar in the same row (the age filter of the one page, ADR-1516 section
    *  11), wrapping below it on a narrow screen. */
   readonly aside?: ReactNode;
-  /** The one page's choices with their numbers, below the filters. */
   readonly children?: ReactNode;
 }) {
   const { t } = useI18n();
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   const { values, set, write } = useUrlFilters(PERSON_KEYS);
-  const info = (
-    <Info topic={t(aside === undefined ? 'repos.open.person' : 'calm.filter.label')} testId="open-pulls.person.info">
-      {hint ?? t('repos.open.person.hint')}
-    </Info>
-  );
   const bar = (
     <FilterBar
       filters={filters}
       values={values}
       onChange={set}
       onReset={() => write({ [PERSON_KEY]: null })}
-      {...(aside === undefined && { info })}
       testId="open-pulls.filter"
     />
   );
@@ -184,10 +177,14 @@ export function PersonBar({
         <div className="flex min-w-0 flex-wrap items-end gap-4" data-testid="open-pulls.filters">
           {bar}
           {aside}
-          <span className="-ml-3 flex h-11 shrink-0 items-center">{info}</span>
         </div>
       )}
       {children}
+      {(children !== undefined || values[PERSON_KEY] !== '') && (
+        <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
+          {hint ?? t('repos.open.person.hint')}
+        </p>
+      )}
     </div>
   );
 }

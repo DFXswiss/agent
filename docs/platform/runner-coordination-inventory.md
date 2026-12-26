@@ -122,7 +122,6 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `vm_switch` | `vm/reconcile.py` | execution:VM |
 | `workvm` | `workvm/reconcile.py` | execution:VM |
 | `run_placements` | `runplace/reconcile.py` (the hub's placed test runs, E-92, ADR-1776; only while its switch `placed_test_runs` is on) | execution:VM |
-| `work_placements` | `workvm/reconcile.py` (the hub's placed work VMs, E-92, ML-18; only while the device announces `work.placed`) | execution:VM |
 | `revoked` | `assignments/reconcile.py` | execution:support |
 | `assignments` | `assignments/reconcile.py` | execution:support |
 | `billing` | `billing/reconcile.py` | execution:support |
@@ -148,7 +147,6 @@ The hint kinds of the runner's registry (`<area>/hints.py:HANDLERS`).
 | `notice_now` | `notices/hints.py` | execution:support |
 | `credentials` | `credentials/hints.py` | credential |
 | `browser` | `workvm/hints.py` | execution:session |
-| `work.call` | `workvm/hints.py` (joins the calls stream of a work VM the hub placed here, ML-18) | execution:VM |
 | `ping` | `pings/hints.py` | execution:session |
 | `prompt` | `prompts/hints.py` | execution:session |
 | `session.control` | `prompts/hints.py` | execution:session |

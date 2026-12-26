@@ -932,10 +932,6 @@ def test_the_todos_of_a_task_and_of_a_pull_request_by_page(writer: psycopg.Conne
     assert ([todo.position for todo in page.rows], page.next) == (list(range(1, 51)), 50)
     rest = store.todos_of_task(writer, scene.org, scene.task, after=page.next)
     assert ([todo.position for todo in rest.rows], rest.next) == ([51, 52], None)
-    # a smaller page, and the total over all pages: the highest position (#2825), none for a task without a to-do
-    few = store.todos_of_task(writer, scene.org, scene.task, after=2, limit=10)
-    assert ([todo.position for todo in few.rows], few.next) == (list(range(3, 13)), 12)
-    assert (store.todos_total(writer, scene.task), store.todos_total(writer, uuid7())) == (52, 0)
     # the page reads the run of each to-do's review record with it (#2413); a to-do without a record has none
     assert {todo.run for todo in page.rows} == {None}
     assert [(todo.record, todo.run) for todo in rest.rows] == [(stored.record.id, 2)] * 2

@@ -239,7 +239,21 @@ def test_pipeline_for_builds_one_pipeline_over_the_session_service(rig: Rig, tmp
         assert built.sealer is env.sync.pusher.sealer
         assert built.executors["task.set_title"] is executors.set_title
         assert built.notify is op_finished.notify
+        assert await built.refresh() == 0  # an inbox pull
         assert pipeline_for(SimpleNamespace(identity=None)) is None
+
+    run(rig, body)
+
+
+def test_pipeline_for_without_an_inbox_refreshes_nothing(rig: Rig, tmp_path: Path, monkeypatch: Any) -> None:
+    async def body(env: Any) -> None:
+        import agent_runner.inbox.pull as pull_module  # noqa: PLC0415
+
+        configure(env.context, tmp_path)
+        monkeypatch.setattr(pull_module, "inbox_for", lambda _context: None)
+        built = pipeline_for(env.context)
+        assert built is not None
+        assert await built.refresh() is None
 
     run(rig, body)
 

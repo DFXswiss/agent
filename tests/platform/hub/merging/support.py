@@ -61,11 +61,10 @@ def pull(
     head: str = HEAD,
     org: str | None = None,
     name: str = "dfxswiss/agent",
-    read: Any = None,
 ) -> str:
     """Pull request `number` of the core repository `name` (`dfxswiss/agent` by default) as the reader keeps it for
-    `org` (the scene's by default), read at `read` (the database's now when None), open into `base` at `head`, linked
-    to `task` (a new task of the scene when None); the task."""
+    `org` (the scene's by default), open into `base` at `head`, linked to `task` (a new task of the scene when None);
+    the task."""
     desk = checkpoints.outbox.desk
     if task is None:
         task, _session = checkpoints.outbox.session()
@@ -75,14 +74,13 @@ def pull(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
         " 'Invented change', 'dev-one', false, 'open', %s, 'feature', %s, now(), now(), 'waiting', true, false, false,"
-        " COALESCE(%s, now()), 'reconcile')",
+        " now(), 'reconcile')",
         uuid7(),
         owner,
         repo,
         number,
         base,
         head,
-        read,
     )
     desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"

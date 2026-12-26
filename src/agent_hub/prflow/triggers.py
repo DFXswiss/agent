@@ -101,7 +101,7 @@ TRIGGERS: tuple[Trigger, ...] = (
         "evidence:A38-RELEASE-RECORD:v1",
         "evidence",
         (".github/workflows/platform-release-gate.yml",),
-        "a release review record the release gate reads when it runs (ADR-1065)",
+        "a release review record starts the release gate (ADR-1065)",
         "evidence",
     ),
     Trigger(
@@ -199,12 +199,12 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "agent-core-prd.yaml",
                 "auto-release-pr.yaml",
                 "ci-after-review-1.yml",
-                "due-tests.yml",
                 "heavy-results.yml",
                 "platform-guest-linux.yml",
                 "platform-heavy-results-check.yml",
                 "platform-hub-volume.yml",
                 "platform-pr-check.yml",
+                "platform-release-gate.yml",
                 "platform-release-source.yml",
                 "platform-runner.yml",
                 "platform-static.yml",
@@ -218,10 +218,17 @@ TRIGGERS: tuple[Trigger, ...] = (
         "hub",
     ),
     Trigger(
+        "event:workflow_run",
+        "event",
+        (".github/workflows/platform-release-gate.yml",),
+        "a finished run reaches the guard and the release gate",
+        "hub",
+    ),
+    Trigger(
         "event:issue_comment",
         "event",
-        (".github/workflows/ci-after-review-1.yml",),
-        "a comment starts the CI gate after Review 1 (ADR-902)",
+        (".github/workflows/ci-after-review-1.yml", ".github/workflows/platform-release-gate.yml"),
+        "a comment starts the CI gate after Review 1 (ADR-902) and the release gate on a release record (ADR-1065)",
         "hub",
     ),
     Trigger(
@@ -241,8 +248,8 @@ TRIGGERS: tuple[Trigger, ...] = (
     Trigger(
         "event:schedule",
         "event",
-        ("src/agent_cli/a38_guard.py",),
-        "the guard's all-open reconciliation twice an hour",
+        ("src/agent_cli/a38_guard.py", ".github/workflows/platform-release-gate.yml"),
+        "the guard's all-open reconciliation twice an hour, and the release gate's reconciliation",
         "hub",
     ),
 )

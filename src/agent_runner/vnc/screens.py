@@ -4,16 +4,12 @@ A process that needs a human offers the screen of its sandbox while it waits: th
 (`agent_runner.login.requests.HumanCheck`) offers the login VM's screen under `("login", <request ID>)` from the
 moment the check shows until it is gone or the login ends. `vnc.open` finds an offer only for its owner; `ended` is set
 when the offer is withdrawn (the process went on or ended), which closes an open connection, and `viewers` counts the
-connections open now (a check for humans waits for the owner as long as one is open). `hold` lasts from the offer to the
-person until the connection ended: a session's browser stays open and its session does not act in it meanwhile
-(`agent_runner.workvm.browser.Browsers.person`).
+connections open now (a check for humans waits for the owner as long as one is open).
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,7 +26,6 @@ class Offer:
     screen: Screen
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     viewers: int = 0
-    hold: Callable[[], contextlib.AbstractAsyncContextManager[None]] = contextlib.nullcontext
 
 
 class Screens:

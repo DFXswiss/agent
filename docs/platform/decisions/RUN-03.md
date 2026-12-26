@@ -105,9 +105,6 @@ point for inbox consumers is ADR-039; the founder pinning of platform devices is
     refuses an event ID it handled in this daemon (`event_conflict`, bounded memory of 100 000 IDs) and ADR-039 makes
     consumers key their effects on the signed `event_id` (no schema change: prompts already have
     `prompt_delivery.event_id`), which also covers replays across restarts.
-    Since 2026-12-26 an ID at the very place it was handled at is passed, not refused: a named fetch may have brought
-    the event before the pull reached it (ADR-039, amendment).
-    The place is judged again right before the hand-over, one at a time per event ID.
 19. Settings and profiles have no consumer in this package: the registration point is ADR-039; their consumers come
     with the packages that use them (operations, harness context).
     The `prompt` hint and step 6 belong to RUN-05.

@@ -37,7 +37,6 @@ import {
   type BoardProfile,
   type BoardView,
   type ColumnView,
-  type Lane,
   dropOnColumn,
   isRankTarget,
   loadBoardView,
@@ -228,9 +227,10 @@ function BoardBody({
     error: main.read.status === 'error' ? main.read.code : null,
     reload: () => void main.reload(),
   };
-  const showEveryLane = () => {
+  const showLane = (key: string | null) => {
     const next = new URLSearchParams(params);
-    next.delete('lane');
+    if (key === null) next.delete('lane');
+    else next.set('lane', key);
     setParams(next);
   };
   const showSprint = (id: string | null) => {
@@ -295,7 +295,7 @@ function BoardBody({
               <button
                 type="button"
                 className="inline-flex min-h-11 items-center rounded px-2 text-theme-accent-text underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
-                onClick={showEveryLane}
+                onClick={() => showLane(null)}
                 data-testid="board.lane.all"
               >
                 {t('board.lane.every')}
@@ -312,15 +312,7 @@ function BoardBody({
               testId="board.columns"
             />
           ) : (
-            <Lanes
-              board={board}
-              view={view}
-              lanes={view.lanes}
-              profile={profile}
-              sprint={sprint}
-              query={query}
-              reloads={reloads}
-            />
+            <Lanes board={board} view={view} profile={profile} sprint={sprint} query={query} reloads={reloads} />
           )}
         </>
       )}
@@ -456,7 +448,6 @@ function ColumnHead({
 function Lanes({
   board,
   view,
-  lanes,
   profile,
   sprint,
   query,
@@ -464,7 +455,6 @@ function Lanes({
 }: {
   readonly board: Board;
   readonly view: BoardView;
-  readonly lanes: readonly Lane[];
   readonly profile: BoardProfile | null;
   readonly sprint: string | null;
   readonly query: string | null | undefined;
@@ -474,6 +464,7 @@ function Lanes({
   const { t, locale } = useI18n();
   const [params] = useSearchParams();
   const nameOf = useColumnName(org, profile);
+  const lanes = view.lanes ?? [];
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={t('board.lanes.label')} data-testid="board.lanes">
       <div className="hidden min-w-0 gap-2 md:grid" style={columnsStyle(view.columns.length)}>
@@ -691,7 +682,7 @@ function ColumnGrid({
       : (step.phase === 'pending' || step.phase === 'refused') && onBoard
         ? step.from
         : null;
-  const followKey = following === null ? null : `${step.phase} ${standing} ${following}`;
+  const followKey = following === null ? null : `${step.phase} ${standing ?? ''} ${following}`;
   const [followed, setFollowed] = useState<string | null>(null);
   // kept as the choice in the same render (React's state adjusted while rendering, no effect)
   if (followKey !== followed) {

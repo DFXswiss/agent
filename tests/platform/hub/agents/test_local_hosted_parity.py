@@ -173,10 +173,8 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     ),
     "http/pipeline.py": (1, "the gate of `GAPS`"),
     "orgs/routes.py": (
-        2,
-        "the trust entry (`org catch-up --trust`): with the switch on the person's confirmation for both sides, off G1;"
-        " an entry that makes an admin (`admin_gate`, ADR-1528 section 3): the hosted orchestrator with the person's"
-        " confirmation, another session's agent not (E-72)",
+        1,
+        "the trust entry (`org catch-up --trust`): with the switch on the person's confirmation for both sides, off G1",
     ),
     "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),

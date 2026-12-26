@@ -1065,10 +1065,9 @@ class Remote:
     async def _params(
         self, item: Desired, prompt: ChildPrompt, *, parent_id: str, first: str | None = None
     ) -> dict[str, Any] | None:
-        """`params` of a listed instruction; one this device does not hold is fetched as exactly the named event (`ref`
-        its operation, `inbox.pull.Inbox.fetch`): at or below the position this device began the workgroup's scope at
-        (ADR-538 section 6a: it loaded no history), and above its cursor, so no child waits for the events of other
-        sessions before its request.
+        """`params` of a listed instruction; one this device does not hold is fetched once as exactly the named event
+        (`ref` its operation) when it lies at or below the position this device began the workgroup's scope at
+        (ADR-538 section 6a: it loaded no history; `inbox.pull.Inbox.fetch`, nothing for a scope pulled from its start).
         A fetch that fails is said (`params_fetch_failed`); the wait of `_late` bounds it as before."""
         from agent_runner.inbox.pull import FetchFailed, inbox_for  # noqa: PLC0415 - the inbox discovers this area
 
@@ -1083,12 +1082,12 @@ class Remote:
         if found is not None or inbox is None:
             return found
         try:
-            await inbox.fetch(item.wg_id, ("operation.params",), ref=prompt.operation_id, ahead=True)
+            fetched = await inbox.fetch(item.wg_id, ("operation.params",), ref=prompt.operation_id)
         except FetchFailed as exc:
             self.line(f"params_fetch_failed child_session_id={item.session_id} operation_id={prompt.operation_id}"
                       f" error={exc}")  # fmt: skip
             return None
-        return await stored()
+        return await stored() if fetched else None
 
     async def _overdue(self, item: Desired) -> None:
         """A listed child whose request this device cannot take (not arrived, or not its parent's): after
