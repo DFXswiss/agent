@@ -190,7 +190,8 @@ def test_a_record_of_a_file_that_misses_a_part_holds_the_head() -> None:
 
 def test_a_series_without_a_directory_and_a_link_in_it_hold_no_files() -> None:
     parent = HUB_DIR.rpartition("/")[0]
-    for answer in (GitHubError("not_found"), []):
+    answers: tuple[Any, ...] = (GitHubError("not_found"), [])
+    for answer in answers:
         assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": answer})) == "success"
     link = {"path": "20261226120000_z.sql", "type": "blob", "mode": migrations.SYMLINK}
     linked = {f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": [link]}}

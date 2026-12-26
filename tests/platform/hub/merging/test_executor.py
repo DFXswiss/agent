@@ -42,11 +42,11 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.tasks.support import audit_rows
 
 
-def queued(checkpoints: Checkpoints, number: int, engine: Engine | None = None) -> str:
-    """A queued request of the writer for pull request `number`, pinned to the engine's policy version."""
+def queued(checkpoints: Checkpoints, number: int, engine: Engine | None = None, read: Any = None) -> str:
+    """A queued request of the writer for pull request `number` (read at `read`), pinned to the engine's version."""
     policy.configure(assessor=engine or Engine())
     writer = checkpoints.scene.writer
-    pull(checkpoints, number)
+    pull(checkpoints, number, read=read)
     if not checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_grant WHERE person_id = %s", writer.id):
         assert grant(checkpoints, writer.id)[0] == 200
     status, body = ask(checkpoints, writer, number)
@@ -1037,21 +1037,23 @@ def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(c
     engine, writer = Engine(), Writer()
     first = queued(checkpoints, 93, engine)
     checkpoints.outbox.hub.clock.advance(1)
-    others = {name: queued(checkpoints, number, engine) for name, number in (("true", 94), ("false", 95), ("null", 96))}
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    read = now - timedelta(minutes=1)  # on the hub's clock: a row's `changed_at` never goes back afterwards
+    kinds = (("true", 94), ("false", 95), ("null", 96))
+    others = {name: queued(checkpoints, number, engine, read) for name, number in kinds}
     for ident in others.values():
         built(checkpoints, ident)
-    for name, number in (("true", 94), ("false", 95), ("null", 96)):
+    for name, number in kinds:
         facts = f'{{"migration_files": {name}}}'
         desk.execute("UPDATE hub.core_pull_facts SET facts = %s::jsonb WHERE number = %s", facts, number)
-    desk.execute("UPDATE hub.core_pull SET changed_at = %s", now - timedelta(minutes=1))
-    desk.execute("UPDATE hub.core_pull_facts SET source_read_at = %s", now)
+    old = "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull_facts f USING (repo_id, number)"
+    old += " WHERE p.changed_at > f.source_read_at ORDER BY 1"
+    assert desk.rows(old) == []
     checkpoints.outbox.hub.clock.advance(1)
     run(checkpoints, engine, writer)
     assert state(checkpoints, first)[0] == "merged"
     assert [state(checkpoints, ident)[0] for ident in others.values()] == ["queued"] * 3
-    old = "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull_facts f USING (repo_id, number)"
-    assert desk.rows(f"{old} WHERE p.changed_at > f.source_read_at ORDER BY 1") == [(94,), (96,)]
+    assert desk.rows(old) == [(94,), (96,)]
 
 
 @dataclass
