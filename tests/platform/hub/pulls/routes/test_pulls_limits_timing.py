@@ -9,8 +9,8 @@ statistics bring about.
 Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - the
 count meets its end (`read.TOTAL_MAX`) or reads the whole filter; every filter but the one of nobody has rows in every
 part, the one of `RARE` only `RARE_ROWS`, so a filter with few or no matches is measured against the whole history -,
-a late page over every repository, which goes on in the last one of the list with such rows, and in the first part
-every form of the summary; once, there, every page of the list page of one repository. Every request, from the
+a late page over every repository, which goes on in the last one of the list with such rows, the full page a request
+without `limit` gets of the merged ones (`FULL`), and in the first part every form of the summary; once, there, every page of the list page of one repository. Every request, from the
 client's call to its answer through the hub app, and every statement of the two routes the hub records
 (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191 section 2). The test
 prints the figures a pull request names. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
@@ -85,6 +85,13 @@ LISTS: dict[str, dict[str, str]] = {
     "releases": {"release": "1"},
     "ready": {"merge_ready": "1"},
 }
+FULL: dict[str, dict[str, str]] = {
+    "every repository": {},
+    "not ready": {"merge_ready": "0"},
+    "an author": {"author": "author-7"},
+    "one repository": {"repo": REPO},
+}
+"""The filters of the page of `read.PULLS_MAX` rows, the one a request without `limit` gets."""
 Call = Callable[[str, str, dict[str, str]], dict[str, Any]]
 """One measured request: its kind in the figures, the path after `/pulls` and the query; the answer."""
 
@@ -120,6 +127,14 @@ def _first_pages(call: Call, part: str, state: str, repo: str, page_sizes: tuple
             assert name != "every repository" or total == read.TOTAL_MAX + 1, part
             # in the open part every row of the rare author is open still
             assert name != "a rare author" or total == RARE_ROWS * (2 if part == "open" else 1), part
+
+
+def _full_pages(call: Call, part: str, repo: str) -> None:
+    """The page without `limit` of the merged pull requests, full for every filter of `FULL`."""
+    for name, query in FULL.items():
+        one = {"repo": repo} if "repo" in query else {}
+        body = call(f"{part}: a full page, {name}", "", {**query, **one, "state": "merged"})
+        assert (len(body["pulls"]), body["more"]) == (read.PULLS_MAX, True), (part, name)
 
 
 def _every_page(call: Call) -> None:
@@ -189,9 +204,11 @@ def test_every_short_page_answers_within_100_ms(
     for _ in range(ROUNDS):
         _first_pages(call, "merged", "merged", names[0], (10,))
         _late_page(call, "merged", "merged", names[0])
+        _full_pages(call, "merged", names[0])
     _forget_statistics(migrated_db)
     for _ in range(ROUNDS):
         _first_pages(call, "merged without statistics", "merged", names[0], (10,))
         _late_page(call, "merged without statistics", "merged", names[0])
+        _full_pages(call, "merged without statistics", names[0])
         _first_pages(call, "open without statistics", "open", names[-1], (10,))
     _hold(figures, measured)

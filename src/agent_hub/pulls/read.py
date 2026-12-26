@@ -53,9 +53,10 @@ from agent_hub.pulls.ignores import IGNORED, NOT_IGNORED
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
-TOTAL_MAX = 10_000
-"""The count of a filter (`total` of `pulls`) ends at one more, which says "more than" (as the rule runs count,
-`agent_hub.automation.store.RUNS_TOTAL_MAX`): the merged pull requests of a repository grow for ever."""
+TOTAL_MAX = 1000
+"""The count of a filter (`total` of `pulls`) ends at one more, which says "more than": the merged pull requests of a
+repository grow for ever, and the row of each one changed since the last vacuum is read to count it, up to 316 ms for
+10,000 open ones from a cold disk (ADR-1191, docs/platform/hub-call-inventory/V37.md)."""
 ROWS_MAX = 50
 """The most rows a `limit` of `summary` and of `pulls` asks for: a page that loads on by itself reads short pages, and a
 count (`total`) goes only with such a page, never with one of `PULLS_MAX` rows (ADR-1191)."""
@@ -106,6 +107,13 @@ TASK_JOIN: LiteralString = tasks.responsible_join(repo="p.repo_id", number="p.nu
 NO_TASK: LiteralString = tasks.none_where("p")
 """`task=none`: `p` has no responsible task (`agent_hub.pulls.tasks.none_where`): only the open pull requests that are
 not claimed are looked at (index `core_pull_unclaimed`)."""
+IN_ORDER: LiteralString = "SET LOCAL enable_bitmapscan = off"
+"""Run before the page statement of `pulls` alone (`ANY_ORDER` after it): a bitmap scan brings rows in no order, so for
+a page of `PULLS_MAX` the planner read and sorted every matching row of a repository instead of walking the index in the
+order of the list to the end of the page (ADR-1191: 3,021 instead of 971 pages of the disk). Choosing the keys first and
+then reading their rows needs no setting but reads a second index for each row (1,621 instead of 1,015 pages for the
+closed ones)."""
+ANY_ORDER: LiteralString = "SET LOCAL enable_bitmapscan TO DEFAULT"
 
 COUNT_COLUMNS: LiteralString = (
     "count(*) FILTER (WHERE p.counted) AS open,"
@@ -249,10 +257,13 @@ class Filter:
 
 
 IGNORED_ONLY: LiteralString = (
-    " FROM (SELECT ARRAY(SELECT i.core_pull_id FROM hub.core_pull_ignore i WHERE i.user_id = %(user)s"
-    " AND i.removed_at IS NULL) AS pulls OFFSET 0) r"
+    " FROM (SELECT i.core_pull_id AS id FROM hub.core_pull_ignore i WHERE i.user_id = %(user)s"
+    " AND i.removed_at IS NULL OFFSET 0) r"
 )
 """The source of a filter of only the caller's ignored pull requests: their IDs (`_filtered`)."""
+IGNORED_PULL: LiteralString = "(SELECT p.* FROM hub.core_pull p WHERE p.id = r.id OFFSET 0) p"
+"""One of them, always looked up by its ID: without statistics the planner may read the whole table for an array of the
+IDs (ADR-1191: 6,832 pages for 500), or every open pull request once per ID when the state is asked for beside it."""
 
 SHOWS = ("blocked", "superseded")
 SORTED = ("open", "merge_ready", "red", "conflict", "draft", "open_issues")
@@ -460,14 +471,15 @@ def _release(found: Filter) -> bool | None:
 
 
 def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, LiteralString, dict[str, Any]]:
-    """The pull requests of a filter: a source `r`, the condition of its pull requests `p` and the parameters. The
+    """The pull requests of a filter: a source `r`, its pull requests `p` with their condition and the parameters. The
     source is the repositories (`OFFSET 0`), and the pull requests of each are read by its own range of an index
     (`LATERAL`): joined freely, the planner may walk the pull requests of every repository of every organization until
-    it meets the wanted ones (ADR-1191: 91,000 rows for a page of 10 merged ones). Of the ended ones, which only grow,
-    that index finds few or no matches without the rows of the others (migration
-    `20261226162500_core_pull_ended_list`). A statement of it is never prepared (`prepare=False`): a plan for any value
-    cannot prove the condition of these partial indexes. With `ignored` the source is the caller's ignored ones, few by
-    their quota (`ignores.IGNORE_MAX`), each read by its key."""
+    it meets the wanted ones (ADR-1191: 91,000 rows for a page of 10 merged ones). Those indexes hold every filtered
+    column, so a filter with few or no matches reads no row of the others (migrations
+    `20261226162500_core_pull_ended_list` and `20261226185500_core_pull_open_list`). A statement of it is never
+    prepared (`prepare=False`): a plan for any value cannot prove the condition of these partial indexes. With
+    `ignored` the source is the caller's ignored ones, few by their quota (`ignores.IGNORE_MAX`), each read by its
+    key."""
     repos: LiteralString = "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL"
     repos += " AND r.coordinated"
     clauses: list[LiteralString] = ["p.state = %(state)s"]
@@ -498,19 +510,21 @@ def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, Lite
         clauses.append(NO_TASK)
     if found.ignored:
         source = IGNORED_ONLY
-        clauses += ["p.id = ANY(r.pulls)", "p.repo_id IN (" + repos + ")"]
+        pulls_of: LiteralString = IGNORED_PULL
+        clauses.append("p.repo_id IN (" + repos + ")")
     else:
         source = " FROM (" + repos + " ORDER BY r.id DESC OFFSET 0) r"
+        pulls_of = "hub.core_pull p"
         clauses += ["p.repo_id = r.id", NOT_IGNORED]
-    return source, " AND ".join(clauses), params
+    return source, pulls_of + " WHERE " + " AND ".join(clauses), params
 
 
 def _total(connection: Any, org: UUID, user: UUID, found: Filter) -> int:
     """The pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`). The pull requests of a repository are counted
     in no order on purpose: they come from its range of an index either way, and with one the planner sorted all of
     them first (measured with 90,000 in one repository: 39 instead of 5 ms)."""
-    source, where, params = _filtered(org, user, replace(found, after=None))
-    pulls_of: LiteralString = " CROSS JOIN LATERAL (SELECT 1 FROM hub.core_pull p WHERE " + where + " OFFSET 0) p"
+    source, matching, params = _filtered(org, user, replace(found, after=None))
+    pulls_of: LiteralString = " CROSS JOIN LATERAL (SELECT 1 FROM " + matching + " OFFSET 0) p"
     query: LiteralString = "SELECT count(*) FROM (SELECT 1" + source + pulls_of + " LIMIT %(most)s) c"
     row = connection.execute(query, {**params, "most": TOTAL_MAX + 1}, prepare=False).fetchone()
     return int(row[0])
@@ -530,17 +544,17 @@ def pulls(
     (`review_source.params`). The filters `class` and `merge_ready` read the stored columns. A page holds at most
     `limit` pull requests; with `total` the first page also says how many the filter has (a later page never)."""
     _after(connection, KNOWN_PULL, org, found.after)
-    source, where, filtered = _filtered(org, user, found)
+    source, matching, filtered = _filtered(org, user, found)
     params = {**filtered, "limit": limit + 1, **review_source.params(records)}
     # the page first, the responsible task only of its rows: joined over the filter, the planner may find the task of
-    # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
+    # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7).
     query: LiteralString = (
         "SELECT "
         + (TASKLESS_COLUMNS if found.no_task else PULL_COLUMNS)
         + " FROM (SELECT p.*"
         + source
-        + " CROSS JOIN LATERAL (SELECT p.* FROM hub.core_pull p WHERE "
-        + where
+        + " CROSS JOIN LATERAL (SELECT p.* FROM "
+        + matching
         + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p"
         # by the source's own order where it has one, so the read ends with the repository that fills the page
         + (" ORDER BY p.repo_id DESC" if found.ignored else " ORDER BY r.id DESC")
@@ -550,7 +564,9 @@ def pulls(
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     connection.execute(NO_JIT)
+    connection.execute(IN_ORDER)
     rows = connection.execute(query, params, prepare=False).fetchall()
+    connection.execute(ANY_ORDER)
     page = rows[:limit]
     items = [
         {**_pull(row, counts), "ignored": found.ignored} for row, counts in zip(page, _ci_counts(page), strict=True)

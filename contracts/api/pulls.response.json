@@ -523,10 +523,10 @@
       ]
     },
     "total": {
-      "description": "contracts/changes/LISTS-REPOSITORIES.md: only on the first page of a request with total - the pull requests of the filter; 10001 says more than 10000; absent from an older hub",
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: only on the first page of a request with total - the pull requests of the filter; 1001 says more than 1000; absent from an older hub",
       "type": "integer",
       "minimum": 0,
-      "maximum": 10001
+      "maximum": 1001
     }
   },
   "required": [
