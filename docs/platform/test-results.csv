@@ -59,11 +59,11 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T14:47:49Z,314.660,4,pass,2026-12-28T00:00:00Z
+hub/capacity,2026-12-26T18:17:02Z,547.745,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T16:54:22Z,257.827,4,pass,
 
-hub/capacity: work start,2026-12-26T15:16:29Z,650.828,2,fail,2027-01-24T00:00:00Z
+hub/capacity: work start,2026-12-26T18:21:53Z,958.534,4,fail,2027-01-24T00:00:00Z
 
 hub/central,2026-12-25T08:38:17Z,230.657,2,pass,
 
