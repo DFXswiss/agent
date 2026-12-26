@@ -127,10 +127,11 @@ def _restart(keys: Keys) -> None:
     organization logs (`orgs.logs.ORG_LOGS`), the verified platform states (`orgs.logs.PLATFORM_LOGS`), the kept
     signature checks (`verdict._SIGNED`), the hub's other kept results (`KEPT`) and the shapes the request timing has
     seen; then every connection of the pool is replaced by a new one, without a prepared plan and warmed as the served
-    hub warms its own (`_new_connections`). What stays warm: the imported modules, the hub context with its app, routes and configuration and the
-    bindings made at its start (which a start makes again before it serves: `settings.bind` derives the MAC key again,
-    `verdict_key.derive`'s cache is emptied with the others), and the database server's buffers and the machine's file
-    cache (the server is not restarted). The stored rows stay: they are in the database."""
+    hub warms its own (`_new_connections`). What stays warm: the imported modules, the hub context with its app, routes
+    and configuration and the bindings made at its start (which a start makes again before it serves: `settings.bind`
+    derives the MAC key again, `verdict_key.derive`'s cache is emptied with the others), and the database server's
+    buffers and the machine's file cache (the server is not restarted). The stored rows stay: they are in the
+    database."""
     for name, module in list(sys.modules.items()):
         if name != "agent_hub" and not name.startswith("agent_hub."):
             continue

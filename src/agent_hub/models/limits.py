@@ -350,25 +350,14 @@ the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATI
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
     """The limits of `keys` that hold at `now` (module docstring), oldest first per key."""
-    return active_sent(connection, keys, now)()
-
-
-def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, list[Limit]]]:
-    """`active` in two steps: its statement is sent now, the call of the result reads the answer. Within a pipeline
-    (`agent_hub.operations.register`) several independent reads sent first and read afterwards wait for the database
-    once together instead of once each (ADR-1191); outside of one the statement is answered when it is sent."""
     wanted = sorted(set(keys))
+    found: dict[str, list[Limit]] = {}
     if not wanted:
-        return dict
-    answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
-
-    def read() -> dict[str, list[Limit]]:
-        found: dict[str, list[Limit]] = {}
-        for key, kind, at, until, model, device, session in answer.fetchall():
-            found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
         return found
-
-    return read
+    values = {"keys": wanted, "now": now, "record": RECORD_RE.pattern}
+    for key, kind, at, until, model, device, session in connection.execute(_ACTIVE, values).fetchall():
+        found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
+    return found
 
 
 def state(found: Sequence[Limit]) -> Limit | None:
@@ -482,7 +471,9 @@ def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now
 def rate_limited_sent(
     connection: Connection, session: UUID, keys: Iterable[str], now: datetime
 ) -> Callable[[], dict[str, datetime]]:
-    """`rate_limited` in two steps (`active_sent`)."""
+    """`rate_limited` in two steps: its statement is sent now, the call of the result reads the answer. Within a
+    pipeline (`agent_hub.operations.register`) independent reads sent first and read afterwards wait for the database
+    once together instead of once each (ADR-1191); outside of one the statement is answered when it is sent."""
     wanted = sorted(set(keys))
     if not wanted:
         return dict
@@ -976,17 +967,11 @@ def probation(connection: Connection, keys: Iterable[str], now: datetime) -> dic
     A later block needs no clause of its own: while it holds the record is `blocked` (which wins over a deferral), and
     once a reading or an answered request ended it, its end is the newer one; a block of an older version is no fact
     about the current one."""
-    return probation_sent(connection, keys, now)()
-
-
-def probation_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, datetime]]:
-    """`probation` in two steps (`active_sent`)."""
     wanted = sorted({key for key in keys if RECORD_RE.fullmatch(key)})
     if not wanted:
-        return dict
+        return {}
     values = {"keys": wanted, "now": now, "within": CONFIRMED_WITHIN, "record": RECORD_RE.pattern}
-    answer = connection.execute(_PROBATION, values)
-    return lambda: {row[0]: row[1] for row in answer.fetchall()}
+    return {row[0]: row[1] for row in connection.execute(_PROBATION, values).fetchall()}
 
 
 def _proven(
