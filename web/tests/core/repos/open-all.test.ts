@@ -83,6 +83,9 @@ describe('the answer of the hub', () => {
     expect(page.pulls[1]!.task).toBeNull();
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
     expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all`);
+    // a preview asks for its rows only
+    await loadOpenAll(t.context, t.org, { kind: 'release' }, null, 10);
+    expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10`);
   });
 
   it('refuses every answer of another form', async () => {

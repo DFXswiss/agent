@@ -52,7 +52,7 @@ const SERIES = answer([
 
 function serve(t: TaskWorld, history: (query: URLSearchParams) => unknown) {
   const queries: URLSearchParams[] = [];
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => COUNTS);
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({ ...COUNTS, repos_total: COUNTS.repos.length }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, (_body: unknown, target: string) => {
     const query = new URLSearchParams(target.split('?')[1] ?? '');
     queries.push(query);
@@ -213,7 +213,7 @@ describe('the chart of the open pull requests over time', () => {
   it('drops an older answer or failure, and every answer after the page closed', async () => {
     const t = await taskWorld();
     const pending: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => COUNTS);
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({ ...COUNTS, repos_total: COUNTS.repos.length }));
     t.client.on(
       `GET /v1/orgs/${t.org}/pulls/open-history`,
       () => new Promise((resolve, reject) => pending.push({ resolve, reject })),

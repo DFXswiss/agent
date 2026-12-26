@@ -112,9 +112,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
   // ADR-1516 section 9 (the owner's order of 2026-12-21, the feature `pulls_one_page`): the one complete page "Pull
-  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages and
-  // their sub-pages lead there then, so every view of the pull requests has this one place
+  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages lead
+  // there then, and their sub-pages are the list pages of its previews (section 12)
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
+  // ADR-1516 section 12: every open pull request, the list page of the one page
+  EveryOpenScreen: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
@@ -1034,6 +1036,8 @@ const SUB_PAGES: Readonly<
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
   '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+  // every open pull request of these repositories, below the ten of the one page (ADR-1516 section 12)
+  '/o/:org/pulls/open': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/EveryOpenScreen.tsx' },
   '/o/:org/pulls/repos/:owner/:name': {
     landing: '/o/:org/pulls',
     module: 'src/ui/screens/open-pulls/RepoPullsScreen.tsx',

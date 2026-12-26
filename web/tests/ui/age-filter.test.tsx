@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGE_CHOICES, ageOf } from '../../src/core/pulls/age';
 import { loadFigures, loadLinks, refreshCounts } from '../../src/core/pulls/links';
+import { linkSearch, queryKey } from '../../src/core/pulls/queries';
 import {
   figuresAgeOf,
   figuresKey,
@@ -72,7 +73,7 @@ async function scene(t: TaskWorld) {
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => {
     const open = OPEN[ageIn(target)]!;
-    return { repos: [{ repo: 'example-org/app', open }], total: open, uncounted: 0 };
+    return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: 0 };
   });
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => ({
     repo: 'example-org/app',
@@ -105,15 +106,17 @@ async function scene(t: TaskWorld) {
     person_id: t.me.id,
   };
   t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body: unknown, target: string) => {
-    if (target.includes('state=obligation')) return { items: [], next_cursor: null };
+    if (target.includes('state=obligation')) return { items: [], next_cursor: null, total: 0 };
     const aged = ageIn(target) !== '';
     const items = aged ? [old] : [old, young];
     return {
       items,
       next_cursor: null,
+      total: items.length,
       counts: { open: items.length, conflict: 0, untold: 0, waiting: 0, stale: 1 },
       stale_people: [{ person_id: t.me.id, count: 1 }],
       open_people: [{ person_id: t.me.id, count: items.length }],
+      open_people_total: 1,
     };
   });
 }
@@ -259,7 +262,8 @@ describe('the age filter (switch on)', () => {
         reads(t, '/open-counts').some((target) => ageIn(target) === '24h' && target.includes(`person=${t.me.id}`)),
       ).toBe(true),
     );
-    await waitFor(() => expect(t.store.getState().pulls.lists[filteredListKey(t.wg, t.me.id, '24h')!]).toBeDefined());
+    const key = queryKey(t.wg, linkSearch({ person: t.me.id, age: '24h', sort: 'need', limit: 10 }));
+    await waitFor(() => expect(t.store.getState().pulls.lists[key]?.status).toBe('ready'));
     // the repository's link carries the person and the age, and its page reads and keeps them
     const link = await screen.findByTestId('open-pulls.name');
     const href = link.getAttribute('href')!;
