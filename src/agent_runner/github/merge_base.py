@@ -57,7 +57,8 @@ through `tarsafe`), **each member
 checked against its blob SHA**; the rest is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and
 checked as well (at most `MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once per blob SHA in the scratch
 directory; a content GitHub sent once is never asked again (`quota.ResponseCache`). Files changed
-on both sides: `merge3.merge_text` for text (clean -> the merged version; conflict -> the version with markers,
+on both sides: `merge_lists.merge_text` for text (clean, or a generated list whose rows decide the conflict of its
+lines, ADR-3037 -> the merged version; conflict -> the version with markers,
 `content`, or for a protected name the head's version, `protected`), the head's version for anything else (`binary`,
 `protected` for a protected name). The merged regular files without protected names are written as one plain tar
 (files `0600`, `0700` for a merged mode `100755` - HOT-62 -, directories `0700`) and imported into
@@ -99,6 +100,7 @@ from agent_runner.github import (
     gitobj,
     identity,
     merge3,
+    merge_lists,
     merge_prep,
     ops,
     pullbatch,
@@ -671,7 +673,7 @@ def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, la
         hidden = tarsafe.protected(path)
         texts = [sha for sha in (ours[1], theirs[1], None if base is None else base[1]) if sha is not None]
         if all(store.size(sha) <= merge3.TEXT_LIMIT and merge3.is_text(store.read(sha)) for sha in texts):
-            merged, conflicted = merge3.merge_text(
+            merged, conflicted = merge_lists.merge_text(
                 None if base is None else store.read(base[1]), store.read(ours[1]), store.read(theirs[1]), labels
             )
             if not conflicted:
