@@ -382,7 +382,8 @@ async def last_mirror(db: Any, workvm_id: str) -> dict[str, str]:
     """The manifest of the last mirror of a whole workspace into the VM, whichever session's (empty: none yet)."""
     rows = await _rows(
         db,
-        "SELECT manifest FROM runner.workvm_mirror WHERE workvm_id = %s AND root = '.' ORDER BY updated_at DESC LIMIT 1",
+        "SELECT manifest FROM runner.workvm_mirror WHERE workvm_id = %s AND root = '.'"
+        " ORDER BY updated_at DESC LIMIT 1",
         (workvm_id,),
     )
     return {str(path): str(sha) for path, sha in rows[0]["manifest"].items()} if rows else {}

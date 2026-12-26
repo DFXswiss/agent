@@ -1,5 +1,5 @@
-"""What a work VM holds that its session's workspace lacks (docs/platform/spec/13-work-vm.md section 7): only a VM without
-such unsaved work is given back while its session is suspended (`WorkVms.give_back_pass`); any doubt keeps it.
+"""What a work VM holds that its session's workspace lacks (docs/platform/spec/13-work-vm.md section 7): only a VM
+without such unsaved work is given back while its session is suspended (`WorkVms.give_back_pass`); any doubt keeps it.
 
 Two looks, both while the VM still runs, right before it is stopped (`WorkVms._unsaved`):
 

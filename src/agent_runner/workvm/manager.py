@@ -3793,7 +3793,7 @@ class WorkVms:
                 return False
             await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
             await self.wait_captures(vm.id)
-            kept_for = None if current.scope in OWNED_SCOPES else await self._unsaved(current)
+            kept_for = "owned" if current.scope in OWNED_SCOPES else await self._unsaved(current)
             try:
                 await blocking(self.deps.lima_for(vm.slot).stop, vm.lima_name)
             except LimaError as error:
