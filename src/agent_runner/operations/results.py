@@ -286,9 +286,9 @@ async def task_verdicts(context: Any, pool: Any, task_id: str, *, wg_id: str, st
 
 async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[str, str | None]) -> None:
     """The `operation.result` events of `operations` (operation ID -> the attested result event ID, or None for any
-    result of it) this device does not keep yet, fetched as named (`ref` the operation) when they lie at or below the
-    position this device began the workgroup's scope at (ADR-538 section 6a: it loaded no history;
-    `inbox.pull.Inbox.fetch`, nothing for a scope pulled from its start). A fetch that fails is said
+    result of it) this device does not keep yet, fetched as named (`ref` the operation, `inbox.pull.Inbox.fetch`): at
+    or below the position this device began the workgroup's scope at (ADR-538 section 6a: it loaded no history), and
+    above its cursor, whatever the pull still has before them. A fetch that fails is said
     (`runner.operations result_fetch_failed`) and adds nothing: the readers fail closed as with a hub that does not
     answer."""
     from agent_runner.inbox.pull import FetchFailed, inbox_for  # noqa: PLC0415 - the inbox imports the consumers
@@ -307,7 +307,7 @@ async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[s
         if any(row[0] == operation_id and wanted in (None, row[1]) for row in kept):
             continue
         try:
-            await inbox.fetch(wg_id, ("operation.result",), ref=operation_id)
+            await inbox.fetch(wg_id, ("operation.result",), ref=operation_id, ahead=True)
         except FetchFailed as exc:
             context.log.write(f"runner.operations result_fetch_failed operation_id={operation_id} error={exc}\n")
             context.log.flush()

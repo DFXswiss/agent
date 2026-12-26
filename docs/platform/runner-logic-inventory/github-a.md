@@ -106,16 +106,16 @@
 - adr538: P4
 - risk: medium
 
-### GA-06  Repository archive cache on the device's disk and the archive size limits
-- where: `src/agent_runner/github/archives.py` `plain` (130), `trim` (111), `name_of` (67), constants (40-43)
-- names: `agent_runner.github.archives:plain`, `agent_runner.github.archives:trim`, `agent_runner.github.archives:CACHE_BYTES`, `agent_runner.github.archives:ARCHIVE_LIMIT`, `agent_runner.github.archives:CONTENT_LIMITS`, `agent_runner.github.archives:FORMAT`, `agent_runner.github.archives:name_of`
-- kind: local-state, threshold, schedule
-- decides: whether a commit's tarball is downloaded or taken from the device's kept copy, which kept files are evicted (LRU above 8 GiB), and the 512 MiB / 100 000 members refusal (`size_exceeded`).
-- inputs: files in `<runner home>/github-archives`, the token digest, constants; `CHECKOUT_LIMITS` of `operations/rules.py`.
-- hub knows today: nothing of the cache; the limit is a contract constant (`ops/rules.json`) the hub ships but does not enforce here.
-- two devices differ: request cost against the account's quota differs per device (cold cache); a kept archive holds repository content in plaintext on a runner disk.
+### GA-06  Repository archive of a commit and the archive size limits
+- where: `src/agent_runner/github/archives.py` `plain`, constants
+- names: `agent_runner.github.archives:plain`, `agent_runner.github.archives:ARCHIVE_LIMIT`, `agent_runner.github.archives:CONTENT_LIMITS`
+- kind: threshold
+- decides: the 512 MiB / 100 000 members refusal (`size_exceeded`); the cache on the device's disk is gone since 2026-12-26 (rule E-96).
+- inputs: constants; `CHECKOUT_LIMITS` of `operations/rules.py`.
+- hub knows today: the limit is a contract constant (`ops/rules.json`) the hub ships but does not enforce here.
+- two devices differ: no.
 - verdict: moves
-- why: with P4 the central executor fetches and seals the archive; the cache and its eviction live there.
+- why: with P4 the central executor fetches and seals the archive.
   The size limit is a platform limit the hub should send as a parameter.
   Only the import into the VM stays on the runner.
 - adr538: P4
@@ -743,7 +743,7 @@
 - names: `agent_runner.github.merge_base:LIMIT_S`, `agent_runner.github.merge_base:MAX_BLOB_READS`, `agent_runner.github.merge_base:BLOB_READS_CHEAP`, `agent_runner.github.merge_base:BLOB_PARALLEL`, `agent_runner.github.merge_base:MAX_CONFLICTS_LISTED`, `agent_runner.github.merge_base:fill`
 - kind: threshold, choose
 - decides: a merge fails after 600 s, after more than 1000 single reads; archives instead of blobs above 20 missing contents; 8 reads at once.
-- inputs: counts, the device's archive cache (GA-06), elapsed time on the device.
+- inputs: counts, elapsed time on the device.
 - hub knows today: nothing.
 - two devices differ: a slow or cold device times out a merge that another completes.
 - verdict: moves

@@ -88,6 +88,21 @@ ML-05; `IMAGE_ROUTES`: `POST /v1/device/image-builds/{id}/report` and `POST /v1/
 widened in migration `20261223114500_vm_images`) wait the same way; the routes write no audit row of their own (their
 record is `hub.vm_image_build` and `hub.vm_image` with their history).
 
+So do the rows `pr.release_approval` of a device's update in a production rollout and the write log's first rows of its
+report (ADR-1821 section 14; `RELEASE_ROUTE`, migration `20261225105448_release_update`), ordered per release request.
+
+The write log's first rows of the two routes that take one sealed piece of an object (`PIECE_ROUTES`: a checkpoint of
+a session and a file attached to a prompt, the check widened in migration `20261225094600_audit_wait_pieces`) wait the
+same way: the row of a refused piece, and the row that names every accepted piece of an object in a window when the
+sweep that writes it finds the lock held (`agent_hub.audit.pieces.write_ended`). The commit of the object writes its own
+row in its transaction as before.
+
+So do the write log's first rows of the central admission of a VM start and of a placed test run's report and cancel
+(ADR-1191 V23 and V66; `WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and
+`.../cancel`, the check widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of
+their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
+work start the hub judges still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
 """
@@ -135,8 +150,9 @@ ROUTE = ("PUT", "/v1/orgs/{org}/pull-overview")
 write log rows wait here (`deferrable_write`, module docstring)."""
 HEAD_READ_ROUTE = ("PUT", "/v1/github-identities/{id}/head-read-installation")
 """The route of `github.head_read_installation` (ADR-1778 section 9), which takes the same way as `ROUTE`."""
-TARGETED = ("device.launcher_order",)
-"""The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03)."""
+TARGETED = ("device.launcher_order", "pr.release_approval")
+"""The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
+release approvals only the rows of `agent_hub.release.update`, ADR-1821 section 14)."""
 LAUNCHER_ROUTES = (("POST", "/v1/device/launcher/orders/{id}/result"), ("POST", "/v1/device/launcher/report"))
 """The routes of the minimal VM launcher whose write log rows wait here (ADR-2020 section 4, ML-03)."""
 CI_PLACEMENT_ROUTES = tuple(
@@ -157,6 +173,22 @@ GUEST_LINK_ROUTES = (
 IMAGE_ROUTES = (("POST", "/v1/device/image-builds/{id}/report"), ("POST", "/v1/platform/image-builds"))
 """The routes of the images of the VMs whose write log rows wait here (ADR-2020 D-2020-8, ML-05; `agent_hub.images`,
 migration `20261223114500_vm_images`)."""
+RELEASE_ROUTE = ("POST", "/v1/device/release-update/report")
+"""The report of a device's own update, whose write log rows wait here (ADR-1821 section 14,
+`agent_hub.release.update`, migration `20261225105448_release_update`)."""
+PIECE_ROUTES = (
+    ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
+    ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+)
+"""The routes that take one sealed piece of an object, whose write log rows wait here (ADR-1191; `agent_hub.contexts`,
+`agent_hub.attachments`, migration `20261225094600_audit_wait_pieces`)."""
+WORK_START_ROUTES = (
+    ("POST", "/v1/device/work-start"),
+    ("POST", "/v1/device/run-placements/report"),
+    ("POST", "/v1/device/run-placements/cancel"),
+)
+"""The central admission of a VM start and the report and cancel of a placed test run, whose write log rows wait here
+(ADR-1191 V23 and V66; migration `20261226103900_audit_wait_work_start`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -165,6 +197,9 @@ ROUTES = (
     *WORK_PLACEMENT_ROUTES,
     *GUEST_LINK_ROUTES,
     *IMAGE_ROUTES,
+    RELEASE_ROUTE,
+    *PIECE_ROUTES,
+    *WORK_START_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

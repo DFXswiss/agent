@@ -1,6 +1,6 @@
 """U-HUB-subscriptions (the course of the summary in pages, ADR-2469, SUB-COURSE-PAGED;
-`agent_hub.subscriptions.coursepages`): `GET /v1/me/subscriptions/summary` with a span the step tables hold reads the
-steps of one page of subscriptions per request and sums it with the pages before. Every page's course is the one
+`agent_hub.subscriptions.coursepages`): `GET /v1/me/subscriptions/summary` with a span reads the
+prepared rows of one page of subscriptions per request and sums it with the pages before. Every page's course is the one
 function computed from every sample for the subscriptions of the pages so far (`_reference` of
 `test_subscription_step_course.py` with their number), the last page's for all of them; every subscription is read in
 exactly one page; a cursor the hub does not continue - a subscription added or removed between two pages, a cursor
@@ -18,9 +18,10 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import coursepages, stepcourse, summary
-from tests.platform.hub.models.steps_support import filled
+from tests.platform.hub.models.steps_support import drained, filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_step_course import _reference, _Scene, _window
 from tests.platform.hub.models.test_subscription_summary import _record, _use
@@ -143,6 +144,7 @@ def test_a_subscription_added_or_removed_between_pages_starts_the_course_again(
     assert first["history_page"]["next"] is not None
     if change == "added":
         _shared(scene)
+        drained(keys.hub)  # the steps its requests left after a gap, as the job subscriptions.fill_gaps writes them
     else:
         keys.bill.meter.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", scene.shared)
     countable = _countable(scene)
@@ -207,20 +209,58 @@ def test_a_malformed_cursor_or_one_without_a_course_is_refused(scene: _Scene) ->
     assert answer.json()["detail"]["pointers"] == ["/cursor"]
 
 
-def test_a_course_the_steps_do_not_hold_comes_whole_and_none_without_a_course(keys: Keys) -> None:
-    """Before the backfill the course is computed from the samples in one answer: one page of every subscription; no
-    `history_page` without a span; a caller without subscriptions gets one empty page."""
+def test_every_page_says_whether_the_backfill_is_done_and_there_is_none_without_a_course(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`history_page.prepared` is false on every page of a pass a page of which was read before the backfill was done,
+    and true on a pass read after it; no `history_page` without a span; a caller without subscriptions gets one empty
+    page."""
+    monkeypatch.setattr(coursepages, "PAGE", 4)
     scene = _Scene(keys, 5)
     scene.first()
     params = _params(scene)
-    answer = _get(scene.writer, params)
     total = len(_countable(scene))
-    assert answer["history_page"] == {"next": None, "counted": total, "total": total, "restarted": False}
-    assert "history_page" not in _get(scene.writer, {"names": scene.query["names"]})
+    first = _get(scene.writer, params)["history_page"]
+    assert first == {**first, "counted": 4, "total": total, "restarted": False, "prepared": False}
     filled(keys.hub)
+    second = _get(scene.writer, params, first["next"])["history_page"]
+    assert second == {**second, "counted": 8, "restarted": False, "prepared": False}
+    page = _get(scene.writer, params)["history_page"]
+    while page["next"] is not None:
+        assert page["prepared"] is True
+        page = _get(scene.writer, params, page["next"])["history_page"]
+    assert page == {"next": None, "counted": total, "total": total, "restarted": False, "prepared": True}
+    assert "history_page" not in _get(scene.writer, {"names": scene.query["names"]})
     stranger = keys.bill.meter.scene.stranger
     empty = _get(stranger, {key: value for key, value in params.items() if key != "names"})
-    assert empty["history_page"] == {"next": None, "counted": 0, "total": 0, "restarted": False}
+    assert empty["history_page"] == {"next": None, "counted": 0, "total": 0, "restarted": False, "prepared": True}
+
+
+def test_a_course_asked_for_without_an_end_keeps_the_end_of_its_first_page(
+    keys: Keys, scene: _Scene, pages: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2721: without `until` the span ends now, so while the clock moves between the pages each of them
+    names another end; the pass goes on all the same, over the span of its first page."""
+    monkeypatch.setattr(coursepages, "PAGE", 3)
+    asked = _params(scene)
+    until = format_time(keys.hub.clock())
+    params = {name: value for name, value in asked.items() if name != "until"}
+    countable = _countable(scene)
+    answer = _get(scene.writer, params)
+    span = [answer["general"]["history"][name] for name in ("since", "until", "step")]
+    turns = 1
+    while answer["history_page"]["next"] is not None:
+        assert turns <= len(countable)
+        keys.hub.clock.advance(7)
+        answer = _get(scene.writer, params, answer["history_page"]["next"])
+        assert answer["history_page"]["restarted"] is False
+        assert [answer["general"]["history"][name] for name in ("since", "until", "step")] == span
+        turns += 1
+    assert [key for found in pages for key in found] == countable
+    assert parse_time(span[1]) >= parse_time(until)
+    # a page asked for with an end does not continue a pass without one
+    cursor = _get(scene.writer, params)["history_page"]["next"]
+    assert _get(scene.writer, {**params, "until": until}, cursor)["history_page"]["restarted"] is True
 
 
 def _value(rng: random.Random) -> float:

@@ -12,8 +12,8 @@ removed file, a block of it in free space, a backup of the disk - can be opened.
   file below it that is opened through `open_read` / `open_write` is sealed with that task's key (`Seal`). A file below
   no bound directory is opened as a plain file (the image builds, the login relay and the tests of the archive
   formats), so sealing is chosen by where a file lies, never by what it holds. The nearest binding counts: a
-  directory bound to no seal inside a task's scratch holds plain files (`github.snapshot.repository`: the hard links
-  of the kept GitHub archives, repository content as GitHub serves it, shared by the tasks that read the same commit).
+  directory bound to no seal inside a task's scratch holds plain files (`github.snapshot.repository`: the GitHub
+  archives of the operation, repository content as GitHub serves it).
 - Format: `MAGIC`, the length (2 bytes, big endian) and the file key sealed with the task key
   (`storage.seal_local(task_key, "task", "file:<task_id>", file_key)`), then the content in segments of `SEGMENT`
   bytes, each `AES-256-GCM(file_key, nonce = its index, AAD = MAGIC || index || final)`. The file key is 32 random bytes

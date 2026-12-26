@@ -332,8 +332,8 @@ def test_the_list_is_bounded_every_open_order_and_the_newest_ended_ones(checkpoi
     assert desk.rows("SELECT count(*) FROM hub.auto_merge_order") == [(orders.ENDED_SHOWN + 2,)]
 
 
-def test_an_order_lifts_only_the_class() -> None:
-    """`conditions.first_missing` with a covering order: `not_eligible` never, everything else as before."""
+def test_an_order_lifts_only_the_author_and_the_class() -> None:
+    """`conditions.first_missing` with a covering order: never `not_admin` or `not_eligible`, the rest as before."""
     now = datetime(2026, 12, 16, tzinfo=UTC)
     found = Facts(
         head_key="h",
@@ -363,8 +363,12 @@ def test_an_order_lifts_only_the_class() -> None:
         head_release=False,
         wording=True,
         merge_methods=("squash",),
+        from_admin=True,
     )
     assert first_missing(found, Conditions(), now, enabled=True, account=True) == "not_eligible"
     assert first_missing(found, Conditions(merge_order=True), now, enabled=True, account=True) is None
+    members = Facts(**{**found.__dict__, "from_admin": False})
+    assert first_missing(members, Conditions(), now, enabled=True, account=True) == "not_admin"
+    assert first_missing(members, Conditions(merge_order=True), now, enabled=True, account=True) is None
     held = Facts(**{**found.__dict__, "review1": "defects"})
     assert first_missing(held, Conditions(merge_order=True), now, enabled=True, account=True) == "review1"
