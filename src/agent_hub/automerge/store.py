@@ -239,10 +239,7 @@ NOT_ELIGIBLE = "not_eligible"
 ENDED = (MERGED, STOPPED)
 MAX_REFUSALS = 3
 PROTECTED_PATHS = (
-    ".github/workflows/**",
-    ".github/pr-guard.json",
-    ".github/auto-merge.json",
-    ".github/a38.json",
+    ".github/**",
     ".agent/ci.json",
     "src/agent_cli/a38_guard.py",
     "src/agent_cli/a38_review.py",
@@ -283,9 +280,9 @@ PROTECTED_PATHS = (
     "contracts/enums/auto-merge-reasons.json",
 )
 """The built-in protected paths of ADR-695 section 4: the gate itself always stays with a person - the guard and its
-trusted configuration, the hub's decision and the device's facts and merge with what they read (the watch, the keys,
-the approval policy, the merge's checks, the merge criteria), the hub's merge assessment of ADR-1658
-(`agent_hub.mergepolicy`), their records, contracts, documents and the agent's command. Globs as the device matches
+trusted configuration (with everything else below `.github/`), the hub's decision and the device's facts and merge with
+what they read (the watch, the keys, the approval policy, the merge's checks, the merge criteria), the hub's merge
+assessment of ADR-1658 (`agent_hub.mergepolicy`), their records, contracts, documents and the agent's command. Globs as the device matches
 them (`agent_runner.github.automerge.matches`; at most 64, the contract's `protected_paths`)."""
 DISPATCH_WORKFLOW = "ci-after-review-1.yml"
 """The CI gate of ADR-902 the device starts for a head without light checks (`dispatch`): it checks the Review 1

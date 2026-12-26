@@ -235,9 +235,7 @@ Why a pull request waits is recorded on its task: every new head or new first mi
 ## What a person still merges
 
 Every release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork, every pull
-request that changes a protected path of ADR-695 §4 (workflows, `.github/pr-guard.json`, `.github/auto-merge.json`,
-`.github/a38.json`,
-`.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
+request that changes a protected path of ADR-695 §4 (every file below `.github/`, `.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
 every pull request a person set `off`.
 
 ## Faults
@@ -269,7 +267,7 @@ every pull request a person set `off`.
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
-  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx`, `agent-core` and another private repository (addendum of 2026-12-24); no `A38 / report` status is waited for there any more
+  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx`, `agent-core` and another private repository (addendum of 2026-12-24), since 2026-12-26 also `21gifts/app` and `21gifts/api` (addendum of 2026-12-26); no `A38 / report` status is waited for there any more
   - In any other repository `guard` means the guard's status `A38 / report (<base>)` is missing, pending or red; a repository whose guard was retired belongs into `a38.inline` and `a38.guard_removed` of the approval policy (a person's change of a protected path)
 - Shown: `review1`
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect
