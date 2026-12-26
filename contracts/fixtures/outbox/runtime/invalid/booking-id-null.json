@@ -1,0 +1,11 @@
+{
+  "bearer_kind": "session",
+  "session_id": "01930028-0000-7000-8000-000000000028",
+  "vm_id": "mac-0a1b2c3d",
+  "vm_kind": "mac",
+  "size": "mac",
+  "from": "2026-12-25T10:00:00.000Z",
+  "to": "2026-12-25T10:05:00.000Z",
+  "runtime_ms": 300000,
+  "booking_id": null
+}

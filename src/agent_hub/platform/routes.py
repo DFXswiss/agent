@@ -54,6 +54,7 @@ from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
+from agent_hub.models import candidate_rows
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import enrollments, fleet, invites, pause, retire, vm_class
@@ -180,6 +181,8 @@ async def append_log(body: AppendRequest, context: Context) -> dict[str, Any]:
     )
     # committed: the next reader of this process finds the state at the new head and verifies nothing (ADR-1300)
     org_logs.PLATFORM_LOGS.put(result.state)
+    # committed: the prepared candidate lists of the platform mode are built right after the answer (ADR-1963)
+    candidate_rows.moved(platform=1)
     for device in result.decertified:
         try:  # after commit: a failing fan-out must not turn a stored append into an error (the CLI would retry)
             publish(Audience(kind="device", id=UUID(device)), "decertified", {})

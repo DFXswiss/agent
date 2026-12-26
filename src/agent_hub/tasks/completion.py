@@ -703,15 +703,20 @@ def _asked(connection: Connection, task_id: UUID) -> bool:
     question or an approval was accepted after its newest input of a person (`attention_store.person_input`, the same
     definition as the record's: a prompt or a turn typed into the pane, ADR-076 addendum 2026-12-14), or a task it
     captured for another person (`person.request`, ADR-351) is still open - the answers come on that task's whiteboard,
-    so only its close ends the wait."""
+    so only its close ends the wait. A task it captured with `task.capture` (ADR-2778) holds nothing."""
     person = attention_store.person_input("%(task)s")
     found = connection.execute(
         "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(questions)s)"
         f" AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE({person},"
         " '-infinity'::timestamptz)"
         " UNION ALL SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
-        " WHERE o.task_id = %(task)s AND r.state <> 'closed' LIMIT 1",
-        {"task": task_id, "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}), "states": list(REPORTED)},
+        " WHERE o.task_id = %(task)s AND o.type = %(person)s AND r.state <> 'closed' LIMIT 1",
+        {
+            "task": task_id,
+            "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}),
+            "states": list(REPORTED),
+            "person": PERSON_REQUEST,
+        },
     ).fetchone()
     return found is not None
 
