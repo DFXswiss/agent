@@ -60,7 +60,7 @@ def _writer(scope: github_access.Scope, github: GitHub) -> AppWriter:
         token=lambda repo, permissions, *, org: "ghs_synthetic",
         drop=lambda repo, permissions, token, *, org: None,
     )
-    return AppWriter(tokens, access=scope.permits, known=lambda: scope.known, transport=httpx.MockTransport(github))
+    return AppWriter(tokens, access=scope.permits, known=scope.decides, transport=httpx.MockTransport(github))
 
 
 def test_an_unknown_scope_ends_nothing_and_a_known_one_merges(checkpoints: Checkpoints) -> None:
@@ -105,6 +105,29 @@ def test_a_failed_read_of_the_installation_is_no_answer_and_is_tried_again_soon(
     scope.refresh_installed()
     known.append(scope.known)
     assert (known, answers) == ([False, True], [])
+
+
+def test_a_request_of_an_account_github_did_not_answer_for_is_put_back(checkpoints: Checkpoints) -> None:
+    """ADR-2842: while a further account may be missing from GitHub's answer, no request there ends for good; a request
+    of an account the answer holds still does."""
+    engine = Engine()
+    ident = queued(checkpoints, 304, engine)
+    reached = [frozenset({"another-org/site"}), frozenset({"dfxswiss/other"})]
+    scope = github_access.Scope(
+        str(checkpoints.outbox.desk.org), lambda: reached[0], pending=lambda: True, clock=lambda: float(len(reached))
+    )
+    scope.refresh_installed()
+    github = GitHub()
+    writer = _writer(scope, github)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "queued"
+    reached.pop(0)
+    scope.set_installed(reached[0])
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "not_found")
+    assert github.seen == []
+    writer.close()
 
 
 def _out_of_scope(checkpoints: Checkpoints, idents: list[str]) -> None:

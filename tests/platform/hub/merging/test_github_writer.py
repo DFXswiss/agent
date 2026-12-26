@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -395,6 +396,30 @@ def test_every_answer_and_every_rate_limit_of_the_writer_is_in_the_hub_meter(mon
     github.on("PUT", MERGE, httpx.Response(200, json={"sha": MERGED}))
     writer(github).merge(REQUEST, "squash")
     assert meter.drain() == []
+
+
+class TwoInstallations(MeteredTokens):
+    """The fake provider with a further installation (`HubTokens.meter_identity_on`, ADR-2842)."""
+
+    def meter_identity_on(self, repo: str) -> str:
+        return "installation:7373" if repo.startswith("gift-org/") else self.meter_identity
+
+
+def test_each_request_is_metered_under_the_installation_of_its_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github, gift = GitHub(), replace(REQUEST, repo="gift-org/shop")
+    limited = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000900"}
+    github.on("PUT", MERGE.replace("dfxswiss/agent", gift.repo), httpx.Response(403, headers=limited, json={}))
+    assert writer(github, TwoInstallations()).merge(gift, "squash").code == "rate_limited"
+    github.on("POST", "/graphql", httpx.Response(200, headers={"x-ratelimit-remaining": "40"}, json=LIMIT))
+    with pytest.raises(WriterError, match="rate_limited"):
+        writer(github, TwoInstallations()).queued(gift)
+    taken = {(item.identity, item.resource): dict(item.held) for item in meter.drain()}
+    assert taken == {("installation:7373", "core"): {"write": 1}, ("installation:7373", "graphql"): {"write": 1}}
+    github.on("PUT", MERGE, httpx.Response(200, headers={"x-ratelimit-remaining": "9"}, json={"sha": MERGED}))
+    writer(github, TwoInstallations()).merge(REQUEST, "squash")
+    assert {item.identity for item in meter.drain()} == {"installation:6080269"}
 
 
 @pytest.mark.parametrize("status", [405, 409])

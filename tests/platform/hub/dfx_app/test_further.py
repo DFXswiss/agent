@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +30,7 @@ from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import VERIFY_SECONDS, DfxAppCredentials, DfxAppError, DfxAppProvider, Further
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.dfx_app.tokens import HubTokens
+from agent_hub.github_access import INSTALLED_RETRY_SECONDS, Scope
 from agent_hub.github_budgets import hub_meter
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.dfx_app.support import (
@@ -262,11 +265,26 @@ def test_a_removed_installation_and_a_withdrawn_name_end_it(world: World, key: r
     _own_works(world, made)
 
 
+def test_an_installation_that_ends_while_a_client_is_made_grants_nothing(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The verify job ends it in its own thread between the look-up of the account and the grant."""
+    made = _verified(world, key)
+    looked_up = made.further_on("gift-org")
+    world.named = ()
+    made.verify_further()
+    minted = len(world.gifts.mints())
+    monkeypatch.setattr(made, "further_on", lambda _owner: looked_up)
+    assert _code(made) == "repo_outside_account"
+    assert len(world.gifts.mints()) == minted
+
+
 def test_the_providers_own_installation_or_account_is_never_a_further_one(world: World, key: rsa.RSAPrivateKey) -> None:
     world.named = (Binding(INSTALLATION, 3003), Binding(7373, ACCOUNT_ID))
     made = _provider(world, key)
     made.verify()
     assert set(made.verify_further().values()) == {"further_same_as_primary"}
+    assert made.guard_of(INSTALLATION) is made.guard  # its one guard is never split
 
 
 def test_two_different_lists_end_every_further_installation(world: World, key: rsa.RSAPrivateKey) -> None:
@@ -300,6 +318,63 @@ def test_no_answer_keeps_it_until_its_verification_is_stale(world: World, key: r
     world.failing.clear()
     made.verify_further()
     assert _rest(reader, GIFT).data == {}
+
+
+@pytest.mark.parametrize("failing", ["gifts", "database", "repositories"])
+def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_soon(
+    world: World, key: rsa.RSAPrivateKey, failing: str
+) -> None:
+    """A first check without an answer never looks like GitHub's word that the further repositories are out of reach."""
+    world.failing.append(failing)
+    listed = ("GET", "/installation/repositories")
+    if failing == "repositories":
+        world.gifts.answers[listed] = (200, {"repositories": "no list"}, {})
+    made = _provider(world, key)
+    made.verify()
+    now = [0.0]
+    scope = Scope(TENANT, made.installed_repositories, pending=made.further_pending, clock=lambda: now[0])
+    scope.refresh_installed()
+    assert (scope.known, scope.reaches("dfxswiss/agent"), scope.reaches(GIFT)) == (True, True, False)
+    # the own account is decided, the further one is not
+    assert (scope.decides("DFXswiss/other"), scope.decides(GIFT)) == (True, False)
+    if failing == "repositories":
+        assert made.verify_further() == {7373: "invalid_answer"}
+    world.failing.clear()
+    world.gifts.answers.clear()
+    if failing == "gifts":
+        made.verify_further()  # the job was first; the scope still asks again for itself
+    now[0] += INSTALLED_RETRY_SECONDS
+    scope.refresh_installed()
+    assert (scope.reaches(GIFT), scope.decides(GIFT), scope.decides("nobody/site")) == (True, True, True)
+
+
+def test_a_refusal_of_the_own_binding_during_the_check_gives_no_answer(world: World, key: rsa.RSAPrivateKey) -> None:
+    bindings = Bindings()
+    made = _provider(world, key, bindings)
+    made.verify()
+    kept = bindings.bound.pop((TENANT, APP_ID))
+    answer = world.gifts.handler
+
+    def refused_meanwhile(request: httpx.Request) -> httpx.Response:
+        with pytest.raises(DfxAppError, match="org_not_bound"):
+            made.verify()
+        return answer(request)
+
+    world.gifts.handler = refused_meanwhile  # type: ignore[method-assign]
+    with pytest.raises(DfxAppError, match="org_not_bound"):
+        made.verify_further()
+    bindings.bound[(TENANT, APP_ID)] = kept
+    made.verify()
+    bindings.bound.pop((TENANT, APP_ID))
+    assert made.installed_repositories() is None
+    assert made.further_pending()
+    del world.gifts.handler
+    bindings.bound[(TENANT, APP_ID)] = kept
+    made.verify()
+    installed = made.installed_repositories()
+    assert installed is not None
+    assert GIFT in installed
+    assert not made.further_pending()
 
 
 def test_a_refusal_of_the_organizations_binding_ends_them_all_and_they_come_back_with_it(
@@ -343,6 +418,50 @@ def test_a_rate_limit_of_the_further_account_holds_it_alone(
     world.own.clock[0] += 121
     world.gifts.answers.clear()
     assert _rest(reader, GIFT).data == {}
+
+
+def test_the_guard_and_the_meter_of_a_repository_are_those_of_its_installation(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    made = _verified(world, key)
+    reader, tokens = _reader(world, made), HubTokens(lambda: made)
+    assert reader.guard_on("Gift-Org/shop") is made.guard_of(7373) is not made.guard
+    assert tokens.meter_identity_on("Gift-Org/shop") == hub_meter.identity_of(7373)
+    # the provider's own account, and one no installation is on
+    for repo in ("DFXswiss/agent", "nobody/site"):
+        assert reader.guard_on(repo) is made.guard
+        assert tokens.meter_identity_on(repo) == made.meter_identity
+    assert HubTokens(lambda: None).meter_identity_on(GIFT) is None
+
+
+def test_the_guard_and_the_meter_are_answered_while_github_is_asked(world: World, key: rsa.RSAPrivateKey) -> None:
+    """The pull reader asks for the guard inside its transaction: it never waits for the provider's lock, which another
+    thread holds during its requests to GitHub (`verify`)."""
+    made = _verified(world, key)
+    reader, tokens = _reader(world, made), HubTokens(lambda: made)
+    asked, answered = threading.Event(), threading.Event()
+    handler = world.own.handler
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        asked.set()
+        assert answered.wait(30)
+        return handler(request)
+
+    world.own.handler = slow  # type: ignore[method-assign]
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        verifying = threads.submit(made.verify)
+        try:
+            assert asked.wait(30)
+            repos = (GIFT, "DFXswiss/agent")
+            guards = threads.submit(lambda: [reader.guard_on(repo) for repo in repos]).result(timeout=10)
+            meters = threads.submit(lambda: [tokens.meter_identity_on(repo) for repo in repos]).result(timeout=10)
+            assert not verifying.done()
+        finally:
+            answered.set()
+        verifying.result(timeout=30)
+    assert guards[0] is made.guard_of(7373) is not made.guard
+    assert guards[1] is made.guard
+    assert meters == [hub_meter.identity_of(7373), made.meter_identity]
 
 
 def test_a_graphql_limit_and_reading_of_the_further_account_go_to_its_own_guard(
