@@ -25,6 +25,11 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   (`credit_exhausted`) close the browser session with that reason; the VM is deleted with it, shielded from
   cancellation (a failed Lima deletion stays `deleting` for the sweep). A restart deletes the VMs but keeps the rows.
 
+- **a person on the screen** (`person`, ADR-106 section 4a): from the offer of the screen until the connection ended,
+  the idle pass leaves the browser open, every action of the session answers `ok: false` with `PERSON_ERROR` and
+  `browser.close` fails with it, so the session and the person never act at the same time. The end of the session, of
+  its task or of the credit still closes the browser.
+
 Calls of one session are serialised (one browser, one page); the teardowns do not wait for a running call.
 Log lines `runner.browser opened|restarted|closed|lost ...`.
 """
@@ -32,11 +37,12 @@ Log lines `runner.browser opened|restarted|closed|lost ...`.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import secrets
 import tarfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -94,6 +100,10 @@ FAILED_ERROR = "The browser did not answer as expected."
 BROKEN_ERROR = "The action did not complete on the runner."
 TIMEOUT_ERROR = "timeout"
 CLOSED_TEXT = "The browser session was closed. Try again."
+PERSON_ERROR = (
+    "A person has taken over the screen of this browser, so the action did not run. Wait and try again: the browser "
+    "stays open until the person is done."
+)
 BLANK = "about:blank"
 MASK = "••••"
 CALL_TIMEOUT = 27.0
@@ -209,6 +219,8 @@ class Browsers:
     live: Any = None
     """The live picture (`browser_live.LiveStreams`; stopped when a browser session closes or loses its VM)."""
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    persons: dict[str, int] = field(default_factory=dict)
+    """The sessions whose browser's screen a person has now, with the number of connections (`person`)."""
 
     @property
     def db(self) -> Any:
@@ -232,6 +244,27 @@ class Browsers:
     def _stop_live(self, session_id: str) -> None:
         if self.live is not None:
             self.live.stop(session_id)
+
+    @contextlib.asynccontextmanager
+    async def person(self, session_id: str) -> AsyncIterator[None]:
+        """A person has the screen of the session's browser (module docstring). An action that runs now ends first; the
+        idle time starts again at the end."""
+        async with self._lock(session_id):
+            self.persons[session_id] = self.persons.get(session_id, 0) + 1
+        try:
+            yield
+        finally:
+            try:  # before the hold goes, so no idle pass sees the old time in between
+                row = await rows.open_of(self.db, session_id)
+                if row is not None:
+                    await rows.update(self.db, row.browser_id, last_call_at=self.now())
+            finally:
+                left = self.persons[session_id] - 1
+                if left:
+                    self.persons[session_id] = left
+                else:
+                    del self.persons[session_id]
+                self._prune(session_id)
 
     # -- executors ---------------------------------------------------------------------------------------------
 
@@ -298,6 +331,8 @@ class Browsers:
         session = ctx.session
         async with self._lock(session.id):
             row = await rows.open_of(self.db, session.id)
+            if row is not None and session.id in self.persons:
+                raise OperationFailed("upstream_error", message=PERSON_ERROR)
             closed = None if row is None else await self._close(row, "browser_closed")
             last = closed or await rows.last_of(self.db, session.id)
         self._prune(session.id)
@@ -417,6 +452,8 @@ class Browsers:
         request = dict(arguments)
         file: dict[str, Any] | None = None
         try:
+            if session.id in self.persons:
+                raise _Failed(PERSON_ERROR)
             if tool == "browser_navigate" and "query" in request:
                 request["url"] = self._search(str(request.pop("query")))
             if restarted and not (tool == "browser_navigate" and "url" in request):
@@ -743,15 +780,17 @@ class Browsers:
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now is skipped. Then browser VMs no open browser session refers to go (`sweep`). Nothing while the volume
-        of the slot homes is away (`WorkVms.volume_away`): a deletion would count as done and mark the VM deleted
-        while its disk stays; the next round closes them."""
+        runs now or whose screen a person has is skipped. Then browser VMs no open browser session refers to go
+        (`sweep`). Nothing while the volume of the slot homes is away (`WorkVms.volume_away`): a deletion would count
+        as done and mark the VM deleted while its disk stays; the next round closes them."""
         if await self.workvms.volume_away():
             return []
         now = self.now()
         closed = await self._close_all(
             "browser_idle",
-            lambda row: now - row.last_call_at >= timedelta(seconds=row.idle_seconds),
+            lambda row: (
+                row.session_id not in self.persons and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
+            ),
             wait=False,
         )
         await self.sweep()

@@ -97,6 +97,12 @@ same way: the row of a refused piece, and the row that names every accepted piec
 sweep that writes it finds the lock held (`agent_hub.audit.pieces.write_ended`). The commit of the object writes its own
 row in its transaction as before.
 
+So do the write log's first rows of the central admission of a VM start and of a placed test run's report and cancel
+(ADR-1191 V23 and V66; `WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and
+`.../cancel`, the check widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of
+their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
+work start the hub judges still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
 """
@@ -182,6 +188,13 @@ MEASURING_ROUTES = (
 )
 """The routes of the VMs of a measuring run, whose write log rows wait here (ADR-2852; `agent_hub.measuring.routes`,
 migration `20261226190500_audit_wait_measuring`); they write no row of their own."""
+WORK_START_ROUTES = (
+    ("POST", "/v1/device/work-start"),
+    ("POST", "/v1/device/run-placements/report"),
+    ("POST", "/v1/device/run-placements/cancel"),
+)
+"""The central admission of a VM start and the report and cancel of a placed test run, whose write log rows wait here
+(ADR-1191 V23 and V66; migration `20261226103900_audit_wait_work_start`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -193,6 +206,7 @@ ROUTES = (
     RELEASE_ROUTE,
     *PIECE_ROUTES,
     *MEASURING_ROUTES,
+    *WORK_START_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""
