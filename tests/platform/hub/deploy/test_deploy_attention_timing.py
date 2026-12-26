@@ -5,23 +5,26 @@ Volume (synthetic): 20,000 other organizations with one workgroup each and 100,0
 the targets have an open proposal with ten asked people each (100,000 attention records, each person an active member
 with an unrevoked access, so the job ends none of them), the other 90,000 an expired one (200,000 entries in all);
 100,000 task attention records of other organizations; and in the scene's organization 20,000 task attention records
-and 200 deploy records of the measured reader.
+and 12,000 deploy records of the measured reader, more than the list's `total` counts (`attention.MINE_TOTAL_MAX`),
+over 400 workgroups the reader reads beside the scene's own.
 
 Measured around the hub app's whole ASGI stack (`Timer` of `tests/platform/hub/auth/test_approval_passkeys_timing.py`,
-ADR-1191 section 2), `CALLS` calls each after the warm ones: `GET /v1/orgs/{org}/deploy-attention` (the first page and a
-later one), `GET /v1/orgs/{org}/attention/summary` (with the count of the deploy records) and
-`GET /v1/me/attention/summary` (the same counters for every org of the caller, the violation V14), the two device
-writes that derive a target's records (`POST .../proposals`, `PUT .../status`), and the two member writes that derive
-them since #1925 (`PUT .../ask` and `POST .../retire` of a target with an open request). The job `deploy.attention` is
-held to the same bound per statement: the three statements of its look for due targets (`attention.due`:
-`_EXPIRED`, `_OPEN` and one page of `_LOST_PAGE`) and the derivation of one target whose ten records stand
-(`attention.refresh`), each timed `CALLS` times in a transaction rolled back. Every one of them stays below 100 ms,
-and the suite's statement guard holds every statement to the same bound.
+ADR-1191 section 2), `CALLS` calls each after the warm ones: `GET /v1/orgs/{org}/deploy-attention` (the first page, a
+later one, the last one with `LAST` records left, and the list of a member without a record),
+`GET /v1/orgs/{org}/attention/summary` (with the count of the deploy records) and `GET /v1/me/attention/summary` (the
+same counters for every org of the caller, the violation V14), the two device writes that derive a target's records
+(`POST .../proposals`, `PUT .../status`), and the two member writes that derive them since #1925 (`PUT .../ask` and
+`POST .../retire` of a target with an open request). The job `deploy.attention` is held to the same bound per
+statement: the three statements of its look for due targets (`attention.due`: `_EXPIRED`, `_OPEN` and one page of
+`_LOST_PAGE`) and the derivation of one target whose ten records stand (`attention.refresh`), each timed `CALLS` times
+in a transaction rolled back. Every one of them stays below 100 ms, and the suite's statement guard holds every
+statement to the same bound.
 """
 
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -31,6 +34,7 @@ import pytest
 from agent_hub.crypto.encoding import canonical
 from agent_hub.crypto.ids import uuid7
 from agent_hub.deploy import attention, entries
+from agent_hub.device.tasks import encode_cursor
 from agent_hub.http import limits
 from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
@@ -44,7 +48,9 @@ OPEN = 10_000
 ASKED = 10
 TASKS = 100_000
 OWN_TASKS = 20_000
-OWN_DEPLOYS = 200
+OWN_DEPLOYS = 12_000
+OWN_WORKGROUPS = 400
+LAST = 5
 VOLUME = """
 CREATE TEMP TABLE seed_org AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS wg, k
 FROM generate_series(1, %(orgs)s) AS k;
@@ -84,8 +90,13 @@ SELECT gen_random_uuid(), %(org)s, %(wg)s, CASE WHEN i %% 10 = 0 THEN %(reader)s
   (ARRAY['needs_decision','blocked','working','done'])[1 + i %% 4], 'question',
   %(now)s - make_interval(mins => i %% 5000), 1, 0, 0, %(now)s
 FROM generate_series(1, %(own_tasks)s) AS i;
+INSERT INTO hub.wg (id, org_id, is_default, created_seq)
+SELECT own, %(org)s, false, 1 FROM unnest(%(own_wgs)s::uuid[]) own;
+INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
+SELECT own, %(reader)s, 'read', 1 FROM unnest(%(own_wgs)s::uuid[]) own;
 INSERT INTO hub.deploy_attention (target_id, user_id, org_id, wg_id, request, not_after, since)
-SELECT own.target, %(reader)s, %(org)s, %(wg)s, md5(i::text) || md5((i + 1)::text),
+SELECT own.target, %(reader)s, %(org)s, (%(own_wgs)s::uuid[])[1 + i %% cardinality(%(own_wgs)s::uuid[])],
+  md5(i::text) || md5((i + 1)::text),
   %(now)s + interval '20 hours', %(now)s - make_interval(secs => i::integer)
 FROM unnest(%(own_targets)s::uuid[]) WITH ORDINALITY AS own(target, i);
 ANALYZE hub.wg, hub.org_member, hub.wg_access, hub.deploy_target, hub.deploy_entry, hub.deploy_attention,
@@ -152,6 +163,30 @@ def member_writes(bench: Desk, target: str, state: dict[str, Any]) -> tuple[Any,
     return ask, retire, retire_reset
 
 
+def edge_pages(bench: Desk, values: dict[str, Any]) -> dict[str, Any]:
+    """The list's calls that find few records in the whole volume, each with its rows and its total checked: the last
+    page of the measured reader (`VOLUME` lets the record of the n-th own target wait n seconds, the longest first), and
+    the list of a member no request asks. Both stand before the writes, which add records of these two people."""
+    scene, path = bench.desk.scene, f"/v1/orgs/{values['org']}/deploy-attention"
+    cursor = encode_cursor(values["now"] - timedelta(seconds=LAST + 1), values["own_targets"][LAST])
+
+    def last_page() -> Any:
+        found = ok(scene.reader.browser.get(path, params={"limit": "100", "before": cursor}))
+        assert (len(found["items"]), found["next_before"]) == (LAST, None)
+        assert found["total"] == attention.MINE_TOTAL_MAX + 1  # the total counts the whole list
+        return found
+
+    def nothing() -> Any:
+        found = ok(scene.writer.browser.get(path, params={"limit": "100"}))
+        assert (found["items"], found["next_before"], found["total"]) == ([], None, 0)
+        return found
+
+    return {
+        "GET /v1/orgs/{org}/deploy-attention (the last page)": last_page,
+        "GET /v1/orgs/{org}/deploy-attention (without a record)": nothing,
+    }
+
+
 @pytest.mark.timing
 def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
     bench: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
@@ -171,6 +206,7 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
         "asked": ASKED,
         "tasks": TASKS,
         "own_tasks": OWN_TASKS,
+        "own_wgs": [uuid7() for _ in range(OWN_WORKGROUPS)],
         "own_targets": [uuid7() for _ in range(OWN_DEPLOYS)],
         "org": scene.org,
         "wg": bench.wg,
@@ -189,6 +225,7 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
 
     def later_page() -> Any:
         first = ok(scene.reader.browser.get(f"/v1/orgs/{org}/deploy-attention", params={"limit": "50"}))
+        assert first["total"] == attention.MINE_TOTAL_MAX + 1  # the measured count runs to its bound
         state["cursor"] = first["next_before"]
 
     def entry_reset(kind: str) -> Any:
@@ -199,6 +236,7 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
 
     ask, retire, retire_reset = member_writes(bench, target, state)
     timed.routes = {
+        **edge_pages(bench, values),
         "GET /v1/orgs/{org}/deploy-attention": lambda: ok(
             scene.reader.browser.get(f"/v1/orgs/{org}/deploy-attention", params={"limit": "100"})
         ),

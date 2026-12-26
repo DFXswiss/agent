@@ -982,6 +982,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks",
+      "group": "read"
+    },
+    {
       "action": "read.org.tasks.counts",
       "group": "read"
     },

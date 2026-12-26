@@ -4623,6 +4623,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/tasks",
+      "name": "orgs-tasks",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks.request.json",
+      "response": "api/orgs-tasks.response.json",
+      "read_resource": "org.tasks",
+      "streaming": false,
+      "owner": "org-tasks-list"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/tasks/counts",
       "name": "orgs-tasks-counts",
       "section": "4.6",

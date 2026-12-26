@@ -1023,6 +1023,8 @@ GET /v1/orgs/{org}/task-handling,1.8,2026-12-26T11:11:07.391Z,
 
 PUT /v1/orgs/{org}/task-handling,2.6,2026-12-26T09:30:18.412Z,
 
+GET /v1/orgs/{org}/tasks,0,0,
+
 GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
 GET /v1/orgs/{org}/tasks/counts/status,3.0,2026-12-26T11:03:24.363Z,

@@ -1294,9 +1294,19 @@ Both routes take `people=1` (only while the feature `work_management` is on; any
 (`agent_hub.tasks.people`) - over the same workgroups and filters, `active` those of them in state `starting` or
 `working`; the most open tasks first, at most 200 people (`complete` false beyond; contracts/changes/TASKS-BY-PERSON.md).
 
+**The tasks of an organization in one list (contracts/changes/org-tasks-list.md).**
+`GET /v1/orgs/{org}/tasks` (org:member, audit read `read.org.tasks`) `?wg=&state=&status=&urgency=&assignee=&topic=&overview=&situation=&work_state=&done_today=&mine=&query=&tz=&before=&limit=` → `{tasks, readers?, next_before, total}`.
+It lists the tasks of every workgroup of the organization the caller reads, or of the readable ones `wg` names (repeated, 1-100 IDs; an unreadable one `404`, more or a malformed ID `400 request_invalid` `/wg`).
+The order is the latest activity, then the task ID, both descending; it is the only one, so the route takes no `order`, and a `query` with an order is `400 request_invalid` `/query/order`.
+The filters, `limit` (1-200, default 50), `before`, the rows and `readers` are those of `GET /v1/workgroups/{wg}/tasks`; `query` and `tz` are parameters only while the feature `work_management` is on.
+`total` is the number of tasks the filters leave in all listed workgroups, not only on the page or after it, from the statement of the rows; the hub counts at most 10001, so 10001 means more than 10000.
+Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so the later pages do not hold it, also when no page showed it yet; `total` may change between two pages, and a fresh first page shows the list as it is now.
+A task and its number appear only for a workgroup the caller reads; a caller who reads none gets an empty list with `total` 0.
+A client that shows the first tasks beside other content reads them here with a small `limit` and links to the whole list with `total`, instead of reading a page of every workgroup and merging them.
+
 **The query language (ADR-906 §6, work package WM-10; only while the feature `work_management` is on).**
-`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` take `query`, the hub
-part of a query: the JSON text (2–8192 characters) of a `query_tree` (`contracts/api/objects.json`)
+`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
+`GET /v1/me/tasks/counts` take `query`, the hub part of a query: the JSON text (2–8192 characters) of a `query_tree` (`contracts/api/objects.json`)
 `{where?, order?}`.
 The hub never receives the text of a query or a name: the client parses the text, resolves every
 name to its ID through the sealed profiles and sends the part over values the hub holds in clear; the rest it
@@ -1367,7 +1377,7 @@ task without a value after those with one in either direction, then the task ID 
 that order (a cursor of another order is `/before`, and so is every text that is no cursor the hub wrote: more than
 256 characters, no base64url, no JSON, or JSON of another shape than `{id, k, o}` with an ID, the key values of the
 order and its mark - the shape is checked before anything of it is used).
-A counter request with an `order` is refused (`/query/order`).
+A counter request with an `order` is refused (`/query/order`), and so is one of `GET /v1/orgs/{org}/tasks`, whose order is fixed.
 The counters also take `group`, one of `workgroup`, `topic`, `status`, `priority`, `assignee`, `reporter`, `state`:
 the answer then holds `groups {field, values:[{value, count}], complete}`, the tasks `total` counts per value of that
 field (an ID or a code, null for the tasks without a value) from the same statement as the counters, the largest
@@ -1425,7 +1435,7 @@ Each entry of `people` (`people=1`) also names `by_work_state`: the person's tas
 The list takes `done_today=<zone>` (`UTC` or a region's zone, the form of `tz`; also while `work_management` is off): only the tasks closed at or after the start of the reader's day in that zone (`agent_hub.tasks.read.DONE_SINCE_SQL`), exactly the tasks `done_today` counts for a counters request in the same zone; another value is `400 request_invalid` `/done_today`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
-`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
+`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
 `GET /v1/me/tasks/counts` take `mine=0|1` (the form of `…/attention`; any other value is `400 request_invalid`
 `/mine`).
 `mine=1` keeps, and counts, only the tasks the caller created or is assigned to: the task's `owner_id` or
@@ -1433,7 +1443,7 @@ its `assignee_id` is the caller or an agent account of the caller.
 It combines with every other filter and order, and
 the counters keep their facets.
 The caller is the authenticated principal of the request, for an agent its user; the
-query names no person, so it selects nobody else's tasks, and the rights of the three routes are unchanged – it only
+query names no person, so it selects nobody else's tasks, and the rights of the four routes are unchanged – it only
 narrows what the caller reads anyway.
 The web client's "My tasks" and the agent tool's `task overview --mine` are this
 filter; neither works out from a row whose task it is.
@@ -5232,7 +5242,10 @@ A record whose person no longer reads the workgroup is neither listed nor counte
 
 - Endpoint: `GET /v1/orgs/{org}/deploy-attention?before&limit`
   - Auth, right: browser, `org:member` (read resource `org.deploy_attention`)
-  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
+  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before, total}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`)
+  - `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
+  - `total` is the number of these records, not only on the page or after it, counted by the hub in the statement of the page; it is counted up to 10001, so 10001 means more than 10000
+  - Each page is a read of its own: `total` may change between two pages, and a target with a newer request stands at the end of the list, so a later page may name it again with that request
 
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
 The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.

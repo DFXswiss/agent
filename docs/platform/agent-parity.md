@@ -1800,6 +1800,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: attention-view, home-overview
 - Route: `GET /v1/orgs/{org}/deploy-attention`
   - Actions: deploy-pending
+- Route: `GET /v1/orgs/{org}/tasks`
+  - Actions: tasks-overview, tasks-dashboard
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `POST /v1/orgs/{org}/milestones`

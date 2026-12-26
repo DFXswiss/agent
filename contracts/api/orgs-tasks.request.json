@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/orgs-tasks.request.json",
+  "title": "GET /v1/orgs/{org}/tasks request",
+  "description": "query parameters: the filters of GET /v1/workgroups/{wg}/tasks over every readable workgroup of the organization, or over the ones wg names; the list has one order, last_activity_at DESC and then the task ID DESC, so it takes no order",
+  "type": "object",
+  "properties": {
+    "wg": {
+      "type": "array",
+      "description": "repeated: only these workgroups, each readable by the caller in this organization (else 404 not_found); absent: every readable one",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 100
+    },
+    "state": {
+      "$ref": "../common.json#/$defs/task_state"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "status": {
+      "$ref": "../common.json#/$defs/task_status",
+      "description": "only tasks with this status (ADR-107 section 5)"
+    },
+    "urgency": {
+      "$ref": "../common.json#/$defs/task_urgency",
+      "description": "only tasks with this urgency (ADR-107 section 5)"
+    },
+    "assignee": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "const": "none"
+        }
+      ],
+      "description": "only tasks of this person, or none: only tasks without a person (ADR-107 section 5)"
+    },
+    "topic": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "const": "none"
+        }
+      ],
+      "description": "only tasks of this topic, or none: only tasks without a topic (ADR-107 section 5)"
+    },
+    "overview": {
+      "type": "string",
+      "enum": [
+        "working",
+        "waiting",
+        "no_agent"
+      ],
+      "description": "only the open tasks of one overview of the start page, read from their attention record (agent_hub.attention.derive.OVERVIEW: working = category working, waiting = needs_decision, no_agent = blocked and done without done/closed; ADR-108 section 1)"
+    },
+    "situation": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "person",
+        "merge",
+        "decision",
+        "stuck",
+        "paused",
+        "result",
+        "todo",
+        "working"
+      ],
+      "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
+    },
+    "work_state": {
+      "type": "string",
+      "enum": [
+        "merge",
+        "waiting",
+        "working",
+        "noagent",
+        "done"
+      ],
+      "description": "contracts/changes/DFX-WORK-STATES.md: only the tasks of one task state of the design DFX Work, read from their attention record (agent_hub.attention.derive.work_state_of): the same tasks by_work_state of the counters counts"
+    },
+    "done_today": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "contracts/changes/DFX-WORK-STATES.md (\"Finished today\"): a time zone in the form of tz - only the closed tasks closed at or after the start of the reader's day in that zone (their attention record entered done/closed then), the same tasks done_today of the counters counts for a request in the same zone (UTC: a counters request without tz); beyond this pattern the hub checks that the zone database lists the name (400 request_invalid /done_today otherwise); a parameter also while the feature work_management is off, independent of tz"
+    },
+    "mine": {
+      "type": "string",
+      "enum": [
+        "0",
+        "1"
+      ],
+      "description": "1: only the tasks the caller created or is assigned to (\"My tasks\", contracts/changes/MY-TASKS.md): the task's owner or its person is the caller or an agent account of the caller; the caller is the authenticated principal of the request (an agent: its user), the query names no person"
+    },
+    "query": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 8192,
+      "description": "query parameter text: the hub part of a query of the query language (ADR-906 section 6) as the JSON text of a query_tree (objects.json#/$defs/query_tree), one more filter beside the others; only while the feature work_management is on (refused like an unknown parameter otherwise); a tree with an order is refused (400 request_invalid /query/order), this list has its own"
+    },
+    "tz": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "query parameter text: the reader's time zone - UTC, or the name of a zone of a region of the zone database (Europe/Zurich, Etc/GMT+2); beyond this pattern the hub checks that the zone database lists the name (400 request_invalid /tz otherwise); the days of a query are the days of this zone, UTC without it (ADR-906 section 12, invariant 15); only while the feature work_management is on"
+    }
+  },
+  "additionalProperties": false
+}

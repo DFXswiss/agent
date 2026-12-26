@@ -835,11 +835,11 @@ def test_a_zone_is_asked_against_the_list_of_names_not_the_file_system(monkeypat
 
 def test_the_tools_rules_are_the_hubs_rules_in_the_contract() -> None:
     """What a pattern of the contract can state of a value, it states, and the tool's rule is that pattern: the
-    zone name of `tz` in the three request schemas, a duration, the bounds of an integer."""
+    zone name of `tz` in the four request schemas, a duration, the bounds of an integer."""
     api = CONTRACTS / "api"
     patterns = {
         json.loads((api / f"{name}.request.json").read_text(encoding="utf-8"))["properties"]["tz"]["pattern"]
-        for name in ("workgroup-tasks", "orgs-tasks-counts", "me-tasks-counts")
+        for name in ("workgroup-tasks", "orgs-tasks", "orgs-tasks-counts", "me-tasks-counts")
     }
     assert patterns == {f"^({querydays.UTC_NAME}|{querydays.ZONE_RE.pattern})$"}
     objects = json.loads((api / "objects.json").read_text(encoding="utf-8"))["$defs"]

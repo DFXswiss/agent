@@ -293,6 +293,7 @@ BOUNDS: dict[str, str] = {
     # ADR-1811: a page of members after `after` (`limit` at most agent_hub.orgs.access.PAGE_MAX, 200), the stored totals
     "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
+    "/v1/orgs/{org}/tasks": "paged",  # `before` and `limit`; its `total` counts at most `read.ORG_TOTAL_MAX` + 1
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
     # ADR-108 section 1b: the job and the readable workgroups of the org (`agent_hub.tasks.kept.WORKGROUPS_MAX`)
     "/v1/orgs/{org}/tasks/counts/status": "capped:1000",

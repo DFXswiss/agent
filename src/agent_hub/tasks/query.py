@@ -5,8 +5,8 @@ per value of a hub field.
 The hub never sees the text of a query: names are sealed, so the client parses the text, resolves every name to its
 ID through the sealed profiles and sends the hub the part the hub can evaluate (ADR-046: the hub evaluates only what
 it holds in clear). That part is the query parameter `query` of `GET /v1/workgroups/{wg}/tasks`,
-`GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`, the JSON text of a `query_tree`
-(`contracts/api/objects.json`):
+`GET /v1/orgs/{org}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`, the JSON text of a
+`query_tree` (`contracts/api/objects.json`):
 
     {"where": <node>, "order": [{"field": <name>, "dir": "asc" | "desc"}, …]}
 

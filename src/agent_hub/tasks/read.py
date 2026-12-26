@@ -19,6 +19,8 @@
   tasks closed at or after an instant (the route's `done_today`: the tasks `done_today` counts). Every row carries
   its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
   the backfill has not derived one), so a list never guesses a row's state from its filter.
+- `list_org_tasks(org, wgs)`: the tasks of several workgroups of one organization in one list, by the latest activity,
+  with the same filters and the bounded `total` of the tasks they leave (`GET /v1/orgs/{org}/tasks`).
 - `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
   (ADR-108 section 1), per task state of the design DFX Work (`agent_hub.attention.derive.WORK_STATES`) and the tasks
   closed since the start of the reader's day (`done_today`, "Finished today").
@@ -43,7 +45,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -95,6 +97,7 @@ Condition = tuple[list[str], list[Any]]
 NO_CONDITION: Condition = ([], [])
 JoinedCondition = tuple[list[str], list[Any], list[str]]
 """Conditions with their parameters and the joins after `hub.task t` they read (`query.joined_condition`)."""
+NO_JOINED_CONDITION: JoinedCondition = ([], [], [])
 COUNTED_SOURCES = {query_fields.ATTENTION[0]: query_fields.ATTENTION_CODES}
 """The derived sources the counters' statement holds itself (`query.joined_condition`, `provided`): it joins the
 attention record of each task as `a` (`_counted`), so `overview` and `situation` are read from that join."""
@@ -117,6 +120,9 @@ today"): its record is `done/closed` and entered it then (a closed task's `since
 `task_attention_wg` (a record carries its task's workgroup, which never changes), as one value of the statement: a
 reused connection runs the prepared statement with its generic plan, and an `EXISTS` per task there walked every
 task of the workgroup (19.6 ms at 40,000 tasks against 0.3 ms this way; inventory M56, ADR-1191)."""
+DONE_SINCE_ORG_SQL = DONE_SINCE_SQL.replace("a.wg_id = %s", "a.org_id = %s")
+"""`DONE_SINCE_SQL` for the list of an organization (`list_org_tasks`), on the index `task_attention_list`; the list's
+own condition keeps the workgroups the caller reads."""
 
 
 _AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
@@ -327,6 +333,71 @@ def list_tasks(
     return {
         "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
         "next_before": encode_cursor(page[-1][at_index], page[-1][0]) if len(found) > limit else None,
+    }
+
+
+ORG_TOTAL_MAX = 10_000
+"""The largest total `list_org_tasks` answers exactly; one more means more than it (`tests/platform/fixed_limits.json`,
+as `agent_hub.automation.store.RUNS_TOTAL_MAX`)."""
+
+
+def list_org_tasks(
+    connection: Connection,
+    org: UUID,
+    wgs: list[UUID],
+    *,
+    state: str | None,
+    before: str | None,
+    limit: int,
+    ticket: TicketFilter,
+    joined: JoinedCondition = NO_JOINED_CONDITION,
+) -> dict[str, Any]:
+    """The tasks of the workgroups `wgs` of the organization in one list, by the latest activity, then the ID (both
+    descending), and `total`, the tasks the filters leave in all of them, not only behind the cursor, counted up to
+    `ORG_TOTAL_MAX` + 1. The caller checked that the user reads each of `wgs`. `joined` is the condition of a query's
+    hub part with the derived sources the statement joins (`agent_hub.tasks.query.joined_condition`), as the counters
+    read it.
+
+    Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so
+    the later pages do not hold it, also when no page showed it yet, and `total` is counted again.
+
+    One statement: the matching tasks are read once, as IDs with their activity, for the total and for the page, and
+    only the tasks of the page get their columns (ADR-1191). It is planned for its own values (`prepare=False`): the
+    generic plan of a prepared statement knows neither how many workgroups the caller reads nor what a filter leaves."""
+    clauses_of, params_of, joins = joined
+    clauses = ["t.wg_id = ANY(%s)", *clauses_of]
+    params: list[Any] = [wgs, *params_of]
+    if state is not None:
+        clauses.append("t.state = %s")
+        params.append(state)
+    more, values = replace(ticket, closed_since=None).clauses()
+    clauses += more
+    params += values
+    if ticket.closed_since is not None:
+        clauses.append(DONE_SINCE_ORG_SQL)
+        params += [org, DONE, CLOSED, ticket.closed_since]
+    attention = " LEFT JOIN hub.task_attention a ON a.task_id = t.id" if joins else ""
+    source = f"hub.task t{attention}{''.join(f' {join}' for join in joins)}"
+    after = ""
+    if before is not None:
+        after = " WHERE (m.at, m.id) < (%s, %s)"
+        params += decode_cursor(before)
+    found = connection.execute(
+        f"WITH matched AS MATERIALIZED (SELECT t.id, t.last_activity_at AS at FROM {source} WHERE"
+        f" {' AND '.join(clauses)}), page AS MATERIALIZED (SELECT m.id, m.at FROM matched m{after}"
+        " ORDER BY m.at DESC, m.id DESC LIMIT %s), counted AS (SELECT count(*) AS total FROM"
+        f" (SELECT 1 FROM matched LIMIT %s) c) SELECT counted.total, page.at, {rows.task_columns('pl')} FROM counted"
+        f" LEFT JOIN page ON true LEFT JOIN hub.task t ON t.id = page.id {rows.pr_links_join('page', 'pl')}"
+        " ORDER BY page.at DESC, page.id DESC",
+        [*params, limit + 1, ORG_TOTAL_MAX + 1],
+        prepare=False,
+    ).fetchall()
+    listed = [row[1:] for row in found if row[1] is not None]  # a page without a task is one row with the total alone
+    page = listed[:limit]
+    return {
+        "tasks": with_attention(connection, [rows.task_row_json(row[1:]) for row in page]),
+        "next_before": encode_cursor(page[-1][0], page[-1][1]) if len(listed) > limit else None,
+        "total": found[0][0],
     }
 
 

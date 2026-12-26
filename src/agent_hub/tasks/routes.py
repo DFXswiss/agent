@@ -22,7 +22,8 @@ with `merged` it reports the review facts at the merged head, which may open an 
 `agent_hub.tasks.obligations`).
 Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links` and
 `DELETE /v1/tasks/{task}/links/{link}` (`agent_hub.tasks.links`); a captured task may come from a bulk import
-(`imported`, ADR-455 section 7). The counters of the task
+(`imported`, ADR-455 section 7). `GET /v1/orgs/{org}/tasks` lists the tasks of every workgroup of an org the caller
+reads in one list by the latest activity, with the total of its filters (`_org_list`). The counters of the task
 dashboard (ADR-108 section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the
 ones it leaves out (`GET /v1/me/tasks/counts?exclude_org=…`) or over the workgroups it chose (`?wg=…`), rule E-58:
 counted once by the hub; with `people=1` (while `work_management` is on) also the open tasks per responsible person
@@ -461,7 +462,8 @@ def _asked(query: str | None, tz: str | None, group: str | None = None) -> Asked
 
 
 def _counting(asked: Asked | None) -> Asked | None:
-    """`asked` of a counter route: a count has no order (`400 request_invalid` at `/query/order`)."""
+    """`asked` of a counter route or of the org's list: a count has no order, and that list has its own
+    (`400 request_invalid` at `/query/order`)."""
     if asked is not None and asked.sort:
         raise HubError("request_invalid", detail={"pointers": ["/query/order"]})
     return asked
@@ -481,13 +483,20 @@ def _list(
             options = {**options, "where": asked.where(user, options["now"], readable), "sort": asked.sort}
         with task_query.bounded(connection, asked is not None):
             body = read.list_tasks(connection, wg, **options)
-            if context.config.features.enabled(WORK_MANAGEMENT):
-                # what depends on the caller stands beside the rows, never in them (`agent_hub.tasks.reader`), for
-                # the reader's day of the request's `tz` (UTC without one)
-                day = reader.Reading(UTC if asked is None else asked.zone, options["now"])
-                tasks = [UUID(row["task_id"]) for row in body["tasks"]]
-                body["readers"] = reader.readers(connection, user, tasks, day)
-            return body
+            return _with_readers(context, connection, user, body, asked, now=options["now"])
+
+
+def _with_readers(
+    context: HubContext, connection: Any, user: UUID, body: dict[str, Any], asked: Asked | None, *, now: datetime
+) -> dict[str, Any]:
+    """`body`, a task list, with the `readers` of its rows while `work_management` is on: what depends on the caller
+    stands beside the rows, never in them (`agent_hub.tasks.reader`), for the reader's day of the request's `tz` (UTC
+    without one)."""
+    if context.config.features.enabled(WORK_MANAGEMENT):
+        day = reader.Reading(UTC if asked is None else asked.zone, now)
+        tasks = [UUID(row["task_id"]) for row in body["tasks"]]
+        body["readers"] = reader.readers(connection, user, tasks, day)
+    return body
 
 
 def _filter_id(value: str | None, pointer: str) -> UUID | str | None:
@@ -726,8 +735,8 @@ def _excluded(exclude_org: list[str] | None) -> set[UUID]:
 
 
 WG_MAX = 100
-"""The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, repeated): the workgroups a dashboard view chose,
-of one or several orgs (ADR-455 section 6)."""
+"""The workgroups one `GET /v1/me/tasks/counts` counts and one `GET /v1/orgs/{org}/tasks` lists at most (`wg`,
+repeated): the workgroups a dashboard view chose, of one or several orgs (ADR-455 section 6)."""
 
 
 def _chosen(wg: list[str] | None, excluded: set[UUID]) -> set[UUID] | None:
@@ -738,6 +747,93 @@ def _chosen(wg: list[str] | None, excluded: set[UUID]) -> set[UUID] | None:
     if len(wg) > WG_MAX or excluded:
         raise HubError("request_invalid", detail={"pointers": ["/wg"]})
     return {body_id(value, "/wg") for value in wg}
+
+
+def _org_limit(text: str | None) -> int:
+    """The `limit` of the org's list (`parse_count`), with its length bounded first: a text longer than the largest
+    number it may name is `400 request_invalid` like any other number out of bounds, before the conversion, which does
+    not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(read.LIST_MAX)):
+        raise HubError("request_invalid")
+    return parse_count(text, read.LIST_DEFAULT, 1, read.LIST_MAX)
+
+
+def _org_list(
+    context: HubContext,
+    user: UUID,
+    org: UUID,
+    *,
+    chosen: set[UUID] | None,
+    ticket: read.TicketFilter,
+    mine: bool,
+    asked: Asked | None,
+    now: datetime,
+    **options: Any,
+) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        readable = readable_workgroups(connection, org, user)
+        # a chosen workgroup the caller cannot read is not found, as on the counters' route of the org
+        if chosen is not None and not chosen <= set(readable):
+            raise HubError("not_found")
+        listed = readable if chosen is None else [wg for wg in readable if wg in chosen]
+        ticket = _own(connection, user, ticket, mine)
+        joined = read.NO_JOINED_CONDITION if asked is None else asked.joined(user, now, readable)
+        with task_query.bounded(connection, asked is not None):
+            body = read.list_org_tasks(connection, org, listed, ticket=ticket, joined=joined, **options)
+            return _with_readers(context, connection, user, body, asked, now=now)
+
+
+@router.get(
+    "/v1/orgs/{org}/tasks",
+    auth="browser",
+    right="org:member",
+    read_resource="org.tasks",
+    query_features=QUERY_PARAMETERS,
+)
+async def list_org_tasks(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    wg: Annotated[list[str] | None, Query()] = None,
+    state: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+    status: str | None = None,
+    urgency: str | None = None,
+    assignee: str | None = None,
+    topic: str | None = None,
+    overview: str | None = None,
+    situation: str | None = None,
+    work_state: str | None = None,
+    done_today: str | None = None,
+    mine: str | None = None,
+    query: str | None = None,
+    tz: str | None = None,
+) -> dict[str, Any]:
+    """The tasks of every workgroup of the org the caller reads, or of the readable ones `wg` names (repeated, at most
+    `WG_MAX`), in one list by the latest activity with the bounded `total` of its filters (`read.list_org_tasks`): a
+    client pages one list instead of merging one per workgroup. The filters are those of the list of one workgroup
+    (`list_tasks`); the list has this one order, so a `query` with an order is refused (`_counting`)."""
+    if state is not None and state not in TASK_STATES:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    now = context.clock()
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
+    work = functools.partial(
+        _org_list,
+        chosen=_chosen(wg, set()),
+        state=state,
+        before=before,
+        limit=_org_limit(limit),
+        ticket=dataclasses.replace(ticket, closed_since=_done_today(done_today, now)),
+        mine=_mine(mine),
+        asked=_counting(_asked(query, tz)),
+        now=now,
+    )
+    return await asyncio.to_thread(work, context, cast(UUID, principal.principal_id), path_id(org))
 
 
 def _counts_across(

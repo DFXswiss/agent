@@ -505,6 +505,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.main_agents",
         "read.org.session_starts",
         "read.org.people.agents",
+        "read.org.tasks",
         "read.org.tasks.counts",
         "read.org.tasks.counts.status",
         "read.org.audit",
