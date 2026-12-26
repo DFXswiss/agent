@@ -6,6 +6,8 @@ A pass is one platform prompt to the orchestrator's session (`delivery`). It is 
 - by an event: at once when a watched task goes idle, asks, fails or stops (`events`). A task another orchestrator leads
   wakes nobody; the next pass names it as one to report only.
 
+Both only for a user who watches at least one task: an orchestrator that was only created costs nothing.
+
 The schedule is the row `hub.orchestrator_passes` and no session keeps any of it, so a pause, a move, a release or a
 replaced session changes nothing. `jobs` looks every few seconds at the users whose pass may be due (`candidates`) and
 decides each in a transaction of its own (`step`).
@@ -16,6 +18,7 @@ decides each in a transaction of its own (`step`).
 |---|---|---|---|
 | `none` | no hosted orchestrator | | |
 | `paused` | the user paused the passes | | |
+| `stopped` | the user watches no task | `no_watched_task` | |
 | `held` | another orchestrator holds the claim | `claim_held` | its end |
 | `stopped` | the task is closed, or a person stopped the session | `task_closed`, `stopped_by_person` | |
 | `stopped` | credit or the cost bound is used up | `credit_exhausted`, `budget_exceeded` | |
@@ -26,9 +29,10 @@ decides each in a transaction of its own (`step`).
 | `scheduled` | otherwise | | |
 
 Only the holder of the claim runs passes: an ordered pass takes or renews the claim for the hosted orchestrator, a
-session that works renews it, and one that is stopped lets it expire. An open pass whose claim ended or changed hands is
-cancelled and its events are open again; after an expiry the next one waits `YIELD`, so another orchestrator can take
-over. A session that ended is placed again for an open pass by `agent_hub.monitorops.orchestrator`, with its bounds.
+session that works renews it, and one that is stopped lets it expire. An open pass whose claim ended or changed hands or
+whose user watches no task any more is cancelled and its events are open again; after an expiry the next one waits
+`YIELD`, so another orchestrator can take over. A session that ended is placed again for an open pass by
+`agent_hub.monitorops.orchestrator`, with its bounds.
 
 The global audit lock comes first, then the row, then the claim and the watched tasks; the routes keep the same order.
 """
@@ -62,7 +66,7 @@ AUDIT, CLAIM_AUDIT = "orchestration.pass", "orchestration.claim"
 SCHEDULE, EVENT = "schedule", "event"
 NONE, PAUSED, HELD, STOPPED, WAITING = "none", "paused", "held", "stopped", "waiting"
 RUNNING, ORDERED, SCHEDULED = "running", "ordered", "scheduled"
-SESSION_ENDED = "session_ended"
+SESSION_ENDED, NO_WATCHED_TASK = "session_ended", "no_watched_task"
 RESTING = ("idle", "suspended")
 """The states of a session that can take a pass."""
 
@@ -103,6 +107,8 @@ class Facts:
     stopped_by_person: bool = False
     held_up: tuple[str, datetime | None] | None = None
     """What keeps the session from any turn, quota or credit, and until when."""
+    watching: bool = False
+    """Whether the user watches a task; `working` and `waking` are about the watched ones."""
     working: bool = False
     waking: bool = False
 
@@ -115,7 +121,7 @@ class Standing:
     reason: str | None = None
     until: datetime | None = None
     next_at: datetime | None = None
-    """The earliest next pass, None while only a person, credit or a resume brings one."""
+    """The earliest next pass, None while only a person, credit, a resume or a watched task brings one."""
 
 
 # --- what is read ---------------------------------------------------------------------------------------------------
@@ -129,7 +135,7 @@ _SESSION = (
     " s.state_reason, a.category, a.reason FROM hub.session s LEFT JOIN hub.task_attention a ON a.task_id = s.task_id"
     " WHERE s.id = %s"
 )
-_WATCHED = f"SELECT {events.working('%(user)s')}, {events.waking('%(user)s')}"
+_WATCHED = f"SELECT {events.watching('%(user)s')}, {events.working('%(user)s')}, {events.waking('%(user)s')}"
 
 
 def read_row(connection: Connection, user: UUID, *, lock: bool = False) -> Row:
@@ -169,7 +175,8 @@ def read(connection: Connection, user: UUID, now: datetime, *, lock: bool = Fals
     found = hosted.view(connection, user, now)["orchestrator"]
     if found is None:
         return Facts(row, claim)
-    works, wakes = cast(tuple[Any, ...], connection.execute(_WATCHED, {"user": user, "now": now}).fetchone())
+    watched = connection.execute(_WATCHED, {"user": user, "now": now}).fetchone()
+    watches, works, wakes = cast(tuple[Any, ...], watched)
     status, named, agent = found["status"], found["session"], found["agent"]
     session = None if named is None else UUID(named["session_id"])
     state = None if named is None else named["state"]
@@ -186,6 +193,7 @@ def read(connection: Connection, user: UUID, now: datetime, *, lock: bool = Fals
         prompt_waiting=status["prompt_waiting"],
         stopped_by_person=ended and failover.held(connection, cast(UUID, session))[0],
         held_up=None if session is None else _held_up(connection, session, cast(str, state), now),
+        watching=bool(watches),
         working=bool(works),
         waking=bool(wakes),
     )
@@ -229,6 +237,8 @@ def standing(facts: Facts, now: datetime) -> Standing:
         return Standing(NONE)
     if facts.row.paused_at is not None:
         return Standing(PAUSED)
+    if not facts.watching:
+        return Standing(STOPPED, NO_WATCHED_TASK)
     due = _due(facts, now)
     if facts.claim is not None and facts.claim.holder != HOSTED:
         until = facts.claim.expires_at
@@ -315,7 +325,7 @@ def _lost(facts: Facts, found: Standing) -> str | None:
         return None
     if found.state in {NONE, PAUSED, HELD}:
         return "claim_held" if found.state == HELD else found.state
-    if found.reason in {"task_closed", "stopped_by_person"}:
+    if found.reason in {NO_WATCHED_TASK, "task_closed", "stopped_by_person"}:
         return found.reason
     return "claim_expired" if facts.claim is None else None
 
@@ -384,6 +394,7 @@ def resume(connection: Connection, user: UUID, now: datetime) -> bool:
 _CANDIDATES = (
     "SELECT h.user_id, p.pass_id IS NOT NULL OR (p.paused_at IS NULL"
     " AND (p.not_before IS NULL OR p.not_before <= %(now)s)"
+    f" AND {events.watching('h.user_id')}"
     " AND NOT EXISTS (SELECT 1 FROM hub.orchestrator_claim c WHERE c.user_id = h.user_id AND c.ended_at IS NULL"
     " AND c.expires_at > %(now)s AND c.holder_name <> 'hosted')"
     " AND (p.last_at IS NULL OR p.last_at <= %(quiet)s"

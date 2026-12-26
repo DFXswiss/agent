@@ -68,6 +68,11 @@ def led_by_other(task: str, user: str) -> str:
     )
 
 
+def watching(user: str) -> str:
+    """The SQL whether the user (`user`: SQL) watches a task: without one there is no pass at all."""
+    return f"EXISTS (SELECT 1 FROM hub.orchestrator_watch w WHERE w.user_id = {user} AND w.ended_at IS NULL)"
+
+
 def waking(user: str) -> str:
     """The SQL whether the user (`user`: SQL) has an open event of a task no other orchestrator leads."""
     return (

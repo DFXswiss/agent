@@ -46,6 +46,7 @@
         "claim_expired",
         "task_closed",
         "stopped_by_person",
+        "no_watched_task",
         "none"
       ]
     }

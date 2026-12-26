@@ -11,7 +11,8 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - The schedule lies in `hub.orchestrator_passes`, one row per user, and in no session.
 
 ## Who
-- Every user with a hosted orchestrator, until the user pauses the passes.
+- Every user with a hosted orchestrator who watches at least one task (`mission watch add`), until the user pauses the passes.
+- Without a watched task neither the schedule nor an event starts a pass, and an open one is cancelled (`no_watched_task`): an orchestrator that was only created, as by opening its page, costs nothing.
 - Only the holder of the claim: an ordered pass takes or renews the claim for `hosted` for 45 minutes, a working session renews it, and nothing is ordered while another orchestrator holds it.
 - An open pass is cancelled when its claim expires or another one holds it; its events are open again.
 
@@ -24,7 +25,7 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - `GET /v1/me/orchestration/passes` answers `{state, reason, until, next_at, holder, paused_at, interval_seconds, events, open, last}`; audit `read.me.orchestration_passes`.
 - `POST /v1/me/orchestration/passes` takes `{action: pause|resume}` and answers the same; `409 conflict` (`no_orchestrator`) without a hosted orchestrator.
 - `state` is `none`, `paused`, `held`, `stopped`, `waiting`, `running`, `ordered` or `scheduled`.
-- `stopped` names the reason (`model_quota_exhausted`, `urgency_hold`, `credit_exhausted`, `budget_exceeded`, `stopped_by_person`, `task_closed`) and, where one is known, its end and the next pass.
+- `stopped` names the reason (`no_watched_task`, `model_quota_exhausted`, `urgency_hold`, `credit_exhausted`, `budget_exceeded`, `stopped_by_person`, `task_closed`) and, where one is known, its end and the next pass.
 - The agent of an ordinary session is refused both (`403 mode_needs_instruction`).
 
 ## Audit

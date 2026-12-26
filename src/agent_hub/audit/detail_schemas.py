@@ -2697,7 +2697,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": ["paused", "claim_held", "claim_expired", "task_closed", "stopped_by_person", "none"],
+                    "enum": [
+                        "paused",
+                        "claim_held",
+                        "claim_expired",
+                        "task_closed",
+                        "stopped_by_person",
+                        "no_watched_task",
+                        "none",
+                    ],
                 }
             ],
         },

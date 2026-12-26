@@ -496,6 +496,7 @@ There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>
 
 **The passes of the hosted orchestrator** (ADR-2807, `agent_hub.orchestration.passes`, `contracts/changes/ORCHESTRATOR-PASSES.md`).
 The platform starts them itself: 10 minutes after the last one while a watched task works, else 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+Both begin only once the user watches at least one task: without one there is no pass, and `mission passes show` names the reason `no_watched_task`.
 The schedule and the events lie in the hub's database, so a pause, a move, a release or a replaced session loses nothing; the job `orchestration.sweep` looks every 15 seconds.
 Only the holder of the claim runs passes: a pass takes or renews the claim for the hosted orchestrator, and none is ordered while a local orchestrator holds it.
 An event of a task another orchestrator leads wakes nobody; the next pass only reports it.

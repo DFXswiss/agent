@@ -20,9 +20,10 @@ PASSES = f"{PATH}/passes"
 
 
 class Hosted:
-    """The user's hosted orchestrator with a resting main session; `connected`: the session serves its agent tools."""
+    """The user's hosted orchestrator with a resting main session; `connected`: the session serves its agent tools;
+    `watching`: the user watches one task that rests and never has an event, without which there is no pass."""
 
-    def __init__(self, crew: Crew, *, connected: bool = True) -> None:
+    def __init__(self, crew: Crew, *, connected: bool = True, watching: bool = True) -> None:
         self.crew, self.hub, self.user = crew, crew.hub, UUID(crew.user)
         outbox = crew.checkpoints.outbox
         self.desk, self.device, self.fleet = outbox.desk, outbox.device, outbox.fleet
@@ -35,7 +36,21 @@ class Hosted:
         )
         if connected:
             self.connect(self.session)
+        if watching:
+            self.watch_resting(self.user)
         self.rest()
+
+    def watch_resting(self, user: UUID) -> None:
+        """The user watches a task that rests."""
+        task = self.crew.task()
+        self.desk.execute("UPDATE hub.session SET state = 'idle' WHERE task_id = %s", task)
+        self.desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+        self.desk.execute(
+            "INSERT INTO hub.orchestrator_watch (user_id, task_id, since) VALUES (%s, %s, %s)",
+            user,
+            task,
+            self.hub.clock(),
+        )
 
     def connect(self, session: str) -> str:
         """An active agent of the session, as after the approval in the user's browser."""

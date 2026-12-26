@@ -1921,6 +1921,8 @@ The tools of the MCP server
     repository.
 16. The platform starts your passes itself, without a prompt of your user: by a schedule, and when a watched task goes
     idle, asks, fails or stops (ADR-2807).
+    It starts none while your user watches no task: `mission passes show` then names the reason `no_watched_task`, and
+    the first `mission watch add` starts them.
     Such a prompt comes from the platform, not from a person, and names task IDs and event kinds only.
     Read the mission record (`mission show`), who leads what (`mission lead list`) and the watched tasks
     (`mission watch list`) first, then work in the order of point 14.

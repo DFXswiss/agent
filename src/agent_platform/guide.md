@@ -3058,6 +3058,7 @@ agent-platform mission watch list
 ```
 
 The platform starts the passes of the hosted orchestrator by itself: every 10 minutes while a watched task works, else every 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+It starts none before your user watches at least one task (`mission watch add`).
 While you hold the claim it starts none; after your release, a handover to `hosted` or the expiry the hosted orchestrator goes on.
 
 ```sh
@@ -3067,7 +3068,7 @@ agent-platform mission passes resume
 ```
 
 `state` is `scheduled` (see `next_at`), `ordered`, `running`, `waiting` (the session starts, moves or connects), `held` (another orchestrator holds the claim, `until`), `paused`, `stopped` or `none` (no hosted orchestrator).
-`stopped` names the `reason`: a used-up model quota with its end in `until`, credit or cost bound (new credit ends it), a session a person stopped or a closed task (the next prompt ends it).
+`stopped` names the `reason`: no watched task (`no_watched_task`; `mission watch add` ends it), a used-up model quota with its end in `until`, credit or cost bound (new credit ends it), a session a person stopped or a closed task (the next prompt ends it).
 Tell your user the reason and the next time; pause and resume only on your user's word.
 
 **Telegram channel of the hosted orchestrator (ADR-706).**

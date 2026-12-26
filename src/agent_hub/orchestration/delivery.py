@@ -3,8 +3,8 @@
 A pass is a notice of the kind `monitor` (`agent_hub.notices`): every runner hands that kind to `session_id` as one
 platform prompt, while an unknown kind is dropped by a runner from before it. It is listed only to the device of the
 newest main session of the user's hosted orchestrator, only while that session rests and serves its agent tools, and
-only while the hosted orchestrator holds the claim. The report `delivered` makes it the last pass; `held` and `refused`
-leave it open.
+only while the hosted orchestrator holds the claim and the user watches a task. The report `delivered` makes it the last
+pass; `held` and `refused` leave it open.
 
 The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title, no text of a
 task, of GitHub or of a log, and it points to the mission record, which the hub cannot read.
@@ -26,7 +26,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.monitorops import messages, notices
-from agent_hub.orchestration import passes
+from agent_hub.orchestration import events, passes
 
 Connection = psycopg.Connection[Any]
 KIND = "monitor"
@@ -84,7 +84,7 @@ _LISTED = (
     " AND a.user_id = p.user_id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) a"
     f" WHERE p.user_id IN (SELECT o.user_id FROM {ROWS} o JOIN hub.session d ON d.task_id = o.task_id"
     " WHERE d.depth = 0 AND d.device_id = %(device)s AND d.state IN ('idle', 'suspended'))"
-    " AND p.pass_id IS NOT NULL AND p.paused_at IS NULL"
+    f" AND p.pass_id IS NOT NULL AND p.paused_at IS NULL AND {events.watching('p.user_id')}"
     " AND t.state <> 'closed' AND s.device_id = %(device)s AND s.state IN ('idle', 'suspended')"
     " AND (s.state = 'idle' OR s.state_reason IS NULL"
     " OR s.state_reason NOT IN ('credit_exhausted', 'budget_exceeded'))"

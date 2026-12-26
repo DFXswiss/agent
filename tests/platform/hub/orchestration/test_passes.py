@@ -24,8 +24,8 @@ from tests.platform.hub.orchestration.support import Crew, refusal
 
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
 HELD_BY = Holder(UUID(int=7), "release-lead")
-READY = Facts(phase="running", session=UUID(int=1), session_state="idle", connected=True)
-"""An orchestrator whose session rests and serves its tools."""
+READY = Facts(phase="running", session=UUID(int=1), session_state="idle", connected=True, watching=True)
+"""An orchestrator whose session rests and serves its tools, and a user who watches a task."""
 
 
 @pytest.fixture
@@ -45,6 +45,7 @@ def claim(holder: Holder, minutes: float) -> store.Claim:
     [
         (Facts(), "none", None),
         (replace(READY, row=Row(paused_at=NOW), claim=claim(HELD_BY, 5)), "paused", None),
+        (replace(READY, watching=False, claim=claim(HELD_BY, 5)), "stopped", "no_watched_task"),
         (replace(READY, claim=claim(HELD_BY, 5), stopped_by_person=True), "held", "claim_held"),
         (replace(READY, phase="closed"), "stopped", "task_closed"),
         (replace(READY, phase="ended", stopped_by_person=True), "stopped", "stopped_by_person"),
@@ -128,6 +129,33 @@ def test_the_schedule_outlives_the_session_and_the_process(hosted: Hosted) -> No
     assert hosted.seen()["next_at"] == due
     assert hosted.sweep(25) == 1
     assert hosted.listed()[0]["session_id"] == hosted.session
+
+
+def test_without_a_watched_task_there_is_no_pass_until_the_user_watches_one(crew: Crew) -> None:
+    """An orchestrator that was only created, as by opening its page, costs nothing."""
+    hosted = Hosted(crew, watching=False)
+    assert [hosted.sweep(minutes) for minutes in (0, 25, 60)] == [0, 0, 0]
+    seen = hosted.seen()
+    assert (seen["state"], seen["reason"], seen["next_at"]) == ("stopped", "no_watched_task", None)
+    assert (seen["last"], seen["holder"], hosted.steps()) == (None, None, [])
+    task = hosted.watched()
+    assert hosted.seen()["state"] == "scheduled"
+    assert hosted.sweep() == 1
+    hosted.passed()
+    assert crew.main.watch("remove", task)[0] == 200
+    hosted.turn(task, "idle")  # neither its event nor the schedule starts one
+    assert (hosted.sweep(60), hosted.seen()["reason"], hosted.row().pass_id) == (0, "no_watched_task", None)
+
+
+def test_an_open_pass_ends_with_the_last_watched_task(crew: Crew) -> None:
+    hosted = Hosted(crew, watching=False)
+    task = hosted.watched()
+    assert hosted.sweep() == 1
+    assert len(hosted.listed()) == 1
+    assert crew.main.watch("remove", task)[0] == 200
+    assert hosted.listed() == []  # not handed over any more, even before the next sweep
+    assert (hosted.sweep(), hosted.row().pass_id) == (0, None)
+    assert crew.audited(passes.AUDIT)[-1]["reason"] == "no_watched_task"
 
 
 # --- the events ---
@@ -459,6 +487,7 @@ def test_a_sweep_reads_the_users_page_by_page_and_goes_on_where_it_stopped(
             hosted.crew.task(),
             user,
         )
+        hosted.watch_resting(user)
     looked: list[UUID] = []
     monkeypatch.setattr(passes, "PAGE", 2)
     monkeypatch.setattr(jobs, "SWEEP_LIMIT", 3)
