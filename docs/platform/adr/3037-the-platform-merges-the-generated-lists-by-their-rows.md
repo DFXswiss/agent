@@ -14,7 +14,7 @@ It amends [ADR-084](084-fix-conflicts-by-merge-commit.md) section 4 and [ADR-277
 
 - Pull requests renew rows of the two lists all the time, so taking the base in conflicts there although nothing is to decide.
 - A session then ran the script of the list by hand, one more step in which a wrong side could be kept.
-- The owner's words: «ja, Review-Regel anpassen, für alle repos mit denen wir arbeiten! wichtig, es darf nicht sein dass wir das pro repo definieren müssen, es muss eine zentrale definition geben».
+- The owner ordered one central rule for the reviews of a new head, for every repository the platform works with and without a definition per repository.
 - The table the owner agreed to with it says for a conflict only in the list of test results: the platform resolves it itself, and the reviews stay valid.
 
 ## Decision
