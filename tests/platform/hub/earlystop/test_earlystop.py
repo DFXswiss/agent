@@ -288,16 +288,20 @@ def test_a_legitimate_wait_is_left_alone(ops: Ops, op_type: str, op_state: str) 
     assert _notices(ops) == []
 
 
-def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(ops: Ops) -> None:
+@pytest.mark.parametrize(("op_type", "decided"), [("person.request", "legitimate"), ("task.capture", "ordered")])
+def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(
+    ops: Ops, op_type: str, decided: str
+) -> None:
     """A task captured with `person.request` under an earlier instruction of a person is still open: its answers come on
     that task's whiteboard, so the session waits legitimately until it is closed (`store._REQUESTED`, the read of
-    `agent_hub.tasks.completion._asked`); once it is closed the next early stop is continued."""
+    `agent_hub.tasks.completion._asked`); once it is closed the next early stop is continued. No answer comes from a
+    task captured with `task.capture` (ADR-2778): an early stop beside it is continued at once."""
     now = _now(ops)
     task, session = ops.session()
     asked = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'person.request', 'succeeded', %s)",
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'succeeded', %s)",
         asked,
         ops.desk.org,
         ops.desk.wg,
@@ -305,6 +309,7 @@ def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(o
         session,
         ops.device.id,
         ops.desk.scene.writer.id,
+        op_type,
         now - timedelta(hours=3),
     )
     captured = str(uuid7())
@@ -322,7 +327,9 @@ def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(o
     )
     _turn(ops, session, now - timedelta(minutes=10))  # a later instruction of a person: `_ASKED` no longer sees it
     _report(ops, session, now - timedelta(minutes=9))
-    assert _decide(ops, now) == {"legitimate": 1}
+    assert _decide(ops, now) == {decided: 1}
+    if decided == "ordered":
+        return
     ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", now, captured)
     _turn(ops, session, now - timedelta(minutes=2))
     _report(ops, session, now - timedelta(minutes=1))

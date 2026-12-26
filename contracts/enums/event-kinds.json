@@ -460,7 +460,7 @@
         "session": "empty",
         "ref": "empty"
       },
-      "note": "only as result of the operation task.set_title or person.request"
+      "note": "only as result of the operation task.set_title, person.request or task.capture"
     },
     {
       "kind": "task.fields",

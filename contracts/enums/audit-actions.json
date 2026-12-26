@@ -2494,6 +2494,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.repairs",
+      "group": "read"
+    },
+    {
       "action": "read.org.deploy_attention",
       "group": "read"
     }
