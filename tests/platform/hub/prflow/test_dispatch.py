@@ -311,7 +311,7 @@ def test_a_pass_carries_out_only_the_marked_live_starts_each_once(
     repo = _seed(owner)
     start = _start(owner, repo, clock())
     recover = _start(owner, repo, clock(), kind="ci_recover")
-    unmarked = _start(owner, repo, clock(), marked=False)  # a start of `prflow.live`, behind `hub_pr_live`
+    unmarked = _start(owner, repo, clock() - timedelta(seconds=live.GATE_SECONDS), marked=False)
     shadow = _start(owner, repo, clock(), mode="shadow", marked=False)
     old = _start(owner, repo, clock() - live.LIVE_WINDOW - timedelta(minutes=1))
     status = _start(owner, repo, clock(), kind="status")  # no planner marks another kind; never written here
@@ -339,7 +339,7 @@ def test_prflow_live_running_first_leaves_the_marked_starts_to_this_job(
     repo = _seed(owner)
     start = _start(owner, repo, clock())
     recover = _start(owner, repo, clock(), kind="ci_recover")
-    unmarked = _start(owner, repo, clock(), marked=False)
+    unmarked = _start(owner, repo, clock() - timedelta(seconds=live.GATE_SECONDS), marked=False)
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), OrgWriters({ORG: writer}), Assessing()) == {"done": 1}
     assert _runs(owner) == {unmarked: "done"}

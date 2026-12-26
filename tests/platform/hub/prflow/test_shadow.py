@@ -450,6 +450,29 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
     assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "live")}
 
 
+class Resting(Available):
+    """A registered writer that is not ready (`live.OrgWriters.waits`)."""
+
+    def available(self) -> bool:
+        return False
+
+
+def test_the_sweep_leaves_the_writes_of_a_writer_that_is_not_ready_to_the_next_pass(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before, such a pass recorded `shadow`, which nothing carries out: the write was lost for the head."""
+    live_on = features.Switches("local", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
+    _pull(owner, _repo(owner), 7)
+    jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({ORG: Resting()})])
+    jobs.sweep(_context(hub_pool, clock, live_on))
+    assert _modes(owner) == []
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({ORG: Available()})])
+    jobs._after[0] = store.FIRST
+    jobs.sweep(_context(hub_pool, clock, live_on))
+    assert _modes(owner) == [("ci_dispatch", "live"), ("status", "live")]
+
+
 @pytest.mark.parametrize("environment", ["dev", "stg", "prd"])
 def test_a_pull_request_is_live_only_where_its_own_organization_has_a_writer(
     hub_pool: Pool,
@@ -895,82 +918,136 @@ class Kept:
         self.writes.append(write)
 
 
-def test_a_live_ready_that_never_ran_lets_the_next_attempt_be_recorded(
+HELD = {"holds": ("draft_hold:held",)}
+
+
+def _live(pool: Pool, repo: UUID, now: datetime, assessor: Any, waits: bool = False) -> None:
+    """One decision while the organization's writer is registered; `waits` while it is not ready."""
+    with pool.connection() as connection:
+        jobs.decide(
+            connection,
+            repo,
+            7,
+            now=now,
+            known=CHAINS,
+            budget=10,
+            assessor=assessor,
+            mode=store.LIVE,
+            waits=lambda _org: waits,
+        )
+
+
+def _ready_pull(owner: psycopg.Connection[Any]) -> UUID:
+    """A pull request out of draft with the node ID the central reader keeps, so a hold is a write."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    owner.execute("UPDATE hub.core_pull SET draft = false, node_id = 'PR_node' WHERE repo_id = %s", (repo,))
+    return repo
+
+
+def test_the_planners_ready_is_a_record_while_the_hub_writes(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
-    """A `live` Ready the live job recorded `stale` was never written: it does not hold as the head's last transition,
-    so once the assessment allows Ready again the planner records the next attempt under a new key, and it is
-    written."""
+    """`prflow.ready` alone writes a Ready, on auto-merge's or a session's decision: the planner reads neither the
+    setting `off` of the pull request, the workgroup's switch nor the rule whose pull requests the hub marks ready."""
     repo = _repo(owner)
-    _pull(owner, repo, 7)  # a draft
-    with hub_pool.connection() as connection:
-        jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
-    assert [detail for kind, _, detail in _intents(owner, 7) if kind == "ready"] == [{}]
+    _pull(owner, repo, 7)  # a draft every condition allows Ready for
+    _live(hub_pool, repo, FIXED, Fixed())
+    modes = dict(_modes(owner))
+    assert (modes.pop("ready"), set(modes.values())) == ("shadow", {"live"})
     writer = Kept()
-    assert live.run_pass(hub_pool, FIXED, live.OrgWriters({ORG: writer}), Fixed(ready_allowed=False)) == {
-        "done": 1,
-        "stale": 1,
-    }
+    assert live.run_pass(hub_pool, FIXED, live.OrgWriters({ORG: writer}), Fixed()) == {"done": 1}
+    assert [write.kind for write in writer.writes] == ["status"]
+
+
+def test_a_live_hold_that_never_ran_lets_the_next_attempt_be_recorded(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A `live` hold the live job recorded `stale` was never written: it does not hold as the head's last transition,
+    so once the head is held again the planner records the next attempt under a new key, and it is written."""
+    repo = _ready_pull(owner)
+    _live(hub_pool, repo, FIXED, Fixed(**HELD))
+    assert len(_kinds(owner, "draft_hold")) == 1
+    writer = Kept()
+    assert live.run_pass(hub_pool, FIXED, live.OrgWriters({ORG: writer}), Fixed()) == {"done": 1, "stale": 1}
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
     done = store.read_done(owner, pull, FIXED)
     assert (done.transitions, done.last_transition) == (1, None)
     later = FIXED + timedelta(minutes=1)
-    with hub_pool.connection() as connection:
-        jobs.decide(connection, repo, 7, now=later, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
-    ready = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'ready' ORDER BY recorded_at").fetchall()
-    assert len(ready) == 2
-    assert ready[1][0] == plan.intent_key(REPO, 7, HEAD, "ready", "1")
-    assert live.run_pass(hub_pool, later, live.OrgWriters({ORG: writer}), Fixed()) == {"done": 1}
-    assert [write.kind for write in writer.writes] == ["status", "ready"]
+    _live(hub_pool, repo, later, Fixed(**HELD))
+    holds = owner.execute(
+        "SELECT key FROM hub.core_pull_intent WHERE kind = 'draft_hold' ORDER BY recorded_at"
+    ).fetchall()
+    assert len(holds) == 2
+    assert holds[0][0] != holds[1][0]
+    assert live.run_pass(hub_pool, later, live.OrgWriters({ORG: writer}), Fixed(**HELD)) == {"done": 1}
+    assert [write.kind for write in writer.writes] == ["status", "draft_hold"]
     held = store.read_done(owner, pull, later)
-    assert (held.transitions, held.last_transition) == (2, "ready")
+    assert (held.transitions, held.last_transition) == (2, "draft_hold")
 
 
-class RefusingReady(Kept):
-    """A writer GitHub refuses every Ready for, as it would for good (a permission it lacks)."""
+class RefusingHold(Kept):
+    """A writer GitHub refuses every draft for, as it would for good (a permission it lacks)."""
 
     def write(self, write: live.Write) -> None:
-        if write.kind == "ready":
+        if write.kind == "draft_hold":
             raise live.WriteRefused("github_403")
         super().write(write)
 
 
-def test_a_live_ready_github_refused_is_not_planned_again(
+def test_a_live_hold_github_refused_is_not_planned_again(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
-    """A claimed Ready reached GitHub: refused or failed, it keeps holding as the head's last transition, so the next
+    """A claimed hold reached GitHub: refused or failed, it keeps holding as the head's last transition, so the next
     pass records no new attempt and makes no new GitHub call (the bound of the intents of a head holds)."""
-    repo = _repo(owner)
-    _pull(owner, repo, 7)  # a draft
-    with hub_pool.connection() as connection:
-        jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
-    writer = RefusingReady()
-    assert live.run_pass(hub_pool, FIXED, live.OrgWriters({ORG: writer}), Fixed()) == {
-        "done": 1,
-        "refused:github_403": 1,
-    }
+    repo = _ready_pull(owner)
+    _live(hub_pool, repo, FIXED, Fixed(**HELD))
+    writer = RefusingHold()
+    orgs = live.OrgWriters({ORG: writer})
+    assert live.run_pass(hub_pool, FIXED, orgs, Fixed(**HELD)) == {"done": 1, "refused:github_403": 1}
     outcomes = owner.execute("SELECT outcome FROM hub.core_pull_intent_run ORDER BY outcome").fetchall()
     assert [row[0] for row in outcomes] == ["claimed", "claimed", "done", "refused:github_403"]
     for minutes in (1, 2):
-        with hub_pool.connection() as connection:
-            jobs.decide(
-                connection,
-                repo,
-                7,
-                now=FIXED + timedelta(minutes=minutes),
-                known=CHAINS,
-                budget=10,
-                assessor=Fixed(),
-                mode=store.LIVE,
-            )
-    ready = owner.execute("SELECT count(*) FROM hub.core_pull_intent WHERE kind = 'ready'").fetchone()
-    assert ready == (1,)
+        _live(hub_pool, repo, FIXED + timedelta(minutes=minutes), Fixed(**HELD))
+    assert len(_kinds(owner, "draft_hold")) == 1
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
     done = store.read_done(owner, pull, FIXED + timedelta(minutes=2))
-    assert (done.transitions, done.last_transition) == (1, "ready")
-    assert live.run_pass(hub_pool, FIXED + timedelta(minutes=2), live.OrgWriters({ORG: writer}), Fixed()) == {}
+    assert (done.transitions, done.last_transition) == (1, "draft_hold")
+    assert live.run_pass(hub_pool, FIXED + timedelta(minutes=2), orgs, Fixed(**HELD)) == {}
+
+
+def test_no_write_is_lost_while_the_registered_writer_is_not_ready(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Right after a restart: the writes stay unrecorded and are planned again, however long the writer needs; only the
+    cancellation of a head the pull request left is recorded, since the next pass may no longer name that head."""
+    repo = _ready_pull(owner)
+    for minutes in (0, 30, 90):  # longer than `LIVE_WINDOW`
+        _live(hub_pool, repo, FIXED + timedelta(minutes=minutes), Fixed(**HELD), waits=True)
+    assert _modes(owner) == []
+    later = FIXED + timedelta(minutes=91)
+    _live(hub_pool, repo, later, Fixed(**HELD))
+    assert _modes(owner) == [("draft_hold", "live"), ("status", "live")]
+    writer = Kept()
+    assert live.run_pass(hub_pool, later, live.OrgWriters({ORG: writer}), Fixed(**HELD)) == {"done": 2}
+    _move(owner, repo, 7, NEXT, later + timedelta(minutes=1))
+    _facts(owner, repo, 7, NEXT, fork=False)
+    _live(hub_pool, repo, later + timedelta(minutes=2), Fixed(**HELD), waits=True)
+    assert [(kind, head) for kind, head, _ in _intents(owner)][2:] == [("ci_cancel", HEAD)]
+
+
+def test_a_status_that_never_reached_github_is_planned_again(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The switch went off and on again: the `live` status expired unrun, so the head does not carry it."""
+    repo = _ready_pull(owner)
+    _live(hub_pool, repo, FIXED, Fixed(**HELD))
+    late = FIXED + store.LIVE_WINDOW + timedelta(seconds=1)
+    assert live.run_pass(hub_pool, late, live.OrgWriters({ORG: Kept()}), Fixed(**HELD)) == {}
+    _live(hub_pool, repo, late, Fixed(**HELD))
+    assert (len(_kinds(owner, "status")), len(_kinds(owner, "draft_hold"))) == (2, 2)
 
 
 def test_a_head_with_more_intents_than_the_limit_keeps_its_newest(

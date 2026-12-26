@@ -10,7 +10,8 @@ call and never an average: the pending read (its plan uses the index `core_pull_
 `live._RAN`, a claim and an outcome (`live._RUN`), the pending read of `prflow.dispatch` (`dispatch._PENDING`, on the
 partial index `core_pull_intent_start`) and its read of the trusted light workflows (`dispatch._TRUSTED`),
 the pending read of `prflow.live` again beside those marked starts, which it walks past,
-the view the revalidation reads (`store.read_pull`), what was
+the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
+of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`).
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -30,7 +31,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import dispatch, facts, handoff, live, store
-from agent_hub.prflow.plan import WRITES
+from agent_hub.pulls import handoff as pulls_handoff
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -41,6 +42,8 @@ LINKS = 3
 OLD = 100_000
 RUN = 2_000
 PENDING = 300
+BRANCHES = 2_000
+BRANCH = "release/1000"
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 SEEDED = (
     "hub.core_repo",
@@ -49,6 +52,7 @@ SEEDED = (
     "hub.core_pull_task",
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
+    "hub.core_branch",
 )
 
 
@@ -95,6 +99,12 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
         (ORG, now, OLD + RUN),
     )
+    owner.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts, read_at,"
+        " pushed_sha, linear_since) SELECT gen_random_uuid(), %s, %s, 'release/' || n, %s, lpad(to_hex(n), 40, '0'),"
+        " 'none', '{}', %s, lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, now, now, now, BRANCHES),
+    )
     return repo
 
 
@@ -119,6 +129,28 @@ def _trusted(writer: psycopg.Connection[Any], repo: UUID) -> object:
     return found
 
 
+def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The facts the assessor reads, and what a write names from kept data: the node ID and the base's chain of pushes,
+    with that chain's own write."""
+    middle = PULLS // 2
+    assert writer.execute(facts._FACTS, (repo, middle)).fetchone() is not None
+    _each_call("facts", lambda: writer.execute(facts._FACTS, (repo, middle)).fetchone())
+    # the same statement with the review columns, read while the switch `records_decide` is on
+    assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
+    _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
+    _each_call("node ID", lambda: writer.execute(live.NODE, (repo, middle)).fetchone())
+    assert writer.execute(live.LINEAR, (repo, BRANCH)).fetchone() is not None
+    _each_call("base history", lambda: writer.execute(live.LINEAR, (repo, BRANCH)).fetchone())
+    heads = iter(range(10_000))
+
+    def pushed() -> None:
+        after = f"{next(heads):040x}"
+        chain = {"after": after, "before": None, "plain": True, "now": now, "repo": repo, "name": BRANCH}
+        writer.execute(pulls_handoff.LINEAR, chain)
+
+    _each_call("chain of pushes", pushed)
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -127,14 +159,14 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
     start = now - live.LIVE_WINDOW
-    params = (start, start, UUID(int=0), sorted(WRITES), live.LIVE_LIMIT)
+    params = (start, start, UUID(int=0), sorted(live.KINDS), live.LIVE_LIMIT)
     first = writer.execute(live._PENDING, params).fetchall()
     assert len(first) == live.LIVE_LIMIT
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
     assert "core_pull_intent_recorded" in plan
     _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
     # the next page of a pass after a full page of deferred intents (`live.PAGES`)
-    page = (start, first[-1][7], first[-1][8], sorted(WRITES), live.LIVE_LIMIT)
+    page = (start, first[-1][7], first[-1][8], sorted(live.KINDS), live.LIVE_LIMIT)
     following = writer.execute(live._PENDING, page).fetchall()
     assert len(following) == live.LIVE_LIMIT
     assert following[0][7:9] > first[-1][7:9]
@@ -164,11 +196,7 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     assert len(done.keys) >= OLD // PULLS
     _each_call("read_done", lambda: store.read_done(writer, pull, now))
 
-    assert writer.execute(facts._FACTS, (repo, middle)).fetchone() is not None
-    _each_call("facts", lambda: writer.execute(facts._FACTS, (repo, middle)).fetchone())
-    # the same statement with the review columns, read while the switch `records_decide` is on
-    assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
-    _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
+    _named(writer, repo, now)
 
     # the pending read of `prflow.dispatch` (the starts the hub carries out while the records decide): its page is found
     # on the partial index `core_pull_intent_start` alone, beside every other live intent of the window

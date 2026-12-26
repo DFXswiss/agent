@@ -5,7 +5,9 @@ the job's pass against a real PostgreSQL with a fake writer and a fake assessor:
 before the call, never again after a failure behind it), revalidated against the reader's newest row and the
 assessment of the head, refusals and errors recorded, nothing while the writer is unavailable or a switch is off, a
 key another process holds left alone; the same pass under different organization permissions (`OrgWriters`), with
-the cross-organization denials."""
+the cross-organization denials. The writer never reads GitHub (E-93): it writes what the kept data named (`_filled`),
+which each kind waits for (`deferred`); which runs that is, is tested in `test_runs.py` and
+`tests/platform/hub/ghmirror/test_runs.py`."""
 
 from __future__ import annotations
 
@@ -24,6 +26,8 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
+from agent_hub.ghmirror import runs as mirror_runs
+from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import jobs, live, store
 from agent_hub.prflow.live import GitHubWriter, OrgWriters, Unconfigured, Write, WriteRefused, state_of
 from agent_hub.prflow.plan import Assessment
@@ -32,6 +36,8 @@ from tests.platform.hub.conftest import FixedClock, HubDatabase
 REPO = "invented-org/invented-core"
 HEAD = "a" * 40
 NEXT = "b" * 40
+NODE = "PR_node"
+"""The node ID the central reader keeps for the seeded pull request (`hub.core_pull.node_id`)."""
 ORG = UUID("01930000-0000-7000-8000-000000000004")
 OTHER_ORG = UUID("01930000-0000-7000-8000-000000000005")
 RESTING_ORG = UUID("01930000-0000-7000-8000-000000000006")
@@ -54,13 +60,6 @@ class Fake:
 
 def _write(kind: str, **detail: Any) -> Write:
     return Write(REPO, 7, "feature", HEAD, kind, detail, base="develop")
-
-
-def _page(page: int) -> str:
-    return f"/repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page={page}"
-
-
-RUNS = _page(1)
 
 
 def _posts(fake: Fake) -> list[str]:
@@ -106,22 +105,26 @@ def test_a_status_is_posted_on_the_head_as_success_with_its_explanation(explanat
 @pytest.mark.parametrize(
     ("kind", "mutation"), [("ready", "markPullRequestReadyForReview"), ("draft_hold", "convertPullRequestToDraft")]
 )
-def test_ready_and_draft_go_through_the_node_of_the_pull_request(kind: str, mutation: str) -> None:
-    fake = Fake({("GET", f"/repos/{REPO}/pulls/7"): (200, {"node_id": "PR_node"})})
-    GitHubWriter(fake, {}).write(_write(kind))
-    assert fake.calls[1][1] == "/graphql"
-    assert mutation in fake.calls[1][2]["query"]
-    assert fake.calls[1][2]["variables"] == {"id": "PR_node"}
+def test_ready_and_draft_go_through_the_kept_node_of_the_pull_request(kind: str, mutation: str) -> None:
+    fake = Fake()
+    GitHubWriter(fake, {}).write(_write(kind, node_id=NODE))
+    [(method, path, body)] = fake.calls  # the write alone: no read of the node ID
+    assert (method, path, body["variables"]) == ("POST", "/graphql", {"id": NODE})
+    assert mutation in body["query"]
 
 
-def test_a_pull_request_without_a_node_or_a_graphql_error_is_refused() -> None:
+@pytest.mark.parametrize("node", [None, "", "PR node", 7])
+def test_a_lifecycle_write_without_a_node_id_sends_nothing(node: Any) -> None:
+    fake = Fake()
     with pytest.raises(WriteRefused, match="no_node_id"):
-        GitHubWriter(Fake(), {}).write(_write("ready"))
-    errors = Fake(
-        {("GET", f"/repos/{REPO}/pulls/7"): (200, {"node_id": "PR_node"}), ("POST", "/graphql"): (200, {"errors": [1]})}
-    )
+        GitHubWriter(fake, {}).write(_write("ready", node_id=node))
+    assert fake.calls == []
+
+
+def test_a_graphql_error_is_refused() -> None:
+    errors = Fake({("POST", "/graphql"): (200, {"errors": [1]})})
     with pytest.raises(WriteRefused, match="graphql_error"):
-        GitHubWriter(errors, {}).write(_write("ready"))
+        GitHubWriter(errors, {}).write(_write("ready", node_id=NODE))
 
 
 @pytest.mark.parametrize("kind", ["ci_rerun", "ci_recover"])
@@ -158,66 +161,34 @@ def test_no_workflow_of_a_repository_whose_light_checks_the_platform_runs_is_sta
     assert not fake.calls
 
 
-def test_cancel_and_rerun_touch_only_the_runs_they_mean() -> None:
-    runs = {
-        "workflow_runs": [
-            {"id": 1, "status": "in_progress"},
-            {"id": 2, "status": "queued"},
-            {"id": 3, "status": "completed", "conclusion": "failure", "path": ".github/workflows/pr-check.yml"},
-            {"id": 4, "status": "completed", "conclusion": "success", "path": ".github/workflows/pr-check.yml"},
-            {"id": 5, "status": "completed", "conclusion": "failure", "path": ".github/workflows/heavy-suite.yml"},
-            {"id": 6, "status": "completed", "conclusion": "timed_out", "path": ".github/workflows/static.yml"},
-            "not a run",
-        ]
-    }
-    light = {REPO: ["pr-check.yml", "static.yml"]}
-    fake = Fake({("GET", RUNS): (200, runs)})
-    GitHubWriter(fake, {}).write(_write("ci_cancel"))
-    assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/cancel", f"/repos/{REPO}/actions/runs/2/cancel"]
-    # a re-run starts only the red light runs again, never a heavy suite (ADR-902)
-    fake = Fake({("GET", RUNS): (200, runs)})
-    GitHubWriter(fake, light).write(_write("ci_rerun"))
-    assert _posts(fake) == [
-        f"/repos/{REPO}/actions/runs/3/rerun-failed-jobs",
-        f"/repos/{REPO}/actions/runs/6/rerun-failed-jobs",
-    ]
-    with pytest.raises(WriteRefused, match="no_light_workflows"):
-        GitHubWriter(Fake({("GET", RUNS): (200, runs)}), {}).write(_write("ci_rerun"))
-    answers: tuple[Any, ...] = ([], {"workflow_runs": None})
-    for answer in answers:
-        nothing = Fake({("GET", RUNS): (200, answer)})
-        GitHubWriter(nothing, {}).write(_write("ci_cancel"))
-        assert len(nothing.calls) == 1
+VERBS = {"ci_cancel": "cancel", "ci_rerun": "rerun-failed-jobs", "ci_approve": "approve"}
 
 
-def test_the_runs_of_a_head_are_read_page_by_page_up_to_the_bound() -> None:
-    full = {"workflow_runs": [{"id": index, "status": "completed"} for index in range(100)]}
-    last = {"workflow_runs": [{"id": 1000, "status": "queued"}]}
-    fake = Fake({("GET", _page(1)): (200, full), ("GET", _page(2)): (200, last)})
-    GitHubWriter(fake, {}).write(_write("ci_cancel"))
-    assert [path for method, path, _ in fake.calls if method == "GET"] == [_page(1), _page(2)]
-    assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1000/cancel"]
-    endless = Fake({("GET", _page(page)): (200, full) for page in range(1, live.RUN_PAGES + 2)})
-    GitHubWriter(endless, {}).write(_write("ci_cancel"))
-    assert len(endless.calls) == live.RUN_PAGES
+@pytest.mark.parametrize("kind", sorted(VERBS))
+def test_a_write_of_runs_posts_exactly_the_runs_it_names_and_reads_nothing(kind: str) -> None:
+    fake = Fake()
+    GitHubWriter(fake, {}).write(dataclasses.replace(_write(kind), runs=(3, 6)))
+    assert fake.calls == [("POST", f"/repos/{REPO}/actions/runs/{ident}/{VERBS[kind]}", None) for ident in (3, 6)]
+    nothing = Fake()
+    GitHubWriter(nothing, {}).write(_write(kind))
+    assert nothing.calls == []
 
 
 def test_a_refusal_never_stops_the_other_runs_and_an_ended_run_is_done() -> None:
-    runs = {"workflow_runs": [{"id": index, "status": "in_progress"} for index in (1, 2, 3, 4)]}
+    write = dataclasses.replace(_write("ci_cancel"), runs=(1, 2, 3, 4))
     cancel = f"/repos/{REPO}/actions/runs/{{}}/cancel"
     fake = Fake(
         {
-            ("GET", RUNS): (200, runs),
             ("POST", cancel.format(1)): (409, {}),
             ("POST", cancel.format(2)): (403, {}),
             ("POST", cancel.format(3)): (500, {}),
         }
     )
     with pytest.raises(WriteRefused, match="github_403"):
-        GitHubWriter(fake, {}).write(_write("ci_cancel"))
+        GitHubWriter(fake, {}).write(write)
     assert _posts(fake) == [cancel.format(index) for index in (1, 2, 3, 4)]
-    ended = Fake({("GET", RUNS): (200, runs), ("POST", cancel.format(1)): (409, {})})
-    GitHubWriter(ended, {}).write(_write("ci_cancel"))  # a run that already ended needs nothing more
+    ended = Fake({("POST", cancel.format(1)): (409, {})})
+    GitHubWriter(ended, {}).write(write)  # a run that already ended needs nothing more
     files = {REPO: ["pr-check.yml", "static.yml"]}
     dispatch = f"/repos/{REPO}/actions/workflows/{{}}/dispatches"
     refusing = Fake({("POST", dispatch.format("pr-check.yml")): (422, {})})
@@ -226,261 +197,20 @@ def test_a_refusal_never_stops_the_other_runs_and_an_ended_run_is_done() -> None
     assert _posts(refusing) == [dispatch.format("pr-check.yml"), dispatch.format("static.yml")]
 
 
-def _held_run(ident: int, **changes: Any) -> dict[str, Any]:
-    """An initial `pull_request` run GitHub holds for the head and its branch."""
-    run = {
-        "id": ident,
-        "head_sha": HEAD,
-        "head_branch": "feature",
-        "event": "pull_request",
-        "run_attempt": 1,
-        "status": "completed",
-        "conclusion": "action_required",
-        "path": ".github/workflows/heavy-suite.yml",
-        "head_repository": {"full_name": "Fork-Owner/invented-core"},
-        "created_at": "2026-12-19T10:00:00Z",
-        "pull_requests": [{"number": 7, "head": {"sha": HEAD}, "base": {"sha": BASE}}],
-    }
-    return {**run, **changes}
-
-
-BASE = "c" * 40
-"""The base commit of the pull request the approvals read (`_approving`)."""
-EVENTS = f"/repos/{REPO}/issues/7/events?per_page=100&page=1"
-
-
-PULL = f"/repos/{REPO}/pulls/7"
-SHARED = f"/repos/{REPO}/pulls?state=open&head=fork-owner:feature&per_page=100"
-"""The open pull requests of the fork's branch (`GitHubWriter._fork`)."""
-
-
-def _approving(runs: Any, **answers: tuple[int, Any]) -> Fake:
-    """A call that answers the pull request of the fork at the head, the only open pull request of its branch, `runs`
-    as the head's runs, and `answers` by path (a POST's path ends in `/approve`)."""
-    pull = {
-        "state": "open",
-        "created_at": "2026-12-19T09:00:00Z",
-        "base": {"sha": BASE, "ref": "develop"},
-        "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork-owner/invented-core"}},
-    }
-    table: dict[tuple[str, str], tuple[int, Any]] = {
-        ("GET", PULL): (200, pull),
-        ("GET", SHARED): (200, [{"number": 7}]),
-        ("GET", RUNS): (200, runs),
-    }
-    for path, answer in answers.items():
-        table[("POST" if path.endswith("approve") else "GET", f"/repos/{REPO}/{path.replace('_', '/')}")] = answer
-    return Fake(table)
-
-
-def test_an_approval_approves_only_the_initial_held_runs_of_this_pull_request_s_fork() -> None:
-    """`ci_approve`: every held initial run of exactly the fork, head and branch, whatever its workflow, nothing else -
-    neither a run of another fork with the same SHA and branch nor an attempt that is no integer 1."""
-    runs = {
-        "workflow_runs": [
-            _held_run(1),
-            _held_run(2, status="action_required", conclusion=None, path=".github/workflows/pr-check.yml"),
-            _held_run(3, head_sha=NEXT),
-            _held_run(4, head_branch="other"),
-            _held_run(5, event="push"),
-            _held_run(6, run_attempt=2),
-            _held_run(7, conclusion="success"),
-            _held_run(8, status="queued", conclusion=None),
-            _held_run(9, head_repository={"full_name": "other-fork/invented-core"}),
-            _held_run(10, head_repository=None),
-            _held_run(11, run_attempt=True),
-            "not a run",
-        ]
-    }
-    fake = _approving(runs)
-    GitHubWriter(fake, {}).write(_write("ci_approve", cycle="0"))  # needs no light workflows
-    assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/approve", f"/repos/{REPO}/actions/runs/2/approve"]
-    assert all(body is None for method, _, body in fake.calls if method == "POST")
-    assert [path for method, path, _ in fake.calls if method == "GET"][:2] == [PULL, SHARED]
-    nothing = _approving({"workflow_runs": []})
-    GitHubWriter(nothing, {}).write(_write("ci_approve"))
-    assert _posts(nothing) == []
-
-
-@pytest.mark.parametrize(
-    ("pull", "shared", "code"),
-    [
-        ({"state": "open", "head": {"sha": NEXT, "ref": "feature", "repo": {"full_name": "fork-owner/x"}}}, None,
-         "head_moved"),
-        ({"state": "open", "head": {"sha": HEAD, "ref": "other", "repo": {"full_name": "fork-owner/x"}}}, None,
-         "head_moved"),
-        ({"state": "closed", "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork-owner/x"}}}, None,
-         "head_moved"),
-        ({"state": "open", "head": None}, None, "head_moved"),
-        ([], None, "head_moved"),
-        ({"state": "open", "head": {"sha": HEAD, "ref": "feature", "repo": None}}, None, "no_head_repo"),
-        ({"state": "open", "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "unnamed"}}}, None,
-         "no_head_repo"),
-        (None, [{"number": 7}, {"number": 9}], "head_shared"),
-        (None, [{"number": 9}], "head_shared"),
-        (None, [], "head_shared"),
-        (None, {"message": "not a list"}, "head_shared"),
-    ],
-)  # fmt: skip
-def test_an_approval_of_a_moved_head_or_a_shared_fork_branch_is_refused(pull: Any, shared: Any, code: str) -> None:
-    """A pull request whose head moved, or a fork branch two open pull requests share: nothing is approved."""
-    fake = _approving({"workflow_runs": [_held_run(1)]})
-    if pull is not None:  # at the write's base, so only the head, the fork or the branch decides
-        fake.answers[("GET", PULL)] = (200, {"base": {"sha": BASE, "ref": "develop"}, **pull} if pull else pull)
-    if shared is not None:
-        fake.answers[("GET", SHARED)] = (200, shared)
-    with pytest.raises(WriteRefused, match=code):
-        GitHubWriter(fake, {}).write(_write("ci_approve"))
-    assert _posts(fake) == []
-
-
-def test_an_approval_takes_only_runs_linked_to_this_pull_request_its_base_and_its_cycle() -> None:
-    """The guard's `_foreign_or_ambiguous_pull_link` and `_belongs_to_pull`: a held run of the same fork branch and SHA
-    that another (closed) pull request, another base or an earlier cycle made is never approved for this one."""
-    link = {"number": 7, "head": {"sha": HEAD}, "base": {"sha": BASE}}
-    runs = {
-        "workflow_runs": [
-            _held_run(1),
-            _held_run(2, pull_requests=[{**link, "number": 6}]),  # another pull request
-            _held_run(3, pull_requests=[{**link, "base": {"sha": "d" * 40}}]),  # another base
-            _held_run(4, pull_requests=[{**link, "head": {"sha": NEXT}}]),
-            _held_run(5, pull_requests=[link, {**link, "number": 6}]),  # ambiguous
-            _held_run(6, pull_requests=["not a link"]),
-            _held_run(7, pull_requests=[{**link, "head": None, "base": None}]),
-            _held_run(8, pull_requests=None),
-            _held_run(9, created_at="2026-12-19T08:59:59Z"),  # before the pull request
-            _held_run(10, created_at="yesterday"),
-            _held_run(11, created_at=None),
-            _held_run(12, created_at="2026-12-19T10:00:00"),  # no zone
-        ]
-    }
-    fake = _approving(runs)
-    GitHubWriter(fake, {}).write(_write("ci_approve"))
+def test_an_approval_names_why_a_held_run_was_left_out_after_the_proven_ones() -> None:
+    fake = Fake()
+    with pytest.raises(WriteRefused, match="base_history"):
+        GitHubWriter(fake, {}).write(dataclasses.replace(_write("ci_approve"), runs=(1,), unproven="base_history"))
     assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/approve"]
-    assert EVENTS not in [path for _, path, _ in fake.calls]  # every run is linked: no events read
-    # a pull request whose time or base does not read approves nothing
-    for broken in ({"created_at": "soon"}, {"base": {"ref": "develop"}}):
-        unread = _approving(runs)
-        unread.answers[("GET", PULL)] = (200, {**unread.answers[("GET", PULL)][1], **broken})
-        GitHubWriter(unread, {}).write(_write("ci_approve"))
-        assert _posts(unread) == []
 
 
-@pytest.mark.parametrize("base", [{"sha": BASE, "ref": "main"}, {"sha": BASE}, None])
-def test_an_approval_of_a_pull_request_retargeted_since_its_assessment_is_refused(base: Any) -> None:
-    """The facts were assessed for the base the write names (`Write.base`): a pull request retargeted without a push,
-    to a base the guard may not enforce, approves nothing (`base_moved`)."""
-    fake = _approving({"workflow_runs": [_held_run(1)]})
-    fake.answers[("GET", PULL)] = (200, {**fake.answers[("GET", PULL)][1], "base": base})
-    with pytest.raises(WriteRefused, match="base_moved"):
-        GitHubWriter(fake, {}).write(_write("ci_approve"))
-    assert _posts(fake) == []
-    unassessed = _approving({"workflow_runs": [_held_run(1)]})
-    with pytest.raises(WriteRefused, match="base_moved"):  # a write without its assessed base never approves
-        GitHubWriter(unassessed, {}).write(dataclasses.replace(_write("ci_approve"), base=""))
-
-
-def test_a_pass_records_the_approval_of_a_retargeted_pull_request_as_refused(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
-) -> None:
-    """End to end: the write carries the base of the reader's row (`develop`); GitHub's pull request names `main`."""
-    repo = _seed(owner)
-    key = _intent(owner, repo, "ci_approve", clock())
-    fake = _approving({"workflow_runs": [_held_run(1)]})
-    fake.answers[("GET", PULL)] = (200, {**fake.answers[("GET", PULL)][1], "base": {"sha": BASE, "ref": "main"}})
-    assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
-    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(fake, {})), assessor) == {"refused:base_moved": 1}
-    assert (_runs(owner), _posts(fake)) == ({key: "refused:base_moved"}, [])
-
-
-@pytest.mark.parametrize(
-    ("events", "approved"),
-    [
-        ([], True),
-        ([{"event": "labeled", "created_at": "2026-12-19T11:00:00Z"}], True),
-        ([{"event": "reopened", "created_at": "2026-12-19T09:30:00Z"}], True),  # before the run
-        ([{"event": "reopened", "created_at": "2026-12-19T10:00:00Z"}], True),  # at the run's own time
-        ([{"event": "reopened", "created_at": "2026-12-19T10:00:01Z"}], False),
-        ([{"event": "base_ref_changed", "created_at": "2026-12-19T11:00:00Z"}], False),
-        ([{"event": "base_ref_force_pushed", "created_at": "2026-12-19T11:00:00Z"}], False),
-        ([{"event": "reopened", "created_at": "unread"}], False),
-        (["not an event"], False),
-        ({"message": "not a list"}, False),  # an answer out of form proves nothing, as the guard's read refuses it
-        (None, False),
-    ],
-)
-def test_a_run_without_links_counts_only_without_a_later_reopen_or_base_change(events: Any, approved: bool) -> None:
-    """GitHub lists no pull request for a run of a private fork: with the fork branch's only open pull request (`_fork`)
-    it belongs to this one unless the pull request was reopened or its base changed after the run was made."""
-    fake = _approving({"workflow_runs": [_held_run(1, pull_requests=[]), _held_run(2, pull_requests=[])]})
-    fake.answers[("GET", EVENTS)] = (200, events)
-    GitHubWriter(fake, {}).write(_write("ci_approve"))
-    expected = [f"/repos/{REPO}/actions/runs/{index}/approve" for index in (1, 2)] if approved else []
-    assert _posts(fake) == expected
-    assert [path for _, path, _ in fake.calls].count(EVENTS) == 1  # read once for every run without links
-
-
-def test_the_events_of_a_pull_request_are_read_page_by_page_and_a_refused_read_refuses() -> None:
-    full = [{"event": "labeled", "created_at": "2026-12-19T09:00:00Z"}] * 100
-    later = [{"event": "reopened", "created_at": "2026-12-19T11:00:00Z"}]
-    page = f"/repos/{REPO}/issues/7/events?per_page=100&page={{}}"
-    fake = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
-    fake.answers[("GET", page.format(1))] = (200, full)
-    fake.answers[("GET", page.format(2))] = (200, later)
-    GitHubWriter(fake, {}).write(_write("ci_approve"))
-    assert _posts(fake) == []  # the reopen on the second page counts
-    # Review 2: every page within the bound full of other events, a reopen beyond it - the list may go on, so the run
-    # without links is never approved (fail closed), and nothing past the bound is read
-    renamed = [{"event": "renamed", "created_at": "2026-12-19T09:00:00Z"}] * 100
-    endless = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
-    for number in range(1, live.RUN_PAGES + 1):
-        endless.answers[("GET", page.format(number))] = (200, renamed)
-    endless.answers[("GET", page.format(live.RUN_PAGES + 1))] = (200, later)
-    GitHubWriter(endless, {}).write(_write("ci_approve"))
-    assert _posts(endless) == []
-    assert sum(1 for _, path, _ in endless.calls if "/events" in path) == live.RUN_PAGES
-    # a last page within the bound that is not full ends the list: the run counts
-    bounded = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
-    for number in range(1, live.RUN_PAGES):
-        bounded.answers[("GET", page.format(number))] = (200, renamed)
-    bounded.answers[("GET", page.format(live.RUN_PAGES))] = (200, renamed[:99])
-    GitHubWriter(bounded, {}).write(_write("ci_approve"))
-    assert _posts(bounded) == [f"/repos/{REPO}/actions/runs/1/approve"]
-    refused = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
-    refused.answers[("GET", EVENTS)] = (502, {})
-    with pytest.raises(WriteRefused, match="github_502"):
-        GitHubWriter(refused, {}).write(_write("ci_approve"))
-    assert _posts(refused) == []
-
-
-def test_an_approval_goes_on_past_a_refusal_and_takes_an_ended_or_released_run_as_done() -> None:
-    runs = {"workflow_runs": [_held_run(index) for index in (1, 2, 3)]}
-    approve = f"/repos/{REPO}/actions/runs/{{}}/approve"
-    refusing = _approving(runs, actions_runs_1_approve=(500, {}))
-    with pytest.raises(WriteRefused, match="github_500"):
-        GitHubWriter(refusing, {}).write(_write("ci_approve"))
-    assert _posts(refusing) == [approve.format(index) for index in (1, 2, 3)]
-    ended = _approving(runs, actions_runs_2_approve=(409, {}))
-    GitHubWriter(ended, {}).write(_write("ci_approve"))
-    assert _posts(ended) == [approve.format(index) for index in (1, 2, 3)]
-    # next to the approval gate: GitHub answers `403` to a run another approver released; read again, it is done
-    released = _approving(
-        runs,
-        actions_runs_1_approve=(403, {}),
-        actions_runs_1=(200, _held_run(1, status="in_progress", conclusion=None)),
-    )
-    GitHubWriter(released, {}).write(_write("ci_approve"))
-    assert (("GET", f"/repos/{REPO}/actions/runs/1", None)) in released.calls
-    # a `403` for a run that still waits, that does not read or reads as another run stays a refusal
-    for again in ((200, _held_run(1)), (404, {}), (200, _held_run(5, status="in_progress")), (200, ["no run"])):
-        still = _approving(runs, actions_runs_1_approve=(403, {}), actions_runs_1=again)
-        with pytest.raises(WriteRefused, match="github_403"):
-            GitHubWriter(still, {}).write(_write("ci_approve"))
-        assert _posts(still) == [approve.format(index) for index in (1, 2, 3)]
-    unread = _approving(runs)
-    unread.answers[("GET", RUNS)] = (502, {})
-    with pytest.raises(WriteRefused, match="github_502"):
-        GitHubWriter(unread, {}).write(_write("ci_approve"))
+def test_a_403_to_an_approval_stays_a_refusal_and_nothing_is_read_after_it() -> None:
+    """Next to the guard and the approval gate: GitHub answers `403` to a run another approver released meanwhile."""
+    path = f"/repos/{REPO}/actions/runs/1/approve"
+    released = Fake({("POST", path): (403, {})})
+    with pytest.raises(WriteRefused, match="github_403"):
+        GitHubWriter(released, {}).write(dataclasses.replace(_write("ci_approve"), runs=(1,)))
+    assert released.calls == [("POST", path, None)]
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
@@ -585,7 +315,14 @@ class Assessing:
 
 
 def _seed(
-    owner: psycopg.Connection[Any], *, state: str = "open", head: str = HEAD, name: str = REPO, org: UUID = ORG
+    owner: psycopg.Connection[Any],
+    *,
+    state: str = "open",
+    head: str = HEAD,
+    name: str = REPO,
+    org: UUID = ORG,
+    draft: bool = True,
+    node: str | None = NODE,
 ) -> UUID:
     repo = UUID(str(uuid7()))
     owner.execute(
@@ -595,10 +332,10 @@ def _seed(
     )
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
-        " 'Invented change', 'dev-one', true, %s, 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
-        (uuid7(), org, repo, state, head),
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, node_id) VALUES (%s, %s,"
+        " %s, 7, 'Invented change', 'dev-one', %s, %s, 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile', %s)",
+        (uuid7(), org, repo, draft, state, head, node),
     )
     return repo
 
@@ -624,6 +361,60 @@ def _intent(
     return key
 
 
+EARLIER = timedelta(seconds=live.GATE_SECONDS)
+"""How long ago an unmarked `ci_dispatch` was recorded that no longer waits for the CI gate (`live._gated`)."""
+
+
+def _kept(monkeypatch: pytest.MonkeyPatch, *runs: mirror_runs.Run, **changes: Any) -> None:
+    """What the mirror answers of the seeded pull request and the runs of its head (`ghmirror.runs.pull_runs`)."""
+    found = mirror_runs.PullRuns(
+        repository_id=70,
+        state="open",
+        head_ref="feature",
+        head_sha=HEAD,
+        head_repository_id=80,
+        base_ref="develop",
+        base_sha="c" * 40,
+        created_at=RUN_AT - timedelta(hours=1),
+        changed_at=None,
+        shared=False,
+        runs=runs,
+    )._replace(**changes)
+    monkeypatch.setattr(mirror_runs, "pull_runs", lambda *_args, **_kwargs: found)
+
+
+RUN_AT = datetime.fromisoformat("2026-11-21T10:00:00+00:00")
+
+
+def _run(ident: int, status: str, conclusion: str | None = None, **changes: Any) -> mirror_runs.Run:
+    """A run of the head of the seeded pull request's fork, linked to it, as the mirror keeps it."""
+    return mirror_runs.Run(
+        id=ident,
+        attempt=1,
+        workflow_file=".github/workflows/pr-check.yml",
+        status=status,
+        conclusion=conclusion,
+        linked_numbers=(7,),
+        created_at=RUN_AT,
+        event="pull_request",
+        head_branch="feature",
+        head_repository_id=80,
+        linked_head_sha=HEAD,
+        linked_base_sha="c" * 40,
+    )._replace(**changes)
+
+
+def _trusted(owner: psycopg.Connection[Any], repo: UUID, *files: str) -> None:
+    """The light workflows the repository's trusted file names, as kept with the facts (`dispatch._TRUSTED`)."""
+    paths = [f".github/workflows/{name}" for name in files]
+    named = {inputs.KEY: {"config": {"lifecycle": {inputs.LIGHT_WORKFLOWS: paths}}}}
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, 7, %s, %s, 'develop', %s, true, now(), now())",
+        (repo, ORG, HEAD, json.dumps(named)),
+    )
+
+
 def _runs(owner: psycopg.Connection[Any]) -> dict[str, str]:
     """The outcome of every intent that has one."""
     rows = owner.execute("SELECT key, outcome FROM hub.core_pull_intent_run WHERE outcome <> 'claimed'")
@@ -641,17 +432,20 @@ def _claims(owner: psycopg.Connection[Any]) -> set[str]:
 
 
 def test_a_pass_carries_out_each_write_once(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
-    repo = _seed(owner)
+    repo = _seed(owner, draft=False)
     status = _intent(owner, repo, "status", clock())
-    ready = _intent(owner, repo, "ready", clock())
+    hold = _intent(owner, repo, "draft_hold", clock())
+    ready = _intent(owner, repo, "ready", clock())  # recorded `live` by an older hub: `prflow.ready` alone writes one
     review = _intent(owner, repo, "review_1", clock())
     old = _intent(owner, repo, "status", clock() - live.LIVE_WINDOW - timedelta(minutes=1))
     shadow = _intent(owner, repo, "status", clock(), mode="shadow")
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 2}
-    assert sorted(write.kind for write in writer.writes) == ["ready", "status"]
-    assert _runs(owner) == {status: "done", ready: "done"}
-    assert _claims(owner) == {status, ready}  # each claimed before its call
+    assert sorted(write.kind for write in writer.writes) == ["draft_hold", "status"]
+    assert _runs(owner) == {status: "done", hold: "done"}
+    assert _claims(owner) == {status, hold}  # each claimed before its call
+    assert [write.detail.get("node_id") for write in writer.writes] == [None, NODE]
+    assert ready not in _runs(owner)
     assert review not in _runs(owner)
     assert old not in _runs(owner)
     assert shadow not in _runs(owner)
@@ -666,7 +460,7 @@ def test_a_write_whose_outcome_could_not_be_recorded_is_never_written_again(
     claim committed before the call keeps the write from being repeated by every later pass of the window, and counts
     as carried out at its time."""
     repo = _seed(owner)
-    key = _intent(owner, repo, "ci_dispatch", clock())
+    key = _intent(owner, repo, "ci_dispatch", clock() - EARLIER)
     table = sql.SQL("hub.core_pull_intent_run")
     role = sql.Identifier(migrated_db.writer_role)
 
@@ -679,7 +473,8 @@ def test_a_write_whose_outcome_could_not_be_recorded_is_never_written_again(
     assert (_claims(owner), _runs(owner)) == ({key}, {})
     owner.execute(sql.SQL("GRANT INSERT ON {} TO {}").format(table, role))
     writer.then = None
-    for later in (clock(), clock() + timedelta(seconds=30), clock() + live.LIVE_WINDOW - timedelta(seconds=1)):
+    last = live.LIVE_WINDOW - EARLIER - timedelta(seconds=1)
+    for later in (clock(), clock() + timedelta(seconds=30), clock() + last):
         assert live.run_pass(hub_pool, later, _org(writer), Assessing()) == {}
     assert len(writer.writes) == 1
     pull = store.read_pull(owner, repo, 7)
@@ -688,19 +483,21 @@ def test_a_write_whose_outcome_could_not_be_recorded_is_never_written_again(
 
 
 def test_a_moved_or_closed_pull_request_makes_its_writes_stale_but_cancels_its_old_head(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _seed(owner, head=NEXT)
+    _kept(monkeypatch, _run(1, "in_progress"), _run(2, "completed", "success"), _run(3, "queued"), head_sha=NEXT)
     status = _intent(owner, repo, "status", clock())
     cancel = _intent(owner, repo, "ci_cancel", clock())
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1, "stale": 1}
     assert _runs(owner) == {status: "stale", cancel: "done"}
+    assert [write.runs for write in writer.writes] == [(1, 3)]
     assert _claims(owner) == {cancel}  # a stale intent is recorded without a claim
     closed = _seed(owner, state="closed", name="invented-org/closed")
-    ready = _intent(owner, closed, "ready", clock())
+    hold = _intent(owner, closed, "draft_hold", clock())
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"stale": 1}
-    assert _runs(owner)[ready] == "stale"
+    assert _runs(owner)[hold] == "stale"
 
 
 def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
@@ -717,7 +514,6 @@ def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
 @pytest.mark.parametrize(
     ("kind", "refusing"),
     [
-        ("ready", dataclasses.replace(ALLOWING, ready_allowed=False)),
         ("draft_hold", dataclasses.replace(ALLOWING, holds=())),
         ("ci_dispatch", dataclasses.replace(ALLOWING, review1="defects")),
         ("ci_dispatch", dataclasses.replace(ALLOWING, light="pending")),
@@ -732,35 +528,41 @@ def test_a_write_the_assessment_no_longer_allows_is_stale(
 ) -> None:
     """The assessment moved since the plan (a person held the head, the light checks came, a re-run turned green):
     the write it was decided on is not made."""
-    repo = _seed(owner)
-    key = _intent(owner, repo, kind, clock())
+    repo = _seed(owner, draft=False)
+    key = _intent(owner, repo, kind, clock() - EARLIER)
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(refusing)) == {"stale": 1}
     assert (_runs(owner), writer.writes) == ({key: "stale"}, [])
 
 
 def test_a_rerun_the_assessment_still_allows_is_written(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
+    heavy = _run(2, "completed", "failure", workflow_file=".github/workflows/heavy-suite.yml")
+    _kept(monkeypatch, _run(1, "completed", "failure"), heavy, _run(3, "completed", "failure", attempt=2))
     key = _intent(owner, repo, "ci_rerun", clock())
     writer = Recording()
     assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
     assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_rerun"])
+    assert writer.writes[0].runs == (1,)  # neither a heavy suite nor a run someone re-ran already
 
 
 def test_an_approval_the_assessment_still_allows_is_written(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A `ci_approve` is rechecked on the fresh assessment right before the approval: `fork_approval_allowed`."""
     repo = _seed(owner)
+    _kept(monkeypatch, _run(1, "completed", "action_required"), _run(2, "completed", "success"))
     key = _intent(owner, repo, "ci_approve", clock())
     writer = Recording()
     assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
     assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_approve"])
     assert assessor.asked == 1
+    assert (writer.writes[0].runs, writer.writes[0].unproven) == ((1,), None)
     assert writer.writes[0].base == "develop"  # the base of the reader's row the assessment was made for
 
 
@@ -808,8 +610,8 @@ def test_without_an_assessment_of_the_head_a_write_waits_for_the_next_pass(
 ) -> None:
     """A write decided on the assessment is never given up because the hub had none at that moment: nothing is
     recorded, the next pass tries it again, and with an assessment that allows it, it is written."""
-    repo = _seed(owner)
-    ready = _intent(owner, repo, "ready", clock())
+    repo = _seed(owner, draft=False)
+    hold = _intent(owner, repo, "draft_hold", clock())
     status = _intent(owner, repo, "status", clock())
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"deferred": 1, "done": 1}
@@ -817,18 +619,19 @@ def test_without_an_assessment_of_the_head_a_write_waits_for_the_next_pass(
     assert assessor.asked == 1  # the status needs no assessment
     assert live.run_pass(hub_pool, clock() + timedelta(seconds=30), _org(writer), assessor) == {"deferred": 1}
     assert live.run_pass(hub_pool, clock() + timedelta(seconds=60), _org(writer), Assessing()) == {"done": 1}
-    assert _runs(owner) == {status: "done", ready: "done"}
-    assert [write.kind for write in writer.writes] == ["status", "ready"]
+    assert _runs(owner) == {status: "done", hold: "done"}
+    assert [write.kind for write in writer.writes] == ["status", "draft_hold"]
 
 
 def test_deferred_intents_never_starve_a_newer_write_of_the_same_pass(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A full page of `ready` intents without an assessment (a reader throttled for the whole repository) is read past
-    in the same pass: the newer cancellation behind it is written at once."""
-    repo = _seed(owner, head=NEXT)
+    """A full page of `draft_hold` intents without an assessment (a reader throttled for the whole repository) is read
+    past in the same pass: the newer cancellation behind it is written at once."""
+    repo = _seed(owner, head=NEXT, draft=False)
+    _kept(monkeypatch, _run(1, "queued"), head_sha=NEXT)
     for minutes in range(live.LIVE_LIMIT):
-        _intent(owner, repo, "ready", clock() - timedelta(minutes=50) + timedelta(seconds=minutes), head=NEXT)
+        _intent(owner, repo, "draft_hold", clock() - timedelta(minutes=50) + timedelta(seconds=minutes), head=NEXT)
     cancel = _intent(owner, repo, "ci_cancel", clock())
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(None)) == {"deferred": live.LIVE_LIMIT, "done": 1}
@@ -838,7 +641,7 @@ def test_deferred_intents_never_starve_a_newer_write_of_the_same_pass(
 def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo = _seed(owner)
+    repo = _seed(owner, draft=False)
     statuses = [_intent(owner, repo, "status", clock() - timedelta(seconds=10 - n)) for n in range(3)]
     monkeypatch.setattr(live, "LIVE_LIMIT", 2)
     writer = Recording()
@@ -848,7 +651,7 @@ def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
     assert set(_runs(owner)) == set(statuses)
     # pages of deferred intents end after `PAGES`
     for n in range(3):
-        _intent(owner, repo, "ready", clock() - timedelta(seconds=5 - n))
+        _intent(owner, repo, "draft_hold", clock() - timedelta(seconds=5 - n))
     monkeypatch.setattr(live, "LIVE_LIMIT", 1)
     monkeypatch.setattr(live, "PAGES", 2)
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(None)) == {"deferred": 2}
@@ -857,8 +660,8 @@ def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
 def test_a_write_deferred_until_its_window_ends_is_never_written(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
-    repo = _seed(owner)
-    ready = _intent(owner, repo, "ready", clock())
+    repo = _seed(owner, draft=False)
+    hold = _intent(owner, repo, "draft_hold", clock())
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(None)) == {"deferred": 1}
     late = clock() + live.LIVE_WINDOW + timedelta(seconds=1)
@@ -867,7 +670,7 @@ def test_a_write_deferred_until_its_window_ends_is_never_written(
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
     # it never ran, so it counts from its record, as a write that did not happen
-    assert store.read_done(owner, pull, late).keys == frozenset({ready})
+    assert store.read_done(owner, pull, late).keys == frozenset({hold})
 
 
 def test_a_write_of_a_repository_no_longer_listed_or_coordinated_is_stale(
@@ -891,13 +694,13 @@ def test_a_write_another_process_claimed_after_the_pending_read_is_not_written_a
     key = _intent(owner, repo, "status", clock())
     taken = live._claim
 
-    def other_process_first(connection: Any, row: Any, now: Any, assessor: Any) -> Any:
+    def other_process_first(connection: Any, row: Any, now: Any, assessor: Any, **kwargs: Any) -> Any:
         owner.execute(
             "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
             " VALUES (%s, %s, %s, 'claimed', now())",
             (uuid7(), ORG, key),
         )
-        return taken(connection, row, now, assessor)
+        return taken(connection, row, now, assessor, **kwargs)
 
     monkeypatch.setattr(live, "_claim", other_process_first)
     writer = Recording()
@@ -918,14 +721,15 @@ def test_a_refusal_of_github_is_recorded_once_with_its_status(
 
 
 def test_a_refusal_and_an_error_are_recorded_and_the_pass_goes_on(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo = _seed(owner)
-    refused = _intent(owner, repo, "ready", clock())
-    failed = _intent(owner, repo, "ci_rerun", clock())
+    repo = _seed(owner, draft=False)
+    _kept(monkeypatch, _run(1, "completed", "action_required"))
+    refused = _intent(owner, repo, "draft_hold", clock())
+    failed = _intent(owner, repo, "ci_approve", clock())
     done = _intent(owner, repo, "status", clock())
-    assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
-    assert live.run_pass(hub_pool, clock(), _org(Recording(refuse="ready", fail="ci_rerun")), assessor) == {
+    assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
+    assert live.run_pass(hub_pool, clock(), _org(Recording(refuse="draft_hold", fail="ci_approve")), assessor) == {
         "done": 1,
         "failed": 1,
         "refused:not_now": 1,
@@ -957,9 +761,9 @@ def test_a_key_another_process_holds_is_left_alone(
 def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo = _seed(owner)
+    repo = _seed(owner, draft=False)
     _intent(owner, repo, "status", clock())
-    ready = _intent(owner, repo, "ready", clock())
+    hold = _intent(owner, repo, "draft_hold", clock())
     assert live.run_pass(hub_pool, clock(), _org(Unconfigured())) == {}
     # a single writer that is no `OrgWriters` writes for no organization, however available it is
     assert live.run_pass(hub_pool, clock(), Recording(), Assessing()) == {}  # type: ignore[arg-type]
@@ -980,7 +784,7 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     both = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
     context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=both))
     assert live.sweep(context) == {"done": 2}  # the job asks the shadow job's assessor
-    assert (assessor.asked, _runs(owner)[ready]) == (1, "done")
+    assert (assessor.asked, _runs(owner)[hold]) == (1, "done")
 
 
 @pytest.mark.parametrize(
@@ -1035,9 +839,9 @@ def test_an_intent_for_a_repository_of_another_organization_is_never_written(
 def test_the_shipped_assessor_of_a_pass_is_the_hub_s_own_facts(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
-    """Without facts of the head the hub's own assessor answers nothing, so a Ready waits and is not written."""
-    repo = _seed(owner)
-    _intent(owner, repo, "ready", clock())
+    """Without facts of the head the hub's own assessor answers nothing, so a draft hold waits and is not written."""
+    repo = _seed(owner, draft=False)
+    _intent(owner, repo, "draft_hold", clock())
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer)) == {"deferred": 1}
     assert (_runs(owner), writer.writes) == ({}, [])
@@ -1054,3 +858,160 @@ def test_the_run_table_refuses_rows_out_of_form_and_a_second_outcome(owner: psyc
     for outcome in ("claimed", "done"):
         with pytest.raises(psycopg.errors.UniqueViolation):
             owner.execute(insert, (uuid7(), ORG, "d" * 64, outcome))
+
+
+# --- what a write names comes from kept data only (E-93) -----------------------------------------------------------
+
+
+def test_a_draft_hold_waits_for_the_node_id_and_is_stale_for_a_draft(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The guard's lifecycle or a person that converted the pull request first leaves nothing to write."""
+    repo = _seed(owner, draft=False, node=None)
+    key = _intent(owner, repo, "draft_hold", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"deferred": 1}
+    owner.execute("UPDATE hub.core_pull SET node_id = %s, draft = true WHERE repo_id = %s", (NODE, repo))
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"stale": 1}
+    assert (_runs(owner), writer.writes) == ({key: "stale"}, [])
+
+
+@pytest.mark.parametrize(
+    ("kind", "assessment"),
+    [
+        ("ci_cancel", ALLOWING),
+        ("ci_rerun", dataclasses.replace(ALLOWING, light="failed")),
+        ("ci_approve", dataclasses.replace(ALLOWING, fork_approval_allowed=True)),
+    ],
+)
+def test_a_write_of_runs_waits_while_the_mirror_does_not_answer(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, kind: str, assessment: Assessment
+) -> None:
+    """With the mirror's switches off, or without its row of the pull request, nothing is guessed."""
+    repo = _seed(owner, head=NEXT if kind == "ci_cancel" else HEAD)
+    _intent(owner, repo, kind, clock())
+    writer = Recording()
+    for mirror in (False, True):
+        found = live.run_pass(hub_pool, clock(), _org(writer), Assessing(assessment), mirror=mirror)
+        assert found == {"deferred": 1}
+    assert (_runs(owner), _claims(owner), writer.writes) == ({}, set(), [])
+
+
+@pytest.mark.parametrize("kind", ["ci_rerun", "ci_approve"])
+def test_a_write_of_runs_waits_while_the_mirror_holds_none_of_the_head(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    repo = _seed(owner)
+    _kept(monkeypatch)
+    _intent(owner, repo, kind, clock())
+    assessor = Assessing(dataclasses.replace(ALLOWING, light="failed", fork_approval_allowed=True))
+    assert live.run_pass(hub_pool, clock(), _org(Recording()), assessor) == {"deferred": 1}
+
+
+APPROVING = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
+
+
+def _unlinked(ident: int = 1) -> mirror_runs.Run:
+    """A held run that names no pull request, as GitHub mostly answers for a fork."""
+    return _run(ident, "completed", "action_required", linked_numbers=(), linked_head_sha=None, linked_base_sha=None)
+
+
+def _branch(owner: psycopg.Connection[Any], repo: UUID, *, pushed: str, linear_since: datetime | None) -> None:
+    owner.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts, pushed_sha,"
+        " linear_since) VALUES (%s, %s, %s, 'develop', now(), %s, 'none', '{}', %s, %s)",
+        (uuid7(), ORG, repo, HEAD, pushed, linear_since),
+    )
+
+
+@pytest.mark.parametrize(
+    ("pushed", "since", "outcome", "sent"),
+    [
+        (HEAD, -1, "done", 1),
+        (HEAD, 1, "refused:base_history", 0),  # the chain of pushes began after the run
+        (HEAD, None, "refused:base_history", 0),
+        (None, None, "refused:base_history", 0),  # no row of the base
+        (NEXT, -1, "deferred", 0),  # the reader keeps another head than the newest delivered push left
+    ],
+)
+def test_an_unlinked_run_is_approved_only_when_the_base_was_not_rewritten_since(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    pushed: str | None,
+    since: int | None,
+    outcome: str,
+    sent: int,
+) -> None:
+    repo = _seed(owner)
+    _kept(monkeypatch, _unlinked())
+    if pushed is not None:
+        _branch(owner, repo, pushed=pushed, linear_since=None if since is None else RUN_AT + timedelta(minutes=since))
+    _intent(owner, repo, "ci_approve", clock())
+    fake = Fake()
+    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(fake, {})), APPROVING) == {outcome: 1}
+    assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/approve"] * sent
+
+
+@pytest.mark.parametrize("changes", [{"head_sha": NEXT}, {"base_ref": "main"}, {"state": "closed"}])
+def test_an_approval_waits_while_the_mirror_and_the_reader_disagree(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: dict[str, Any],
+) -> None:
+    """The write names the head and the base of the reader's row, for which the head was assessed."""
+    repo = _seed(owner)
+    _kept(monkeypatch, _run(1, "completed", "action_required"), **changes)
+    _intent(owner, repo, "ci_approve", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), APPROVING) == {"deferred": 1}
+    assert (_runs(owner), writer.writes) == ({}, [])
+
+
+# --- the CI gate, and a writer that is not ready ---------------------------------------------------------------------
+
+
+def test_an_unmarked_start_waits_for_the_ci_gate_and_is_dropped_once_the_light_checks_came(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """While the records do not decide, the CI gate starts the light checks on the Review 1 comment: the hub writes its
+    own start only when they are still missing `GATE_SECONDS` later."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ci_dispatch", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"deferred": 1}
+    running = Assessing(dataclasses.replace(ALLOWING, light="pending"))
+    assert live.run_pass(hub_pool, clock() + EARLIER, _org(writer), running) == {"stale": 1}
+    assert (_runs(owner), writer.writes) == ({key: "stale"}, [])
+
+
+class Resting(Recording):
+    """A registered writer that is not ready until `ready` is set."""
+
+    ready = False
+
+    def available(self) -> bool:
+        return self.ready
+
+
+def test_a_recorded_write_waits_unclaimed_for_its_registered_writer(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Right after a restart the provider is not verified yet: the write is carried out once it is."""
+    repo = _seed(owner)
+    other = _seed(owner, name="invented-org/invented-other", org=OTHER_ORG)
+    key = _intent(owner, repo, "status", clock())
+    theirs = _intent(owner, other, "status", clock(), org=OTHER_ORG)
+    resting = Resting()
+    writers = OrgWriters({ORG: resting, OTHER_ORG: Recording()})
+    assert (writers.registered(ORG), writers.waits(ORG), writers.waits(OTHER_ORG)) == (True, True, False)
+    assert not writers.waits(RESTING_ORG)  # an organization without a writer is refused, never waited for
+    assert live.run_pass(hub_pool, clock(), writers, Assessing()) == {"deferred": 1, "done": 1}
+    assert (_runs(owner), _claims(owner)) == ({theirs: "done"}, {theirs})
+    resting.ready = True
+    assert live.run_pass(hub_pool, clock(), writers, Assessing()) == {"done": 1}
+    assert _runs(owner) == {theirs: "done", key: "done"}

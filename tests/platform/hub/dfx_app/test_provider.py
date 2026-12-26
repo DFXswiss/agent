@@ -509,9 +509,26 @@ def test_a_client_never_leaves_its_repository(made: DfxAppProvider, github: GitH
     assert not github.requests()
 
 
+@pytest.mark.parametrize("verb", ["cancel", "rerun", "rerun-failed-jobs", "approve"])
+def test_the_runs_operation_writes_exactly_these_paths_of_one_run(
+    made: DfxAppProvider, github: GitHub, verb: str
+) -> None:
+    client = made.role("coordinator").client("actions.runs", "DFXswiss/agent", tenant=TENANT)
+    client.request("POST", f"/repos/DFXswiss/agent/actions/runs/1/{verb}")
+    assert [(call.method, call.path) for call in github.requests()] == [
+        ("POST", f"/repos/DFXswiss/agent/actions/runs/1/{verb}")
+    ]
+
+
 @pytest.mark.parametrize(
     ("use", "method", "path"),
     [
+        ("coordinator:actions.runs", "POST", "/repos/DFXswiss/agent/actions/runs/1/force-cancel"),
+        ("coordinator:actions.runs", "POST", "/repos/DFXswiss/agent/actions/runs/x/approve"),
+        ("coordinator:actions.runs", "POST", "/repos/DFXswiss/agent/actions/runs/1/pending_deployments"),
+        ("coordinator:actions.runs", "PUT", "/repos/DFXswiss/agent/actions/runs/1/approve"),
+        ("coordinator:actions.runs", "DELETE", "/repos/DFXswiss/agent/actions/runs/1"),
+        ("coordinator:actions.dispatch", "POST", "/repos/DFXswiss/agent/actions/runs/1/approve"),
         ("reader:pulls.read", "POST", "/repos/DFXswiss/agent/issues/1/comments"),
         ("coordinator:status.hub", "POST", "/repos/DFXswiss/agent/git/refs"),
         ("coordinator:status.hub", "PATCH", "/repos/DFXswiss/agent/git/refs/heads/develop"),

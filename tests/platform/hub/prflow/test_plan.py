@@ -626,3 +626,44 @@ def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hu
         (limited, leading, "DFXswiss/backend"),
     ):
         assert kinds(view(repo=repo), verdict, done=done) == ["fix_checks", "status"]
+
+
+@pytest.mark.parametrize(
+    ("live", "status", "writes", "wanted"),
+    [
+        (False, "light_pending", 500, True),  # a record writes nothing on GitHub: every explanation, as before
+        (True, None, 0, True),
+        (True, "light_pending", 1, False),  # facts that are read again never replace the explanation the head carries
+        (True, planner.PENDING, 1, False),
+    ],
+)
+def test_the_pending_status_never_replaces_an_explanation_while_the_hub_writes(
+    live: bool, status: str | None, writes: int, wanted: bool
+) -> None:
+    done = Done(live=live, status=status, status_writes=writes)
+    assert ("status" in kinds(view(), None, done=done)) is wanted
+
+
+def test_a_head_gets_a_bounded_number_of_statuses_while_the_hub_writes() -> None:
+    """GitHub takes 1000 statuses per commit and context: an explanation that flaps stops at `STATUS_LIMIT`."""
+    wanted = [
+        "status" in kinds(view(), assessment(), done=Done(live=live, status="light_pending", status_writes=writes))
+        for live, writes in (
+            (True, planner.STATUS_LIMIT - 1),
+            (True, planner.STATUS_LIMIT),
+            (False, planner.STATUS_LIMIT),
+        )
+    ]
+    assert wanted == [True, False, True]
+
+
+def test_facts_that_come_and_go_write_each_explanation_of_a_head_once() -> None:
+    """`assessment_pending` and back, many times over: one status while the hub writes, not two per change."""
+    status, writes = None, 0
+    for turn in range(50):
+        verdict = assessment(review1="missing", light="missing") if turn % 2 else None
+        done = Done(live=True, status=status, status_writes=writes)
+        for intent in plan(view(), verdict, FULL, done, now=NOW, budget=10).intents:
+            if intent.kind == "status":
+                status, writes = str(intent.detail["description"]), writes + 1
+    assert (status, writes) == ("review1_missing", 2)

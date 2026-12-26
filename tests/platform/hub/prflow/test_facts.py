@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -487,9 +487,11 @@ def test_the_live_re_check_of_a_dispatch_follows_the_switch(
     # the light checks of the head have not run: the dispatch is wanted while Review 1 is clean
     _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
 
+    planned = datetime(2026, 11, 21, 12, tzinfo=UTC)
+
     def outcome(pull: store.Pull) -> str:
-        row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "ci_dispatch", f"key-{pull.repo_id}", {})
-        found = live._revalidated(owner, row, jobs.ASSESSOR[0])
+        row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "ci_dispatch", f"key-{pull.repo_id}", {}, planned)
+        found = live._revalidated(owner, row, jobs.ASSESSOR[0], planned + timedelta(seconds=live.GATE_SECONDS))
         return found if isinstance(found, str) else found.kind
 
     monkeypatch.setattr(review_columns, "_BOUND", [False])
