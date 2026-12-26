@@ -212,7 +212,7 @@ export function hiddenKeys(sources: readonly Source[], keys: Iterable<string>): 
     for (const [name, found] of components) {
       for (const prop of new Set(found.flatMap((shown) => [...(shown?.keys() ?? [])]))) {
         // two components of one name are judged together; null stands for one whose props the scan cannot tell
-        const places = found.flatMap((shown) => (shown === null ? [null] : (shown.get(prop) ?? [])));
+        const places = found.flatMap<Place | null>((shown) => (shown === null ? [null] : (shown.get(prop) ?? [])));
         if (places.length > 0 && places.every((at) => at !== null && hidden(at))) hiddenProps.add(`${name}.${prop}`);
       }
     }
