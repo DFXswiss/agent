@@ -49,7 +49,7 @@ def _without_check(root: Path = HUB) -> list[str]:
 
     def visit(node: ast.AST, place: str, hands_on: bool) -> None:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            place, hands_on = f"{place.split(':')[0]}:{node.name}", _takes_check(node)
+            place, hands_on = f"{place.partition(':')[0]}:{node.name}", _takes_check(node)
         if isinstance(node, ast.Call):
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
             for given in node.keywords:

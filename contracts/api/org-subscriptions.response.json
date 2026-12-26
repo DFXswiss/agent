@@ -181,16 +181,32 @@
   ],
   "anyOf": [
     {
+      "description": "with owner_requests: unchecked may stand beside it",
+      "properties": {
+        "subscriptions": {},
+        "program_records": {},
+        "records": {},
+        "addresses": {},
+        "rotation_due": {},
+        "owner_requests": {},
+        "unchecked": {}
+      },
       "required": [
         "owner_requests"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
-      "not": {
-        "required": [
-          "unchecked"
-        ]
-      }
+      "description": "an older hub without owner_requests names no unchecked either",
+      "properties": {
+        "subscriptions": {},
+        "program_records": {},
+        "records": {},
+        "addresses": {},
+        "rotation_due": {},
+        "owner_requests": {}
+      },
+      "additionalProperties": false
     }
   ],
   "additionalProperties": false
