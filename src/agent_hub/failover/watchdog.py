@@ -280,7 +280,7 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
 
 
 def _again(
-    connection: Connection, task: TaskRow, found: Watched, now: datetime, effects: Effects, move: room.Plan | None
+    connection: Connection, task: TaskRow, found: Watched, now: datetime, effects: Effects, *, move: room.Plan | None
 ) -> bool:
     """Place a session that got no VM on its device again, on another one (module docstring, "A start that gets no
     VM"); False when it is not that long, the workgroup has no other device, or no attempt would follow: then
@@ -326,7 +326,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     if locked is None:
         return False
     task, found = locked
-    if _again(connection, task, found, now, effects, planned):
+    if _again(connection, task, found, now, effects, move=planned):
         return True
     if not _due(connection, task, found, now):
         return False
