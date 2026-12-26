@@ -28,7 +28,7 @@ from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import Pooled
 
-from .kit import START, World, session
+from .kit import START, TASK_B, World, session
 
 GIB = 1024
 GIB_BYTES = 1024**3
@@ -70,7 +70,6 @@ def test_every_class_reports_its_measured_figures(world: World, vm_class: str) -
     assert found == {
         "disk_container_free_mib": 110 * GIB,
         "disk_container_growth_mib": 2 * pool_disk * GIB,
-        "disk_container_expected_mib": 2 * pool_disk * GIB,  # neither disk is measured: both count whole
         # review 2 of #1855: what a start takes back by itself - the ready pool entry, which a start of its cores
         # takes and any other start drops when its disk is short
         "workvm_disk_reclaim_mib": pool_disk * GIB,
@@ -386,10 +385,10 @@ def test_the_last_check_of_a_clone_holds_a_legacy_work_volume_as_well(world: Wor
 
     async def body(vms: WorkVms) -> list[bool]:
         async def measured(_pool_gib: int) -> diskfit.Figures:
-            return diskfit.Figures(100 * GIB, 10 * GIB, 30 * GIB, 20 * GIB)
+            return diskfit.Figures(100 * GIB, 10 * GIB, 30 * GIB, 20 * GIB)  # 10 GiB beside the reserve of 20
 
         vms.deps = dataclasses.replace(vms.deps, disk_measured=measured)
-        return [await vms._disk_fits(9, 1, pool_gib=15), await vms._disk_fits(11, 1, pool_gib=15)]
+        return [await vms._disk_fits(10, 1, pool_gib=15), await vms._disk_fits(11, 1, pool_gib=15)]
 
     assert world.run(body) == [True, False]
 
@@ -424,7 +423,8 @@ def test_a_short_disk_gives_unused_vms_back_one_per_pass(world: World) -> None:
         await vms.request(session(), {"cpus": 1})
         [stopped] = await records.live(vms.deps.db)
         await vms.stop(stopped, reason="idle")
-        await vms.request(session("s-other", task_id="t-other"), {"cpus": 1})  # another task: a VM of its own
+        other = session("0193000a-0000-7000-8000-0000000000b2", task_id=TASK_B)  # another task: a VM of its own
+        await vms.request(other, {"cpus": 1})
         await records.pool_add(vms.deps.db, Pooled("wp-t-ready", 7, "img", 8192, "ready", START, 60))
         vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim, disk_measured=disk_measured, log=lines.append)
         assert await vms.space_pass() == 0  # 80 GiB beside the reserve
@@ -452,3 +452,29 @@ def test_a_short_disk_gives_unused_vms_back_one_per_pass(world: World) -> None:
         "from=agent_pool",
         "from=stopped",
     ]
+
+
+def test_a_new_work_vm_is_refused_at_the_reserve_to_the_mib(world: World) -> None:
+    """ADR-2928: a start is charged 16 GiB beside the reserve (a tenth of the container, here 92.6 GiB); one MiB less
+    refuses it, and a VM being started counts before its blocks show in the free space. The warm pool also leaves
+    room for a further start."""
+    reserve = diskfit.reserve_mib(926 * GIB)
+    free = {"mib": reserve + 16 * GIB, "starting": 0}
+
+    async def measured(_pool_gib: int) -> diskfit.Figures:
+        return diskfit.Figures(free["mib"], 900 * GIB, None, 0, 926 * GIB, container_starting_mib=free["starting"])
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps = dataclasses.replace(vms.deps, disk_measured=measured)
+        assert await vms._disk_fits(120, 8, pool_gib=60)
+        free["mib"] -= 1
+        assert not await vms._disk_fits(120, 8, pool_gib=60)
+        free["mib"] += 1
+        free["starting"] = 1
+        assert not await vms._disk_fits(120, 8, pool_gib=60)
+        free.update(mib=reserve + 48 * GIB, starting=0)
+        assert await vms._disk_fits(120, 4, count=2, pool_gib=60, spare=1)
+        free["mib"] -= 1
+        assert not await vms._disk_fits(120, 4, count=2, pool_gib=60, spare=1)
+
+    world.run(body)
