@@ -60,16 +60,19 @@ def _on(ops: Ops, mode: str = "coordinator") -> tuple[str, str]:
     return task, session
 
 
-def _helper(ops: Ops, session: str, at: datetime, state: str = "working") -> str:
+def _helper(ops: Ops, session: str, at: datetime, state: str = "working", profile: str = "review") -> str:
     """A subagent session of the main session `session` (its task, organization, workgroup and owner), created at
-    `at`, in `state`: the review subagent of a review job (`store.helpers_of`)."""
+    `at`, in `state`, by default the review subagent of a review job (`store.helpers_of`)."""
     helper = str(uuid7())
     ops.desk.execute(
-        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)"
-        " SELECT %s, task_id, org_id, wg_id, owner_id, id, 1, %s, %s FROM hub.session WHERE id = %s",
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at,"
+        " agent_profile) SELECT %s, task_id, org_id, wg_id, owner_id, id, 1, %s, %s,"
+        " jsonb_build_object('name', %s::text, 'operations', '[]'::jsonb, 'reads', 'all')"
+        " FROM hub.session WHERE id = %s",
         helper,
         state,
         at,
+        profile,
         session,
     )
     return helper
@@ -658,8 +661,8 @@ def test_a_running_check_run_of_the_head_is_no_missing_head(ops: Ops) -> None:
         late,
         repo,
     )
-    assert _sweep(ops, late + machine.DELIVERY_BOUND) == 0  # the session's time to push the result
-    assert _sweep(ops, late + machine.DELIVERY_BOUND + timedelta(minutes=1)) == 1
+    assert _sweep(ops, late + DELIVERY_BOUND) == 0  # the session's time to push the result
+    assert _sweep(ops, late + DELIVERY_BOUND + timedelta(minutes=1)) == 1
     stuck = cast(machine.Order, _state(ops, task).order)
     assert (stuck.kind, stuck.reason) == ("ask", "no_push")
 

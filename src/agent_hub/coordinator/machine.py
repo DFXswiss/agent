@@ -141,8 +141,11 @@ decision is the one above):
   (`_quick`). Its test runs are operations of the task, whose results are sealed for the hub: it waits while one runs
   (`Facts.operating`) or has just ended and the session has not taken it yet (`Facts.operated_at`), at most `FIX_WAIT`,
   then orders Review 1; a red check brings a new head, whose steps start again. No first job comes while the task still
-  works on an operation or in a subagent (`WORK_RUNNING`), at most `FIX_WAIT`. A head pushed out of the quick checks
-  counts a round, so they never repeat without a bound: past `ROUNDS` the machine asks the person.
+  works on an operation or in a subagent (`WORK_RUNNING`), at most `FIX_WAIT`. Only work on this pull request counts,
+  never that on another one of the task: an operation or a subagent belongs to the pull request its session wrote to or
+  got a job of last, and before its first push only a subagent with the profile `review` holds a job (`store.Touches`).
+  A head pushed out of the quick checks counts a round, so they never repeat
+  without a bound: past `ROUNDS` the machine asks the person.
 - One conflict is ordered once: a head whose conflict got its job gets no second one, neither here nor from auto-fix
   (`State.conflict_given`, `conflict_ordered`), whatever its label, its merge state in between or the machine's question
   say since; and while an order auto-fix gave before still stands (`Facts.fix_open`) the machine waits for it
@@ -562,7 +565,8 @@ class Facts:
     `helper_quiet_since` decide (module docstring, "A review that runs or ended"); false, the waits are as before."""
     helper_busy_since: datetime | None = None
     """When the newest subagent of the task that still runs (any state but `idle`, `suspended`, `stopped`, `failed`) was
-    created; None while none runs."""
+    created; None while none runs. While the hub leads only one that works on this pull request counts, or a review
+    whose pull request the hub cannot tell (`store.work_on`)."""
     helper_quiet_since: datetime | None = None
     """The newest state change of the task's newest main session or of any of its subagents (their newest
     `hub.session_transition`); None without one."""
@@ -573,7 +577,7 @@ class Facts:
     operating: bool = False
     """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - the
     full suite of a `review_2` job's step 0b, for example - although no session runs, so a review run is not judged
-    ended (`_run_ended`)."""
+    ended (`_run_ended`). While the hub leads only an operation on this pull request counts (`store.work_on`)."""
     checking: bool = False
     """A check run of the head has not ended (`store.checking`), whoever started it: a light check, or a run the
     session waits for, whose result it pushes (`_unpushed`)."""
@@ -582,7 +586,8 @@ class Facts:
     leads: bool = False
     """The switch `hub_leads_pulls` is on (module docstring, "The hub leads"); false, every decision is as before."""
     operated_at: datetime | None = None
-    """When the newest operation of the task ended (`store.operated_at`), read only while the hub leads."""
+    """When the newest operation of the task on this pull request ended (`store.work_on`; only one that ended within
+    `DELIVERY_BOUND`), read only while the hub leads."""
     held: bool = False
     """The pull request waits for a person by its label `waits-for:<login>` (ADR-1517), read only while the hub
     leads."""
@@ -1844,13 +1849,14 @@ def _waited(state: State, now: datetime, limit: timedelta, reason: str, make_id:
 def _unpushed(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The wait for the new head of a fix job: `NO_PUSH` after `FIX_WAIT`, but not while work on the pull request goes
     on, at most `CHECKS_WAIT` after the step began - as long as one check run may last. The session that waits for a run
-    pushes its result: its head is not missing. `DELIVERY_BOUND` after the end of that work is its time to do so."""
+    pushes its result: its head is not missing. `DELIVERY_BOUND` after the end of an operation or a check run is its
+    time to do so; the end of a subagent wakes the session at once."""
     waits = now - _began(state)
     if waits > FIX_WAIT and waits <= CHECKS_WAIT:
         working = facts.operating or facts.helper_busy_since is not None
         if facts.checking and not working:
             return _waiting(state, (CHECKS_PENDING, None, ()))
-        ends = [at for at in (facts.operated_at, facts.checked_at, facts.helper_quiet_since) if at is not None]
+        ends = [at for at in (facts.operated_at, facts.checked_at) if at is not None]
         if working or (ends and now - max(ends) <= DELIVERY_BOUND):
             return _waiting(state, (WORK_RUNNING, None, ()))
     return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
