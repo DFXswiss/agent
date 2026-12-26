@@ -718,7 +718,7 @@ describe('situation view', () => {
     expect(shown()).toEqual([UNNAMED]);
   });
 
-  it('shows at most three subscriptions above the tasks of "Needs a decision" and counts only tasks in "Show all"', async () => {
+  it('shows at most three subscriptions above the tasks of "Needs a decision" and lists every task below them', async () => {
     const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T00:00:00.000Z`;
     const sub = (index: number) => `0190f000-0000-7000-8000-0000000006b${index}`;
     /** A world whose user has `subs` subscriptions that need a check, the first one waiting longest, and `tasks` tasks
@@ -787,7 +787,6 @@ describe('situation view', () => {
     expect(all).toHaveAttribute('href', '/subscriptions');
     expect(all).toHaveAttribute('data-total', '5');
     expect(within(many.group).queryByTestId('attention.empty')).toBeNull();
-    expect(within(many.group).queryByTestId('attention.overview.show-all')).toBeNull();
     // the tile keeps counting the tasks and the subscriptions
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '5'));
 
@@ -796,14 +795,12 @@ describe('situation view', () => {
     expect(shown(nine.group)).toEqual([sub(0), sub(1), sub(2)]);
     expect(within(nine.group).queryByTestId('attention.subscriptions.all')).toBeNull();
     expect(within(nine.group).getAllByTestId('attention.item')).toHaveLength(9);
-    expect(within(nine.group).queryByTestId('attention.overview.show-all')).toBeNull();
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '12'));
 
     // twelve tasks and three subscriptions: the sub-page lists every task below the subscriptions
     const twelve = await scene(3, 12);
     expect(within(twelve.group).getAllByTestId('attention.subscription')).toHaveLength(3);
     await waitFor(() => expect(within(twelve.group).getAllByTestId('attention.item')).toHaveLength(12));
-    expect(within(twelve.group).queryByTestId('attention.overview.show-all')).toBeNull();
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '15'));
   });
 
@@ -1418,7 +1415,6 @@ describe('window', () => {
     expect(first.parentElement!.tagName).toBe('LI');
     expect(first.parentElement).toHaveAttribute('data-key', 't000');
     expect(first.parentElement).toHaveAttribute('aria-posinset', '1');
-    expect(within(group()).queryByTestId('attention.overview')).toBeNull();
     expect(group()).toHaveAttribute('data-total', '50');
     expect(control('older')).toBeNull();
     expect(control('newer')).toBeNull();
@@ -1729,10 +1725,8 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(within(page).getByTestId('home.situation.back')).toHaveAttribute('href', `/o/${t.org}`);
     expect(within(page).getByTestId('home.situation.back')).toHaveTextContent('Home');
     expect(group()).toHaveTextContent('All tasks of this situation');
-    // every entry, in the windowed list of the sub-page (no first ten with "Show all")
+    // every entry, in the windowed list of the sub-page
     await waitFor(() => expect(shown()).toEqual(ids(12)));
-    expect(within(page).queryByTestId('attention.overview')).toBeNull();
-    expect(within(page).queryByTestId('attention.overview.show-all')).toBeNull();
     // an address of the situation view of before opens the sub-page of the situation it named
     cleanupAll();
     const again = mount(t, `/o/${t.org}?show=answer`);
