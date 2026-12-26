@@ -404,7 +404,7 @@ def test_the_device_state_names_the_chosen_vm_and_never_forbids_a_new_vm(world: 
     grant_operator(desk, fleet, desk.scene.writer)
     device = desk.scene.device
     desk.online(device)
-    vm = desk.vm(device, "running")
+    vm = desk.full_vm(device)  # not a VM the hub names on its own (ADR-3028)
     body = create(desk, {"device_id": device.id, "vm_id": vm}).json()
     sessions = fleet.client(device).get("/v1/device/state").json()["sessions"]
     assert sessions[0]["session_id"] == body["session"]["session_id"]
