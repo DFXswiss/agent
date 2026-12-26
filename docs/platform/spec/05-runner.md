@@ -5439,6 +5439,8 @@ Pipeline for every `request_operation`:
 - Type: `github.get_job_logs` (ADR-552)
   - Steps: the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`:
     GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"`
+    With `number` or `ref` the head and its runs come from the hub first (`GET /v1/device/github-mirror/{owner}/{name}/actions/runs`, ADR-2032 S9e, #3054, `github.mirror`), and the jobs are then asked only for the runs the hub names `failed`.
+    What the hub does not answer, and `run_id`, is read at GitHub as described above.
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
@@ -5501,6 +5503,7 @@ Since 2026-12-23 (#2272) a `push` ends every kept answer of the repository excep
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
 time still finds none), `timed_out` or `restart` (a drain began;
 checked at least every 30 s).
+Each read of the checks, also the ones of the wait, asks the hub's mirror first (`GET /v1/device/github-mirror/{owner}/{name}/checks`, ADR-2032 S9e, #3054) and GitHub only for what the hub does not answer.
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message

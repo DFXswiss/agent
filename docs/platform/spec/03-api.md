@@ -6270,6 +6270,19 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: as above → `{kept:true,total,version,next,as_of?,reviews:[{id,user,state,commit_id,submitted_at,body}]}` or `{kept:false,reason}`.
     `incomplete` while the mirror does not hold the delivery that opened the pull request, because a review from before the hook would be missing.
     Read audit `read.device.github_mirror_reviews`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/checks?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
+  - Right: device:wg
+  - Request → Response: exactly one of `number` (a pull request's head) and `ref` (a full SHA or a branch name) → `{kept:true,head_sha,as_of?,check_runs:[{name,status,conclusion}],statuses:[{context,state}]}` or `{kept:false,reason,through?}`.
+    The newest check run of each name in a check suite and each context's newest status of the commit (`agent_hub.ghmirror.sessionchecks`).
+    `kept` under the rules above, and only while the mirror's state and counts of the commit equal the pull reader's; needs the switches `github_mirror` and `github_mirror_checks_model`.
+    `incomplete` for a commit that is neither the head of an open pull request nor the tip of a listed branch, for a branch of a fork, and for a head without any check unless the reader found none and the mirror holds the delivery that opened the pull request.
+    For a full SHA only a re-run or a started workflow of the session's task counts as `written`.
+    Read audit `read.device.github_mirror_checks`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/actions/runs?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
+  - Right: device:wg
+  - Request → Response: as above → `{kept:true,head_sha,as_of?,total,runs:[{id,name,event,status,conclusion,run_attempt,html_url,failed}]}` or `{kept:false,reason,through?}`.
+    The newest 20 workflow runs of the commit; `total` counts all of them, `failed` whether a finished check run of the run did not succeed, so the device asks GitHub for the jobs of those runs alone.
+    Read audit `read.device.github_mirror_runs`
 - Endpoint: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` **(pull request records, switch `records_decide`)**
   - Right: device:wg
   - Request → Response: `number` (optional) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,review1,review2}`, each run `{at,defects,model,counts,clean}` or null.

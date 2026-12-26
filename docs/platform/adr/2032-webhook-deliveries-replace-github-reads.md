@@ -312,6 +312,12 @@ The packages are built without a new switch: a read asks the hub first and stays
   Two witnesses must agree, the mirror and the pull reader that compares with GitHub every 60 seconds, and nothing that had arrived may wait for the projector.
   The files with their patches stay content at GitHub, asked once per head as the comparison of two commits named by their SHA.
   What this takes from S3c, S5 and S9 differently than planned is in [session-reads.md](../github-request-inventory/session-reads.md), status.
+- S9e and the checks of S10: `github.get_checks` with its wait and the runs of `github.get_job_logs` take the checks and workflow runs of a commit from the mirror (`agent_hub.ghmirror.sessionchecks`).
+  They are answered only while the mirror's state and counts equal the pull reader's, which is the comparison S4 left open.
+  The jobs of a run are asked at GitHub only for the runs with a failed check run; the logs stay content.
+- The hub's own reads: a facts build takes a pull request's files from the comparison of its base and head SHA, read once per pair (H-16, H-33, H-46), and a file a repository does not have costs no repeated `404` (H-18, H-19, H-36, H-45, H-50).
+  The checks of a draft's head come from the mirror while it is current (`agent_hub.automerge.heldchecks`; H-20 to H-24, H-26, H-29, H-30); a pull request that may merge, and the merge commit, are read from GitHub.
+  The hub's own requests are kept per caller and endpoint in `hub.github_call_hour` as `hub.<job>`, at most 100 rows per pass.
 - S11, the conflict watch and the outcome round: the watch assignment names the hub's own judgement of a due title and text (`text_kept`) and the reader's count of changed files (`changed_files`), so the device sends no B-001, B-003, B-019 or B-020 for a kept text.
   The outcome round reads a repository's approval rule once per round and identity (B-034).
 

@@ -3427,6 +3427,7 @@ covers that.
   - Where: `src/agent_runner/github/merge.py` `get_checks` (207-246), `_read_checks` (249), `_draining` (199); `src/agent_runner/github/events.py` `fallback_s` (327), `DRAIN_CHECK_S` (78), `wait` (357), `generation` (334), `sha_generation` (341)
   - Decides: that a waiting `get_checks` reads the checks again after an event of the commit or else after 600 s while the owner is live and 60 s otherwise; that one wait lasts at most 30 s, so a planned restart's drain ends it; that a branch's wait follows a new head when a later read names another commit;
     and that a commit without checks is `no_checks` only after one read made after the fallback time.
+    Since #3054 it asks the hub's mirror first (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionchecks`).
   - Package: WP-30
 - ID: DW-04
   - Risk: low
@@ -3505,6 +3506,7 @@ covers that.
   - Kind: threshold, choose
   - Where: `src/agent_runner/github/actions.py` `get_job_logs` (233), `_failed` (195), constants (75-80); `src/agent_runner/github/joblogs.py` `MARKERS` (64), `Excerpt` (161), constants (38-46)
   - Decides: which runs, jobs and log lines are shown (failure markers, window sizes, byte budgets, which jobs are skipped).
+    Since #3054 it asks the hub's mirror first (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionchecks`).
   - Package: WP-27
 - ID: GA-08
   - Risk: low
@@ -5685,7 +5687,7 @@ covers that.
 - Module: `src/agent_runner/github/hubpull.py`
   - Items: GB-23
 - Module: `src/agent_runner/github/mirror.py`
-  - Items: GB-23
+  - Items: DW-03, GA-03, GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
 - Module: `src/agent_runner/github/pull_page.py`

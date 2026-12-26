@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import actions, events, merge, mirror
+from agent_runner.github import events, merge, mirror
+from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -20,6 +21,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.kit import ALICE, RELEASED_WG, Env
 from .conftest import REPO, GitHub
+from .run10_kit import PublicHost
 from .test_actions import actions_world, runs_of_feature
 from .test_executors import SCHEMAS, result_ok, with_env
 
@@ -411,7 +413,6 @@ def test_only_the_jobs_of_failed_runs_are_read(
 ) -> None:
     github: GitHub = start_github(world=actions_world())
     sha, _run = runs_of_feature(github)
-    monkeypatch.setattr(actions, "log_allowed", lambda _web, _location: True)  # the double's storage has no `https`
     page_of = "https://github.example/octo-org/hello/actions/runs/"
 
     def entry(run_id: int, conclusion: str) -> dict[str, Any]:
@@ -425,6 +426,14 @@ def test_only_the_jobs_of_failed_runs_are_read(
     )
 
     async def body(env: Env) -> None:
+        storage = PublicHost(github.url)  # the double names its public `https` host for the text of a log
+        env.context.github_options = GitHubOptions(wall=github.clock, transport=storage)
+        try:
+            await read(env)
+        finally:
+            await storage.close()
+
+    async def read(env: Env) -> None:
         kept = await run(env, "github.get_job_logs", number=1)
         api = [line for line in github.paths() if "/repos/" in line]
         jobs = f"GET /repos/{REPO}/actions"
@@ -434,8 +443,8 @@ def test_only_the_jobs_of_failed_runs_are_read(
         hub.answers[commit("actions/runs", "number=1")] = {**answer, "total": 3}
         assert (await run(env, "github.get_job_logs", number=1))["truncated"] is True
         before = len(github.paths())
-        read = await run(env, "github.get_job_logs", ref="feature")
-        assert read["jobs"] == kept["jobs"]
+        asked = await run(env, "github.get_job_logs", ref="feature")
+        assert asked["jobs"] == kept["jobs"]
         assert f"{jobs}/runs/9000/jobs" in github.paths()[before:]  # every run's jobs, as before
 
     with_env(store_dsn, github, body)

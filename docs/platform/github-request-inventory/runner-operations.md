@@ -353,6 +353,9 @@ Notes:
 24. 2026-12-26 (ADR-2032 S9b and S9c, #3054), always: a full `github.get_pull_request` and `github.list_reviews` ask the hub's mirror first (`mirror.pull`, `mirror.comments`, `mirror.reviews`).
     R-027 of the full read, R-029, R-106 and R-107 of `github.list_reviews` are sent only for a part the hub does not answer; R-027 of the watch and R-106 and R-107 of `github.merge` stay.
     R-028 becomes one comparison of the base and head commit named by their SHA, kept for good, so it is sent once per head and daemon; the paginated list stays for more than 300 files, a comparison of another length and a pull request the hub did not answer.
+25. 2026-12-26 (ADR-2032 S9e, #3054), always: `github.get_checks` with its wait and `github.get_job_logs` by number or ref ask the hub's mirror first (`mirror.checks`, `mirror.runs`).
+    R-030 and R-031 of `github.get_checks`, R-119 and R-120 are sent only for a commit the hub does not answer; R-030 and R-031 of a brief read's fallback and of `github.merge` stay.
+    R-121 is sent only for the runs the hub names `failed`; without the hub's answer for every run, as before.
 
 ## 3. Timers and constants
 

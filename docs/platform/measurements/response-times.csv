@@ -429,6 +429,10 @@ GET /v1/device/github-identities/{id},3.5,2026-12-26T11:10:29.056Z,
 
 PUT /v1/device/github-identities/{id},5.4,2026-12-26T10:54:47.527Z,
 
+GET /v1/device/github-mirror/{owner}/{name}/actions/runs,0,0,
+
+GET /v1/device/github-mirror/{owner}/{name}/checks,0,0,
+
 GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,0,0,
 
 GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},0,0,

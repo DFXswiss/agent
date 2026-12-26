@@ -3297,6 +3297,18 @@
   }
  },
  "contracts": {
+  "contracts/api/device-github-mirror-checks.response.json": {
+   "/properties/check_runs/maxItems": "answer",
+   "/properties/statuses/maxItems": "answer",
+   "/properties/through/maximum": "integer"
+  },
+  "contracts/api/device-github-mirror-runs.response.json": {
+   "/properties/runs/items/properties/id/maximum": "integer",
+   "/properties/runs/items/properties/run_attempt/maximum": "integer",
+   "/properties/runs/maxItems": "answer",
+   "/properties/through/maximum": "integer",
+   "/properties/total/maximum": "integer"
+  },
   "contracts/api/device-launcher-orders.response.json": {
    "/properties/orders/maxItems": "answer"
   },

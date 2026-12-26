@@ -5,7 +5,7 @@ It is written once, before the routes are built, so every slice and every consum
 It belongs to the plan [github-request-inventory.md](../github-request-inventory.md), section 8, package S9; the rows it serves are those [runner-operations.md](runner-operations.md) assigns to S9 in its "Verdict per row".
 Where this page and the code differ, the code holds and the page is corrected.
 
-Status: the routes of sections 2.1 (without the fields it does not name below), 2.2 (for a pull request) and 2.5 are built by #3054 as this amendment says; no other route of section 2 is built.
+Status: the routes of sections 2.1 (without the fields it does not name below), 2.2 (for a pull request), 2.5 and 2.7 (the runs of a head), and a route for the checks of a commit, are built by #3054 as this amendment says; no other route of section 2 is built.
 
 Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to S9e now; where it differs from the sections below, it holds for the built routes:
 
@@ -20,6 +20,12 @@ Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to 
   The answer names the last such delivery (`through`) and the next question repeats it, so a read waits only for what had arrived when it first asked.
 - Texts are served from the stored delivery the mirror's row names (`text_seq`), read by its key and bounded by bytes; no table keeps a copy, so O-7 stays open for the texts no delivery holds.
 - The pull request carries the fields its consumers read (`number`, `title`, `body`, `state`, `draft`, `html_url`, `changed_files`, `head`, `base`, `mergeable`, `ci`); the lists carry `total`, `version` and `next` in place of `projected_at`.
+- The checks of a commit (`GET /v1/device/github-mirror/{owner}/{name}/checks`) serve `github.get_checks` and its wait, which section 2.7 left to S10; the wait itself stays the device's.
+  The runs of a head are asked with `number` or `ref` instead of `head_sha`, so the device needs no read for the head; the route of one run (R-118) is not built, because nothing proves a single run current.
+- What gates the use of S4's answers: the mirror's state and counts of the commit must equal those the pull reader stored; a difference that stays sends the device to GitHub.
+  So a check run of another App that never arrives, and a re-run that sent no event, show as a difference and are never answered.
+- The commit is the head of an open pull request or the tip of a listed branch; a branch name of a fork is not served.
+- The jobs stay a read at GitHub (R-121), but only of the runs whose check runs name a failure.
 
 ## 1. The rule for every route
 
