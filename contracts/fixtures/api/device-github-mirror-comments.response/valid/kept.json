@@ -1,0 +1,17 @@
+{
+  "kept": true,
+  "total": 2,
+  "version": 41,
+  "next": 9001,
+  "as_of": "2026-12-26T20:10:00.000Z",
+  "comments": [
+    {
+      "id": 9001,
+      "user": {
+        "login": "someone"
+      },
+      "created_at": "2026-12-26T20:00:00Z",
+      "body": "A comment."
+    }
+  ]
+}

@@ -432,6 +432,10 @@ def test_location_answers_an_allowed_redirect_and_refuses_everything_else() -> N
         transport = answering(httpx.Response(302, headers={"location": allowed}))
         async with mock_client(transport) as client:
             assert await client.location(path) == allowed
+            # the counted request reaches the report to the hub like every other (ADR-1914), not only the own meter
+            assert client.gate.budget("core").calls == {
+                ("other", "GET /repos/{r}/tarball/*", "counted"): 1,
+            }
         seen = transport.seen  # type: ignore[attr-defined]
         assert [str(request.url) for request in seen] == ["https://api.example/api/v3" + path]  # not followed
         found = []

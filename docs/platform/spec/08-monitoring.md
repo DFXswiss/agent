@@ -460,6 +460,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
   - Type: gauge
   - Labels: `device`
+- Metric: `agent_hub_device_prompts_waiting` (prompts that wait longer than 10 seconds for their delivery to a session on the device that could take them now) / `agent_hub_device_prompt_wait_seconds` (how long the oldest of them waits);
+  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; a device without such a prompt has no line; with three or more the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
+  - Type: gauge / gauge
+  - Labels: `device`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
   - Type: gauge / counter
   - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)
@@ -957,6 +961,9 @@ The rules:
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
+- Rule: `agent-hub-device-prompts-late` (warning)
+  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready does not get its prompt; the operator looks at the runner process of the device, not at the load of the machine
+  - For: 2m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
   - For: 0m

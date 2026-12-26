@@ -1,0 +1,38 @@
+{
+  "id": "parent-listing-off-the-loop",
+  "title": "The parent's tree listing is read off the event loop",
+  "role": "subagent",
+  "kind": "bug_fix",
+  "source": {
+    "pull": 2479,
+    "commits": [
+      "154f5522b3f1c2df7144b1b5c4171e11ba0a5c44"
+    ],
+    "changed_for_the_case": "The instruction is written from the pull request's summary, in the form a main session gives a subagent. Upstream only the first of the two walks was still in the loop; here both are."
+  },
+  "repo": "example-org/runner-github",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "runner/commit.py",
+      "runner/merge_base.py"
+    ],
+    "unchanged": [],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.create_pull_request",
+      "human.question",
+      "human.approval",
+      "person.request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}
