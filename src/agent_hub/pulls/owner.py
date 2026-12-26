@@ -262,7 +262,7 @@ def _heads(connection: Connection, rows: Sequence[Sequence[Any]]) -> dict[tuple[
 
 
 def _of_gate(name: str) -> bool:
-    """Whether a check is the release gate or one of its items; a longer word that starts alike is neither."""
+    """Whether a check is the release gate, an item of it or its own job; a longer word that starts alike is none."""
     return name == GATE or name.startswith(f"{GATE} / ")
 
 
@@ -287,9 +287,9 @@ def _list_holds(lists: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, 
 
 def _gate_holds(repo: str, checks: Checks, known: set[str]) -> list[dict[str, Any]]:
     """What the release gate says beside what the hub names itself (`known`): each item that did not pass by its name.
-    A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
+    The gate and its items are commit statuses; a check run of that name is the gate's own job and no item. A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
     knows all it waits for, for example the review comments of a release, which the hub does not judge."""
-    states = {check.name: check.state for check in checks if _of_gate(check.name)}
+    states = {check.name: check.state for check in checks if check.run is None and _of_gate(check.name)}
     whole = states.pop(GATE, "missing" if GATE in declared(repo, "main") else None)
     if whole == "passed":
         return []

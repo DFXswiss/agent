@@ -88,9 +88,13 @@
             "$ref": "#/$defs/repo"
           },
           "private": {
-            "type": [
-              "boolean",
-              "null"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "read_at": {
@@ -261,11 +265,14 @@
       "minimum": 0
     },
     "count_or_null": {
-      "type": [
-        "integer",
-        "null"
-      ],
-      "minimum": 0
+      "anyOf": [
+        {
+          "$ref": "#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "time_or_null": {
       "anyOf": [
@@ -486,11 +493,15 @@
         },
         "duration": {
           "description": "seconds of a test run, ms of a response time",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "cores": {
           "$ref": "#/$defs/count_or_null"

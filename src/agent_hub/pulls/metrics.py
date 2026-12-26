@@ -5,8 +5,8 @@ around it) under its label `route` (`summary`, `pulls`, `pull`, `changes`, and `
 ADR-1035 amendment 1; `open_counts`, `open_list` and `overview` for the open pull request overview of ADR-1516,
 `open_history` for its history, and `open_all` for the list of every open pull request of its section 10; `records`
 and `findings` for the record routes of `agent_hub.records.routes`, switch `pull_records`, and `repairs` for the open
-assignments of ignored entries there, ADR-2778). The
-histogram lives in the hub process, like the counters of a Prometheus client: cumulative since the start, per bucket,
+assignments of ignored entries there, ADR-2778; `github` and `github_entries` for a GitHub owner's page, ADR-2895).
+The histogram lives in the hub process, like the counters of a Prometheus client: cumulative since the start, per bucket,
 with `_sum` and `_count`. The job `storage.textfile` writes it into `agent_hub.prom` every minute
 (`agent_hub.storage.textfile.render`), and the alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route
 stays above 100 ms. The counter `agent_hub_pulls_read_failures_total{code}` (`Failures`, ADR-1316 P5) counts the

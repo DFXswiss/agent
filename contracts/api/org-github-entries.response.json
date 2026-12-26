@@ -63,11 +63,15 @@
       }
     },
     "next": {
-      "type": [
-        "integer",
-        "null"
-      ],
-      "minimum": 1
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

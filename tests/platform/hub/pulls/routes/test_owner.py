@@ -396,7 +396,9 @@ def release(seed: Seed, repo_id: str, base: str = "main", number: int = 9, **val
     seed.pull(repo_id, number, head=head, base=base, **facts)
 
 
-def check(seed: Seed, repo_id: str, name: str, conclusion: str | None, kind: str = "status") -> None:
+def check(
+    seed: Seed, repo_id: str, name: str, conclusion: str | None, kind: str = "status", workflow: str = "ci"
+) -> None:
     done = "completed" if conclusion is not None else "in_progress"
     row = {
         "id": seed.id(),
@@ -404,7 +406,7 @@ def check(seed: Seed, repo_id: str, name: str, conclusion: str | None, kind: str
         "repo_id": repo_id,
         "head_sha": SHA_A,
         "kind": kind,
-        "workflow": "ci" if kind == "check_run" else "",
+        "workflow": workflow if kind == "check_run" else "",
         "name": name,
         "status": done if kind == "check_run" else (conclusion or "pending"),
         "conclusion": conclusion,
@@ -529,6 +531,20 @@ def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
     entry(seed, one, "red", branch="staging", result="fail")
     assert [item["kind"] for item in of()] == ["entries", "gate"]
     assert of()[1] == gate
+
+
+@pytest.mark.parametrize("conclusion", [None, "failure"])
+def test_the_own_job_of_the_gate_is_no_item_of_it(desk: Desk, seed: Seed, conclusion: str | None) -> None:
+    """The job that posts the gate is a check run of the workflow of that name: while it runs or after it broke, the
+    gate stands for itself with its own state."""
+    one = repo(seed, "dfxswiss/agent")
+    release(seed, one)
+    check(seed, one, owner.GATE, "failure")
+    check(seed, one, f"{owner.GATE} run", conclusion, "check_run", workflow=owner.GATE)
+    found = get(desk, name="DFXswiss")["repos"][0]["releases"][0]["holds"]
+    assert [item for item in found if item["kind"] in ("checks", "gate")] == [
+        {"kind": "gate", "item": owner.GATE, "state": "failed"}
+    ]
 
 
 # --- the lists behind the figures -----------------------------------------------------------------------------------
