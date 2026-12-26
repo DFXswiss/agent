@@ -1859,9 +1859,10 @@ def _answer_work(
     origin: str | None = None,
 ) -> None:
     """The work an accepted operation does in its registration: a `person.request` captures its task, a `task.capture`
-    assigns its entry, a `pull.note` stores its note (ADR-2925), a `milestone.*` answers its work, a `mac.request` or `mac.release` whose registration decides a
-    booking (step 5c, ADR-1106) answers its order (`mac_booking`), and a pull request write that named its repository
-    answers the page address (`pull_page`, PR-2279, with `origin` the hub's public address)."""
+    assigns its entry, a `pull.note` stores its note (ADR-2925), a `milestone.*` answers its work, a `mac.request` or
+    `mac.release` whose registration decides a booking (step 5c, ADR-1106) answers its order (`mac_booking`), and a pull
+    request write that named its repository answers the page address (`pull_page`, PR-2279, with `origin` the hub's
+    public address)."""
     _answer_person_request(
         connection,
         outcome,

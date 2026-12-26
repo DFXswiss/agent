@@ -1,5 +1,5 @@
-"""U-RUN-operations: `pull.note`, `pull.note_list` and the plain comment (ADR-2925; 03-api.md section 9) through the real
-pipeline with the contract-checking hub: the clear facts are registered without the text, the hub's answer is the
+"""U-RUN-operations: `pull.note`, `pull.note_list` and the plain comment (ADR-2925; 03-api.md section 9) through the
+real pipeline with the contract-checking hub: the clear facts are registered without the text, the hub's answer is the
 result, the texts of a list are fetched and opened by the device, and a comment that is only a note is named to a hub
 that takes it."""
 
@@ -44,7 +44,14 @@ def _sealed(env: Any, seq: int, note: str, *, text: str = TEXT, op_type: str = p
     """The params event of the operation `note`, published at the hub."""
     body = {"operation_id": note, "type": op_type, "params": PULL | {"class": "hint", "text": text}}
     event = seal(
-        env.world.orgs[ORG], DEVICE, "operation.params", label=note, body=body, ref=note, task=TASK, session=session_id(1)
+        env.world.orgs[ORG],
+        DEVICE,
+        "operation.params",
+        label=note,
+        body=body,
+        ref=note,
+        task=TASK,
+        session=session_id(1),
     )
     env.world.add_event(WG, seq, event)
 
@@ -186,7 +193,12 @@ def test_what_a_plain_comment_is(params: dict[str, Any], plain: bool) -> None:
 
 @pytest.mark.parametrize(
     "body",
-    [f"/agent-ci run {HEAD}", f"Text\n/agent-ci run {HEAD} hub-tests web", f" /agent-ci run {HEAD}", "/agent-ci run abc"],
+    [
+        f"/agent-ci run {HEAD}",
+        f"Text\n/agent-ci run {HEAD} hub-tests web",
+        f" /agent-ci run {HEAD}",
+        "/agent-ci run abc",
+    ],
 )
 def test_the_command_is_the_controllers(body: str) -> None:
     assert (pull_note.COMMAND.search(body) is None) is (ci_github.COMMAND.search(body) is None)

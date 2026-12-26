@@ -2522,8 +2522,6 @@
       "group": "read"
     },
     {
-    },
-    {
       "action": "read.org.pull_notes",
       "group": "read"
     },

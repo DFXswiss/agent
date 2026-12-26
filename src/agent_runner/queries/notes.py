@@ -53,17 +53,13 @@ async def _event(context: Any, wg_id: str, org_id: str, note: Mapping[str, Any])
         raise (HUB_INVALID if isinstance(failed, ResponseInvalid) else HUB_UNAVAILABLE) from None
     book = book_for(context)
     for item in items:
-        found = refetch.verified(
-            book, item, org_id=org_id, scope_id=wg_id, task_id=str(note["task_id"]), kinds=(KIND,)
-        )
+        found = refetch.verified(book, item, org_id=org_id, scope_id=wg_id, task_id=str(note["task_id"]), kinds=(KIND,))
         if found is not None and found.ref == note_id:
             return found
     return None
 
 
-async def texts(
-    context: Any, *, wg_id: str, org_id: str, notes: Sequence[Mapping[str, Any]]
-) -> list[dict[str, Any]]:
+async def texts(context: Any, *, wg_id: str, org_id: str, notes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The notes in the hub's order, each with its `text` (module docstring)."""
     events = [await _event(context, wg_id, org_id, note) if note["wg_id"] == wg_id else None for note in notes]
     found: list[dict[str, Any]] = []
