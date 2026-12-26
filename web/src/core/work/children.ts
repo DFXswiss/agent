@@ -14,6 +14,7 @@ import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
+import { withRankResend } from './dnd';
 import { putListReaders } from './reader';
 
 /** The children the task page shows (calm pages C3: at most ten rows on a landing page, the rest one step away). */
@@ -93,7 +94,10 @@ export type Anchor = { readonly before: string } | { readonly after: string };
 export async function rankTask(context: TasksContext, task: string, anchor: Anchor): Promise<void> {
   const generation = context.store.generation;
   const place = 'before' in anchor ? { before_task_id: anchor.before } : { after_task_id: anchor.after };
-  const body = await context.client.request('POST', '/v1/tasks/rank', { body: { task_ids: [task], ...place } });
+  // a `409 conflict` with `rank` wrote nothing: the same move goes again, a few times (`withRankResend`)
+  const body = await withRankResend(() =>
+    context.client.request('POST', '/v1/tasks/rank', { body: { task_ids: [task], ...place } }),
+  );
   if (!isRecord(body) || !Array.isArray(body.tasks) || !body.tasks.every(isTaskRow)) {
     throw new HubError('unavailable', 200);
   }

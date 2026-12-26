@@ -67,6 +67,7 @@ from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 REPORT = "/v1/device/work-placements/report"
@@ -157,7 +158,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
     scene, hub = desk.scene, desk.hub
     mains = _seeded(desk, migrated_db)
     values = {"now": hub.clock(), "caller": scene.device.id, "other": scene.other_device.id}
-    with hub.pool.connection() as connection, connection.transaction():
+    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(_ANNOUNCED, values)
         connection.execute(_HISTORY, {**values, "count": PLACEMENTS})
         connection.execute("ANALYZE hub.work_placement, hub.device")
@@ -200,7 +201,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         measured("admission, placed over the estate", first, placed)
     for index in range(TRIES):
         post(source, PATH, body(mains[1 + index], 100 + index, "close"))
-    with hub.pool.connection() as connection, connection.transaction():
+    with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
         connection.execute(_ONLY_OTHER, values)
 
     def sequence(index: int, offset: int, suffix: str) -> None:

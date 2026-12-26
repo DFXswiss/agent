@@ -615,7 +615,7 @@ PUT /v1/github-identities/{id},6.0,2026-12-26T11:10:33.799Z,
 
 PUT /v1/github-identities/{id}/head-read-installation,3.7,2026-12-26T09:26:59.100Z,
 
-PUT /v1/github-identities/{id}/installation,4.2,2026-12-26T10:57:59.497Z,
+PUT /v1/github-identities/{id}/installation,15.7,2026-12-26T12:09:15.595Z,
 
 PUT /v1/github-identities/{id}/primary,1.9,2026-12-26T09:27:00.135Z,
 
@@ -829,7 +829,7 @@ GET /v1/orgs/{org}/deploy-attention,2.2,2026-12-26T10:53:26.534Z,
 
 GET /v1/orgs/{org}/devices,15.9,2026-12-26T11:07:19.334Z,
 
-PUT /v1/orgs/{org}/devices/{device}/operator-root,3.3,2026-12-26T09:29:46.851Z,
+PUT /v1/orgs/{org}/devices/{device}/operator-root,8.3,2026-12-26T14:00:27.910Z,
 
 DELETE /v1/orgs/{org}/github-owners/{owner},3.7,2026-12-26T11:10:38.005Z,
 
@@ -1083,13 +1083,13 @@ GET /v1/platform/central-secrets,2.3,2026-12-26T10:21:25.623Z,
 
 POST /v1/platform/central-secrets,2.4,2026-12-26T10:21:25.627Z,
 
-PUT /v1/platform/decisions,4.5,2026-12-26T10:19:56.994Z,
+PUT /v1/platform/decisions,9.9,2026-12-26T14:00:35.562Z,
 
-PUT /v1/platform/devices/{device}/pause,32.4,2026-12-26T11:03:51.916Z,
+PUT /v1/platform/devices/{device}/pause,58.4,2026-12-26T14:01:07.526Z,
 
-POST /v1/platform/devices/{device}/retire,5.1,2026-12-26T11:03:52.571Z,
+POST /v1/platform/devices/{device}/retire,9.4,2026-12-26T14:01:14.686Z,
 
-PUT /v1/platform/devices/{device}/vm-class,2.6,2026-12-26T09:29:45.563Z,
+PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
@@ -1221,7 +1221,7 @@ PUT /v1/tasks/{task}/model,28.0,2026-12-26T09:31:08.361Z,
 
 POST /v1/tasks/{task}/model-consent,7.0,2026-12-26T10:21:00.747Z,
 
-DELETE /v1/tasks/{task}/modes/{mode},6.5,2026-12-26T11:05:58.641Z,
+DELETE /v1/tasks/{task}/modes/{mode},73.9,2026-12-26T14:01:31.829Z,
 
 PUT /v1/tasks/{task}/modes/{mode},6.2,2026-12-26T11:12:09.893Z,
 
@@ -1261,13 +1261,13 @@ POST /v1/tasks/{task}/todos/{todo}/reopen,5.6,2026-12-26T11:06:47.624Z,
 
 GET /v1/tasks/{task}/transitions,4.8,2026-12-26T11:06:48.228Z,
 
-DELETE /v1/tasks/{task}/watch,2.5,2026-12-26T11:11:27.865Z,
+DELETE /v1/tasks/{task}/watch,4.7,2026-12-26T14:01:48.571Z,
 
-PUT /v1/tasks/{task}/watch,3.0,2026-12-26T09:30:31.716Z,
+PUT /v1/tasks/{task}/watch,58.0,2026-12-26T14:01:58.089Z,
 
 GET /v1/tasks/{task}/watchers,2.3,2026-12-26T11:11:27.515Z,
 
-POST /v1/tasks/{task}/watchers,4.5,2026-12-26T11:11:27.240Z,
+POST /v1/tasks/{task}/watchers,10.7,2026-12-26T14:02:07.637Z,
 
 GET /v1/tasks/{task}/worklogs,5.5,2026-12-26T11:06:50.364Z,
 
@@ -1343,7 +1343,7 @@ GET /v1/workgroups/{wg}/logs,3.4,2026-12-26T11:07:50.613Z,
 
 PUT /v1/workgroups/{wg}/logs,2.5,2026-12-26T09:27:06.450Z,
 
-GET /v1/workgroups/{wg}/mac-booking,5.8,2026-12-26T11:11:12.164Z,
+GET /v1/workgroups/{wg}/mac-booking,7.7,2026-12-26T12:09:07.906Z,
 
 POST /v1/workgroups/{wg}/mac-booking,12.6,2026-12-25T13:01:19.021Z,
 
