@@ -1183,7 +1183,7 @@ GET /v1/subscriptions/{id}/limits,2.2,2026-12-26T11:03:00.889Z,
 
 GET /v1/support/releases,2.4,2026-12-26T09:30:15.964Z,
 
-POST /v1/tasks,13.4,2026-12-25T09:22:58.198Z,
+POST /v1/tasks,50.3,2026-12-26T14:06:05.561Z,
 
 POST /v1/tasks/rank,5.8,2026-12-26T09:30:30.663Z,
 
@@ -1247,7 +1247,7 @@ PUT /v1/tasks/{task}/pin,2.9,2026-12-26T09:30:43.978Z,
 
 PUT /v1/tasks/{task}/placement,5.9,2026-12-26T11:06:10.704Z,
 
-POST /v1/tasks/{task}/prompts,12.9,2026-12-25T09:23:16.217Z,
+POST /v1/tasks/{task}/prompts,47.8,2026-12-26T14:05:01.040Z,
 
 POST /v1/tasks/{task}/prompts/{event}/withdraw,7.9,2026-12-26T11:06:11.736Z,
 
