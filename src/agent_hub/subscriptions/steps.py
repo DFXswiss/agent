@@ -286,7 +286,7 @@ LATER_FILE = (
 """The time of a token file's newest read row when it is later than the read sample a step found (`at`): its sample is
 gone, or a push stored it after the step looked (`_newest_file`)."""
 NEXT_NEWEST_RECORD = (
-    "SELECT w.credential_id, w.owner_id, w.at FROM hub.subscription_newest w"
+    "SELECT w.credential_id, w.owner_id FROM hub.subscription_newest w"
     " WHERE (w.credential_id, w.owner_id) > (%(id)s, %(owner)s) ORDER BY w.credential_id, w.owner_id LIMIT 1"
 )
 """The next newest row of a record and owner, one probe of the primary key."""
@@ -295,10 +295,12 @@ NEXT_NEWEST_FILE = (
     " ORDER BY w.device_id, w.label LIMIT 1"
 )
 """The next device and token file with a newest row, the same way."""
-LEFT_RECORD = (
-    "DELETE FROM hub.subscription_newest WHERE credential_id = %(id)s AND owner_id = %(owner)s AND at = %(at)s"
+RECORD_ROW_LOCK = (
+    "SELECT 1 FROM hub.subscription_newest WHERE credential_id = %(id)s AND owner_id = %(owner)s FOR UPDATE SKIP LOCKED"
 )
-"""The newest row of a record and owner without a sample, as it was found: one a write took on since stays."""
+"""The newest row of a record and owner; none while a write of a sample of the pair holds it."""
+LEFT_RECORD = "DELETE FROM hub.subscription_newest WHERE credential_id = %(id)s AND owner_id = %(owner)s"
+"""The newest row of a record and owner without a sample."""
 LEFT_FILE = "DELETE FROM hub.operator_newest WHERE device_id = %(device)s AND label = %(label)s"
 """The newest rows of a device's token file without a sample."""
 CHECK_STAGES = 4
@@ -996,15 +998,24 @@ def check_newest(connection: Connection, place: Checked) -> tuple[Checked, int]:
 
 def _left_record(connection: Connection, record: UUID | None, owner: UUID | None) -> tuple[dict[str, Any] | None, int]:
     """The pair of record and owner of the newest row after the given one (None: of the first), its row removed when no
-    sample of the pair is stored; the pair (None: there is none after) and how many rows went. A sample stored after
-    the look took the row to its own time, so the row found is no longer there to remove (`LEFT_RECORD`)."""
+    sample of the pair is stored; the pair (None: there is none after) and how many rows went. The samples are looked
+    for again once the step holds the row (`_hold_record_row`): a write stores its sample before it takes the row, so
+    the second look finds one that committed since, and one still running writes its row after the step."""
     found = connection.execute(NEXT_NEWEST_RECORD, {"id": record or NIL, "owner": owner or NIL}).fetchone()
     if found is None:
         return None, 0
     pair = {"id": found[0], "owner": found[1]}
     if connection.execute(RECORD_LAST, pair).fetchone() is not None:
         return pair, 0
-    return pair, connection.execute(LEFT_RECORD, {**pair, "at": found[2]}).rowcount
+    if not _hold_record_row(connection, pair) or connection.execute(RECORD_LAST, pair).fetchone() is not None:
+        return pair, 0
+    return pair, connection.execute(LEFT_RECORD, pair).rowcount
+
+
+def _hold_record_row(connection: Connection, pair: dict[str, Any]) -> bool:
+    """Whether the step holds the pair's newest row until its commit (`RECORD_ROW_LOCK`): not while a write of a sample
+    of the pair has it, and such a pair has a sample."""
+    return connection.execute(RECORD_ROW_LOCK, pair).fetchone() is not None
 
 
 def _left_file(

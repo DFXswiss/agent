@@ -735,11 +735,60 @@ def test_the_check_after_a_start_removes_the_newest_rows_without_a_sample(keys: 
     assert check.place.done
     assert _newest_table(meter) == _newest_expected(meter)
     assert len(_newest_table(meter)) == 1 + 2
-    # a row a write took on after the step looked is not the one it found
-    [kept] = meter.rows("SELECT credential_id, owner_id, at FROM hub.subscription_newest")
+
+
+@pytest.mark.parametrize("kind", ["record", "file"])
+def test_a_sample_stored_while_the_check_removes_a_row_keeps_the_row(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review 2 of #2958: a step found no sample of a pair with newest rows; before it holds the record's row, or the
+    device's, a sample of the pair is stored and commits. The step looks again and leaves the rows. A record's row a
+    write still holds stays as well."""
+    meter, rng, now = keys.bill.meter, random.Random(131), keys.hub.clock()
+    writer, device = meter.scene.writer, UUID(str(keys.issuer.id))
+    record = _further(meter, writer)
+    stage, name = (2, "_hold_record_row") if kind == "record" else (3, "_hold_file")
+
+    def store(minutes: int) -> None:
+        moment = now - timedelta(minutes=minutes)
+        if kind == "record":
+            assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+            return
+        with transaction(keys.hub.pool) as connection:
+            assert history.store_file_sample(connection, device, "seat-a", moment, _entry(rng, moment, True))
+
+    store(90)
+    _start(meter)
+    _fill(keys, now, samples=100)
+    meter.execute("DELETE FROM hub.subscription_sample")
+    meter.execute("DELETE FROM hub.operator_sample")
+    if kind == "record":
+        with transaction(keys.hub.pool) as write:
+            write.execute("SELECT 1 FROM hub.subscription_newest FOR UPDATE")
+            with transaction(keys.hub.pool) as connection:
+                assert steps.check_newest(connection, steps.Checked(stage))[1] == 0
+    hold = getattr(steps, name)
+    held: list[bool] = []
+
+    def stored_before(*args: Any) -> bool:
+        store(30)
+        held.append(hold(*args))
+        return held[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(steps, name, stored_before)
+        with transaction(keys.hub.pool) as connection:
+            place, changed = steps.check_newest(connection, steps.Checked(stage))
+    assert (changed, held) == (0, [True])
+    assert place != steps.Checked(stage)
+    assert len(_newest_table(meter)) == 1
+    assert _newest_table(meter) == _newest_expected(meter)
+    # without a sample the same step removes the row
+    meter.execute("DELETE FROM hub.subscription_sample")
+    meter.execute("DELETE FROM hub.operator_sample")
     with transaction(keys.hub.pool) as connection:
-        params = {"id": kept[0], "owner": kept[1], "at": kept[2] - timedelta(seconds=1)}
-        assert connection.execute(steps.LEFT_RECORD, params).rowcount == 0
+        assert steps.check_newest(connection, steps.Checked(stage))[1] == 1
+    assert _newest_table(meter) == []
 
 
 REPAIR = files("agent_hub.db").joinpath("migrations", "20261226121933_subscription_step_repair.sql")
