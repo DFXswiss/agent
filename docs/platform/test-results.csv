@@ -35,7 +35,7 @@ hub/autofix,2026-12-25T00:18:56Z,111.126,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-25T12:18:07Z,292.024,4,pass,
+hub/automerge,2026-12-26T12:14:53Z,427.694,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -303,7 +303,7 @@ runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
 
 runner/doctor and enroll,2026-12-24T21:08:34Z,72.935,1,pass,
 
-runner/github,2026-12-24T23:58:50Z,112.217,4,pass,
+runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
