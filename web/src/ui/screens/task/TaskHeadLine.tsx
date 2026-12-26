@@ -6,8 +6,8 @@
 // (`SHOWN_PULLS`), the rest is one counted link "+n" to the same tab, so the head stays one line and no list is drawn
 // by map (U-WEB-list-markup). An analysis task (ADR-097 section 6) and a title its session wrote ("Renamed by
 // session", WEB-09) add one quiet word each, in place of a badge. The state is the hub's state of the task in the five words
-// of the design (`work_state` of the attention record, contracts/changes/DFX-WORK-STATES.md), left out while the hub
-// names none.
+// of the design (`work_state` of the attention record, contracts/changes/DFX-WORK-STATES.md), or what its pull request
+// lacks (`workStateKey`), left out while the hub names none.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
@@ -15,7 +15,7 @@ import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/operations';
 import { linkList, listKey } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import type { WorkState } from '../../../core/tasks/workStates';
+import { type WorkState, workStateKey } from '../../../core/tasks/workStates';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
 import { useStore } from '../../hooks/useStore';
@@ -37,9 +37,10 @@ export function WorkStateMark({ task }: { readonly task: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const state = useStore((store) => store.attention.rows[task]?.work_state ?? null, app.store);
+  const reason = useStore((store) => store.attention.rows[task]?.reason, app.store);
   if (state === null) return null;
   return (
-    <StateLabel label={t(`task.work-state.${state}`)} ring={WORK_RING[state]} code={state} testId="task.work-state" />
+    <StateLabel label={t(workStateKey(state, reason))} ring={WORK_RING[state]} code={state} testId="task.work-state" />
   );
 }
 

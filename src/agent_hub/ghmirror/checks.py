@@ -12,7 +12,9 @@ carries the whole object, so every documented action is projected and the order 
 Only the fields a reader of the hub reads are kept (the pull reader's rollup, the merge facts and the rules of
 `agent_hub.automerge`): of a check run its name, suite, App, status and conclusion; of a status its context, state and
 the account that posted it; of a workflow run its attempt, workflow file, check suite, status, conclusion, the pull
-requests it names and its creation time. Texts are no facts: a run's output, a status's description, every URL.
+requests it names, its creation time and where it comes from: its event, its branch, its head repository and, when it
+names exactly one pull request, the head and base commit it names for it (`agent_hub.ghmirror.runs`). Texts are no
+facts: a run's output, a status's description, every URL.
 
 **The rank** of a status (`RANK`): requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4. A status
 GitHub adds later has no rank: the payload is refused as `field_missing` with the field `<object>.status`.
@@ -123,6 +125,14 @@ class WorkflowRunFact:
     linked_numbers: tuple[int, ...]
     """The numbers of the pull requests the run names (`pull_requests[].number`)."""
     created_at: datetime | None
+    event: str | None
+    """What started the run (`pull_request`, `push`, ...)."""
+    head_branch: str | None
+    head_repository_id: int | None
+    """The repository the run's branch is in: a fork's for a fork's pull request."""
+    linked_head_sha: str | None
+    """The head the run names for its pull request; None unless it names exactly one (so is `linked_base_sha`)."""
+    linked_base_sha: str | None
     as_of: datetime
 
     @property
@@ -153,6 +163,18 @@ def _numbers(value: object) -> tuple[int, ...]:
         return ()
     found = {_number(_obj(item).get("number")) for item in value}
     return tuple(sorted(number for number in found if number is not None))
+
+
+def _linked(value: object) -> tuple[str | None, str | None]:
+    """The head and base commit a run names for its pull request, when it names exactly one."""
+    if not isinstance(value, list) or len(value) != 1:
+        return None, None
+    link = _obj(value[0])
+    return _sha(_obj(link.get("head")).get("sha")), _sha(_obj(link.get("base")).get("sha"))
+
+
+def _event(value: object) -> str | None:
+    return value if isinstance(value, str) and ACTION_RE.fullmatch(value) else None
 
 
 def _status(item: Mapping[str, Any], kind: str, object_id: int) -> str:
@@ -245,6 +267,10 @@ def _workflow_run(payload: Mapping[str, Any], repository_id: int) -> WorkflowRun
         _conclusion(item, status),
         _numbers(item.get("pull_requests")),
         _time(item.get("created_at")),
+        _event(item.get("event")),
+        _text(item.get("head_branch")),
+        _id(_obj(item.get("head_repository")).get("id")),
+        *_linked(item.get("pull_requests")),
         need(_time(item.get("updated_at")), "updated_at"),
     )
 
