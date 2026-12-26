@@ -290,6 +290,12 @@ Notes:
 20. #3054: the outcome round reads the rule of a repository once for all merged pull requests whose facts the hub asks for (`obligations.Kept.rules`).
     An override that is not there answers `404`, which carries no ETag and is counted on every read.
     Counted against the double (`test_watch_hub_text.py`): 1 read of the override instead of 3 for three merged pull requests.
+21. ADR-2032 S10 (#3054): a file or directory a repository does not have costs one counted `404` and one listing of its directory, then nothing while that directory stays the same (`github.absent`).
+    A `404` carries no ETag, so each repeated read of a missing file was counted, once per poll, base branch and repository for the CI controller.
+    It holds for B-034, B-058, B-067, B-069, B-072, B-073 and B-076.
+    Counted in `tests/platform/runner/github/test_absent.py`: 7 reads of a missing file cost 2 requests instead of 7.
+22. ADR-2032 S10 (#3054): while the hub offers the start of checks as an action (`ci_start_action`), no comment command starts anything, so the controller reads neither the comments nor the permissions of their authors (B-056 and B-057).
+    The repository is seeding meanwhile: after the way back its first read marks every command written until then handled, so none applies later (`Controller._orders`).
 
 ## 3. Timers and constants
 

@@ -109,7 +109,16 @@ from typing import Any
 
 from agent_cli import local_ci_gate
 from agent_cli.a38_errors import GuardError
-from agent_runner.github import a38_local_ci, app, approval_policy, attribution, ops, review_once, review_records
+from agent_runner.github import (
+    a38_local_ci,
+    absent,
+    app,
+    approval_policy,
+    attribution,
+    ops,
+    review_once,
+    review_records,
+)
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUS, checks_of, checks_state, statuses_of
@@ -1076,16 +1085,9 @@ async def rule_of(client: GitHubClient, policy: approval_policy.Policy, repo: st
     branch = meta.get("default_branch")
     if not isinstance(branch, str) or not approval_policy.BRANCH_RE.fullmatch(branch):
         raise GitHubError("invalid_response")
-    try:
-        answer = await client.request(
-            "GET",
-            f"/repos/{repo}/contents/{approval_policy.OVERRIDE_PATH}",
-            params={"ref": branch},
-        )
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return policy.rule
-        raise
+    answer = await absent.contents(client, repo, approval_policy.OVERRIDE_PATH, branch)
+    if answer is None:
+        return policy.rule
     content = answer.data.get("content") if isinstance(answer.data, dict) else None  # a directory is no file
     if not isinstance(content, str):
         raise approval_policy.PolicyInvalid("override is no file")

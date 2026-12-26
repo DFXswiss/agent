@@ -18,7 +18,7 @@
 // Total), the hours without use, and the range of the course's switch.
 import { expect, test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
-import { answer, reportQuotas } from '../helpers/credentials.ts';
+import { answer, answerOpen, reportQuotas } from '../helpers/credentials.ts';
 import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
@@ -778,7 +778,7 @@ test('a member sees a subscription released for the organization, titled with it
   await page.getByTestId('subbatch.start').click();
   await expect(page.getByTestId('subbatch.progress')).toBeVisible();
   // the record and the mirror of its use are written before the login (ADR-100 section 1)
-  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
   await expect
     .poll(
@@ -895,7 +895,7 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
   await page.getByTestId('subbatch.entry.1.remove').click();
   await page.getByTestId(`subbatch.orgs.${admin.org}`).check();
   await page.getByTestId('subbatch.start').click();
-  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
   await answer(device, [{ body: { step: 'done', email: ORG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: ORG_ADDRESS } }]); // prettier-ignore
   await expect
@@ -925,7 +925,8 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
       `subscriptions”, which stores it for every member.`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
-  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Admin Example');
+  // its row alone: the heading above it names the organization, which is called after its founder ("Privat <name>")
+  await expect(unnamed).not.toContainText('Admin Example');
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);
 
@@ -992,7 +993,7 @@ test("the operator's pool: the step that works where the operator is no member, 
   await page.getByTestId('subbatch.entry.0.name').fill('Pool seat');
   await page.getByTestId('subbatch.entry.1.remove').click();
   await page.getByTestId('subbatch.start').click();
-  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
   await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
   // into the operator's pool
@@ -1001,6 +1002,7 @@ test("the operator's pool: the step that works where the operator is no member, 
   const card = page.getByTestId(`subcard.${record}`);
   await card.getByTestId('subcard.actions.more').click();
   await card.getByTestId('subcard.use').click();
+  await card.getByTestId('subuse.shared').check(); // it is "only measure" until then, which offers no pool
   await card.getByTestId('subuse.pool').check();
   await card.getByTestId('subuse.save').click();
   await expect(card.getByTestId('subuse.saved')).toBeVisible();

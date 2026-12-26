@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import obligations, outcomes
-from agent_runner.github import watch
+from agent_runner.github import absent, watch
 
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -132,6 +132,11 @@ def test_a_kept_text_forgets_only_the_judgement_of_its_own_pull_request() -> Non
     assert (found.text_codes, found.text_mark, set(kept.texts)) == ([], MARK, {other})
 
 
+async def never(*_args: Any) -> bool:
+    """No listing answers for a missing file: it is asked every time, as before."""
+    return False
+
+
 class Forgetful(dict[tuple[str, str], Any]):
     """A round's kept rules that never hold one: every pull request reads the rule itself, as before."""
 
@@ -143,7 +148,7 @@ def test_the_review_facts_of_a_round_read_the_repositorys_rule_once(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Three merged pull requests whose facts the hub asks for: the repository's override is read once in the round
-    (3 times before), and again in the next round that needs the rule."""
+    (3 times before), and not again in the next round that needs the rule, while its directory stays the same."""
     policy(tmp_path, monkeypatch)
     github = start_github(world=world())
     merge(github)
@@ -165,12 +170,14 @@ def test_the_review_facts_of_a_round_read_the_repositorys_rule_once(
         obligations.kept(env).merged.clear()
         before = len(r.journal())
         await outcomes.round(env)
-        # the repository answers 304, which the double's journal leaves out; an override that is not there has no ETag
-        assert rule_reads(list(r.journal())[before:]) == (0, 1)
+        # the repository answers 304, which the double's journal leaves out; an override that is not there has no ETag,
+        # so the listing of its directory answers for it (`github.absent`)
+        assert rule_reads(list(r.journal())[before:]) == (0, 0)
         # without the round's kept rule, as before: once for every merged pull request
         kept = obligations.kept(env)
         kept.merged.clear()
         kept.rules = Forgetful()
+        monkeypatch.setattr(absent, "_unlisted", never)
         before = len(r.journal())
         await outcomes.round(env)
         assert rule_reads(list(r.journal())[before:]) == (0, 3)

@@ -1,0 +1,51 @@
+diff --git a/tests/test_list.py b/tests/test_list.py
+--- a/tests/test_list.py
++++ b/tests/test_list.py
+@@ -8,3 +8,10 @@ class List(unittest.TestCase):
+         tasks = [{"id": n, "changed_at": 0.0} for n in range(60)]
+         shown = show(tasks, {"page": "2"})
+         self.assertEqual((2, 10), (shown["pages"], len(shown["tasks"])))
++
++    def test_an_age_keeps_the_younger_tasks(self):
++        now = 100 * 86_400.0
++        tasks = [{"id": days, "changed_at": now - days * 86_400} for days in (0, 1, 7, 8, 31)]
++        everything = [0, 1, 7, 8, 31]
++        for age, ids in (("day", [0, 1]), ("week", [0, 1, 7]), ("month", [0, 1, 7, 8]), ("", everything), ("x", everything)):
++            self.assertEqual(ids, [task["id"] for task in show(tasks, {"age": age}, now)["tasks"]])
+diff --git a/web/route.py b/web/route.py
+--- a/web/route.py
++++ b/web/route.py
+@@ -2,9 +2,15 @@
+
+ from __future__ import annotations
+
+-from .tasks import one_page, pages
++import time
+
++from .tasks import of_age, one_page, pages
+
+-def show(tasks: list[dict], query: dict[str, str]) -> dict:
++AGES = {"day": 1, "week": 7, "month": 30}
++
++
++def show(tasks: list[dict], query: dict[str, str], now: float | None = None) -> dict:
++    """The page of the list; an unknown age shows every task, like none."""
+     number = max(1, int(query.get("page", "1")))
+-    return {"pages": pages(tasks), "tasks": one_page(tasks, number)}
++    chosen = of_age(tasks, time.time() if now is None else now, AGES.get(query.get("age", "")))
++    return {"pages": pages(chosen), "tasks": one_page(chosen, number)}
+diff --git a/web/tasks.py b/web/tasks.py
+--- a/web/tasks.py
++++ b/web/tasks.py
+@@ -13,3 +13,11 @@ def pages(tasks: list[dict]) -> int:
+ def one_page(tasks: list[dict], number: int) -> list[dict]:
+     """The tasks of page `number`, which counts from 1."""
+     return tasks[(number - 1) * PAGE : number * PAGE]
++
++
++def of_age(tasks: list[dict], now: float, days: int | None) -> list[dict]:
++    """The tasks changed within the last `days` days, all of them without a number."""
++    if days is None:
++        return tasks
++    since = now - days * 86_400
++    return [task for task in tasks if task["changed_at"] >= since]

@@ -356,6 +356,7 @@
     "agent_runner.github.a38": "execution:session",
     "agent_runner.github.access": "execution:session",
     "agent_runner.github.actions": "execution:session",
+    "agent_runner.github.absent": "execution:support",
     "agent_runner.github.app": "credential",
     "agent_runner.github.archives": "execution:session",
     "agent_runner.github.branches": "execution:session",

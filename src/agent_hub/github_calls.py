@@ -21,16 +21,16 @@ keeps only writes and never touches the request; while its switch is off it take
 | `release_facts` | E5 | `release.facts.Reader._post`: the GraphQL reads of the release facts and the canary branch |
 
 E6 (`prflow.live.GitHubWriter._call`) has no client of its own: its injected call can only be built on one of these
-clients, so its requests count under the exit of the client it is built on: `prflow.live` binds none yet (`hub.md`,
-second finding), and `prflow.dispatch` binds it to E2 (the shared provider's role `coordinator`) for the workflow
-dispatch alone while the switch `records_decide` is on. The ledger of ADR-2032 S1 (`agent_hub.deliveryledger`) has no
-client of its own either: it lists and, since S1c, asks the redeliveries through E2 and E3, with the caller `job
-deliveryledger.compare` (endpoints `GET /app/hook/deliveries`, `POST /app/hook/deliveries/*/attempts` and `GET
-/app/hook/config`). E7 to E9 (the
-legacy hub's person token, the platform CLI and `pr who`) run in other processes, spend no budget of the platform (plan
-section 6.1) and are not counted here. `tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of
-`src/agent_hub` that is not built inside `counted` and is not one of the named clients of other services, and on any
-other way to send with httpx.
+clients, so its requests count under the exit of the client it is built on: E2 (the shared provider's role
+`coordinator`) for every binding - `prflow.full_writer` while the switch `hub_pr_live` is on, `prflow.ready_writer` for
+Ready alone, `prflow.dispatch` for the workflow dispatch alone while the switch `records_decide` is on, and
+`records.outside_light` for that of a pull request outside the core repositories. The ledger
+of ADR-2032 S1 (`agent_hub.deliveryledger`) has no client of its own either: it lists and, since S1c, asks the
+redeliveries through E2 and E3, with the caller `job deliveryledger.compare` (endpoints `GET /app/hook/deliveries`,
+`POST /app/hook/deliveries/*/attempts` and `GET /app/hook/config`). E7 to E9 (the legacy hub's person token, the
+platform CLI and `pr who`) run in other processes, spend no budget of the platform (plan section 6.1) and are not
+counted here. `tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of `src/agent_hub` that is not
+built inside `counted` and is not one of the named clients of other services, and on any other way to send with httpx.
 
 The labels:
 

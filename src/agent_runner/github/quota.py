@@ -957,6 +957,9 @@ class ResponseCache:
     """The write generation of the repository's own answer (`REPO_SCOPE`): every write but one of content."""
     settings_events: dict[str, int] = field(default_factory=dict)
     """The event generation of the repository's own answer: events about its settings, never a push."""
+    absent: OrderedDict[tuple[str, str, str, str | None], None] = field(default_factory=OrderedDict)
+    """The paths GitHub did not find, by token digest, repository, path and ref (`github.absent`), at most
+    `ABSENT_KEPT`."""
 
     def touched(self, repo: str | None, scope: str | None) -> tuple[int, int]:
         """The event generation of an answer of `repo` and `scope`: the events of the whole repository and those of
@@ -1016,7 +1019,19 @@ class ResponseCache:
         self.entries.clear()
         self.objects.clear()
         self.commits.clear()
+        self.absent.clear()
         self.size = self.objects_size = 0
+
+    def saw_absent(self, key: tuple[str, str, str, str | None]) -> None:
+        """GitHub answered that the path of `key` does not exist (`absent`)."""
+        self.absent[key] = None
+        self.absent.move_to_end(key)
+        while len(self.absent) > ABSENT_KEPT:
+            self.absent.popitem(last=False)
+
+    def was_absent(self, key: tuple[str, str, str, str | None]) -> bool:
+        """Whether GitHub did not find the path of `key` when it was asked last."""
+        return key in self.absent
 
     def saw_commit(self, repo: str, sha: str) -> None:
         """GitHub named `sha` as a commit of `repo`: a commit never becomes anything else (`objects.commit_sha`)."""
@@ -1117,3 +1132,7 @@ class Flights:
         if self.running.get(key) is future:
             del self.running[key]
         future.set_result(answer)
+
+
+ABSENT_KEPT = 1_000
+"""Paths GitHub did not find, kept at most (`ResponseCache.absent`)."""

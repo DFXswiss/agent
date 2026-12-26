@@ -1,0 +1,23 @@
+diff --git a/tests/test_pulls.py b/tests/test_pulls.py
+--- a/tests/test_pulls.py
++++ b/tests/test_pulls.py
+@@ -10,3 +10,9 @@ class Page(unittest.TestCase):
+         html = page(PULLS)
+         self.assertIn('id="numbers"', html)
+         self.assertEqual(2, html.count("<li>"))
++
++    def test_the_numbers_leave_while_a_person_is_chosen(self):
++        html = page(PULLS, "p-2")
++        self.assertNotIn('id="numbers"', html)
++        self.assertIn("p-2</p>", html)
++        self.assertEqual(1, html.count("<li>"))
+diff --git a/web/pulls.py b/web/pulls.py
+--- a/web/pulls.py
++++ b/web/pulls.py
+@@ -19,4 +19,5 @@ def page(pulls: list[dict], person: str | None = None) -> str:
+     chosen = [pull for pull in pulls if person in (None, pull["person"])]
+     items = "".join(f"<li>#{pull['number']} {escape(pull['title'])}</li>" for pull in chosen)
+     # The numbers stay above the list, also while a person is chosen.
+-    return f'{numbers(pulls)}<p id="filter" tabindex="-1">{escape(person or "All")}</p><ul>{items}</ul>'
++    table = "" if person else numbers(pulls)
++    return f'{table}<p id="filter" tabindex="-1">{escape(person or "All")}</p><ul>{items}</ul>'

@@ -26,6 +26,7 @@ from agent_runner.credentials import identities
 from agent_runner.github import app, approval_gate, approval_policy, attribution, events, ops
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
 
 from ..credentials.kit import kit_env, pid
 
@@ -62,6 +63,8 @@ class FakeClient:
         self.bot_id: int | None = 77
         self.company_app: str | None = "dfx-agent"
         self.graphql: Any = ({"repository": None}, [])
+        self.cache_key = "key"
+        self.cache = ResponseCache()
 
     def _found(self, key: tuple[str, str]) -> Any:
         found = self.routes.get(key)

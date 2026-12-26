@@ -47,8 +47,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 - **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
   `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
   listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
-  (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json` and whether the
-  guard enforces A38 on the base (`evaluate_a38_scope`). The pull request orchestration approves the held runs of the
+  (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json`, whether the guard
+  enforces A38 on the base (`evaluate_a38_scope`) and whether no counted review comment is one the visual baseline
+  carry keeps from an earlier head (`REVIEWS_ON_HEAD`). The pull request orchestration approves the held runs of the
   head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
 - **Release hold** (ADR-1821 section 7): the build of the release pull request into `main` of DFXswiss/agent that
   GitHub does not report as clean adds the fact `review_hold` (`agent_hub.automerge.release_hold`) when only the
@@ -1183,10 +1184,10 @@ Review 2 of any model. Kept facts built before it lack the key, read as not deci
 or decision (`facts_of`)."""
 READY_HOLD = "ready_hold"
 """The kept fact of the Ready rule (ADR-1905, ADR-1939): a person's draft hold as the Ready rule reads it
-(`rules.draft_hold.ready_hold`: `{state, holder, else}`, read for a request with `rules.draft_hold.hold_for`) - only a
-person's Ready ends a person's hold, a review comment never does, unlike auto-merge's `draft_hold`, and the account a
-session acts as holds nothing. Kept facts built before it lack the key, read as not read yet.
-No part of auto-merge's facts key or decision (`facts_of`)."""
+(`rules.draft_hold.ready_hold`: `{state, holder, else, ready, newest}`, read for a request with
+`rules.draft_hold.hold_for`) - only a person's Ready ends a person's hold, a review comment never does, unlike
+auto-merge's `draft_hold`, and the account a session acts as holds nothing. Kept facts built before it lack the key,
+read as not read yet. No part of auto-merge's facts key or decision (`facts_of`)."""
 
 
 GITHUB_MERGE = "github_merge"
@@ -1197,6 +1198,9 @@ reason (ADR-1821 section 12, `release.merge_word`); the fact `mergeable` stays t
 asks. No part of auto-merge's facts key or decision (`facts_of`)."""
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
+REVIEWS_ON_HEAD = "reviews_on_head"
+"""The flag of `FORK_APPROVAL` `build` adds after the guard's reading: no counted review comment is one the visual
+baseline carry keeps from an earlier head (`rules.guard.Guarded.carried_review`)."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
 """The paths whose change runs other code in the repository's CI: a fork's head that changes one is never approved."""
 CI_FILES = frozenset({guard_config.CONFIG_PATH})
@@ -1225,7 +1229,7 @@ def fork_approval(
     report waiver of a public repository holds (`public_ci_on_github` with an enabled lifecycle that requires workflows,
     and the repository is public); the head changes no workflow or action and not the guard's configuration
     (`CI_PREFIXES`, `CI_FILES`, the old path of a rename included; false when the file list may be cut or does not
-    read); the guard enforces A38 on the base (`_enforced`)."""
+    read); the guard enforces A38 on the base (`_enforced`). `build` adds the last flag, `REVIEWS_ON_HEAD`."""
     approval = config.get("workflow_approval")
     login = _obj(pull.get("user")).get("login")
     private = _obj(_obj(pull.get("base")).get("repo")).get("private")
@@ -1238,16 +1242,20 @@ def fork_approval(
     }
 
 
-def _guarded_facts(guarded: Any) -> dict[str, Any]:
+def _guarded_facts(guarded: Any, approval: Mapping[str, bool] | None = None) -> dict[str, Any]:
     """The facts of the guard's reading (`rules.guard.guarded`): `draft_hold`, `review2`, a person's hold as the Ready
     rule of ADR-1905 reads it from the same timeline (WP-29b, ADR-1939), and, only while the switch `records_decide` is
     on, the time of a person's hold that holds (`review_columns.HELD_AT`), which the Review 1 record of exactly the head
-    releases at the decision (`review_columns.released`)."""
-    found = {
+    releases at the decision (`review_columns.released`). `approval`: the fact `FORK_APPROVAL` of a fork's head, which
+    gets its last flag here (`REVIEWS_ON_HEAD`): only the guard's reading knows it, and one that does not say it allows
+    no approval."""
+    found: dict[str, Any] = {
         "draft_hold": guarded.draft_hold,
         "review2": guarded.review2,
         READY_HOLD: dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"}),
     }
+    if approval is not None:
+        found[FORK_APPROVAL] = {**approval, REVIEWS_ON_HEAD: getattr(guarded, "carried_review", None) is False}
     held = getattr(guarded, "held_at", None)
     return found if held is None else {**found, review_columns.HELD_AT: held}
 
@@ -1349,7 +1357,7 @@ async def build(
     guarded = await rules["guard"].guarded(
         read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
-    facts.update(_guarded_facts(guarded), **review_columns.mark())
+    facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     # ADR-1821 section 7: whether only the missing review holds a release
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))

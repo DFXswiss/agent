@@ -44,6 +44,7 @@ from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.costs.support import OPUS, Costs
 from tests.platform.hub.credentials.support import Desk as CredentialDesk
 from tests.platform.hub.deploy.support import Bench as DeployBench
+from tests.platform.hub.ghmirror.test_checks import status as check_status
 from tests.platform.hub.ghmirror.test_reviews import review as pull_review
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.guestlink.support import Bench as GuestBench
@@ -128,7 +129,7 @@ def mirrored_checks(stage: Stage) -> None:
         found.send(
             mirror_checks.flow(900, 501, conclusion="failure"),
             mirror_checks.job(11, 501, "failure"),
-            ("status", checks.status(21, "success", 1)),
+            ("status", check_status(21, "success", 1)),
         )
         found.agree()
         connection.autocommit = False

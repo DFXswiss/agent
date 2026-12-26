@@ -113,9 +113,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose head was
    pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
    until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
-   turned on in the one activation): from then on a new command is handled and starts nothing (`comments_end`,
-   `ci.order_dropped reason=start_action`), also one of another head, and the action alone starts checks; while that
-   read fails a new command waits unseen for the next poll. Before a command starts checks, and when a command of
+   turned on in the one activation): from then on no command starts anything, so the comments are not read at all and
+   the action alone starts checks (`comments_end`); the repository is `seeding` meanwhile, so after the way back the
+   first read marks the commands written until then handled and none applies (ADR-2032 S10, #3054). A command the poll
+   of the activation still reads is dropped (`ci.order_dropped reason=start_action`), also one of another head; while
+   the read of the action fails a new command waits unseen for the next poll. Before a command starts checks, and when a command of
    another head is read the first time, the controller reads the action afresh, at most once per poll
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
@@ -2304,8 +2306,16 @@ class Controller:
         forgotten; a failed read forgets nothing. An incomplete read (`Commands.complete` False: a comment could not be
         judged, logged once with `ci.order_unjudged`) forgets nothing either and ends no seeding, but its judged
         commands apply - `seen` and `handled` keep any of them from applying twice - except while the repository is
-        seeding, where nothing applies. The checks start through `_grow` once the head is followed."""
+        seeding, where nothing applies. The checks start through `_grow` once the head is followed.
+
+        While the hub offers the start as an action (`comments_end`) no command starts anything, so the comments are
+        not read at all; the repository seeds instead, so after the way back the first read marks every command written
+        until then handled and none of them applies (ADR-2032 S10, #3054)."""
         if self.commands is None:
+            return
+        offered = self.comments_end  # `_read_starts` below may change it
+        if offered:
+            self.seeding.add(repository.key)  # no comment starts anything: what is written now never applies later
             return
         try:
             read = await self.commands(repository)
