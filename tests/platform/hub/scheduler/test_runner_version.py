@@ -124,7 +124,7 @@ WAITING: list[tuple[str, list[Candidate], str]] = [
     ("the compliant device is offline", [old(A), dev(B, online=False)], DEVICE_OUTDATED),
     ("the old device is offline too", [old(A, online=False), dev(B, online=False)], "device_offline"),
     # a compliant online device decides the reason; an old one counts for no other reason
-    ("the compliant device is full", [old(A), dev(B, free=0)], "capacity_exhausted"),
+    ("the compliant device is full", [old(A), dev(B, host_free=0)], "capacity_exhausted"),
     ("the compliant device has no fresh score", [old(A), dev(B, load=None)], "load_unknown"),
 ]
 
@@ -279,6 +279,14 @@ def test_every_central_function_leaves_an_executor_below_the_minimum(
     desk.execute("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", executor.id, desk.hub.clock())
     monkeypatch.setattr(central, "executors", lambda _connection, _root: [UUID(executor.id)])
     monkeypatch.setattr(central, "is_executor", lambda _connection, _device, _root: True)
+    # the relay reads the executors with their facts (`central.executor_facts`): a certificate, its check stood in for
+    desk.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 1, %s, %s)",
+        executor.id,
+        bytes(64),
+        desk.hub.clock(),
+    )
+    monkeypatch.setattr(central, "certified_seqs", lambda _connection, _devices, _root: {UUID(executor.id): 1})
     root, now, window = desk.hub.config.platform_root_key, desk.hub.clock(), desk.hub.config.device_online_seconds
 
     def served() -> tuple[object, ...]:

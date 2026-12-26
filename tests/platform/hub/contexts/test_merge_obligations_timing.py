@@ -39,6 +39,7 @@ from __future__ import annotations
 import functools
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -53,7 +54,6 @@ from agent_hub.tasks import completion
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
-from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -538,7 +538,10 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
     longest = max(statements, key=lambda kept: kept.largest)
     if live:
         texts = [kept.shape.text for kept in statements]
-        for start in ("SELECT t.id::text, t.org_id::text", "SELECT DISTINCT ct.repo_id, ct.number"):
+        # the live reads as #2595 shaped them (ADR-1882: each row names the organization and whether it holds a further
+        # record): `review2_fallback.NO_ACCESS_OF_TASKS` and `NO_ACCESS_OF_PULLS`
+        starts = ("SELECT t.id::text, t.org_id::text, EXISTS", "SELECT DISTINCT ct.repo_id, ct.number, t.org_id")
+        for start in starts:
             assert any(text.startswith(start) for text in texts), (start, texts)
     print(
         f"reports of tasks that fell back ({'live' if live else 'recorded'}), ms: client first {first},"
@@ -612,8 +615,10 @@ def completing(tasks: set[str]) -> dict[str, dict[str, str]]:
 
 
 def closed_by_the_job(checkpoints: Checkpoints, tasks: set[str]) -> None:
-    """Every task the pages left `completing` is closed by the job `contexts.pulls_done`, outside the measurement."""
-    context = context_of(checkpoints)
+    """Every task the pages left `completing` is closed by the job `contexts.pulls_done`, outside the measurement, with
+    the switches of the test hub (the job binds `task_todos` from them, as the app does for the route)."""
+    hub = checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=hub.config)
     while jobs.pulls_done(context):
         pass
     rows = checkpoints.outbox.desk.rows("SELECT id, state FROM hub.task WHERE id = ANY(%s::uuid[])", sorted(tasks))
