@@ -6,6 +6,7 @@ request GitHub operations even without a connection; KOR-46: only the platform's
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import re
@@ -1206,6 +1207,7 @@ def raw() -> str:
     return harness_text.whole()
 
 
+@functools.cache
 def flat_of(switches: frozenset[str]) -> str:
     return " ".join(harness.switched(raw(), switches).split())
 

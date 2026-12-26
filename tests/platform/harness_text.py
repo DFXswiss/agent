@@ -8,6 +8,7 @@ stay. What each session reads of them checks `tests/platform/images/test_harness
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 
@@ -30,8 +31,10 @@ def unmarked(text: str) -> str:
     return "\n".join(line for line in text.split("\n") if not line.startswith(harness.FOR_START))
 
 
+@functools.cache
 def whole() -> str:
-    """The rules and every text of the reference, with their switch blocks."""
+    """The rules and every text of the reference, with their switch blocks; read once in a process, because the tests
+    that pin a sentence ask for it in every case."""
     rules = harness.load_rules(str(RULES))
     entries = "".join(rules.operations[name].text.rstrip("\n") + "\n" for name in operation_types())
     before, after = rules.text.split(AFTER_THE_LIST)
