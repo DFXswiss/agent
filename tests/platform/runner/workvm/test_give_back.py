@@ -382,6 +382,21 @@ def test_the_own_vm_of_a_subagent_stays(world: World) -> None:
     world.run(body)
 
 
+def test_a_vm_the_hub_placed_here_ends_with_its_placement(world: World) -> None:
+    """Its session's device holds the workspace: no look here could tell what is unsaved."""
+
+    async def body(vms: WorkVms) -> None:
+        vm = await worked(world, vms)
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.workvm SET scope = 'placed', session_id = %s", (SESSION,))
+        state(world, "suspended")
+        assert await vms.stop(vm, reason="idle")
+        assert await vms.give_back_pass() == []
+
+    world.run(body)
+    assert any(line.endswith("reason=idle unsaved=owned") for line in world.logs)
+
+
 def test_only_a_checkpoint_after_the_last_exchange_of_files_gives_the_vm_back(world: World) -> None:
     """`service.checkpointed_of` with real rows: no checkpoint, one with nothing to save and one from before the last
     mirror keep the VM; the one after it gives it back."""
