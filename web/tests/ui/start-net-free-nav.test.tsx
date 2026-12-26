@@ -379,7 +379,9 @@ describe('the landing page of the tasks', () => {
     // no task yet: how to create one, and the way to the composer of the default workgroup
     const empty = await screen.findByTestId('tasks.empty');
     // one word for the workgroup in both texts of the empty state, as the button's fallback names it
-    expect(empty).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    const how = explained('tasks.overview.info');
+    expect(how).toContain('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(how).not.toContain('Workgroup');
     expect(empty).not.toHaveTextContent('Workgroup');
     const create = screen.getByTestId('tasks.overview.create');
     expect(create).toHaveTextContent('Task in Default anlegen');
