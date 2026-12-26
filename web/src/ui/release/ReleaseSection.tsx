@@ -37,7 +37,7 @@ import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isLive, reasonKey, reasonValues } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
-import { type ApprovalKey, loadApprovalKeys, REQUIRED_KEYS } from '../../core/release/approvalKeys';
+import { type ApprovalKey, loadApprovalKeys, releaseKeysPath, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
   againKey,
   type ApprovalRequest,
@@ -510,7 +510,7 @@ function Flow({
           </button>
         </div>
       )}
-      {view.kind === 'keys' && <ApprovalKeys onKeys={takeKeys} />}
+      {view.kind === 'keys' && <ApprovalKeys allTo={releaseKeysPath(org, wg)} onKeys={takeKeys} />}
       {view.kind === 'no_target' && (
         <p className="m-0 text-sm text-gray-700" data-testid="release.approve.no_target">
           {t('release.approve.no_target')}
@@ -566,7 +566,7 @@ function Flow({
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         // the keys stay in reach: their operator details, and a dedicated key for a person who wants one
         <Disclosure summary={t('release.keys.title')} testId="release.approve.keys">
-          <ApprovalKeys onAdded={refresh} />
+          <ApprovalKeys allTo={releaseKeysPath(org, wg)} onAdded={refresh} />
         </Disclosure>
       )}
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (

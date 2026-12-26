@@ -13,7 +13,8 @@
 //   new key for that reason does the page say to choose another passkey provider or security key.
 // - The kind, the public fingerprint and the allowed-signers line of every key are for an operator, under "Details for
 //   an operator", closed by default. An operator adds each line to the target's own allowlist by hand, and removes the
-//   line of a removed passkey by hand as well.
+//   line of a removed passkey by hand as well. The list shows the first ten keys (06-web.md section 12.3c, C3), the
+//   sign-in passkeys first; with more, "Show all {n}" leads to the full list page the caller names (`allTo`, C4).
 //
 // Nothing here signs or approves anything.
 import { useCallback, useEffect, useState } from 'react';
@@ -28,7 +29,7 @@ import {
   MAX_KEYS,
 } from '../../core/release/approvalKeys';
 import { Disclosure } from '../calm/Disclosure';
-import { OverviewList } from '../calm/Overview';
+import { Overview, OverviewList } from '../calm/Overview';
 import type { RowProps } from '../lists/WindowedList';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -45,14 +46,18 @@ type Load =
 export const QUIET =
   'inline-flex min-h-11 items-center self-start text-sm font-medium text-blue-800 underline disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
-/** One key of the operator details with its number in the person's list. */
-interface NumberedKey {
+/** One key of the operator details and of the full list with its number in the person's list. */
+export interface NumberedKey {
   readonly key: ApprovalKey;
   readonly n: number;
 }
 
-/** One row of the operator details: the key's number and kind, its fingerprint and its allowed-signers line. */
-function KeyRow({ item }: RowProps<NumberedKey>) {
+export const numberedKeys = (keys: readonly ApprovalKey[]): readonly NumberedKey[] =>
+  keys.map((key, index) => ({ key, n: index + 1 }));
+
+/** One row of the operator details and of the full list: the key's number and kind, its fingerprint and its
+ *  allowed-signers line. */
+export function KeyRow({ item }: RowProps<NumberedKey>) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -70,42 +75,44 @@ function KeyRow({ item }: RowProps<NumberedKey>) {
   );
 }
 
-const numberedKey = (item: NumberedKey): string => item.key.credentialId;
-const keyAttributes = (item: NumberedKey) => ({
+export const numberedKey = (item: NumberedKey): string => item.key.credentialId;
+export const keyAttributes = (item: NumberedKey) => ({
   'data-credential': item.key.credentialId,
   'data-fingerprint': item.key.fingerprint,
   'data-kind': item.key.kind,
 });
 
-/** The technical data of the keys, for an operator; closed by default. Every key the hub names (at most `MAX_KEYS` of
- *  each kind) is one row of the shared list. */
-function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
+/** The technical data of the keys, for an operator; closed by default. The hub names at most `MAX_KEYS` keys of each
+ *  kind: the first ten stand here, every one on the page `allTo`. */
+function OperatorDetails({ keys, allTo }: { readonly keys: readonly ApprovalKey[]; readonly allTo: string }) {
   const { t } = useI18n();
-  const items = keys.map((key, index): NumberedKey => ({ key, n: index + 1 }));
   return (
     <Disclosure summary={t('release.keys.details')} testId="release.keys.details">
       <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
         <p>{t('release.keys.allowlist')}</p>
-        <OverviewList
-          items={items}
-          getKey={numberedKey}
-          Row={KeyRow}
-          label={t('release.keys.details')}
-          limit={items.length}
-          rowAttributes={keyAttributes}
-          testId="release.keys.list"
-        />
+        <Overview total={keys.length} allTo={allTo} testId="release.keys.overview">
+          <OverviewList
+            items={numberedKeys(keys)}
+            getKey={numberedKey}
+            Row={KeyRow}
+            label={t('release.keys.details')}
+            rowAttributes={keyAttributes}
+            testId="release.keys.list"
+          />
+        </Overview>
       </div>
     </Disclosure>
   );
 }
 
-/** `onKeys` gets the keys after every read (for the action that signs with them; a stable callback, since a new one
+/** `allTo` is the page of every key ("Show all {n}"), `onKeys` gets the keys after every read (for the action that signs with them; a stable callback, since a new one
  *  reads again), `onAdded` is called after a key was registered in addition to a usable one. */
 export function ApprovalKeys({
+  allTo,
   onKeys,
   onAdded,
 }: {
+  readonly allTo: string;
   readonly onKeys?: (keys: readonly ApprovalKey[]) => void;
   readonly onAdded?: () => void;
 }) {
@@ -243,7 +250,7 @@ export function ApprovalKeys({
           {notice}
         </p>
       )}
-      {keys.length > 0 && <OperatorDetails keys={keys} />}
+      {keys.length > 0 && <OperatorDetails keys={keys} allTo={allTo} />}
     </div>
   );
 }

@@ -512,7 +512,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `passkey remove --id`
   - State: done
 - Action: release-keys-list
-  - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821)
+  - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821: the first ten keys, and every key on its sub-page `/o/:org/w/:wg/pulls/release-keys`)
   - Command: `release keys` (the sign-in passkeys and the dedicated release keys, each with its kind, the fingerprint and the allowed-signers line the tool computes as the client does, and whether the one key a release needs is there)
   - State: done
 - Action: release-keys-add
@@ -540,7 +540,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (none: only a person whose approval counts creates it, and the tool cannot approve a release)
   - State: n/a
 - Action: deploy-request-show
-  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
+  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key with its allowed-signers line)
   - Command: `deploy pending --wg` (the open requests of every target the user reads, opened with the reader key and checked as the page of screens/deploy checks them, with the signatures on the platform counted by distinct key)
   - State: done
 - Action: deploy-approve

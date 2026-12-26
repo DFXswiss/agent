@@ -390,7 +390,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/deploy/DeployApprovalScreen.tsx',
     ],
     reason:
-      "the approval keys of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "the approval keys of the one-step release (no page to manage keys, the owner's order; the page of every key " +
+      '`/o/:org/w/:wg/pulls/release-keys` only lists them): in the dialog of the ' +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
       'action of the release pull request, open without a usable key and closed otherwise - one component, the ' +
       'same read of `GET /v1/me/approval-passkeys`, never both on one page; and in the same way on the approval ' +
@@ -983,6 +984,12 @@ const SUB_PAGES: Readonly<
   '/o/:org/w/:wg/pulls/obligations': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
+  },
+  // every approval key of the person (ADR-1821 section 2): the operator details of the card "Production release" and of
+  // the release pull request show the first ten
+  '/o/:org/w/:wg/pulls/release-keys': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/ReleaseKeysScreen.tsx',
   },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {

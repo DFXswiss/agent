@@ -342,6 +342,9 @@ describe('the approval page', () => {
     await waitFor(() => expect(screen.getAllByTestId('deploy.all.rows')).toHaveLength(1));
     await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(12));
     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
+    // every key with the line an operator adds to the target's allowlist
+    expect(screen.getAllByTestId('deploy.all.line')).toHaveLength(12);
+    expect(screen.getAllByTestId('deploy.all.line')[11]).toHaveTextContent('sk-ecdsa-sha2-nistp256@openssh.com');
     expect(screen.getByTestId('deploy.count')).toHaveAttribute('data-count', '1');
     // no key signs a text that is not shown above it: the warning and every line of the request precede each button
     expect(screen.getByTestId('deploy.warning')).toBeVisible();
@@ -451,11 +454,14 @@ describe('the approval page', () => {
       const answer = list(body, target) as { approval_passkeys: unknown[] };
       return reads === 1 ? { ...answer, approval_passkeys: [] } : answer;
     });
+    // storing the target in `setup` read it once already: only the page's own reads count
+    const target = `GET /v1/deploy-targets/${made.target.id}`;
+    const before = made.t.client.of(target).length;
     made.page(id);
     await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(1));
     expect(screen.queryByTestId('deploy.keys.setup')).toBeNull();
     expect(reads).toBe(2);
-    expect(made.t.client.of(`GET /v1/deploy-targets/${made.target.id}`)).toHaveLength(1);
+    expect(made.t.client.of(target)).toHaveLength(before + 1);
   });
 
   it('says a cancelled gesture and a refused send', async () => {

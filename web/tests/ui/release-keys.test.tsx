@@ -1,23 +1,29 @@
 // The keys of the one-step production release in jsdom against the simulated hub (`ui/release`): the sign-in passkeys
 // that approve without any step, the reason when no key can approve, the dedicated key a person may create in
 // addition, the reasons a step did not add a key (a cancelled gesture, an authenticator that holds the other key, a
-// refusal of the hub), a list that does not load and its retry, the operator's details, and the card that shows
-// only with a live release grant of DFXswiss/agent into `main` while the hub serves merge requests.
+// refusal of the hub), a list that does not load and its retry, the operator's details with at most ten keys and the way
+// to all of them, the card that shows only with a live release grant of DFXswiss/agent into `main` while the hub serves
+// merge requests, and the page of every key below the workgroup's pull requests.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { register } from '../../src/core/account/register';
 import { signIn } from '../../src/core/account/login';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
 import type { ApprovalKey } from '../../src/core/release/approvalKeys';
 import { setConfig } from '../../src/core/store/slices/config';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ApprovalKeys } from '../../src/ui/release/ApprovalKeys';
 import { ReleaseCard } from '../../src/ui/release/ReleaseCard';
+import { ReleaseKeysScreen } from '../../src/ui/screens/pulls/ReleaseKeysScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { HubFailure, ORIGIN } from '../core/account/hub';
+import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { mount } from './chat-world';
 import { makeApp } from './harness';
 import { withoutLazyScreens } from './lazy-screens';
 
@@ -26,7 +32,9 @@ withoutLazyScreens();
 
 const LIST = 'GET /v1/me/approval-passkeys';
 const BEGIN = 'POST /v1/me/approval-passkeys/register/begin';
+const ORG = '0193002d-0000-7000-8000-0000000000a0';
 const WG = '0193002d-0000-7000-8000-0000000000a1';
+const ALL = `/o/${ORG}/w/${WG}/pulls/release-keys`;
 const GRANTS = `GET /v1/workgroups/${WG}/merge-grants`;
 
 afterEach(() => cleanup());
@@ -43,7 +51,9 @@ async function signedIn() {
 function inApp(made: Awaited<ReturnType<typeof signedIn>>, children: ReactNode) {
   return render(
     <AppEnvProvider value={{ app: made.app, credentials: made.auth, origin: ORIGIN }}>
-      <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
+      <I18nProvider value={createI18n('en')}>
+        <MemoryRouter>{children}</MemoryRouter>
+      </I18nProvider>
     </AppEnvProvider>,
   );
 }
@@ -64,7 +74,7 @@ describe('the keys', () => {
     user.signInKeys = [await record('sign-in')];
     const read: ApprovalKey[][] = [];
     const onKeys = (list: readonly ApprovalKey[]) => void read.push([...list]);
-    inApp(made, <ApprovalKeys onKeys={onKeys} />);
+    inApp(made, <ApprovalKeys allTo={ALL} onKeys={onKeys} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     expect(keys()).toHaveAttribute('data-count', '1');
     expect(screen.getByTestId('release.keys.ready')).toHaveTextContent(
@@ -86,7 +96,7 @@ describe('the keys', () => {
     const user = made.hub.users.get(made.userId)!;
     user.signInKeys = [await record('recent'), await record('older')];
     user.approvalKeys = [await record('dedicated')];
-    inApp(made, <ApprovalKeys />);
+    inApp(made, <ApprovalKeys allTo={ALL} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('You approve with one of your 3 keys');
     // the operator's details: closed until asked for
@@ -111,7 +121,7 @@ describe('the keys', () => {
   it('says in one sentence why no key can approve, and only then offers to create one', async () => {
     const made = await signedIn();
     const user = made.hub.users.get(made.userId)!;
-    const none = inApp(made, <ApprovalKeys />);
+    const none = inApp(made, <ApprovalKeys allTo={ALL} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
     expect(screen.getByTestId('release.keys.step')).toHaveTextContent('You have no active passkey that can approve.');
     expect(screen.queryByTestId('release.keys.ready')).toBeNull();
@@ -121,7 +131,7 @@ describe('the keys', () => {
     user.signInUnusable = 1;
     const counts: number[] = [];
     const onKeys = (list: readonly ApprovalKey[]) => void counts.push(list.length);
-    inApp(made, <ApprovalKeys onKeys={onKeys} />);
+    inApp(made, <ApprovalKeys allTo={ALL} onKeys={onKeys} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
     expect(screen.getByTestId('release.keys.step')).toHaveTextContent(
       'None of your sign-in passkeys can approve, because an approval needs a passkey of the type ES256.',
@@ -140,7 +150,7 @@ describe('the keys', () => {
     const user = made.hub.users.get(made.userId)!;
     user.signInKeys = [await record('sign-in')];
     let added = 0;
-    inApp(made, <ApprovalKeys onAdded={() => (added += 1)} />);
+    inApp(made, <ApprovalKeys allTo={ALL} onAdded={() => (added += 1)} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     fireEvent.click(screen.getByTestId('release.keys.further'));
     expect(keys()).toHaveAttribute('data-step', 'further');
@@ -159,24 +169,40 @@ describe('the keys', () => {
     const user = made.hub.users.get(made.userId)!;
     user.signInKeys = [await record('sign-in')];
     user.approvalKeys = await Promise.all(Array.from({ length: 19 }, (_, index) => record(`key ${index}`)));
-    const view = inApp(made, <ApprovalKeys />);
+    const view = inApp(made, <ApprovalKeys allTo={ALL} />);
     // 20 keys in all, but only the separate ones count
     await waitFor(() => expect(keys()).toHaveAttribute('data-count', '20'));
     expect(screen.getByTestId('release.keys.further')).toBeInTheDocument();
     view.unmount();
     user.approvalKeys.push(await record('key 19'));
-    inApp(made, <ApprovalKeys />);
+    inApp(made, <ApprovalKeys allTo={ALL} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-count', '21'));
     expect(screen.queryByTestId('release.keys.further')).toBeNull();
-    // every key is a row of the operator's details
+    // the operator's details hold at most ten keys, the sign-in passkey first, and lead to the page of all of them (C3)
     fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
-    expect(screen.getAllByTestId('release.keys.list.item')).toHaveLength(21);
+    const rows = screen.getAllByTestId('release.keys.list.item');
+    expect(rows).toHaveLength(10);
+    expect(rows.map((row) => row.dataset.kind)).toEqual(['sign-in', ...Array.from({ length: 9 }, () => 'dedicated')]);
+    const all = screen.getByTestId('release.keys.overview.show-all');
+    expect(all).toHaveTextContent('Show all 21');
+    expect(all).toHaveAttribute('href', ALL);
+  });
+
+  it('shows ten keys without a way to more', async () => {
+    const made = await signedIn();
+    const user = made.hub.users.get(made.userId)!;
+    user.signInKeys = await Promise.all(Array.from({ length: 10 }, (_, index) => record(`key ${index}`)));
+    inApp(made, <ApprovalKeys allTo={ALL} />);
+    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '10'));
+    fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
+    expect(screen.getAllByTestId('release.keys.list.item')).toHaveLength(10);
+    expect(screen.queryByTestId('release.keys.overview.show-all')).toBeNull();
   });
 
   it('says why a step added no key, and reads the keys again after a failed read', async () => {
     const made = await signedIn();
     made.hub.override.set(LIST, new HubFailure(503, 'unavailable'));
-    inApp(made, <ApprovalKeys />);
+    inApp(made, <ApprovalKeys allTo={ALL} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-status', 'failed'));
     expect(screen.getByTestId('release.keys.failed')).toHaveTextContent('Service unavailable');
     made.hub.override.delete(LIST);
@@ -209,14 +235,14 @@ describe('the keys', () => {
     let answer: ((value: unknown) => void) | null = null;
     let fail: ((reason: unknown) => void) | null = null;
     made.hub.override.set(LIST, () => new Promise((resolve) => (answer = resolve)));
-    const view = inApp(made, <ApprovalKeys />);
+    const view = inApp(made, <ApprovalKeys allTo={ALL} />);
     await waitFor(() => expect(answer).not.toBeNull());
     view.unmount();
     await act(async () =>
       answer!({ rp_id: 'hub.example', approval_passkeys: [], sign_in_passkeys: [], sign_in_unusable: 0 }),
     );
     made.hub.override.set(LIST, () => new Promise((_resolve, reject) => (fail = reject)));
-    const again = inApp(made, <ApprovalKeys />);
+    const again = inApp(made, <ApprovalKeys allTo={ALL} />);
     await waitFor(() => expect(fail).not.toBeNull());
     again.unmount();
     await act(async () => fail!(new HubFailure(503, 'unavailable')));
@@ -249,7 +275,7 @@ describe('the card of the release flow', () => {
       sent();
       return { grants: [], cut: false, can_manage: false };
     });
-    const view = inApp(made, <ReleaseCard wg={WG} />);
+    const view = inApp(made, <ReleaseCard org={ORG} wg={WG} />);
     await act(async () => undefined);
     expect(sent).not.toHaveBeenCalled();
     expect(view.container).toBeEmptyDOMElement();
@@ -263,20 +289,24 @@ describe('the card of the release flow', () => {
       grant(made.userId, { revoked_by: made.userId, revoked_at: '2026-12-19T11:00:00.000Z' }),
       grant(made.userId, { base: 'develop', release: false }),
     ]);
-    inApp(made, <ReleaseCard wg={WG} />);
+    inApp(made, <ReleaseCard org={ORG} wg={WG} />);
     await act(async () => undefined);
     expect(screen.queryByTestId('release.card')).toBeNull();
   });
 
   it('shows the entry with a live release grant and opens the keys in a dialog', async () => {
     const made = await signedIn();
-    made.hub.users.get(made.userId)!.signInKeys = [await record('sign-in')];
+    const user = made.hub.users.get(made.userId)!;
+    user.signInKeys = await Promise.all(Array.from({ length: 11 }, (_, index) => record(`key ${index}`)));
     serve(made, [grant(made.userId)]);
     on(made);
-    inApp(made, <ReleaseCard wg={WG} />);
+    inApp(made, <ReleaseCard org={ORG} wg={WG} />);
     expect(await screen.findByTestId('release.card')).toHaveTextContent('You approve a production release with your');
     fireEvent.click(screen.getByTestId('release.keys.open'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+    fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
+    // the address of the page of every key in the card's organization and workgroup
+    expect(screen.getByTestId('release.keys.overview.show-all')).toHaveAttribute('href', ALL);
     fireEvent.click(screen.getByTestId('release.keys.close'));
     expect(screen.queryByTestId('release.keys.dialog')).toBeNull();
   });
@@ -289,7 +319,7 @@ describe('the card of the release flow', () => {
       throw new HubFailure(503, 'unavailable');
     });
     on(made);
-    inApp(made, <ReleaseCard wg={WG} />);
+    inApp(made, <ReleaseCard org={ORG} wg={WG} />);
     await waitFor(() => expect(refused).toHaveBeenCalled());
     // the refusal reaches the card (the answer is checked and signed first)
     await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
@@ -298,12 +328,12 @@ describe('the card of the release flow', () => {
     let answer: ((value: unknown) => void) | null = null;
     let fail: ((reason: unknown) => void) | null = null;
     made.hub.override.set(GRANTS, () => new Promise((resolve) => (answer = resolve)));
-    const view = inApp(made, <ReleaseCard wg={WG} />);
+    const view = inApp(made, <ReleaseCard org={ORG} wg={WG} />);
     await waitFor(() => expect(answer).not.toBeNull());
     view.unmount();
     await act(async () => answer!({ grants: [grant(made.userId)], cut: false, can_manage: false }));
     made.hub.override.set(GRANTS, () => new Promise((_resolve, reject) => (fail = reject)));
-    const again = inApp(made, <ReleaseCard wg={WG} />);
+    const again = inApp(made, <ReleaseCard org={ORG} wg={WG} />);
     await waitFor(() => expect(fail).not.toBeNull());
     again.unmount();
     await act(async () => fail!(new HubFailure(503, 'unavailable')));
@@ -320,11 +350,104 @@ describe('the card of the release flow', () => {
     render(
       <AppEnvProvider value={{ app: made.app, credentials: made.auth, origin: ORIGIN }}>
         <I18nProvider value={createI18n('en')}>
-          <ReleaseCard wg={WG} />
+          <ReleaseCard org={ORG} wg={WG} />
         </I18nProvider>
       </AppEnvProvider>,
     );
     await act(async () => undefined);
     expect(sent).not.toHaveBeenCalled();
+  });
+});
+
+describe('the page of every key', () => {
+  const listed = async (prefix: string, count: number) =>
+    (await Promise.all(Array.from({ length: count }, (_, index) => record(`${prefix} ${index}`)))).map((key) => ({
+      credential_id: key.id,
+      public_key: key.point,
+      created_at: '2026-12-19T08:00:00.000Z',
+    }));
+  const open = (t: TaskWorld) =>
+    mount(
+      t,
+      [
+        { path: '/o/:org/w/:wg/pulls/release-keys', element: <ReleaseKeysScreen /> },
+        { path: '/o/:org/w/:wg/pulls', element: <p data-testid="landing">pulls</p> },
+      ],
+      `/o/${t.org}/w/${t.wg}/pulls/release-keys`,
+      'en',
+      undefined,
+      undefined,
+      { client: t.client },
+    );
+  const rows = () => screen.queryAllByTestId('release.keys.fingerprint');
+
+  it('lists every key with its line, the sign-in passkeys first, finds one and leads back', async () => {
+    const t = await taskWorld();
+    const signInKeys = await listed('sign-in', 20);
+    const dedicated = await listed('dedicated', 20);
+    t.client.on(LIST, () => ({
+      rp_id: 'hub.example',
+      approval_passkeys: dedicated,
+      sign_in_passkeys: signInKeys,
+      sign_in_unusable: 0,
+    }));
+    open(t);
+    expect(await screen.findByTestId('release.keys.all.title')).toHaveTextContent('Your approval keys');
+    await waitFor(() => expect(screen.getByTestId('release.keys.all.count')).toHaveAttribute('data-count', '40'));
+    expect(screen.getByTestId('release.keys.all.intro')).toHaveTextContent('An operator adds each line to the target');
+    // the first window of the shared list, in the hub's order
+    expect(screen.getAllByTestId('release.keys.line')).toHaveLength(rows().length);
+    expect(screen.getByText('Key 1: sign-in passkey')).toBeInTheDocument();
+    const first = rows()[0]!.textContent!;
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '40 ' } });
+    await waitFor(() => expect(screen.getByText('Key 40: only for approvals')).toBeInTheDocument());
+    // a key is found by its fingerprint, which an operator compares
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: first } });
+    await waitFor(() => expect(rows().map((row) => row.textContent)).toEqual([first]));
+    fireEvent.click(screen.getByTestId('release.keys.all.back'));
+    expect(await screen.findByTestId('landing')).toBeInTheDocument();
+  });
+
+  it('says a failed read with its reason and reads again, and says when no key can approve', async () => {
+    const t = await taskWorld();
+    t.client.on(LIST, () => {
+      throw new HubError('unavailable', 503);
+    });
+    open(t);
+    expect(screen.getByTestId('release.keys.all.read.loading')).toBeInTheDocument();
+    const failed = await screen.findByTestId('release.keys.all.read.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).toHaveTextContent('Your approval keys could not be read:');
+    // no number of a list that is not known
+    expect(screen.queryByTestId('release.keys.all.count')).toBeNull();
+    t.client.on(LIST, () => ({
+      rp_id: 'hub.example',
+      approval_passkeys: [],
+      sign_in_passkeys: [],
+      sign_in_unusable: 0,
+    }));
+    fireEvent.click(screen.getByTestId('release.keys.all.read.reload'));
+    expect(await screen.findByTestId('release.keys.all.empty')).toHaveTextContent(
+      'You have no active passkey that can approve.',
+    );
+  });
+
+  it('drops an answer that comes after the page was left', async () => {
+    const t = await taskWorld();
+    let answer: ((value: unknown) => void) | null = null;
+    let fail: ((reason: unknown) => void) | null = null;
+    t.client.on(LIST, () => new Promise((resolve) => (answer = resolve)));
+    open(t);
+    await waitFor(() => expect(answer).not.toBeNull());
+    cleanup();
+    await act(async () =>
+      answer!({ rp_id: 'hub.example', approval_passkeys: [], sign_in_passkeys: [], sign_in_unusable: 0 }),
+    );
+    t.client.on(LIST, () => new Promise((_resolve, reject) => (fail = reject)));
+    open(t);
+    await waitFor(() => expect(fail).not.toBeNull());
+    cleanup();
+    await act(async () => fail!(new HubError('unavailable', 503)));
+    expect(rows()).toHaveLength(0);
   });
 });

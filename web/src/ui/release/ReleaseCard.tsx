@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listGrants } from '../../core/merges/api';
-import { opensReleaseFlow } from '../../core/release/approvalKeys';
+import { opensReleaseFlow, releaseKeysPath } from '../../core/release/approvalKeys';
 import { mergeRequestsOn } from '../../core/work/features';
 import { Card } from '../calm/Card';
 import { useStore } from '../hooks/useStore';
@@ -39,7 +39,7 @@ export function useReleaseGrant(wg: string, on: boolean): boolean {
   return on && held !== null && held.wg === wg && held.held;
 }
 
-export function ReleaseCard({ wg }: { readonly wg: string }) {
+export function ReleaseCard({ org, wg }: { readonly org: string; readonly wg: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const on = useStore(mergeRequestsOn, app.store);
@@ -69,7 +69,7 @@ export function ReleaseCard({ wg }: { readonly wg: string }) {
             dismiss={t('release.keys.close')}
             dismissTestId="release.keys.close"
           >
-            <ApprovalKeys />
+            <ApprovalKeys allTo={releaseKeysPath(org, wg)} />
           </Sheet>,
           document.body,
         )}

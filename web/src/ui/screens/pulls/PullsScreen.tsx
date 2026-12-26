@@ -307,7 +307,7 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
           </div>
         </Card>
         {/* the entry of the one-step production release, also without an open release pull request */}
-        <ReleaseCard wg={wg} />
+        <ReleaseCard org={org} wg={wg} />
       </Unlocking>
     </Page>
   );

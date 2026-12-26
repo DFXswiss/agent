@@ -176,6 +176,7 @@ describe('registration', () => {
       '/o/:org/w/:wg/pulls/people',
       '/o/:org/pulls/obligations',
       '/o/:org/w/:wg/pulls/obligations',
+      '/o/:org/w/:wg/pulls/release-keys',
     ]);
     expect(nav).toEqual([
       {
@@ -196,6 +197,7 @@ describe('registration', () => {
           '/o/:org/w/:wg/pulls/people',
           '/o/:org/pulls/obligations',
           '/o/:org/w/:wg/pulls/obligations',
+          '/o/:org/w/:wg/pulls/release-keys',
         ],
       },
     ]);

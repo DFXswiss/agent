@@ -44,6 +44,7 @@ What existed before:
 - DEV and STG, every other repository and base, every other merge condition and every refusal of a session stay as they are.
 - Sessions, subagents, the hosted orchestrator and every automatic path never give an approval, never sign and never order this merge; a sign-in is never an approval.
 - There is no page to manage approval keys: a person approves with a sign-in passkey, or sets up a dedicated key inline where the release is approved.
+  The page `/o/:org/w/:wg/pulls/release-keys` only lists the keys: the operator details show the first ten and lead there with more (ADR-796 section 12).
 
 ### 2. First use: one approval key in one step
 

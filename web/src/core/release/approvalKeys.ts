@@ -56,6 +56,12 @@ export function opensReleaseFlow(
     (grant.until === null || Date.parse(grant.until) > now)
   );
 }
+
+/** The address of the page of every approval key below a workgroup's pull requests page
+ *  (`ui/screens/pulls/ReleaseKeysScreen.tsx`): where "Show all {n}" of the release pages leads. */
+export const releaseKeysPath = (org: string, wg: string): string =>
+  `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/pulls/release-keys`;
+
 /** The name the hub gives every dedicated approval key (`agent_hub.auth.approval_passkeys.USER_NAME`). */
 export const APPROVAL_USER_NAME = 'agent.dfx.swiss deploy approval';
 /** The most active dedicated keys of one person (`PER_USER` of the hub), and the most sign-in passkeys it names. */

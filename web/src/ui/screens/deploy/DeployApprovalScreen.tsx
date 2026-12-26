@@ -408,7 +408,7 @@ function AllKeys({
       listId="deploy.keys"
       items={items}
       getKey={keyOf}
-      Row={KeyRow}
+      Row={AllKeysRow}
       text={keyText}
       searchLabel={t('deploy.keys.all.search')}
       searchPlaceholder={t('deploy.keys.all.search')}
@@ -531,6 +531,22 @@ function KeyRow({ item }: RowProps<KeyItem>) {
           {only ? t('deploy.sign.only') : t('deploy.sign.key', { n })}
         </button>
       )}
+    </div>
+  );
+}
+
+/** One row of the sub-page of every key: the row of the key list with the key's allowed-signers line, which the operator
+ *  details of the page show for the first ten keys only. */
+function AllKeysRow({ item }: RowProps<KeyItem>) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <KeyRow item={item} />
+      <code
+        className="select-all font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"
+        data-testid="deploy.all.line"
+      >
+        {item.key.line}
+      </code>
     </div>
   );
 }
@@ -713,7 +729,7 @@ function Ready({
         <SigningHead view={view} />
         {keys.length === 0 && open && kept === null && (
           <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.keys.setup">
-            <ApprovalKeys onKeys={onKeys} />
+            <ApprovalKeys allTo={allTo} onKeys={onKeys} />
           </div>
         )}
         {keys.length > 0 && <KeyList items={keyItems(load, busy, kept, onSign)} allTo={allTo} />}
@@ -725,7 +741,7 @@ function Ready({
         {kept !== null && open && <ResendButton kept={kept} busy={busy} onResend={onResend} />}
         {keys.length > 0 && open && kept === null && (
           <Disclosure summary={t('release.keys.title')} testId="deploy.keys.details">
-            <ApprovalKeys onKeys={onKeys} />
+            <ApprovalKeys allTo={allTo} onKeys={onKeys} />
           </Disclosure>
         )}
       </section>
