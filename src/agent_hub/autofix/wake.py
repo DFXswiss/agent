@@ -16,7 +16,9 @@ no task row while the placement reads. The placement's reads run without the aud
 before it chooses, `load.decide` counts the devices' work (`load.refreshed` -> `scheduler.occupancy.counts`, whose
 `lock` takes the global audit lock before the placement lock), and that count waits for the lock - while the sweep
 holds the pull request's rows (`detect._held`). So the wake of the sweep is the one step of the sweep that may wait for
-the audit lock; from there it holds it to its commit, and the task's prompt lock and row after it are only tried.
+the audit lock; from there it holds it to its commit, and the task's prompt lock and row after it are only tried. A
+prompt of a person may start the task's session until then, so the newest main session is read again under the task's
+row: when it is no longer the same ended one, no second session starts and the next pass looks again.
 """
 
 from __future__ import annotations
@@ -82,7 +84,9 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
     task = cast(TaskRow, lock_task(connection, order.task, audit_tried=decision.try_lock))
     # closed meanwhile, or moved or handed over since the placement was decided: the next pass decides it again
     moved = before is not None and (task.wg_id, task.owner_id) != (before.wg_id, before.owner_id)
-    if task.state == "closed" or moved:
+    # or a person's prompt committed while the placement read or waited for the audit lock: its session does the work,
+    # so the wake stops unless the newest main session, read again under the task's row, is still the same ended one
+    if task.state == "closed" or moved or store.newest_session(connection, order.task) != newest:
         return
     watch._start(
         connection,

@@ -225,6 +225,36 @@ def test_a_login_of_an_account_the_organization_holds_is_not_moved(routes: Route
     assert (moved["moved"][0]["state"], "not_compared" in moved) == ("done", False)
 
 
+def _kept(email: str) -> Json:
+    """A login whose token cannot be decoded, so its record's stored address counts."""
+    return {**_body(None), "email": email}
+
+
+@pytest.mark.parametrize("side", ["own", "held", "none"])
+def test_a_move_refused_by_a_stored_address_names_the_reason(routes: Routes, side: str) -> None:
+    """Review 2 of #2748: the stored address of either login decides the comparison only with its reason."""
+    found = routes.account
+    held = routes.hold(_kept("seat@example.com") if side == "held" else _body("seat@example.com"))
+    own = _kept("seat@example.com") if side == "own" else _body("seat@example.com")
+    routes.hub.own_program = _own_program(found, own)
+    reason = None if side == "none" else "token_unreadable"
+    [planned] = _run(found, "transfer", "--org", found.org, "--program", "--dry-run")["subscriptions"]
+    assert (planned["same_account_as"], planned.get("address_fallback")) == (held, reason)
+    with pytest.raises(PlatformError) as refused:
+        _run(found, "transfer", "--org", found.org, "--program")
+    assert (refused.value.fields["reason"], refused.value.fields.get("address_fallback")) == ("same_account", reason)
+
+
+def test_a_logout_that_keeps_a_stored_address_names_the_reason(routes: Routes) -> None:
+    found = routes.account
+    kept, named = routes.hold(_kept("kept@example.com")), routes.hold(_body("seat@example.com"))
+    assert _run(found, "logout", "--id", kept)["address_fallback"] == "token_unreadable"
+    assert routes.opened(kept) == {"relogin": "logged_out", "email": "kept@example.com"}
+    assert "address_fallback" not in _run(found, "logout", "--id", named)
+    # logged out already: the record is the only source, so there is no fallback
+    assert "address_fallback" not in _run(found, "logout", "--id", kept)
+
+
 def _unreadable(routes: Routes) -> tuple[str, Json]:
     """A record of the organization that does not open here, and its entry in `not_compared`."""
     record = _program(routes.account, author="bob")
@@ -416,6 +446,18 @@ def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes
     ended = _followed(found)
     assert (ended["step"], ended["not_compared"]) == ("done", [skipped])
     assert routes.puts == []
+
+
+@pytest.mark.parametrize("side", ["new", "older", "none"])
+def test_a_login_taken_back_by_a_stored_address_names_the_reason(routes: Routes, done: None, side: str) -> None:
+    """Review 2 of #2748: as for a move, the refusal names why a stored address decided it."""
+    older = _kept("seat@example.com") if side == "older" else _body("seat@example.com")
+    routes.hold(older, primary=True, ts=EARLIER)
+    routes.logins["r1"] = routes.hold(_kept("seat@example.com") if side == "new" else _body("seat@example.com"))
+    with pytest.raises(PlatformError) as refused:
+        _followed(routes.account)
+    assert refused.value.fields["reason"] == "same_account_login"
+    assert refused.value.fields.get("address_fallback") == (None if side == "none" else "token_unreadable")
 
 
 def test_a_login_names_the_records_it_was_not_compared_with(routes: Routes, done: None) -> None:
