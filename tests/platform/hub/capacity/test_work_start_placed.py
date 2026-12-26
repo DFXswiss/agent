@@ -260,7 +260,8 @@ def test_switching_off_settles_the_live_placements(scene: Moves) -> None:
       ticket is judged anew in `A`'s class (no target, `A`'s RAM) and waits as today, and `B`'s report of it answers
       `cancelled`;
     - the running VM is served on: `B` keeps it in `work_placements` and reports it alive, the source's poll of the
-      closed ticket answers the placement, and the source's release cancels it;
+      closed ticket answers the placement, and the source's release cancels it (the job that ends it otherwise:
+      `test_work_start_placed_switched_off.py`);
     - nothing new is placed while it is off."""
     task, session = scene.task(state="working")
     sub = child(scene, task, session)

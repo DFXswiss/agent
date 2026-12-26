@@ -409,6 +409,7 @@ def test_the_dashboard_counters(desk: Desk) -> None:
             "decision": 0,
             "stuck": 0,
             "paused": 0,
+            "pull": 0,
             "result": 0,
             "todo": 1,
             "working": 1,
