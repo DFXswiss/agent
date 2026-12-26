@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.events import totals
 from agent_hub.loki import release
 from tests.platform.hub.loki.support import QUERY, Logs
@@ -133,6 +134,7 @@ def test_the_record_of_the_log_queries_newest_first_and_paged(logs: Logs) -> Non
     ("name", "value"),
     [
         ("before", ""),
+        pytest.param("before", b64u_encode(b"[" * 12000), id="nested deeper than the JSON reader goes"),
         ("limit", ""),
         ("limit", "0"),
         ("limit", "201"),

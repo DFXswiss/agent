@@ -75,7 +75,7 @@ from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import totals
+from agent_hub.events import paging, totals
 from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
@@ -128,12 +128,15 @@ bigint (`hub.audit.seq`). A cursor above it is `400 request_invalid`, so every c
 
 
 def decode_before(text: str) -> int:
-    """The `seq` of a cursor, 1 to `SEQ_MAX`; anything else is `400 request_invalid`."""
+    """The `seq` of a cursor, 1 to `SEQ_MAX`; anything else is `400 request_invalid`: longer than `paging.CURSOR_MAX`
+    before anything is decoded, and also JSON nested too deep to read."""
     try:
+        if len(text) > paging.CURSOR_MAX:
+            raise ValueError("cursor too long")
         seq = json.loads(b64u_decode(text))["seq"]
         if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= SEQ_MAX or encode_before(seq) != text:
             raise ValueError("not a cursor")
-    except (CryptoError, ValueError, TypeError, KeyError):
+    except (CryptoError, ValueError, TypeError, KeyError, RecursionError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
     return seq
 

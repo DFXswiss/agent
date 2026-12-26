@@ -19,7 +19,7 @@ import pytest
 from agent_core.signing import b64url_decode
 from agent_hub.config import LIMITS
 from agent_hub.crypto import invite as invite_format
-from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.db.migrate import compose, load_migrations
 from agent_hub.events import paging, totals
 from agent_hub.invites import orgs as invite_orgs
@@ -457,12 +457,14 @@ def test_list_pages_with_a_stable_order(world: World, monkeypatch: pytest.Monkey
         )
 
 
-def test_a_malformed_limit_is_refused(world: World) -> None:
-    """Also one of more digits than Python converts."""
+def test_a_malformed_page_is_refused(world: World) -> None:
+    """Also a `limit` of more digits than Python converts and a cursor nested deeper than the JSON reader goes."""
     draft = world.public_org()
-    for limit in ("", "0", "201", "x", "1" * 4301):
+    refused = [("limit", value) for value in ("", "0", "201", "x", "1" * 4301)]
+    refused += [("before", value) for value in ("", "x", b64u_encode(b"[" * 12000))]
+    for name, value in refused:
         url = f"/v1/orgs/{draft.id}/invites"
-        response = draft.founder.browser.get(url, params={"limit": limit}, extensions=NO_CONTRACT)
+        response = draft.founder.browser.get(url, params={name: value}, extensions=NO_CONTRACT)
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 

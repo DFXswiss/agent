@@ -27,7 +27,7 @@ from agent_hub.audit.query import (
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.events import totals
+from agent_hub.events import paging, totals
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
@@ -522,6 +522,23 @@ def test_cursors(text: str) -> None:
     assert decode_before(encode_before(17)) == 17
     # the largest cursor decode_before admits (2^53 - 1) is still a cursor
     assert decode_before(encode_before(SEQ_MAX)) == SEQ_MAX
+
+
+def test_a_cursor_too_long_or_nested_too_deep_is_refused(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both audit lists refuse a cursor longer than the contract admits; JSON nested deeper than the parser reads (a
+    `RecursionError`, reached here only without the length bound) is refused as well."""
+    deep = b64u_encode(b"[" * 12000)
+    for text in (deep, "A" * (paging.CURSOR_MAX + 1)):
+        for url in ("/v1/me/audit", f"/v1/orgs/{watch.mine.id}/audit"):
+            response = watch.admin.browser.get(url, params={"before": text}, extensions={"contract": False})
+            assert (response.status_code, response.json()) == (
+                400,
+                {"error": "request_invalid", "detail": {"pointers": ["/before"]}},
+            )
+    monkeypatch.setattr(paging, "CURSOR_MAX", len(deep))
+    with pytest.raises(HubError) as raised:
+        decode_before(deep)
+    assert raised.value.detail == {"pointers": ["/before"]}
 
 
 def test_rows_are_logged_as_reads(watch: Watch) -> None:
