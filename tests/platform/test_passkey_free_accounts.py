@@ -19,7 +19,14 @@ WEB = REPO_ROOT / "web" / "src"
 TABLES = re.compile(r"\bhub\.(?:passkey|browser_session)\b")
 REVIEWED = {
     "agents/store.py": "has_passkey: the one test 'account of a person or of an agent alone'; the gesture session",
-    "auth/approval_passkeys.py": "refuses an approval passkey whose ID is a sign-in passkey; browser routes only",
+    "auth/approval_keys.py": (
+        "the active approval keys of a release, sign-in passkeys among them: only a person in the browser approves, an"
+        " agent account has none and approves nothing"
+    ),
+    "auth/approval_passkeys.py": (
+        "lists the caller's sign-in passkeys as approval keys (an empty list for an agent account) and refuses an"
+        " approval passkey whose ID is a sign-in passkey"
+    ),
     "auth/jobs.py": "deletes the rows of a released registration (zero rows of an agent account are fine)",
     "auth/keys.py": "resolves browser session keys only; agents resolve through hub.agent",
     "auth/login.py": "the passkey sign-in itself (an agent account never signs in this way)",

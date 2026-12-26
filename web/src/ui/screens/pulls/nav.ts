@@ -3,7 +3,7 @@
 // overview (`/o/:org/pulls`, ADR-1516), with every repository and one repository's open pull requests below it; the
 // pages of a workgroup (`/o/:org/w/:wg/pulls`), their full lists (ADR-796), every responsible person of their pull
 // requests older than 24 hours (PR-STALE-BY-PERSON) and their merged pull requests whose reviews or fixes are pending
-// (ADR-1153) are secondary routes of the same entry, and so are the former addresses of the overview, which lead here.
+// (ADR-1153) and the person's approval keys of a production release (ADR-1821) are secondary routes of the same entry, and so are the former addresses of the overview, which lead here.
 import type { NavEntry } from '../../nav';
 
 export const nav: NavEntry[] = [
@@ -25,6 +25,7 @@ export const nav: NavEntry[] = [
       '/o/:org/w/:wg/pulls/people',
       '/o/:org/pulls/obligations',
       '/o/:org/w/:wg/pulls/obligations',
+      '/o/:org/w/:wg/pulls/release-keys',
     ],
   },
 ];

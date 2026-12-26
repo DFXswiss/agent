@@ -399,7 +399,7 @@ function Workgroup({
             </div>
           </Card>
           {/* the entry of the one-step production release, also without an open release pull request */}
-          <ReleaseCard wg={wg} />
+          <ReleaseCard org={org} wg={wg} />
           {/* a link is sealed with the key of the workgroup's current epoch: only once the workgroup is unlocked */}
           {writer && (
             <Card title={t('pulls.link.title')} testId="pulls.one.link">

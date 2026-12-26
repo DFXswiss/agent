@@ -1,14 +1,15 @@
 // Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 links over the hub's cursor pages) – the
 // workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
 // the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
-// reviews or fixes are pending (ADR-1153), and the "Pull requests" tab of the big task (750 links).
+// reviews or fixes are pending (ADR-1153), every approval key of the person (ADR-1821), and the "Pull requests" tab of the big task (750 links).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
 // the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
 // (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the one complete page of
 // ADR-1516 section 9 (`pulls_one_page`), and every address below leads there with its workgroup (`?wg=`) and the
-// fragment of its section: each is measured through that redirect, ready once its section shows on the one page
+// fragment of its section: each is measured through that redirect, ready once its section shows on the one page; only
+// the page of the approval keys is no view of the pull requests and stands at its own address
 export const COVERS = [
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',
@@ -19,6 +20,8 @@ export const COVERS = [
   'route:/o/:org/pulls/people',
   'route:/o/:org/w/:wg/pulls/people',
   'list:pulls.people',
+  'route:/o/:org/w/:wg/pulls/release-keys',
+  'list:release.keys',
   'tab:pulls',
   'list:task.pulls',
 ];
@@ -92,6 +95,17 @@ test('route:/o/:org/w/:wg/pulls/obligations', async ({ volume }, info) => {
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/obligations`),
     ready: (page) => page.getByTestId('pulls.obligations.title'),
     primary: (page) => page.getByTestId('calm.filter.search'),
+  });
+});
+
+// every approval key of the user (`approval_keys` of `scripts/hub_test_volume.py`) as a row of the shared windowed list
+test('route:/o/:org/w/:wg/pulls/release-keys', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/w/:wg/pulls/release-keys',
+    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/release-keys`),
+    ready: (page) => page.getByTestId('release.keys.fingerprint').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+    also: ['list:release.keys'],
   });
 });
 

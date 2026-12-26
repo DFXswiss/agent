@@ -1,9 +1,9 @@
-// The inline enrollment of the release approval keys (`core/release/approvalKeys.ts`, ADR-849 section 5) against the
-// simulated hub: enrollment from zero to two distinct keys on one account, the confirmation with a sign-in passkey
-// first, the strict check of the hub's creation options before the authenticator is asked, replayed or foreign
-// ceremonies, answers that do not belong to the enrollment, and the strict reading of the key list. The hub's own
-// checks (attestation, user verification, duplicates, another user's ceremony) are tested in
-// `tests/platform/hub/auth/test_approval_passkeys.py`.
+// The keys a person approves with (`core/release/approvalKeys.ts`, ADR-849 section 5) against the simulated hub: the
+// sign-in passkeys that need no enrollment, the enrollment of two distinct dedicated keys on one account, the
+// confirmation with a sign-in passkey first, the strict check of the hub's creation options before the
+// authenticator is asked, replayed or foreign ceremonies, answers that do not belong to the enrollment, and the strict
+// reading of the key list. The hub's own checks (attestation, user verification, duplicates, another user's ceremony)
+// are tested in `tests/platform/hub/auth/test_approval_passkeys.py`.
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { CeremonyCancelled } from '../../../src/core/account/ceremony';
@@ -24,7 +24,6 @@ import {
   keyPlaceOptions,
   loadApprovalKeys,
   opensReleaseFlow,
-  releaseKeyCount,
   REQUIRED_KEYS,
 } from '../../../src/core/release/approvalKeys';
 import { createStore } from '../../../src/core/store';
@@ -86,8 +85,7 @@ describe('enrollment from zero', () => {
   it('enrolls two distinct keys on one account, each after a confirmation with a sign-in passkey', async () => {
     const { hub, auth, request, login, user } = await signedIn();
     const empty = await loadApprovalKeys(request);
-    expect(empty).toEqual({ rpId: RP, keys: [] });
-    expect(releaseKeyCount(empty.keys)).toBe(0);
+    expect(empty).toEqual({ rpId: RP, keys: [], signInUnusable: 0 });
     expect(REQUIRED_KEYS).toBe(1);
 
     const sent = hub.log.length;
@@ -114,8 +112,7 @@ describe('enrollment from zero', () => {
     expect(created.user.name).toBe(APPROVAL_USER_NAME);
     expect(created.excludeCredentials).toEqual([]);
     const one = await loadApprovalKeys(request);
-    expect(one.keys.map((key) => key.credentialId)).toEqual([first]);
-    expect(releaseKeyCount(one.keys)).toBe(1);
+    expect(one.keys.map((key) => [key.kind, key.credentialId])).toEqual([['dedicated', first]]);
 
     // the second key, on a security key or another device; the first is excluded so it cannot land twice
     const second = await enrollApprovalKey(request, auth, RP, 'other-device', [login.credentialId]);
@@ -124,8 +121,6 @@ describe('enrollment from zero', () => {
     expect(auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
     const two = await loadApprovalKeys(request);
     expect(two.keys.map((key) => key.credentialId)).toEqual([first, second]);
-    expect(releaseKeyCount(two.keys, 2)).toBe(2);
-    expect(releaseKeyCount(two.keys)).toBe(1);
     // each key's public fingerprint and allowed-signers line, as ssh-keygen and the gate read them
     for (const [index, key] of two.keys.entries()) {
       const point = b64uDecode(user.approvalKeys![index]!.point);
@@ -135,18 +130,9 @@ describe('enrollment from zero', () => {
       expect(key.line).toMatch(/^<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh\.com /);
     }
     expect(two.keys[0]!.fingerprint).not.toBe(two.keys[1]!.fingerprint);
-    // an approval key is never a sign-in passkey
+    // a dedicated key is never a sign-in passkey
     expect(user.credentials.has(first)).toBe(false);
     expect(user.credentials.has(second)).toBe(false);
-  });
-
-  it('counts the same key once, and never more than the keys needed', () => {
-    const key = { credentialId: 'a', createdAt: T0, fingerprint: 'SHA256:x', line: 'l', point: new Uint8Array(65) };
-    expect(releaseKeyCount([key, { ...key, credentialId: 'b' }], 2)).toBe(1);
-    const other = { ...key, credentialId: 'c', fingerprint: 'SHA256:y' };
-    const third = { ...key, credentialId: 'd', fingerprint: 'SHA256:z' };
-    expect(releaseKeyCount([key, other, third], 2)).toBe(2);
-    expect(releaseKeyCount([key, other, third])).toBe(1);
   });
 });
 
@@ -279,27 +265,78 @@ describe('the key list', () => {
     const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
     const point = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
     const key = { credential_id: 'a2V5', public_key: point, created_at: '2026-12-19T10:00:00.000Z' };
-    const good = await approvalKeysOf({ rp_id: RP, approval_passkeys: [key] });
-    expect(good.keys[0]!.createdAt).toBe(Date.UTC(2026, 11, 19, 10));
+    const empty = { rp_id: RP, approval_passkeys: [], sign_in_passkeys: [], sign_in_unusable: 0 };
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...key, credential_id: b64uEncode(new Uint8Array([index])) }));
     const bad: unknown[] = [
       null,
       { rp_id: RP },
-      { rp_id: RP, approval_passkeys: [key], extra: 1 },
-      { rp_id: '', approval_passkeys: [] },
-      { rp_id: 'hub example', approval_passkeys: [] },
-      { rp_id: RP, approval_passkeys: [key, key] },
-      { rp_id: RP, approval_passkeys: [{ ...key, public_key: b64uEncode(new Uint8Array(64)) }] },
-      { rp_id: RP, approval_passkeys: [{ ...key, public_key: b64uEncode(new Uint8Array(65)) }] },
-      { rp_id: RP, approval_passkeys: [{ ...key, created_at: 'today' }] },
-      { rp_id: RP, approval_passkeys: [{ ...key, name: 'mine' }] },
-      { rp_id: RP, approval_passkeys: Array.from({ length: 21 }, () => key) },
-      { rp_id: RP, approval_passkeys: 'none' },
-      { rp_id: RP, approval_passkeys: [{ ...key, credential_id: '' }] },
-      { rp_id: RP, approval_passkeys: [{ ...key, credential_id: b64uEncode(new Uint8Array(1024)) }] },
+      { ...empty, extra: 1 },
+      { ...empty, rp_id: '' },
+      { ...empty, rp_id: 'hub example' },
+      // the answer without the sign-in passkeys, or with a count that is none
+      { rp_id: RP, approval_passkeys: [key] },
+      { rp_id: RP, approval_passkeys: [key], sign_in_passkeys: [] },
+      { rp_id: RP, approval_passkeys: [key], sign_in_unusable: 0 },
+      { ...empty, sign_in_unusable: -1 },
+      { ...empty, sign_in_unusable: 0.5 },
+      { ...empty, sign_in_unusable: '1' },
+      { ...empty, sign_in_unusable: null },
+      // a credential has exactly one kind
+      { ...empty, approval_passkeys: [key], sign_in_passkeys: [key] },
     ];
+    // both lists are read alike
+    for (const list of ['approval_passkeys', 'sign_in_passkeys']) {
+      const good = await approvalKeysOf({ ...empty, [list]: [key] });
+      expect(good.keys[0]!.createdAt).toBe(Date.UTC(2026, 11, 19, 10));
+      expect((await approvalKeysOf({ ...empty, [list]: many(20) })).keys).toHaveLength(20);
+      bad.push(
+        { ...empty, [list]: [key, key] },
+        { ...empty, [list]: [{ ...key, public_key: b64uEncode(new Uint8Array(64)) }] },
+        { ...empty, [list]: [{ ...key, public_key: b64uEncode(new Uint8Array(65)) }] },
+        { ...empty, [list]: [{ ...key, created_at: 'today' }] },
+        { ...empty, [list]: [{ ...key, name: 'mine' }] },
+        { ...empty, [list]: many(21) },
+        { ...empty, [list]: 'none' },
+        { ...empty, [list]: [{ ...key, credential_id: '' }] },
+        { ...empty, [list]: [{ ...key, credential_id: b64uEncode(new Uint8Array(1024)) }] },
+      );
+    }
     for (const body of bad) {
       expect(await codeOf(() => approvalKeysOf(body))).toBe('header_invalid');
     }
+  });
+
+  it('offers the sign-in passkeys first in the order of the hub, then the dedicated keys, each with its kind', async () => {
+    const { hub, auth, request, login, user } = await signedIn();
+    const point = async () => {
+      const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+      return b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
+    };
+    user.signInKeys = [
+      { id: login.credentialId, point: await point() },
+      { id: 'b2xkZXI', point: await point() },
+    ];
+    user.signInUnusable = 2;
+    // nothing is registered for a sign-in passkey: it is there with the first read
+    const sent = hub.log.length;
+    expect((await loadApprovalKeys(request)).keys.map((key) => key.credentialId)).toEqual([
+      login.credentialId,
+      'b2xkZXI',
+    ]);
+    expect(hub.log.slice(sent)).toHaveLength(1);
+    const dedicated = await enrollApprovalKey(request, auth, RP, 'this-device', [login.credentialId]);
+    const found = await loadApprovalKeys(request);
+    expect(found.keys.map((key) => [key.kind, key.credentialId])).toEqual([
+      ['sign-in', login.credentialId],
+      ['sign-in', 'b2xkZXI'],
+      ['dedicated', dedicated],
+    ]);
+    expect(found.signInUnusable).toBe(2);
+    // the operator's data of a sign-in passkey has the form of every other key
+    const own = b64uDecode(user.signInKeys[0]!.point);
+    expect(found.keys[0]!.fingerprint).toBe(await fingerprint(skKeyBlob(own, RP)));
+    expect(found.keys[0]!.line).toBe(allowedSignersLine(own, RP));
   });
 
   it('checks every member of the options and of the excluded keys', () => {

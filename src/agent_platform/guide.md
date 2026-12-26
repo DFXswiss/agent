@@ -2566,7 +2566,7 @@ agent-platform passkey list
 agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
-agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
+agent-platform release keys                                      # your approval keys (sign-in passkeys, dedicated keys): fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
@@ -2599,8 +2599,13 @@ configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
-You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
-user registers, in the card "Production release" of the pull requests page (ADR-1821).
+You never sign: an approval is your user's gesture with a passkey, in the card "Production release" on the page of the
+release pull request (ADR-1821).
+Your user approves with the passkey they already sign in with and registers nothing for it; a dedicated approval key is
+a further choice only your user can make.
+`release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line
+to the target's allowlist by hand, after comparing the fingerprint with your user outside the platform.
+When your user removes a sign-in passkey whose line is allowlisted, an operator must remove that line by hand as well.
 `deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
 `deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
 signs (`no_terminal`).

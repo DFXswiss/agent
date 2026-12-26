@@ -1,14 +1,16 @@
 // The "Pull requests" pages of a workgroup (KOR-48, ADR-084; calm pages WP-6, ADR-796): the landing page of a workgroup
 // `/o/:org/w/:wg/pulls`, and below it its full list `.../all`, every responsible person of the pull requests older than
 // 24 hours `.../people` (PR-STALE-BY-PERSON) and its list of the merged pull requests whose reviews or fixes are pending
-// `.../obligations` (ADR-1153), loaded lazily like the other screens. Since the owner's decision of 2026-12-19 these are
+// `.../obligations` (ADR-1153), loaded lazily like the other screens; and every approval key of the person
+// `.../release-keys` (ADR-1821 section 2), the full list of the card "Production release", which is no reduced view of the
+// pull requests and so stands at its address whatever `pulls_one_page` says. Since the owner's decision of 2026-12-19 these are
 // secondary routes of the one entry "Pull Requests", whose landing page `/o/:org/pulls` is the organization's overview
 // (`../open-pulls/routes.tsx`). The default workgroup's former addresses `/o/:org/pulls/all`, `/o/:org/pulls/people`
 // and `/o/:org/pulls/obligations` lead to the same page of the default workgroup, query and fragment kept, so a link
 // of before with its filters opens what it opened.
 //
 // While the hub has the feature `pulls_one_page` on (the owner's order of 2026-12-21, ADR-1516 section 9), every one of
-// these addresses leads to the one page `/o/:org/pulls` with the workgroup in its query `wg` (the default workgroup for
+// the other addresses leads to the one page `/o/:org/pulls` with the workgroup in its query `wg` (the default workgroup for
 // the addresses without `:wg`), the query kept (state, age, auto, sort, person) and the fragment of the section
 // (`#list`, `#people`, `#obligations`; the landing page none), so no reduced view of the pull requests remains. A
 // sub-page promises every pull request of its kind, so a filter its address does not name becomes `all`; the former
@@ -27,6 +29,7 @@ const PullsScreen = lazyScreen(() => import('./PullsScreen'), 'PullsScreen');
 const PullsAllScreen = lazyScreen(() => import('./PullsAllScreen'), 'PullsAllScreen');
 const PullsPeopleScreen = lazyScreen(() => import('./PullsPeopleScreen'), 'PullsPeopleScreen');
 const PullsObligationsScreen = lazyScreen(() => import('./PullsObligationsScreen'), 'PullsObligationsScreen');
+const ReleaseKeysScreen = lazyScreen(() => import('./ReleaseKeysScreen'), 'ReleaseKeysScreen');
 
 /** The section of the one page each sub-page leads to. */
 const SECTION: Readonly<Record<'all' | 'people' | 'obligations', Section>> = {
@@ -86,4 +89,5 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/w/:wg/pulls/people', element: sub('people', <PullsPeopleScreen />) },
   { path: '/o/:org/pulls/obligations', element: sub('obligations') },
   { path: '/o/:org/w/:wg/pulls/obligations', element: sub('obligations', <PullsObligationsScreen />) },
+  { path: '/o/:org/w/:wg/pulls/release-keys', element: <ReleaseKeysScreen /> },
 ];

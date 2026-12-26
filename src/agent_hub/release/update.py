@@ -35,6 +35,7 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
+from agent_hub.auth.approval_keys import OF_APPROVAL
 from agent_hub.errors import HubError
 from agent_hub.launcher.orders import platform_device
 from agent_hub.release import approvals, gate, rollout
@@ -78,11 +79,11 @@ _OPEN = (
     " ORDER BY u.ordered_at DESC LIMIT 1"
 )
 _SIGNATURES = (
-    "SELECT a.fingerprint, a.signature FROM hub.release_approval a JOIN hub.approval_passkey p"
-    " ON p.credential_id = a.credential_id AND p.user_id = a.person_id AND p.retired_at IS NULL"
-    " WHERE a.release_id = %s AND a.at <= %s ORDER BY a.at, a.id LIMIT %s"
+    "SELECT a.fingerprint, a.signature FROM hub.release_approval a WHERE a.release_id = %s AND a.at <= %s"
+    f" AND EXISTS ({OF_APPROVAL}) ORDER BY a.at, a.id LIMIT %s"
 )
-"""The approvals from before the order alone, so its content stays the same while the device works on it."""
+"""The approvals from before the order alone, so its content stays the same while the device works on it; each only
+while its key is an active approval key of its person (a sign-in passkey or a dedicated one)."""
 _REPORTED = (
     "UPDATE hub.release_update SET state = %(state)s, reason = %(reason)s, exit_status = %(exit)s,"
     " runner_sha = %(runner)s, updated_at = %(now)s WHERE release_id = %(release)s AND device_id = %(device)s"

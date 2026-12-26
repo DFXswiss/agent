@@ -5,8 +5,8 @@ it takes no approval now (ADR-1821 section 12) - the agent tool's twin of the we
 It reads `GET /v1/workgroups/{wg}/release-overview` and answers the hub's own words: the head and the head of `main`,
 the pull requests, migrations and feature switches the hub read of exactly this pair (null while it read none), the
 checks of the head by name, the open ones an exception must name (`open`), whether the asking person
-may give one (`exception`), and `lock`. Approving, with an exception or without, is the person's gesture with an
-approval key in the web client and is not offered here (ADR-1528 section 3).
+may give one (`exception`), and `lock`. Approving, with an exception or without, is the person's gesture with
+their passkey in the web client and is not offered here (ADR-1528 section 3).
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def register(tree: Tree) -> None:
         "overview",
         _release_overview,
         "what a release brings: its pull requests, commit, checks, migrations and feature switches, and the one reason"
-        " that locks its approval (approving needs your approval key in the web client)",
+        " that locks its approval (you approve with your passkey in the web client)",
         example="agent-platform release overview --wg <wg_id> --pull <n>",
         words="freigabe release übersicht produktion inhalt prüfungen migrationen schalter gesperrt overview lock",
     )

@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-09); the owner decided Q1 to Q4 on 2026-12-12 and Q5 and Q6 on 2026-12-15 (section 10).
 Reworked on 2026-12-15: the approval mailbox moves from a Git repository into the hub (Q4), the gate is for production only (Q5), and a person may hold several approval passkeys (Q6).
+Amended on 2026-12-26: a person also approves with a passkey they sign in with, so no dedicated approval passkey is needed (sections 1, 2 and 5); where the title and older sentences say "dedicated approval passkey", read either kind of key.
 The request text and the gate's checks come from the two-key deploy gate of DFXServer/server (`docs/architecture/zwei-schluessel-deploy-gate.md`, `infrastructure/deploy-gate/deploy_gate.py`), which this decision follows and never redefines (section 6).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) with an attention record per deploy target and person (section 7).
 Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) for this platform's own production (section 2, "This platform's own production").
@@ -10,7 +11,7 @@ Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-th
 - Deviates from DESIGN.md: no
 - Summary: A member registers a **deploy target** in the hub with only public values (the device's Ed25519 and X25519 keys and a reader key pair made in the browser).
   The receiving device itself proposes each production deploy as a request text it signed, and the hub stores proposals, approval signatures and the device's signed status as sealed, append-only **mailbox entries** with a sequence number per target.
-  The device reads the mailbox through a small API it signs with `ssh-keygen -Y sign`, the people of the target are notified, and a person approves on a phone-sized page with one of their dedicated approval passkeys, whose WebAuthn assertion is unchanged a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature in the namespace `dfx-deploy-prd`.
+  The device reads the mailbox through a small API it signs with `ssh-keygen -Y sign`, the people of the target are notified, and a person approves on a phone-sized page with a passkey they sign in with or with a dedicated approval passkey, whose WebAuthn assertion is unchanged a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature in the namespace `dfx-deploy-prd`.
   The hub never sees a request text or a signature in the clear, holds no credential and has no access to any target; the device deploys once two valid signatures by two distinct keys of its own allowed-signers list exist, whatever their kind or person.
 
 ## Context
@@ -42,7 +43,7 @@ Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-th
 ## Decision
 
 ### 1. The approval is a WebAuthn assertion that the device verifies itself
-- A person's **approval passkey** (section 5) is an ES256 credential on the platform's RP ID `agent.dfx.swiss`.
+- A person's **approval passkey** (section 5) is an ES256 credential on the platform's RP ID `agent.dfx.swiss`: since 2026-12-26 a passkey the person signs in with, or a dedicated one.
   Its public key, written as `sk-ecdsa-sha2-nistp256@openssh.com` with `application` = the RP ID, is a line of a device's allowed-signers list once the device's operators install it there by hand.
 - To approve, the browser runs one WebAuthn `get` ceremony whose `challenge` is the SSHSIG signed-data blob of the request text in the namespace `dfx-deploy-prd`, with `allowCredentials` naming only the one approval credential the person picked, `userVerification: "required"` and **no extensions**.
   The browser computes the blob itself from the text it shows, so the shown text and the signed text are the same bytes in the client.
@@ -67,8 +68,8 @@ The page that shows the request and the challenge it passes to the authenticator
 A compromised hub or web client release could show one request and have another signed; the authenticator shows the person no content, only which credential is used.
 What the platform does against it:
 
-- **Dedicated approval passkeys** (section 5), never used to sign in and never with PRF; a sign-in credential produces nothing a device accepts.
-  The sign-in refuses an approval credential, but a compromised hub can still serve a sign-in whose challenge is an approval blob; the settings section tells the person never to pick an approval entry when signing in.
+- **Until 2026-12-26: dedicated approval passkeys only** (section 5), never used to sign in and never with PRF, so a sign-in credential produced nothing a device accepts.
+  The amendment below gives this protection up for every sign-in passkey a device lists; for a person who uses only a dedicated one it stays, because the sign-in refuses that credential.
 - **The device signed the proposal** (section 3), and the page shows its text only after checking that signature against the target's device key.
 - **Every line of the request text** is on the page, above the confirm button, with nothing abbreviated: repository, environment, branch, target, the full commit, the base, the artifact, issue time, expiry and nonce, next to the GitHub compare `base...commit`.
 - **The gate checks the branch itself** (T5): a compromised platform can only get a commit approved that is on `main` of the repository and descends from the deployed commit (or, for `rollback yes`, a request whose base is exactly the deployed commit).
@@ -76,7 +77,27 @@ What the platform does against it:
 What this leaves open: a compromised platform that gets two gestures with two listed keys - of two persons, or of one person with two keys - has two signatures for a request of its choice on `main`, and the gate deploys it.
 Each gesture still gives at most one signature.
 
+**Amendment of 2026-12-26: the sign-in passkey approves, and the residual that comes with it.**
+A person approves with a passkey they already sign in with (section 5).
+**Residual: a compromised hub or web client can serve a sign-in whose challenge is an approval blob, and so gets a release approved with an ordinary sign-in; the authenticator shows the person no difference.**
+The owner accepted this residual on 2026-12-26.
+What remains against it:
+
+- the device's own allowlist: only a listed key counts, and an operator lists it by hand after comparing its fingerprint outside the platform;
+- the proposal the device signed (section 3): the page of an honest client shows and signs only such a text, and for the release of ADR-1821 the hub accepts an approval of nothing else;
+- the gate's own check of the branch (T5): only a commit of `main` is deployed, and for the release of [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) only the merge whose parents and tree the text names;
+- the live release grant of the approving person, for the release of ADR-1821;
+- the device's signed status (T4), which names every signature it counted, so an approval nobody meant to give is seen after the fact.
+
+The hub checks the grant and the proposal, so they hold against a compromised web client only; a compromised hub can skip its own checks, never those of the device: its allowlist, the branch and the status.
+
+In honest code the two uses of one credential never mix, in either direction:
+
+- a sign-in and a fresh proof accept only the challenge of their own ceremony, 32 random bytes the hub drew (a CHECK of the table holds the length), and compare it exactly; an approval blob is longer and begins with `SSHSIG`, so an approval assertion is never a sign-in;
+- an approval is accepted only when its `clientDataJSON` carries exactly the blob of the request text, so a sign-in assertion is never an approval.
+
 **The enrollment residual.**
+It holds for a sign-in passkey as for a dedicated one, because the hub serves the public key of both.
 The allowed-signers line and its fingerprint (section 5) are shown by a page the hub serves.
 A compromised hub at enrollment can show the line of a key it holds itself; once the operators install that line, the hub signs without the person.
 Under the two-key rule, **a compromised platform holding two listed keys approves alone**, without any person, for any request on `main`.
@@ -241,6 +262,20 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   Changing the people to ask is a new version of the plaintext row with the audit item of section 8; changing a key or the sealed body means retiring the target and creating a new one.
 
 ### 5. Approval passkeys
+
+**Amendment of 2026-12-26: a sign-in passkey is an approval key.**
+
+- Every active sign-in passkey of a person (`hub.passkey`, `removed_at` not set) is an approval key of that person, next to their active dedicated ones (`hub.approval_passkey`, `retired_at` not set).
+- Nothing is registered for it: the hub offers it and checks the approval with the public key it holds since the registration, and it adds no row to either table; a credential is still never in both.
+- A dedicated approval passkey keeps working and can still be created as described below; nothing demands one.
+- The approval stays the one ceremony of section 1, without extensions, so no PRF value is ever asked for with it; the sign-in and its counter stay as they are.
+- A removed sign-in passkey is neither offered nor accepted, and an approval it gave stops counting while the release is not merged, as with a retired dedicated one.
+- A sign-in passkey whose stored key is no point of P-256 is not offered either; the listing says how many there are.
+- **The operator's part:** an operator adds the line of a sign-in passkey only after comparing its fingerprint with the person outside the platform.
+  When the person removes that passkey from their account, an operator also removes its line from every device by hand, because the platform cannot do it.
+
+**The dedicated approval passkey (2026-12-15):**
+
 - A section "Deploy approval keys" in the person's settings registers a dedicated credential with one WebAuthn `create` ceremony: `pubKeyCredParams` only ES256 (`-7`), `userVerification: "required"`, `residentKey: "required"` and **no extensions**.
   Each credential gets a user handle of its own (not the account's); the hub's `user.name`/`displayName` names the purpose ("agent.dfx.swiss deploy approval"), and the browser may add the person's name and a name of the person's choice before it calls the authenticator.
   Before the ceremony opens, the person gives a fresh assertion of a sign-in passkey, as for a further sign-in passkey (04-crypto.md section 5.6), so a stolen session alone adds no approval passkey.
@@ -275,6 +310,7 @@ The gate meets these already or gets them in its own repository; this decision o
   A key that already signed this request is shown as such and not offered again; the page never counts it twice.
 - **Signing**: the person picks one of their approval passkeys that has not signed this request, the page runs the ceremony of section 1 over exactly the shown text, verifies the result itself (P-256 with WebCrypto), seals it (3.4) and stores it with `POST .../signatures`.
   Directly afterwards it offers a second signature with another of the person's approval passkeys.
+  Since 2026-12-26 the page lists the person's sign-in passkeys first and their dedicated ones after them, asks nobody to create a key, and says that the second signature comes from another person or from another key.
 - **`agent-platform deploy pending`** lists the open requests of the targets the person reads: target label, repository, commit, expiry and the signatures on the platform.
   **`agent-platform deploy sign <request ID> --key <file>`** opens the proposal, checks it as the page does, shows the text and the compare link, asks for confirmation, signs locally with `ssh-keygen -Y sign -f <file> -n dfx-deploy-prd` and stores the sealed signature; it never sends the key anywhere.
 - **Notification, an amendment of [ADR-076](076-situation-view-and-attention-categories.md).**
@@ -332,6 +368,7 @@ Left out on purpose: npm and docs targets, DEV and STG, requests created by sess
 - For honestly enrolled keys the platform can carry and show signatures but not make them; a compromised platform can trick a person into one signature per gesture, or, by substituting a key at enrollment, sign under that person's principal.
   **A compromised platform holding two listed keys approves alone**; only a device that lists at most one key enrolled through the platform excludes it, which is the team's choice.
 - A person with two listed keys approves a deploy alone, as the owner decided.
+- Since 2026-12-26 a person needs no further passkey to approve; in return a compromised platform can turn an ordinary sign-in with a listed passkey into an approval (section 2).
 - The hub learns from metadata and the audit that a target exists, when a proposal, a signature or a status arrived, the request IDs, the key fingerprints and which request was deployed; never the repository, the target string, the commit or a text.
 - The device side - the gate, its installer, the proposals, the hub client and the hooks - is built outside this repository.
 
@@ -343,7 +380,8 @@ Left out on purpose: npm and docs targets, DEV and STG, requests created by sess
 - **Device requests signed with a raw Ed25519 signature:** the gate then needs a crypto library for signing; `ssh-keygen -Y sign` in a namespace of its own needs nothing new on the device.
 - **The device's requests and status as plaintext at the hub:** the hub would learn repositories, commits and approvers' keys per request; sealing to the reader key keeps them inside the workgroup.
 - **An SSH approval key sealed under the passkey's PRF, or an approval key in the central executor:** the key would exist where the platform can take it.
-- **Using the sign-in passkey:** every sign-in would be a gesture of the key that approves.
+- **Using the sign-in passkey:** rejected until 2026-12-26, because every sign-in is then a gesture of the key that approves; since then it is the decision, with the residual of section 2 accepted.
+- **A copy of the sign-in passkey in `approval_passkey` (2026-12-26):** two rows of one credential would have to be removed together, and the rule that a credential is in one table only would be lost.
 
 ## Deviation from DESIGN.md
 None.

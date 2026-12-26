@@ -4,7 +4,9 @@
 // to end - the gesture over exactly the shown text with exactly one key, the signature verified, sealed for the device
 // and the reader, and given to the hub.
 import { describe, expect, it } from 'vitest';
-import { CeremonyCancelled } from '../../../src/core/account/ceremony';
+import { CeremonyCancelled, getAssertion } from '../../../src/core/account/ceremony';
+import { freshAssertion } from '../../../src/core/account/proof';
+import { prfInput } from '../../../src/core/crypto/kdf';
 import { x25519KeyPair } from '../../../src/core/crypto/keys';
 import { openEntry } from '../../../src/core/deploy/mailbox';
 import {
@@ -14,11 +16,14 @@ import {
   parseSshsig,
   signedData,
   skKeyBlob,
+  verifyApproval,
   verifyDeviceSignature,
+  wrapAssertion,
 } from '../../../src/core/deploy/sshsig';
 import type { DeployTarget } from '../../../src/core/deploy/targets';
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
-import { utf8 } from '../../../src/core/encoding/bytes';
+import { bytesOf, utf8 } from '../../../src/core/encoding/bytes';
+import { requestOptions } from '../../../src/core/passkey/options';
 import type { ApprovalKey } from '../../../src/core/release/approvalKeys';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
@@ -307,9 +312,10 @@ describe('one approval', () => {
     await made.put(releaseText());
     const found = (await findProposal(made.context, made.target, 2274)) as { proposal: Proposal };
     const auth = await approvalAuthenticator(RP, ORIGIN);
-    const toKey = async (raw: { id: string; point: string }): Promise<ApprovalKey> => {
+    const toKey = async (kind: ApprovalKey['kind'], raw: { id: string; point: string }): Promise<ApprovalKey> => {
       const point = b64uDecode(raw.point);
       return {
+        kind,
         credentialId: raw.id,
         createdAt: NOW,
         fingerprint: await fingerprint(skKeyBlob(point, RP)),
@@ -317,10 +323,85 @@ describe('one approval', () => {
         point,
       };
     };
-    const first = await toKey(await auth.add(new Uint8Array([1, 1, 1])));
-    const second = await toKey(await auth.add(new Uint8Array([2, 2, 2])));
+    // a passkey the person signs in with, and a dedicated key: both approve in the same way
+    const first = await toKey('sign-in', await auth.add(new Uint8Array([1, 1, 1])));
+    const second = await toKey('dedicated', await auth.add(new Uint8Array([2, 2, 2])));
     return { ...made, proposal: found.proposal, auth, first, second };
   }
+
+  it('signs with either kind of key in the same way: the same text, one credential, 37 bytes, no extension', async () => {
+    const { context, proposal: shown, auth, first, second } = await ready();
+    for (const key of [first, second]) {
+      const signed = await sign(context, auth.credentials, { wg: WG, proposal: shown, key, rpId: RP, origin: ORIGIN });
+      const asked = auth.state.lastGet!;
+      expect(asked.allowCredentials!.map((item) => b64uEncode(item.id as Uint8Array))).toEqual([key.credentialId]);
+      expect(asked).toEqual(await approvalOptions(shown.request.text, key, RP));
+      expect(asked).not.toHaveProperty('extensions');
+      expect(await verifyApproval(signed.signature, utf8(shown.request.text), ORIGIN)).toBe(key.fingerprint);
+    }
+    // authenticator data with anything after the counter (an extension's output, such as of PRF) is refused
+    const credentials = {
+      ...auth.credentials,
+      get: async (options: Parameters<typeof auth.credentials.get>[0]) => {
+        const answer = (await auth.credentials.get(options)) as unknown as { response: Record<string, Uint8Array> };
+        const authenticatorData = new Uint8Array([...answer.response.authenticatorData!, 0xa0]);
+        return { ...answer, response: { ...answer.response, authenticatorData } };
+      },
+    } as unknown as typeof auth.credentials;
+    const input = { wg: WG, proposal: shown, key: first, rpId: RP, origin: ORIGIN };
+    expect(await failure(() => sign(context, credentials, input))).toBe('header_invalid');
+  });
+
+  it('keeps a sign-in and an approval with the same passkey apart, in both directions', async () => {
+    const { context, proposal: shown, auth, first } = await ready();
+    const credential = b64uDecode(first.credentialId);
+    const login = {
+      rpId: RP,
+      allowCredentials: [],
+      userVerification: 'required',
+      extensions: { prf: { eval: { first: b64uEncode(await prfInput()) } } },
+      timeout: 300000,
+    };
+    const text = utf8(shown.request.text);
+    const blob = await signedData(text);
+    expect(new TextDecoder().decode(blob.slice(0, 6))).toBe('SSHSIG');
+    expect(blob.length).toBeGreaterThan(32);
+
+    // the blob, or 32 bytes that begin like it, as the challenge of a sign-in or a fresh proof: refused before the
+    // authenticator is asked
+    for (const challenge of [blob, blob.slice(0, 32)]) {
+      expect(await failure(() => requestOptions(login, challenge, credential))).toBe('header_invalid');
+      const hub = async () => ({
+        ceremony_id: '0193002d-0000-7000-8000-000000000042',
+        challenge: b64uEncode(challenge),
+        options: login,
+      });
+      expect(await failure(() => freshAssertion(hub, auth.credentials, [first.credentialId]))).toBe('header_invalid');
+    }
+    expect(auth.state.gestures).toBe(0);
+
+    // the same passkey's answer to a sign-in challenge is no approval of the text
+    const answer = await getAssertion(
+      auth.credentials,
+      await requestOptions(login, new Uint8Array(32).fill(7), credential),
+    );
+    const wrap = () =>
+      wrapAssertion(
+        { message: text, point: first.point, application: RP, origin: ORIGIN },
+        {
+          authenticatorData: bytesOf(answer.response.authenticatorData),
+          clientDataJSON: bytesOf(answer.response.clientDataJSON),
+          signature: bytesOf(answer.response.signature),
+        },
+      );
+    expect(await failure(wrap)).toBe('header_invalid');
+
+    // and its approval answers a challenge no sign-in and no proof ever has
+    await sign(context, auth.credentials, { wg: WG, proposal: shown, key: first, rpId: RP, origin: ORIGIN });
+    const signed = new Uint8Array(auth.state.lastGet!.challenge as Uint8Array);
+    expect(signed).toEqual(new Uint8Array(blob));
+    expect(await failure(() => requestOptions(login, signed, credential))).toBe('header_invalid');
+  });
 
   it('asks for exactly the shown text with exactly one key and gives the hub the signature', async () => {
     const { hub, context, proposal: shown, auth, first, second, target } = await ready();

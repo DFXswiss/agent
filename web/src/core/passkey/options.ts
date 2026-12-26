@@ -4,7 +4,7 @@
 // UV on every ceremony), and the PRF input of 04-crypto.md section 3 (computed locally; a different value from the
 // hub is refused). Malformed options are `header_invalid`.
 import { b64uDecode } from '../encoding/b64u';
-import { equalBytes, toHex } from '../encoding/bytes';
+import { equalBytes, toHex, utf8 } from '../encoding/bytes';
 import { isPlainObject } from '../encoding/json';
 import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
@@ -105,7 +105,9 @@ export async function creationOptions(json: unknown): Promise<PublicKeyCredentia
 /**
  * `PublicKeyCredentialRequestOptions` from `options` of `POST /v1/passkeys/login/begin` with the challenge
  * `SHA-256(statement)` (04-crypto.md section 5.4). `allowCredential` restricts the ceremony to one credential (the
- * `get()` after adding a passkey, section 5.6); the hub itself always sends an empty list.
+ * `get()` after adding a passkey, section 5.6); the hub itself always sends an empty list. A challenge that is not 32
+ * bytes or begins with `SSHSIG` (the signed data of a production approval) is refused before any authenticator is
+ * asked.
  */
 export async function requestOptions(
   json: unknown,
@@ -117,6 +119,8 @@ export async function requestOptions(
   F.literal(options.userVerification, 'required');
   F.literal(options.timeout, TIMEOUT_MS);
   F.requireBytes(challenge, CHALLENGE_BYTES);
+  // the same passkey approves releases: nothing in the form of an approval blob is ever signed as a sign-in or proof
+  if (utf8('SSHSIG').every((byte, index) => challenge[index] === byte)) fail('header_invalid');
   const allow: PublicKeyCredentialDescriptor[] = [];
   if (allowCredential !== undefined) allow.push({ type: 'public-key', id: credentialId(allowCredential) });
   return {

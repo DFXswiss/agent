@@ -564,7 +564,7 @@ git show <sha>:scripts/release/self_update.py | grep -q '^def release_lock' && e
 
 One ordinary run of the release command of §1 sets up both on every Mac:
 
-1. Read the fingerprint of each approval passkey from the person who holds it, over a way outside the platform, and compare it with the one the hub's trust folder names.
+1. Read the fingerprint of each approval key (a passkey the person signs in with, or a dedicated approval passkey) from the person who holds it, over a way outside the platform, and compare it with the one the hub's trust folder names.
    A fingerprint has the form `SHA256:` and 43 characters.
 2. Set `RELEASE_APPROVERS` in the settings of the release command, several keys separated by a comma without a space: `RELEASE_APPROVERS=SHA256:<43 characters>`.
    A value of another form is `conf_invalid` before anything changes.
@@ -586,7 +586,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
   Set the new list and run the release command again; the service is loaded anew with it.
   A release the service installs never changes the list.
 - **A lost or withdrawn key.**
-  Retire the passkey on the platform and take it off the hub's trust folder first, then replace the list on the Macs in the same way.
+  Remove the sign-in passkey or retire the dedicated one on the platform and take it off the hub's trust folder first, then replace the list on the Macs in the same way.
 - **Ending it on a Mac.**
   `sudo launchctl bootout system/swiss.dfx.agent-runner.update` and remove `/Library/LaunchDaemons/swiss.dfx.agent-runner.update.plist` and the directory above; the next rollout then stops at this Mac with `service_missing`.
 - **Where to look.**

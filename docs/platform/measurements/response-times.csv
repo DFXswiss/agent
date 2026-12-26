@@ -221,6 +221,8 @@ GET /o/{org}/w/{wg}/pulls/obligations,0.5,2026-12-26T09:30:36.544Z,
 
 GET /o/{org}/w/{wg}/pulls/people,0.6,2026-12-26T09:30:36.543Z,
 
+GET /o/{org}/w/{wg}/pulls/release-keys,0,0,
+
 GET /o/{org}/w/{wg}/settings,0.5,2026-12-26T09:30:36.552Z,
 
 GET /o/{org}/w/{wg}/whiteboard,0.6,2026-12-26T09:30:36.529Z,

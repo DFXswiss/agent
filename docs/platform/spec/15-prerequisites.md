@@ -595,7 +595,7 @@ packages that add them.
   - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
   - Class: `input`
   - Why it is needed: the platform verifies only Ed25519 keys and approval passkeys itself; a signature of another key type cannot be checked before it is counted or made
-  - Handling: the step the platform starts (E-05): such a signature is not counted; `deploy sign` refuses and tells the person to sign with an Ed25519 key or with an approval passkey in the web client
+  - Handling: the step the platform starts (E-05): such a signature is not counted; `deploy sign` refuses and tells the person to sign with an Ed25519 key or with a passkey in the web client
   - Started by: person who holds the key
 - Code: `key_unknown`
   - Where: request authentication

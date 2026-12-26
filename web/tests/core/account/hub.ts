@@ -60,6 +60,10 @@ export interface SimUser {
   recoveryRotation?: string | null;
   /** The active approval passkeys (ADR-849 section 5), oldest first: b64u credential ID and 65-byte public point. */
   approvalKeys?: { id: string; point: string }[];
+  /** The sign-in passkeys that can approve, most recently used first, and how many cannot (a key that is not ES256). A
+   *  test sets them: the fake authenticator's sign-in passkeys have no key of their own. */
+  signInKeys?: { id: string; point: string }[];
+  signInUnusable?: number;
 }
 
 export interface SimOrg {
@@ -259,13 +263,16 @@ export class SimHub {
       };
     }
     if (method === 'GET' && path === '/v1/me/approval-passkeys') {
+      const listed = (key: { id: string; point: string }) => ({
+        credential_id: key.id,
+        public_key: key.point,
+        created_at: formatTime(T0),
+      });
       return (_b, user) => ({
         rp_id: 'hub.example',
-        approval_passkeys: (user!.approvalKeys ?? []).map((key) => ({
-          credential_id: key.id,
-          public_key: key.point,
-          created_at: formatTime(T0),
-        })),
+        approval_passkeys: (user!.approvalKeys ?? []).map(listed),
+        sign_in_passkeys: (user!.signInKeys ?? []).map(listed),
+        sign_in_unusable: user!.signInUnusable ?? 0,
       });
     }
     if (method === 'POST' && path === '/v1/me/approval-passkeys/register/begin') {

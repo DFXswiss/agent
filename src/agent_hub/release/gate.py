@@ -14,8 +14,9 @@
   still parses and names exactly its pull request and head; the trust holds and the request's target is still the
   bound one with the configured device key (else `release_untrusted`); the request has not expired
   (`release_expired`); stored approvals of `REQUIRED` distinct allowlisted fingerprints, each by a still active approval
-  key of its person, verify again over the text (else `release_unapproved`); and the hub's facts still name its head,
-  base commit and merge tree (`release_stale`). Facts the hub does not have - none, older than `facts.MAX_AGE`, or no
+  key of its person (`auth.approval_keys`: a sign-in passkey or a dedicated approval passkey), verify again over the
+  text (else `release_unapproved`); and the hub's facts still name its head, base commit and merge tree
+  (`release_stale`). Facts the hub does not have - none, older than `facts.MAX_AGE`, or no
   merge GitHub computed yet - are no change of the release: `FACTS_MISSING`, which the executor waits out for a
   bounded time and never writes on (`unseen`). Without the platform's relying party (`relying`, set by the executor's
   job from the hub's configuration) nothing verifies: `release_unapproved`.
@@ -30,6 +31,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.auth.approval_keys import OF_APPROVAL
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
@@ -49,8 +51,7 @@ _ORDERED = (
 )
 _PROOFS = (
     "SELECT a.fingerprint, a.signature, p.public_key FROM hub.release_approval a JOIN hub.release_request q"
-    " ON q.id = a.release_id JOIN hub.approval_passkey p"
-    " ON p.credential_id = a.credential_id AND p.user_id = a.person_id AND p.retired_at IS NULL"
+    f" ON q.id = a.release_id CROSS JOIN LATERAL ({OF_APPROVAL}) p"
     " WHERE a.release_id = %s AND EXISTS (SELECT 1 FROM hub.deploy_entry e WHERE e.target_id = q.target"
     " AND e.kind = 'signature' AND e.request = q.request_id AND e.fingerprint = a.fingerprint"
     " AND e.by_user = a.person_id)"

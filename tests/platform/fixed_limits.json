@@ -3807,7 +3807,8 @@
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/approval-passkeys-list.response.json": {
-   "/properties/approval_passkeys/maxItems": "open"
+   "/properties/approval_passkeys/maxItems": "open",
+   "/properties/sign_in_passkeys/maxItems": "open"
   },
   "contracts/api/approval-passkeys-register-begin.response.json": {
    "/properties/options/properties/excludeCredentials/maxItems": "answer",

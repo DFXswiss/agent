@@ -28,8 +28,8 @@
 //   request without a link, one read answers who is responsible – the task and the person across every workgroup the
 //   user reads (PR-LIST-OPEN) – and who worked on it;
 // - only for a person with a live release grant of DFXswiss/agent into `main` here, the card "Production release"
-//   (`ReleaseCard`): the first-use entry of the one-step release, whose dialog sets up the person's approval key,
-//   also while no release pull request is open.
+//   (`ReleaseCard`): the entry of the one-step release, whose dialog shows the keys the person approves with, also
+//   while no release pull request is open.
 //
 // Only the ten rows on the screen read their state through a device (one request for them, `core/pulls/status.ts`).
 import { type FormEvent, useMemo, useState } from 'react';
@@ -307,7 +307,7 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
           </div>
         </Card>
         {/* the entry of the one-step production release, also without an open release pull request */}
-        <ReleaseCard wg={wg} />
+        <ReleaseCard org={org} wg={wg} />
       </Unlocking>
     </Page>
   );

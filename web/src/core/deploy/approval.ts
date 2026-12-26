@@ -17,11 +17,12 @@
 //   exactly the text (a passkey with WebCrypto, an Ed25519 key of the agent tool); the same key twice is one, two keys of
 //   one person are two. The number is "signatures on the platform"; what the device counted against its own list is in
 //   its status.
-// - `sign`: the person's gesture with one approval passkey that has not signed, over exactly the shown text (the
-//   options of `release/releaseApproval.ts`: the signed-data blob, that one credential, user verification required, no
-//   extensions), wrapped unchanged and verified here (P-256 with WebCrypto), sealed to the device and the reader. `store`
-//   posts the kept entry (`POST .../signatures`); a retry after a lost reply sends the same bytes, so the mailbox answers
-//   the same `seq` and no key is counted twice.
+// - `sign`: the person's gesture with one of their keys (a passkey they sign in with, or a dedicated one) that has not
+//   signed, over exactly the shown text (the options of `release/releaseApproval.ts`: the signed-data blob, that one
+//   credential, user verification required, no extensions), wrapped unchanged and verified here (P-256 with
+//   WebCrypto), sealed to the device and the reader. `store` posts the kept entry
+//   (`POST .../signatures`); a retry after a lost reply sends the same bytes, so the mailbox answers the same `seq`
+//   and no key is counted twice.
 import { meOrgs } from '../account/session';
 import { getAssertion, type Credentials } from '../account/ceremony';
 import { b64uDecode } from '../encoding/b64u';

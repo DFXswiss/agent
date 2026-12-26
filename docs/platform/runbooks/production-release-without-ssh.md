@@ -10,7 +10,7 @@ The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-df
 2. The gate on the device (the deploy gate of ADR-849, which lives outside this repository, its timer every two minutes) reads `main` into its own mirror and, when the head is not deployed, proposes it.
    The proposal is a text `dfx-deploy-approval-v1` naming the commit and the deployed `base`, valid for 24 hours, signed with the device key (namespace `dfx-deploy-proposal`) and sealed for the target's reader key into the target's mailbox on the hub.
 3. The request appears on the platform by itself: the workgroup's settings show, at the deploy target, "The device proposes a deploy that waits for approval" and the link "Review and approve" to the approval page `/deploy/<target>/<request ID>`.
-4. The approval page opens the proposal, checks the device's signature, parses the text with the gate's rules and shows every line; the person approves with one of their approval keys (a passkey, also on a security key such as a YubiKey).
+4. The approval page opens the proposal, checks the device's signature, parses the text with the gate's rules and shows every line; the person approves with one of their approval keys: a passkey they sign in with, or a dedicated approval passkey (either also on a security key such as a YubiKey).
    The page stores the signature, sealed for the device, in the mailbox.
 5. The gate's next run takes the signature and verifies it itself against its own allowlist (namespace `dfx-deploy-prd`).
    Once as many distinct allowlisted keys signed as its `REQUIRED_KEYS` names, it starts its hook for exactly that commit; on `agent-core` that is one key, owner decision of 2026-12-21 ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)).
@@ -34,14 +34,17 @@ Until the publication timer runs on the device, the package is published by hand
 ## 2. What an approver needs, in order
 
 1. Membership with read access in the workgroup that holds the deploy target: the hub stores a signature only from a member who reads the workgroup, and the page opens the target with the workgroup key.
-2. An approval key: on the approval page, a person without one sets it up inline (a fresh sign-in passkey assertion, then the new key's own gesture); for a person with a release grant of DFXswiss/agent into `main`, the dialog of the production release card on the workgroup's pull request page does the same.
-   `agent-platform release keys` shows each registered key's fingerprint and allowed-signers line.
+2. An approval key: since 2026-12-26 every passkey the person signs in with is one, so nothing has to be set up.
+   A dedicated approval passkey stays possible and is never needed: it is created inline (a fresh sign-in passkey assertion, then the new key's own gesture) on the approval page of a deploy request.
+   A person with a release grant of DFXswiss/agent into `main` can also create it in the production release card on the workgroup's pull request page and in the release section of the release pull request.
+   `agent-platform release keys` shows each key's kind, fingerprint and allowed-signers line.
 3. The key on the device's allowlist: an operator compares the fingerprint with the person outside the platform and adds the key's line (`<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com ...`, application `agent.dfx.swiss`) to the gate's `allowed_signers` on the device.
-   The list lives only on the device, never in a repository, so no pull request makes anyone an approver; registering a key never allowlists it.
+   The list lives only on the device, never in a repository, so no pull request makes anyone an approver; neither signing in with a passkey nor registering a key ever allowlists it.
+   When a person removes a listed sign-in passkey from their account or retires a listed approval passkey, an operator removes its line from the gate's list and from the hub's copy by hand ([release-gate-trust.md](release-gate-trust.md)).
 4. Optional: be one of the people the target asks: `agent-platform deploy target-ask --wg <wg> --id <target> --ask <user_id> [--ask <user_id>]...` replaces the list at the version read; every member with write access to the workgroup may run it.
    The list decides nobody's right to approve: the allowlist on the device does.
 
-The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey, or a passkey); the web page signs with approval passkeys only.
+The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey, or a passkey); the web page signs with passkeys only, the person's sign-in passkeys and dedicated approval passkeys.
 
 ## 3. Reading what the device did
 

@@ -39,7 +39,7 @@ The route adds no revoke or edit action; besides its read-log row it writes only
 ### 2. What counts
 
 - Accounts: every enabled current user member once, also one without any access; a disabled account is listed without figures and counts in no total, so no zero is made up for it.
-- Permanent access: sign-in passkeys that are not removed (an approval passkey of ADR-849 is no sign-in and never counts) plus agent pairings in state `active`, of the enabled accounts.
+- Permanent access: sign-in passkeys that are not removed (a dedicated approval passkey of ADR-849 is no sign-in and never counts; a sign-in passkey that also approves counts once, as a sign-in) plus agent pairings in state `active`, of the enabled accounts.
 - Browser sessions: not ended, not expired and signed in with a passkey that is not removed; they stand apart from the permanent access.
 - Removed passkeys and agent pairings that are not active (never claimed, or revoked) count only as inactive, never in an active figure.
 - Devices: the organization's active device members by kind (`org`, `platform`); they are the workspace's devices and are never attributed to a person, and the platform's root is no member at all.

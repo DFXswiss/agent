@@ -126,6 +126,8 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/pulls/all",
     "/o/{org}/w/{wg}/pulls/people",
     "/o/{org}/w/{wg}/pulls/obligations",
+    # every approval key of the person, the full list of the card "Production release" (ADR-1821 section 2)
+    "/o/{org}/w/{wg}/pulls/release-keys",
     "/o/{org}/repos",
     "/o/{org}/repos/all",
     "/o/{org}/repos/{owner}/{name}",
