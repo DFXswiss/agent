@@ -131,7 +131,7 @@ def test_the_counts_follow_every_write(reads: Reads, owner: psycopg.Connection[A
 def test_a_rolled_back_write_counts_nothing(reads: Reads, migrated_db: HubDatabase) -> None:
     _scene(reads)
     _fold(reads)
-    writer = migrated_db.connect("writer")
+    writer = migrated_db.connect(migrated_db.writer_role)
     try:
         writer.execute("UPDATE hub.operation SET state = 'expired'")
         writer.rollback()
@@ -147,7 +147,7 @@ def test_writers_never_wait_for_each_others_counts_or_the_fold(reads: Reads, mig
     session = reads.session(reads.task(reads.ago(hours=3)), reads.ago(hours=3))
     at = reads.ago(hours=2)
     pair = [reads.operation(session, at, state="accepted") for _ in range(2)]
-    writers = [migrated_db.connect("writer") for _ in pair]
+    writers = [migrated_db.connect(migrated_db.writer_role) for _ in pair]
     try:
         for connection, operation in zip(writers, pair, strict=True):
             connection.execute("SET lock_timeout = '50ms'")
@@ -165,7 +165,7 @@ def test_writers_never_wait_for_each_others_counts_or_the_fold(reads: Reads, mig
 def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(reads: Reads, migrated_db: HubDatabase) -> None:
     session = reads.session(reads.task(reads.ago(hours=3)), reads.ago(hours=3))
     reads.operation(session, reads.ago(hours=2))
-    holder = migrated_db.connect("writer")
+    holder = migrated_db.connect(migrated_db.writer_role)
     try:
         holder.execute("SELECT pg_advisory_xact_lock(hashtextextended('hub.operation_count_fold', 0))")
         with reads.hub.pool.connection() as connection:

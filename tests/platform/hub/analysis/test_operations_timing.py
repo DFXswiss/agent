@@ -24,9 +24,10 @@ BOUND_MS = 100.0
 _SEED = """
 INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code,
   created_at, finished_at)
-SELECT overlay(md5('op-' || i) placing '7' from 13 for 1)::uuid, s.org_id, s.wg_id, s.task_id, s.id, s.device_id,
-  s.owner_id, 'kind_' || (i %% 30) || '.run', CASE WHEN i %% 10 < 8 THEN 'succeeded' WHEN i %% 10 = 8 THEN 'failed'
-  ELSE 'rejected' END, CASE WHEN i %% 10 < 8 THEN NULL WHEN i %% 10 = 8 THEN 'code_' || (i / 10 %% 5)
+SELECT overlay(overlay(md5('op-' || i) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid, s.org_id, s.wg_id,
+  s.task_id, s.id, s.device_id, s.owner_id, 'kind_' || translate((i %% 30)::text, '0123456789', 'abcdefghij') || '.run',
+  CASE WHEN i %% 10 < 8 THEN 'succeeded' WHEN i %% 10 = 8 THEN 'failed' ELSE 'rejected' END,
+  CASE WHEN i %% 10 < 8 THEN NULL WHEN i %% 10 = 8 THEN 'code_' || chr(97 + i / 10 %% 5)
   ELSE 'params_invalid' END, %(now)s - i * %(step)s, %(now)s - i * %(step)s + interval '5 seconds'
 FROM hub.session s CROSS JOIN generate_series(1, %(rows)s) i WHERE s.id = %(session)s
 """
@@ -42,6 +43,7 @@ def test_every_operations_request_stays_within_100_ms_at_volume(
     with migrated_db.admin() as admin:
         step = (reads.now() - reads.ago(days=DAYS)) / OPERATIONS
         admin.execute(_SEED, {"now": reads.now(), "step": step, "rows": OPERATIONS, "session": session})
+    quiet(migrated_db, "hub.operation", "hub.operation_count_delta")
     with reads.hub.pool.connection() as connection:
         started = time.perf_counter()
         folded = counts.run_fold(connection)
@@ -50,14 +52,14 @@ def test_every_operations_request_stays_within_100_ms_at_volume(
     since = format_time(reads.ago(days=92))
     calls = {
         "page": {},
-        "page of a type": {"type": "kind_3.run"},
-        "page of a type and state": {"type": "kind_3.run", "state": "succeeded"},
+        "page of a type": {"type": "kind_d.run"},
+        "page of a type and state": {"type": "kind_d.run", "state": "succeeded"},
         "page of a type at the far end": {"type": "mail.find"},
         "page of a state at the far end": {"state": "denied"},
         "page of an absent type": {"type": "web.request"},
         "page of an absent state": {"state": "expired"},
         "counts": {"group_by": "type"},
-        "counts of a type": {"group_by": "type", "type": "kind_3.run"},
+        "counts of a type": {"group_by": "type", "type": "kind_d.run"},
         "counts of a week": {"group_by": "type", "since": format_time(reads.ago(days=7))},
     }
     slowest: dict[str, float] = {}
