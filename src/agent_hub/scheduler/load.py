@@ -309,6 +309,35 @@ def load_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
     }
 
 
+PCT_MILLI = FREE_FULL_MILLI // 100
+"""Thousandths per percent."""
+
+
+def use_pct(free_milli: int) -> int:
+    """The use of a device as a whole percent from its free figure in thousandths (ADR-3035): 100 less the free figure,
+    rounded up, so no rounding calls a device less loaded than its figure says (the free figure itself is rounded down,
+    `agent_hub.scheduler.core.free_share`)."""
+    return -(-(FREE_FULL_MILLI - free_milli) // PCT_MILLI)
+
+
+def load_use_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
+    """`load_use` of a device row of `GET /v1/platform/fleet` (contracts/changes/FLEET-STATE.md, ADR-3035): the one
+    load figure of the device, `pct` = 100 less the free figure of its newest stored measurement (`use_pct`), so the use
+    of the resource that binds the free figure - CPU, memory or the room of a new VM on the disk (`binding`) -, with the
+    time of that measurement and whether it is fresh at `now`, as `load_json` gives them. The same stored figure as
+    `load.free` of every device list: `pct` is `100 * (1 - free)` rounded up. None (null) for a device that never
+    reported a measurement and for a measurement without a free figure - a device that reports no disk figures or no
+    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15)."""
+    if found is None or found.free is None or found.free.milli is None or found.free.binding is None:
+        return None
+    return {
+        "pct": use_pct(found.free.milli),
+        "binding": found.free.binding,
+        "measured_at": format_time(found.measured_at),
+        "fresh": found.fresh(now),
+    }
+
+
 @dataclass(frozen=True)
 class Pin:
     """A chosen device and optionally one of its VMs."""

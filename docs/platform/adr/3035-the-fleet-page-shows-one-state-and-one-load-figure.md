@@ -1,0 +1,55 @@
+# ADR-3035: The fleet page shows one state and one load figure per device, and charts of the whole platform
+
+Status: Accepted (2026-12-26), on the owner's decision of that day.
+It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and on the free figure of [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (D-2020-15): the load figure of the fleet is that free figure, never another one.
+
+- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-71](../KONZEPT.md#e-71)
+- Deviates from DESIGN.md: no
+- Summary: Each device of Platform > Fleet has exactly one state and one percent figure of its load.
+  Its details stay on its own page, and the overview shows charts of the whole platform, computed in the background.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The fleet list showed several flags per device at once, so one device could read as online and restricted at the same time.
+- It showed CPU, RAM and disk side by side, while the hub places work by one free figure that abstracts all three.
+- The overview had no view of the platform over time.
+
+## Decision
+
+1. **One state.**
+   The hub computes `status.state` of every device in one pure function (`platform/fleet_state.py`) with the precedence `offline` > `paused` > `restricted` > `online`.
+   `status.reasons` names every reason that applies, each with its code and, where known, the time since it holds.
+   The codes are `offline`, `paused`, `capacity_low`, `below_minimum_version`, `start_failures`, `not_active` and `not_reachable`; every code except `offline` and `paused` makes a device `restricted`.
+   The existing fields of a device stay as they are.
+2. **The states add up.**
+   `summary.states` counts the devices per state and always adds up to `summary.devices`, also in an answer cut by the bound of the list.
+   A device beyond the bound is counted by the reasons the database decides alone: `offline`, `paused`, `not_active` and `below_minimum_version`.
+3. **One load figure.**
+   `load_use` is `{pct, binding, measured_at, fresh}` or null.
+   `pct` is 100 less the stored free figure in percent, rounded up to a whole percent; `binding` names the resource that set it (`cpu`, `memory` or `disk`).
+   A device that reports no disk has no free figure, so `load_use` is null; the hub never falls back to CPU and RAM alone.
+   The org device list reads the same stored figure through the same function (`scheduler/load.py`, `load_use_json`).
+4. **Charts of the platform.**
+   `GET /v1/platform/fleet/series?range=` answers per step the platform load weighted by cores, the count of devices and of devices with a figure, and the work carried in core-hours.
+   The load is the sum of each device's mean use times its cores over the sum of those cores, taken over the devices with a figure and known cores.
+   A device without a figure or without known cores is counted in `devices` and never makes the line null.
+   Central hosts are left out of every figure, so the platform shows the runner devices alone.
+5. **Charts of a device.**
+   `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
+6. **Background work.**
+   A background job (`monitoring.fleet_steps`, every 300 seconds) writes the steps of 300, 1800, 7200 and 21600 seconds into `hub.fleet_device_step` and `hub.fleet_platform_step` from the load history and the rollups.
+   A bounded back-fill reaches back one longest step per pass, at most 90 days, and never before the oldest measurement.
+   The requests only read stored steps; a step not yet computed is marked `computed: false` and is never computed in the request path.
+   The steps are only inserted and updated, never deleted (E-66); the cursor `hub.fleet_step_cursor` is one row.
+7. **Rights.**
+   Both series need `platform:admin` and are audited as `read.platform.fleet_series` and `read.platform.fleet_device_series`.
+   Every request and every statement stays within 100 ms.
+
+## Consequences
+
+- A device the hub cannot judge fully still has one state, with every reason it found.
+- The overview loses the columns CPU, RAM and disk; they move to the device's page.
+- The chart of a range longer than the history shows steps that are not computed until the back-fill reached them.
+- No feature switch: the change is on wherever it is deployed.

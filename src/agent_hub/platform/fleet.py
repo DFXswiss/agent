@@ -153,9 +153,18 @@ from agent_hub.monitoring.read import (
     share,
 )
 from agent_hub.monitoring.rollup import cores
+from agent_hub.platform import fleet_state
 from agent_hub.scheduler import health
-from agent_hub.scheduler.core import Capacity
-from agent_hub.scheduler.load import LOAD_COLUMNS, LOAD_WIDTH, OCCUPYING, load_json, online_after, stored_load
+from agent_hub.scheduler.core import Capacity, Load
+from agent_hub.scheduler.load import (
+    LOAD_COLUMNS,
+    LOAD_WIDTH,
+    OCCUPYING,
+    load_json,
+    load_use_json,
+    online_after,
+    stored_load,
+)
 from agent_hub.sessions.work_cap import WORK_CAP_SCOPES
 
 Connection = psycopg.Connection[Any]
@@ -238,10 +247,19 @@ def kind_sql(vm: str, session: str) -> str:
 
 
 RULE_COLUMNS = frozenset(
-    {"state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "mem_state", "disk_used_bytes", "disk_limit_bytes"}
+    {
+        "state",
+        "cpu_ratio",
+        "mem_used_bytes",
+        "mem_alarms",
+        "mem_state",
+        "disk_used_bytes",
+        "disk_limit_bytes",
+        "reachable",
+    }
 )
 """The sample columns the fleet's own rules read (`Latest.values`: the share and the free disk, `disk_free` and
-`hardware_total`, #1909): always sent."""
+`hardware_total`, #1909; whether the device is reachable, `agent_hub.platform.fleet_state.status_of`): always sent."""
 
 
 def sample_select(sample: str) -> str:
@@ -379,7 +397,15 @@ def view(sample: Latest | dict[str, Any] | None) -> dict[str, Any] | None:
 
 _READ = {
     name: 1 + FLEET_COLUMNS.index(name)
-    for name in ("state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes")
+    for name in (
+        "state",
+        "cpu_ratio",
+        "mem_used_bytes",
+        "mem_alarms",
+        "disk_used_bytes",
+        "disk_limit_bytes",
+        "reachable",
+    )
 }
 """The columns of `sample_select` (after `ts`) whose values a `Latest` gives to the fleet's rules."""
 _MEM_STATE = 1 + FLEET_COLUMNS.index("mem_state")
@@ -553,7 +579,15 @@ def _devices(
                 "disk_free_bytes": disk_free(view(sample)),
             }
         )
+        with_state(devices[-1], stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)
     return devices, more
+
+
+def with_state(device: dict[str, Any], measured: Load | None, now: datetime) -> None:
+    """FLEET-STATE (ADR-3035): the device row's one state with every reason (`fleet_state.status_of`, from the fields
+    the row carries) and its one load figure (`load_use_json`, from the newest stored load measurement `measured`)."""
+    device["status"] = fleet_state.status_of(device)
+    device["load_use"] = load_use_json(measured, now)
 
 
 def pause_json(
@@ -632,12 +666,36 @@ def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     }
 
 
+UNLISTED_STATES_SQL = (
+    "WITH u AS (SELECT p.disconnected_at IS NULL AND coalesce(p.last_heartbeat_at > %(online)s, false) AS present,"
+    " d.placement_paused_at IS NOT NULL AS paused,"
+    f" (d.state <> 'active' OR NOT {runner_version.meets_sql('d')}) AS limited"
+    " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+    " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[])) AND NOT (d.id = ANY(%(listed)s::uuid[])))"
+    " SELECT count(*) FILTER (WHERE present AND NOT paused AND NOT limited),"
+    " count(*) FILTER (WHERE present AND paused),"
+    " count(*) FILTER (WHERE present AND NOT paused AND limited),"
+    " count(*) FILTER (WHERE NOT present) FROM u"
+)
+"""`summary.states` of the devices an answer that cut its device list does not list (`_summary`, FLEET-STATE): offline
+and paused by the rule of `agent_hub.platform.fleet_state`, restricted for the reasons the device row alone decides (a
+device state other than `active`, a runner below the minimum version); a device the cut leaves out is never judged by
+its capacity, start failures or sample, which only the listed devices' reads carry. Each device counts in exactly one
+state, so with the listed devices' states the four add up to `summary.devices`."""
+
+
 def _summary(
-    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
+    connection: Connection,
+    now: datetime,
+    online_seconds: int,
+    hidden: list[str] | None = None,
+    listed: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """`summary` (module docstring): counted over the whole platform, before any cap, without the central executors'
-    hosts `hidden` (`central_hosts`, read here when the caller has not)."""
+    hosts `hidden` (`central_hosts`, read here when the caller has not); `summary.states` of the `listed` device rows
+    from their own `status`, of every other device by `UNLISTED_STATES_SQL`."""
     hidden = central_hosts(connection) if hidden is None else hidden
+    listed = [] if listed is None else listed
     found = connection.execute(
         "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s),"
         " count(*) FILTER (WHERE d.placement_paused_at IS NOT NULL)"
@@ -646,6 +704,19 @@ def _summary(
         " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))",
         (online_after(now, online_seconds), hidden),
     ).fetchone()
+    unlisted = connection.execute(
+        UNLISTED_STATES_SQL,
+        {
+            "online": online_after(now, online_seconds),
+            "hidden": hidden,
+            "listed": [device["device_id"] for device in listed],
+        },
+    ).fetchone()
+    assert unlisted is not None  # an aggregate always answers one row
+    states = fleet_state.counts_of(listed)
+    names = (fleet_state.ONLINE, fleet_state.PAUSED, fleet_state.RESTRICTED, fleet_state.OFFLINE)
+    for name, value in zip(names, unlisted, strict=True):
+        states[name] += int(value)
     # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`, `test_run`),
     # `open` an agent VM that is not stopping or stopped, or a running work or test VM (`is_active` before the
     # freshness and the state `broken` of the sample); `sessions` its occupying sessions; `grp` its group by the rule
@@ -696,6 +767,7 @@ def _summary(
         "devices": int(found[0]),
         "online": int(found[1]),
         "paused": int(found[2]),
+        "states": states,
         "vms": int(counted[0]),
         "memory_alarms": int(counted[1]),
         "active_vms": int(counted[2]),
@@ -724,6 +796,8 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
         "devices": len(devices),
         "online": sum(1 for device in devices if device["online"]),
         "paused": sum(1 for device in devices if device["pause"] is not None),
+        # FLEET-STATE: each device in exactly one state, so the four add up to `devices`
+        "states": fleet_state.counts_of(devices),
         "vms": len(vms),
         "memory_alarms": memory_alarmed(vms),
         "active_vms": sum(device["active"]["vms"] for device in devices),
@@ -1095,7 +1169,9 @@ def marked(body: dict[str, Any], marks: Marks) -> dict[str, Any] | None:
         if mark is None or mark[0] == "removed":
             dropped[device["device_id"]] = device
         elif mark != (device["state"], device["pause"], device["vm_class"]):
-            changed[device["device_id"]] = {**device, "state": mark[0], "pause": mark[1], "vm_class": mark[2]}
+            changed[device["device_id"]] = again = {**device, "state": mark[0], "pause": mark[1], "vm_class": mark[2]}
+            # FLEET-STATE: the state follows the changed pause and device state at once
+            again["status"] = fleet_state.status_of(again)
     if not changed and not dropped:
         return None
     devices = [changed.get(key, device) for device in body["devices"] if (key := device["device_id"]) not in dropped]
@@ -1418,7 +1494,7 @@ def assemble(
     vms_cut = vms_cut or len(listed) > VMS_MAX
     # the lists hold the whole platform unless one was cut: then the database counts what they leave out
     if devices_cut or vms_cut:
-        summary = read(lambda connection: _summary(connection, now, online_seconds, hidden))
+        summary = read(lambda connection: _summary(connection, now, online_seconds, hidden, devices))
     else:
         summary = summary_of(devices, vms)
     return {

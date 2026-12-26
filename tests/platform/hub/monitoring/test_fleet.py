@@ -20,7 +20,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.health import restarts
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.platform import fleet, fleet_store, routes
+from agent_hub.platform import fleet, fleet_state, fleet_store, routes
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.fleet_beat import builds, built
@@ -703,9 +703,14 @@ def test_the_summary_of_the_lists_is_the_count_of_the_database(watch: Watch) -> 
     found = read(reader)
     assert {"devices_truncated", "vms_truncated"}.isdisjoint(found)
     with watch.hub.pool.connection() as connection:
-        counted = fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds)
+        counted = fleet._summary(
+            connection, watch.now(), watch.hub.config.device_online_seconds, listed=found["devices"]
+        )
     assert found["summary"] == counted == fleet.summary_of(found["devices"], found["vms"])
     assert (counted["memory_alarms"], counted["paused"], counted["groups"]["ci"]) == (1, 1, 1)
+    # ADR-3035: one state per device, the states adding up to the devices
+    assert counted["states"]["paused"] == 1
+    assert sum(counted["states"].values()) == counted["devices"] == len(found["devices"])
 
 
 ROUTE = "/v1/platform/fleet"
@@ -1155,7 +1160,8 @@ def test_the_central_executor_is_no_device_of_the_list(
     if not cut:
         assert found["hardware_total"] == before["hardware_total"]
     with watch.hub.pool.connection() as connection:
-        assert fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds) == summary
+        online_seconds = watch.hub.config.device_online_seconds
+        assert fleet._summary(connection, watch.now(), online_seconds, listed=found["devices"]) == summary
         # the route's VM reads pick their devices themselves (`fleet.of_devices` with None): they leave the hosts out
         # as the device read does, also when the list is cut, so they read the VMs of exactly the listed devices
         hidden = fleet.central_hosts(connection)
@@ -1167,6 +1173,79 @@ def test_the_central_executor_is_no_device_of_the_list(
             (fleet.work_vms(connection, listed, now), fleet.work_vms(connection, None, now, hidden)),
         ):
             assert [vm["vm_id"] for vm in by_query[0]] == [vm["vm_id"] for vm in by_ids[0]]
+
+
+DECIDED_IN_THE_DATABASE = {"offline", "paused", "not_active", "below_minimum_version"}
+"""The reasons the database decides for a device a cut answer does not list (`fleet.UNLISTED_STATES_SQL`)."""
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_one_state_per_device_and_the_states_add_up(watch: Watch, monkeypatch: pytest.MonkeyPatch, cut: bool) -> None:
+    """ADR-3035: every device has one state with every reason that applies, and `summary.states` adds up to
+    `summary.devices`, also when the answer cuts the device list (`cut`): the listed devices by their own status, the
+    others by the reasons the database decides."""
+    reader = admin(watch)
+    watch.sample("device", watch.own.id, watch.own)
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        reader.id,
+        watch.own.id,
+    )
+    watch.desk.execute("UPDATE hub.device SET state = 'decertified' WHERE id = %s", watch.shared.id)
+    whole = read(reader)
+    devices = {item["device_id"]: item for item in whole["devices"]}
+    own, shared = devices[watch.own.id], devices[watch.shared.id]
+    assert own["status"]["state"] == ("paused" if own["online"] else "offline")
+    assert {"code": "paused", "since": own["pause"]["at"]} in own["status"]["reasons"]
+    assert "not_active" in [item["code"] for item in shared["status"]["reasons"]]
+    assert shared["status"]["state"] in ("restricted", "offline")
+    for item in whole["devices"]:
+        assert item["status"] == fleet_state.status_of(item)
+    states = whole["summary"]["states"]
+    assert states == fleet_state.counts_of(whole["devices"])
+    assert sum(states.values()) == whole["summary"]["devices"] == len(whole["devices"])
+    if not cut:
+        return
+    monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
+    found = read(reader)
+    assert found["devices_truncated"] is True
+    listed = {item["device_id"] for item in found["devices"]}
+    expected = fleet_state.counts_of(found["devices"])
+    for item in whole["devices"]:
+        if item["device_id"] not in listed:
+            decided = {reason["code"] for reason in item["status"]["reasons"]} & DECIDED_IN_THE_DATABASE
+            expected[fleet_state.state_of(decided)] += 1
+    assert found["summary"]["states"] == expected
+    assert sum(found["summary"]["states"].values()) == found["summary"]["devices"] == whole["summary"]["devices"]
+
+
+def test_every_device_carries_its_load_figure(watch: Watch) -> None:
+    """ADR-3035: `load_use` is 100 less the stored free figure of the newest measurement, null without one."""
+    reader = admin(watch)
+    now = watch.now()
+    watch.desk.execute(
+        "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score, free_milli,"
+        " free_binding, free_cpu_milli, free_memory_milli, free_disk_milli) VALUES (%s, %s, 30, 80, 80, 150,"
+        " 'memory', 700, 150, 600)",
+        watch.own.id,
+        now,
+    )
+    watch.desk.execute(
+        "UPDATE hub.device SET load_score = 80, load_measured_at = %s, free_milli = 150, free_binding = 'memory'"
+        " WHERE id = %s",
+        now,
+        watch.own.id,
+    )
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    assert devices[watch.own.id]["load_use"] == {
+        "pct": 85,
+        "binding": "memory",
+        "measured_at": format_time(now),
+        "fresh": True,
+    }
+    assert devices[watch.own.id]["load"]["free"] == 0.15  # the same stored figure as the device lists
+    assert devices[watch.shared.id]["load_use"] is None  # never measured
 
 
 def test_a_device_named_after_its_hardware(watch: Watch) -> None:

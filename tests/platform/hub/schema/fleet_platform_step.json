@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["step", "integer"],
+    ["ts", "timestamp with time zone"],
+    ["devices", "integer"],
+    ["measured", "integer"],
+    ["cores", "integer"],
+    ["use_core_milli", "numeric"],
+    ["core_seconds", "numeric"]
+  ],
+  "primary_key": ["step", "ts"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the load and the work of the whole platform per step of the fleet's charts (20261226213000_fleet_steps)"
+    ],
+    "primary_key": [
+      "migration 20261226213000_fleet_steps"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261226213000_fleet_steps)"
+    ]
+  }
+}

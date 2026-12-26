@@ -3507,6 +3507,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},
+    "read.platform.fleet_device_series": {"properties": {}, "required": []},
+    "read.platform.fleet_series": {"properties": {}, "required": []},
     "read.platform.github_budgets": {"properties": {}, "required": []},
     "read.platform.github_capacity": {"properties": {}, "required": []},
     "read.platform.github_capacity_breakdown": {"properties": {}, "required": []},

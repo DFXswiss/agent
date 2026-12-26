@@ -571,6 +571,9 @@ RULES: tuple[TableRule, ...] = (
     # the averaged CPU and memory of the org's devices per step of the capacity chart
     # (migration 20261214230136_device_capacity_step)
     TableRule("device_capacity_step", DEVICE_ROWS),
+    # the sums of the load measurements of the org's devices per step of the fleet's charts
+    # (migration 20261226213000_fleet_steps)
+    TableRule("fleet_device_step", DEVICE_ROWS),
     TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
@@ -843,6 +846,16 @@ EXCLUDED: Mapping[str, str] = {
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
         " the restored hub builds it again for its first reader"
     ),
+    "fleet_platform_step": (
+        "the load and the work of the whole platform per step of the fleet's charts (migration"
+        " 20261226213000_fleet_steps): no org's data, derived; the restored hub's pass computes it again from the"
+        " device steps and the rollups"
+    ),
+    "fleet_step_cursor": (
+        "the hub-wide cursor of the pass of the fleet's steps (migration 20261226213000_fleet_steps): no org's data;"
+        " the migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at the start and the pass"
+        " computes every step again"
+    ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
@@ -1063,10 +1076,13 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset(
+    {"github_delivery_relay", "gh_position", "subscription_step_fill", "fleet_step_cursor"}
+)
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
-`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226213000_fleet_steps`: the cursor
+of the fleet's steps before its first pass): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
 table, and a restored hub's backfill runs again."""
