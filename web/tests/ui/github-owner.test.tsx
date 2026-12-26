@@ -3,7 +3,7 @@
 // holds its release, the same page for an unknown owner and one of a foreign organization, a failed read, the lists with
 // their filters and pages, and German.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { routes } from '../../src/ui/screens/github-owner/routes';
 import { needsUnlock } from '../../src/ui/shell/guard';
@@ -32,6 +32,22 @@ async function world(answer?: Json) {
 
 /** The Tab key reaches the end of the list (jsdom has no `IntersectionObserver`). */
 const toEnd = () => act(() => screen.getByTestId('github-owner.entries.rows.older').focus());
+
+/** A live frame `pulls` of the organization arrives. */
+const frame = (t: TaskWorld) =>
+  act(() =>
+    t.store.update('repos', (state) => ({
+      ...state,
+      changes: { ...state.changes, [t.org]: (state.changes[t.org] ?? 0) + 1 },
+    })),
+  );
+
+/** An answer that waits until the test gives it. */
+function held() {
+  let give = (_answer: Json): void => undefined;
+  const answer = new Promise<Json>((resolve) => (give = resolve));
+  return { answer, give: (value: Json) => act(async () => give(value)) };
+}
 
 const rows = (t: TaskWorld) => `GET /v1/orgs/${t.org}/github/invented/entries`;
 
@@ -85,6 +101,7 @@ describe('the overview', () => {
     for (const [state, held, never] of [
       ['waiting', 'a newer list is still being read, figures of the last one', 'list not read yet'],
       ['refused', 'the new list is not readable, figures of the last one', 'list not readable'],
+      ['failed', 'answer for this list, figures of the last one', 'GitHub does not answer for this list'],
     ] as const) {
       const lists = [develop({ state }), develop({ state, counts: null, written_at: null })];
       const answer = page({ repos: lists.map((item, at) => repo({ repo: `invented/${at}`, lists: item })) });
@@ -226,7 +243,7 @@ describe('the overview', () => {
               staging: { 'test-results': file(), 'response-times': file() },
             },
           }),
-          repo({ repo: 'invented/two', pulls: null, problem: 'stale' }),
+          repo({ repo: 'invented/two', pulls: null, branches: [], problem: 'stale' }),
         ],
       }),
     );
@@ -246,7 +263,9 @@ describe('the overview', () => {
     expect(within(one!).getByTestId('github-owner.tests')).toHaveTextContent('1 expires within the next 12 hours');
     expect(within(two!).getByTestId('github-owner.pulls')).toHaveTextContent('never read yet');
     expect(two).toHaveTextContent('Older than ten minutes');
-    expect(within(two!).getByTestId('github-owner.releases')).toHaveTextContent('no release pull request open');
+    // what was never read is not "none"
+    for (const id of ['ci', 'releases'])
+      expect(within(two!).getByTestId(`github-owner.${id}`)).toHaveTextContent(/never read yet$/);
   });
 
   it('says one sentence for an unknown owner and for one of a foreign organization', async () => {
@@ -270,6 +289,66 @@ describe('the overview', () => {
     const read = t.client.of(`GET /v1/orgs/${t.org}/github/invented`).length;
     act(() => t.store.update('repos', (state) => ({ ...state, changes: { ...state.changes, [t.org]: 1 } })));
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/github/invented`)).toHaveLength(read + 1));
+  });
+
+  it('keeps the page when it cannot be read again, and says so', async () => {
+    const t = await world(page());
+    mount(t, SCREEN, PATH);
+    await screen.findByTestId('github-owner.repo');
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    frame(t);
+    expect(await screen.findByTestId('github-owner.failed')).toHaveTextContent('it shows the last state');
+    expect(screen.getByTestId('github-owner.repo')).toBeInTheDocument();
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => page());
+    fireEvent.click(screen.getByTestId('github-owner.retry'));
+    await waitFor(() => expect(screen.queryByTestId('github-owner.failed')).toBeNull());
+    expect(screen.getByTestId('github-owner.repo')).toBeInTheDocument();
+  });
+
+  it('shows an answer although a newer frame arrived meanwhile, and never an older one after it', async () => {
+    const t = await world();
+    const answers = [held(), held(), held()];
+    let asked = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => answers[asked++]!.answer);
+    const named = (name: string) => page({ repos: [repo({ repo: `invented/${name}` })] });
+    mount(t, SCREEN, PATH);
+    frame(t);
+    frame(t);
+    await waitFor(() => expect(asked).toBe(3));
+    await answers[0]!.give(named('first'));
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    await answers[2]!.give(named('third'));
+    expect(await screen.findByRole('heading', { name: 'third' })).toBeInTheDocument();
+    await answers[1]!.give(named('second'));
+    expect(screen.getByRole('heading', { name: 'third' })).toBeInTheDocument();
+  });
+
+  it('leads from the figures of the page itself to its cards', async () => {
+    const t = await world(
+      page({ totals: { repos: 2, pulls: 7, ignored: 0, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 } }),
+    );
+    const scrolled: Element[] = [];
+    const scroll = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      mount(t, SCREEN, PATH);
+      const figure = await screen.findByRole('link', { name: '7' });
+      expect(figure).toHaveAttribute('href', `${PATH}#repositories-${t.org}`);
+      expect(scroll).not.toHaveBeenCalled();
+      for (const times of [1, 2]) {
+        fireEvent.click(figure);
+        await waitFor(() => expect(scrolled).toHaveLength(times));
+      }
+      const cards = screen.getByTestId('github-owner.repo').closest('section');
+      expect(scrolled[0]).toBe(cards);
+      expect(cards).toHaveFocus();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
   });
 
   it('speaks German', async () => {
@@ -357,6 +436,68 @@ describe('the lists', () => {
     expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2);
   });
 
+  it('brings the next page although frames keep coming, with one read at a time', async () => {
+    const t = await world();
+    const page1 = () => entries({ total: 2, next: 100, entries: [entry({ entry: 'first' })] });
+    const page2 = () => entries({ total: 2, entries: [entry({ entry: 'second' })] });
+    t.client.on(rows(t), page1);
+    mount(t, SCREEN, `${PATH}/tests`);
+    await screen.findByTestId('github-owner.entry');
+    const again = held();
+    t.client.on(rows(t), (_body, target) => (target.includes('after=') ? page2() : again.answer));
+    frame(t);
+    await waitFor(() => expect(t.client.of(rows(t))).toHaveLength(2));
+    frame(t);
+    toEnd();
+    frame(t);
+    expect(t.client.of(rows(t))).toHaveLength(2);
+    await again.give(page1());
+    // the read under way brings the page asked for; the frames meanwhile ask for one more read of both pages
+    await waitFor(() => expect(t.client.of(rows(t))).toHaveLength(5));
+    expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2);
+    expect(t.client.of(rows(t)).map((call) => call.target.includes('after='))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it('keeps the rows when they cannot be read again, and reads them on request', async () => {
+    const t = await world();
+    t.client.on(rows(t), () => entries({ total: 1, entries: [entry({ entry: 'first' })] }));
+    mount(t, SCREEN, `${PATH}/tests`);
+    await screen.findByTestId('github-owner.entry');
+    t.client.on(rows(t), () => {
+      throw new HubError('unavailable', 503);
+    });
+    frame(t);
+    const alert = await screen.findByTestId('github-owner.entries.failed');
+    expect(alert).toHaveTextContent('it shows the last state');
+    expect(alert).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('first');
+    t.client.on(rows(t), () => entries({ total: 1, entries: [entry({ entry: 'newer' })] }));
+    fireEvent.click(screen.getByTestId('github-owner.entries.retry'));
+    await waitFor(() => expect(screen.queryByTestId('github-owner.entries.failed')).toBeNull());
+    expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('newer');
+  });
+
+  it('keeps the filters for a repository the hub does not know, and names the number of filtered rows alone', async () => {
+    const t = await world();
+    t.client.on(rows(t), (_body, target) => {
+      if (target.includes('repo=gone')) throw new HubError('not_found', 404);
+      return entries({ total: 1, entries: [entry()] });
+    });
+    mount(t, SCREEN, `${PATH}/tests?state=fresh&repo=gone`);
+    expect(await screen.findByTestId('github-owner.entries.no-repo')).toHaveTextContent('“gone” of “invented”');
+    const filter = screen.getByLabelText('Repository');
+    expect(filter).toHaveValue('gone');
+    fireEvent.change(filter, { target: { value: '' } });
+    expect(await screen.findByTestId('github-owner.entry')).toBeInTheDocument();
+    expect(screen.getByTestId('github-owner.entries.count')).toHaveTextContent(/^1 entry$/);
+  });
+
   it('names the repositories whose list is absent or not up to date', async () => {
     const t = await world();
     const facts = (name: string, values: Json) => ({
@@ -371,7 +512,7 @@ describe('the lists', () => {
     mount(t, SCREEN, `${PATH}/endpoints`);
     // without a list the page names no number of rows, never 0
     expect(await screen.findByText('The hub has not read a list yet.')).toBeInTheDocument();
-    expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
+    for (const id of ['total', 'count']) expect(screen.queryByTestId(`github-owner.entries.${id}`)).toBeNull();
     cleanup();
     t.client.on(rows(t), () =>
       entries({
