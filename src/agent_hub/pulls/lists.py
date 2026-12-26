@@ -65,6 +65,8 @@ MAX_CORES = 100_000
 BATCH = 250
 """The rows one statement writes or marks as gone, so that each stays far below 100 ms: the history keeps every one."""
 RUN, NEVER, UNREADABLE = "run", "never", "unreadable"
+NO_TIME = frozenset({"", "0"})
+"""A time that stands for none: the run or the measurement never was (`images/harness/RULES.md`)."""
 RESULTS = frozenset({"pass", "fail"})
 REFUSALS = frozenset({"unreadable", "too_large"})
 _UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
@@ -141,7 +143,7 @@ def _duration(text: str) -> float | None:
 
 def _test(entry: str, values: Sequence[str]) -> Row:
     last_run, seconds, cores, result = values
-    if (last_run, seconds, cores, result) == ("0", "0", "", ""):
+    if last_run in NO_TIME and not result:  # some lists keep a 0 in the other columns as well
         return Row(entry, NEVER)
     at = _time(last_run)
     known = result if result in RESULTS else None
@@ -157,7 +159,7 @@ def _test(entry: str, values: Sequence[str]) -> Row:
 
 def _measurement(entry: str, values: Sequence[str]) -> Row:
     ms, measured_at = values
-    if (ms, measured_at) == ("0", "0"):
+    if measured_at in NO_TIME and ms in NO_TIME:
         return Row(entry, NEVER)
     at, duration = _time(measured_at), _duration(ms)
     if at is None or duration is None:

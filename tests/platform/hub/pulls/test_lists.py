@@ -102,6 +102,10 @@ def test_the_rows_of_a_list_of_test_runs() -> None:
         ("a,b", Row("a", UNREADABLE)),
         ("a,0,0,,,,", Row("a", UNREADABLE)),
         ("a,0,0,,,2026-13-01T00:00:00Z", Row("a", NEVER, ignored_unreadable=True)),
+        # no time and no result: never run, whatever the other columns hold
+        ("a,0,0,0,,2026-12-01T00:00:00Z", Row("a", NEVER, ignored_until=datetime(2026, 12, 1, tzinfo=UTC))),
+        ("a,,,,,", Row("a", NEVER)),
+        ("a,0,0,0,pass,", Row("a", UNREADABLE, cores=0, result="pass")),
     ],
 )
 def test_a_test_row_out_of_form_is_kept_and_named(line: str, row: Row) -> None:
@@ -111,7 +115,7 @@ def test_a_test_row_out_of_form_is_kept_and_named(line: str, row: Row) -> None:
 def test_the_rows_of_a_list_of_response_times() -> None:
     text = "endpoint,duration_ms,measured_at\n" + (
         "GET /a,12.34,2026-11-20T10:00:00Z\nGET /b,0,0\nGET /c,x,2026-11-20T10:00:00Z\nGET /d,5,0\n"
-        "GET /e,120,2026-11-20T10:00:00Z,2026-12-01T00:00:00Z\n"
+        "GET /e,120,2026-11-20T10:00:00Z,2026-12-01T00:00:00Z\nGET /f,,\n"
     )
     assert lists.parse(TIMES, text) == (
         Row("GET /a", RUN, AT, 12.34),
@@ -119,6 +123,7 @@ def test_the_rows_of_a_list_of_response_times() -> None:
         Row("GET /c", UNREADABLE),
         Row("GET /d", UNREADABLE),
         Row("GET /e", RUN, AT, 120.0, ignored_until=datetime(2026, 12, 1, tzinfo=UTC)),
+        Row("GET /f", NEVER),
     )
 
 
