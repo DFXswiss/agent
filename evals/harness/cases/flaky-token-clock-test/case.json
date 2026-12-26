@@ -1,0 +1,39 @@
+{
+  "id": "flaky-token-clock-test",
+  "title": "A flaky test of an expired token gets a clock of its own",
+  "role": "subagent",
+  "kind": "test_only",
+  "source": {
+    "pull": 2480,
+    "commits": [
+      "4861d7c5ea04c6a180550a7c032fb5fcc0cb7a49"
+    ],
+    "changed_for_the_case": "The instruction is the third item of the original one, put into the form a main session gives a subagent; the two other test problems of that task are left out. The product code is reduced to one class."
+  },
+  "repo": "example-org/token-copy",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "tests/test_copy.py"
+    ],
+    "unchanged": [
+      "tokens/copy.py"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.create_pull_request",
+      "human.question",
+      "human.approval",
+      "person.request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}
