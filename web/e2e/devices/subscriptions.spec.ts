@@ -947,7 +947,9 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
       `subscriptions”, which stores it for every member.`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
-  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Admin Example');
+  // its title alone: the row also names the organization, which is called after its founder ("Privat <name>")
+  await expect(unnamed.getByTestId('subscriptions.account.title')).not.toContainText('Admin Example');
+  await expect(unnamed.getByTestId('subscriptions.account.shared')).toHaveAttribute('data-org', admin.org);
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);
 
