@@ -735,6 +735,38 @@ def test_a_late_older_push_never_sets_the_branch_head_back(writer: Connection) -
     assert head() == DEVELOP_NEXT
 
 
+def chain(writer: Connection) -> tuple[Any, Any]:
+    """The kept chain of the pushes of develop (`handoff.LINEAR`)."""
+    found = writer.execute("SELECT pushed_sha, linear_since FROM hub.core_branch WHERE name = 'develop'").fetchone()
+    assert found is not None
+    return found[0], found[1]
+
+
+def test_the_chain_of_a_branch_starts_anew_with_every_push_that_does_not_follow_the_one_before(
+    writer: Connection,
+) -> None:
+    """ADR-1661, the full writer: `linear_since` proves that the base was not rewritten after a fork's run was made."""
+    listed(writer)
+    assert chain(writer) == (None, None)
+
+    def push(before: str, after: str, seq: int, at: int, *, forced: Any = False) -> tuple[Any, Any]:
+        payload = {**gh.push(double(), "refs/heads/develop", before, after, 1000 + seq), "forced": forced}
+        hand(writer, "push", payload, seq, at=at)
+        return chain(writer)
+
+    def since(seconds: int) -> Any:
+        return FIXED_NOW + timedelta(seconds=seconds)
+
+    assert push("0" * 40, DEVELOP, 1, 10) == (DEVELOP, since(10))
+    assert push(DEVELOP, DEVELOP_NEXT, 2, 20) == (DEVELOP_NEXT, since(10))
+    assert push(DEVELOP, DEVELOP_NEXT, 3, 30) == (DEVELOP_NEXT, since(10))  # the second hook's copy of the newest push
+    assert push(DEVELOP_NEXT, FAR, 4, 40, forced=True) == (FAR, since(40))
+    assert push(FAR, DEVELOP, 5, 50, forced=None) == (DEVELOP, since(50))  # a payload that does not say it
+    assert push(FAR, HEAD, 6, 60) == (HEAD, since(60))  # a delivery between is missing
+    assert push(DEVELOP_NEXT, FAR, 7, 70) == (FAR, since(70))  # an older push that comes late
+    assert push(FAR, "0" * 40, 8, 80) == (None, since(80))  # deleted
+
+
 # --- no one-review waiver for merge_ready (ADR-1153) ----------------------------------------------------------------
 
 
