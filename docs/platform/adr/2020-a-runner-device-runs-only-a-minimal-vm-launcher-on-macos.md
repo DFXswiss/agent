@@ -5,6 +5,7 @@ Sharpens [ADR-538](538-a-runner-is-only-hardware.md) §1 and §6, [ADR-820](820-
 Corrects [ADR-059](059-work-vm-on-request.md) (the slot accounts, the egress watcher and the slot homes on macOS), [ADR-074](074-own-device-without-terminal.md) (the maintenance daemon and the payload of the runner on a platform device) and the runner's own PostgreSQL on macOS (05-runner.md section 1.4): each is today's state that this decision removes, never the target.
 Builds on [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md): the minimum version of E-89 then applies to the launcher, the one program left on macOS, and rises for VM operation only.
 Amended on 2026-12-23 (a decision taken in the sense of the owner's decision, which the owner may reverse): how the boot data of a start reach the VM, section "Amendment of 2026-12-23".
+Amended on 2026-12-25 by the owner: one narrow exception, the update of the platform's own runner software by the device, section "Amendment of 2026-12-25".
 
 - [KONZEPT](../KONZEPT.md): [E-96](../KONZEPT.md#e-96), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89), [E-92](../KONZEPT.md#e-92), [E-10](../KONZEPT.md#e-10)
 - Deviates from DESIGN.md: no
@@ -148,7 +149,7 @@ Open:
 5. **One job, and the same device after every VM** (amendment of 2026-12-26, [E-96](../KONZEPT.md#e-96)).
    A runner device only hosts Lima VMs.
    After a VM ended, the disk, directories, volumes, accounts and processes of the device and the hub's reservations on it are as before the VM started.
-   The base state that must exist before a start is macOS, Lima, the launcher and one current boot image per kind of VM; it is listed, its size is stated, and it never grows with the number of VMs that ran.
+   The base state that must exist before a start is macOS, Lima, the launcher, its update service (amendment of 2026-12-25) and one current boot image per kind of VM; it is listed, its size is stated, and it never grows with the number of VMs that ran.
    Only the packages this job needs are installed.
    The launcher's order "stop a VM" (section 3 point 2) keeps a disk, so a stopped VM is a VM that has not ended; how long one may stay stopped is open for the owner (O-2020-5).
 
@@ -424,9 +425,23 @@ It also adds one value to what a start order names in section 3 point 1, by the 
 - The hub names it in every start order from its one value (`agent_hub.launcher.orders.RESERVE_GIB`, 8 GiB); a producer of orders never names it.
 - The launcher applies it and has no value of its own: a fetch without that room fails `disk`, and a start order without the field or with one out of its bounds is refused `schema`.
 
+## Amendment of 2026-12-25
+
+The owner's decision, binding: „doch, die runnergeräte sollen sich selbst updaten, zwingend!“, together with „runnergeräte sind nur lim vm hoster, nichts anderes!“.
+It is one narrow exception of section 1 points 1 and 4, of section 5 and of D-2020-6.
+
+- A runner device of the platform fetches the approved, signed release by itself and installs it, without a person's command on the device ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 14).
+- It downloads that release directly from GitHub and gets nothing else from there: the owner's exception of 2026-12-26 to rule [E-93](../KONZEPT.md#e-93), point 11.
+- For that one more LaunchDaemon runs on macOS, `swiss.dfx.agent-runner.update`: once a minute, as root, it ends at once without an order.
+- It checks the signature and the commit itself before it installs; without a valid approval nothing happens.
+- The exception covers the update of the platform's own runner software and nothing else: no build, no test, no session and no other work on macOS, no further SSH key.
+- A device an operator closed is left untouched, running VMs and their sessions go on, and an update that fails goes back to the previous release and stops the rollout with its reason.
+- Section 5 describes the launcher after the work packages; when it replaces the runner, package ML-12 decides with this exception how the launcher's release reaches the device.
+- The CI controller on one device is not covered: it stays an open deviation that ADR-538 P4 removes.
+
 ## Consequences
 
 - A runner device becomes a launcher and its VMs; replacing it means installing one program on an empty Mac.
 - The work packages ML-01 to ML-22 of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, each as one pull request, in an order in which production keeps working after every package.
 - Until the last package, today's runner still runs on macOS: an open deviation, fixed by pull request #2019 for its first cause and removed by the packages.
-- The guard `tests/platform/test_runner_only_hosts_vms.py` lists the new row of part D and the rule texts; its list of LaunchDaemons shrinks to the launcher with package ML-12.
+- The guard `tests/platform/test_runner_only_hosts_vms.py` lists the new row of part D and the rule texts; its list of LaunchDaemons shrinks to the launcher, and the update service of the amendment of 2026-12-25 while it is needed, with package ML-12.

@@ -4,7 +4,8 @@ The rule is the owner's and has no exceptions. This test keeps three things from
 
 - **the rule itself**: `KONZEPT.md`, `AGENTS.md`, `CONTRIBUTING.md` and `REVIEW.md` state it, and the runbooks an
   operator follows on a device name it (`RULE_TEXTS`);
-- **what is installed on a device**: every LaunchDaemon the runner code names is in `SERVICES`;
+- **what is installed on a device**: every LaunchDaemon the runner code or the update of a device names is
+  in `SERVICES`;
 - **what contradicts the rule**: every row on E-62, E-76, E-78 and E-79 among the open deviations of KONZEPT part D is
   in `DEVIATIONS`, so nobody records a new exception.
 
@@ -25,6 +26,7 @@ from tests.platform import doc_rows
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KONZEPT = REPO_ROOT / "docs" / "platform" / "KONZEPT.md"
 RUNNER = REPO_ROOT / "src" / "agent_runner"
+UPDATES = [REPO_ROOT / "scripts" / "release" / name for name in ("runner_update.py", "self_update.py")]
 
 # What each file must say, with every run of blanks and line breaks read as one space.
 RULE_TEXTS = {
@@ -54,6 +56,8 @@ RULE_TEXTS = {
         "After a VM ended the device is as it was before the VM started",
         "it never grows with the number of VMs that ran",
         "Only the software that hosting a Lima VM needs is installed; everything else is uninstalled.",
+        "**Das Update der eigenen Runner-Software (Auftraggeber, 2026-12-25).**",
+        "Builds, Tests, Sessions und jede andere Arbeit bleiben ausgeschlossen",
     ),
     "AGENTS.md": (
         "**Runner devices are plain, interchangeable VM hosts**",
@@ -104,6 +108,8 @@ SERVICES = frozenset(
         "swiss.dfx.agent-runner.maintenance",
         "swiss.dfx.agent-runner.pf",
         "swiss.dfx.agent-ci",
+        # The owner's order of 2026-12-25 (E-96 point 5): the device installs its approved release by itself.
+        "swiss.dfx.agent-runner.update",
     }
 )
 SERVICE_RE = re.compile(r"\bswiss\.dfx\.[a-z0-9-]+(?:\.[a-z0-9-]+)*")
@@ -156,7 +162,7 @@ def test_the_rule_is_stated(relative: str) -> None:
 
 
 def test_a_device_has_no_further_service() -> None:
-    sources = {str(path): path.read_text("utf-8") for path in sorted(RUNNER.rglob("*.py"))}
+    sources = {str(path): path.read_text("utf-8") for path in [*RUNNER.rglob("*.py"), *UPDATES]}
     assert services(sources) == SERVICES
 
 

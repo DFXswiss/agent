@@ -1,4 +1,4 @@
-"""A GitHub double for the pull reader (ADR-1137 sections 2 and 3): the App's token exchange and the two GraphQL
+"""A GitHub double for the pull reader (ADR-1137 sections 2 and 3): the App's token exchange and the GraphQL
 queries of `agent_hub.pulls.graphql`, answered in GitHub's current forms from an in-memory state.
 
 The state holds repositories by `owner/name` with their facts, listed branches (head, CI rollup, check contexts),
@@ -11,6 +11,7 @@ No name of a private repository: every repository and person here is invented.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -25,6 +26,12 @@ INSTALLATION = 77
 
 def iso(at: datetime) -> str:
     return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def blob_id(text: str) -> str:
+    """The Git blob ID of a text file."""
+    data = text.encode()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def check_run(
@@ -157,6 +164,12 @@ class FakeRepo:
     guard: str | None = json.dumps({"one_review_authors": ["dev-one"]})
     branches: dict[str, FakeBranch] = field(default_factory=dict)
     pulls: dict[int, FakePull] = field(default_factory=dict)
+    files: dict[tuple[str, str], str] = field(default_factory=dict)
+    """The text files the reader asks for (ADR-2784), by branch and path."""
+    truncated: set[str] = field(default_factory=set)
+    """The blob IDs whose text GitHub cuts."""
+    binary: set[str] = field(default_factory=set)
+    """The blob IDs GitHub answers without a text."""
 
 
 @dataclass
@@ -167,6 +180,8 @@ class GitHub:
     errors: dict[str, str] = field(default_factory=dict)
     answers: list[httpx.Response] = field(default_factory=list)
     queries: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    part_errors: list[dict[str, Any]] = field(default_factory=list)
+    """Errors of parts of the reconciliation, which GitHub answers beside its data."""
     remaining: int = 4990
     reset_at: str = "2026-11-21T13:00:00Z"
     page: int = 100
@@ -181,7 +196,7 @@ class GitHub:
                 return token_answer(expires_at="2026-11-30T13:00:00Z", permissions=asked["permissions"])
             return token_answer(expires_at="2026-11-30T13:00:00Z")
         body = json.loads(request.content)
-        operation = "reconcile" if body["query"].startswith("query Reconcile") else "pull"
+        operation = body["query"].removeprefix("query ").partition("(")[0].lower()
         self.queries.append((operation, body["variables"]))
         if self.answers:
             return self.answers.pop(0)
@@ -206,7 +221,8 @@ class GitHub:
                 },
             )
         repo = self.repos[full_name]
-        data = self._reconcile(repo, variables) if operation == "reconcile" else self._pull(repo, variables)
+        answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists}
+        data = answers[operation](repo, variables)
         if data is None:
             return httpx.Response(
                 200,
@@ -221,7 +237,8 @@ class GitHub:
                     ],
                 },
             )
-        return httpx.Response(200, json={"data": {"rateLimit": rate, "repository": data}})
+        errors = {"errors": self.part_errors} if self.part_errors and operation == "reconcile" else {}
+        return httpx.Response(200, json={"data": {"rateLimit": rate, "repository": data}, **errors})
 
     def _reconcile(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
         open_pulls = [pull for pull in repo.pulls.values() if pull.state == "OPEN"]
@@ -239,10 +256,27 @@ class GitHub:
                 name = variables[f"branch{index}"].removeprefix("refs/heads/")
                 data[f"branch{index}"] = self._ref(repo.branches.get(name))
                 index += 1
+            index = 0
+            while f"list{index}" in variables:
+                branch, _, path = variables[f"list{index}"].removeprefix("refs/heads/").partition(":")
+                text = repo.files.get((branch, path))
+                data[f"list{index}"] = None if text is None else {"oid": blob_id(text)}
+                index += 1
         if variables["guard"]:
             assert variables["guardPath"] == "HEAD:.github/pr-guard.json"
             data["guardFile"] = None if repo.guard is None else {"text": repo.guard}
         return data
+
+    @staticmethod
+    def _lists(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        held = {blob_id(text): text for text in repo.files.values()}
+        return {
+            name: {"isTruncated": sha in repo.truncated, "text": None if sha in repo.binary else held[sha]}
+            if sha in held
+            else None
+            for name, sha in variables.items()
+            if name.startswith("list")
+        }
 
     @staticmethod
     def _ref(branch: FakeBranch | None) -> dict[str, Any] | None:
