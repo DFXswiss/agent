@@ -34,6 +34,7 @@
   "dnd.refused.transition": "{task} was not moved: the workflow has no move to {target}.",
   "dnd.refused.condition": "{task} was not moved to {target}: it first needs {conditions}.",
   "dnd.refused.hierarchy": "{task} was not moved: the move would break the hierarchy of its parent and children.",
+  "dnd.refused.rank": "{task} was not moved: other moves kept its place in the order busy. Try again in a moment.",
   "dnd.refused.conflict": "{task} was not moved: it changed meanwhile. Look at it again and try once more.",
   "dnd.refused.forbidden": "{task} was not moved: you may not change it.",
   "dnd.refused.not_found": "{task} was not moved: it no longer exists or you can no longer read it.",

@@ -213,11 +213,21 @@ For a change of the web client each of these is a defect:
   Exception by the owner's decision of 2026-12-11: "My
   subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796
   section 8 point 6, `C2_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
-- A list on a landing page shows more than 10 items, or shows 10 of more without the link "Show all {n}" (C3), or a
-  landing page does not open with its summary of at most six figures (C14).
+- A list on a page that shows anything else as well has more than 10 entries, or loads more than these from the Agent API (C3).
+  The same holds for a list with more entries that lacks the one link "Show all {n}" with the total to a page of its own, or whose link loses the chosen filters.
+  Only two views have no limit of 10: a page whose single purpose is one list, and a conversation.
+  A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
+  A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
+  The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
+- A control brings further entries of a list, such as "50 more entries – show", "Load more", "Load all" or "Search further", or a list page has numbered pages (C4).
+  A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document ([06-web.md section 12.4](docs/platform/spec/06-web.md#124-lists-and-time)).
+  "Try again" beside the error of a failed read is no such control.
+- Each violation of the two points above blocks the merge: it is a finding of the class `merge_blocker` with the harm `rule`.
+- A landing page does not open with its summary of at most six figures (C14).
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
-  While the feature `pulls_one_page` is on, the owner's order of 2026-12-21 makes `/o/:org/pulls` the one complete page of the pull requests, a page that shows everything with `data-calm-page="full-list"` and its long lists windowed (ADR-796 section 11, ADR-1516 section 9); that is no defect.
+  While the feature `pulls_one_page` is on, `/o/:org/pulls` holds every view of the pull requests and may be higher than C2 allows (ADR-796 sections 11 and 12, ADR-1516 sections 9 and 12); that is no defect.
+  Its lists have no exception to C3: each has at most 10 entries there and a list page of its own, and a whole or windowed list on that page is a defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
@@ -259,6 +269,9 @@ For a change of the web client each of these is a defect:
 Not a defect: a route that is on the allow-list with its work package and that the change does not touch
 ([calm-pages-work-packages.md](docs/platform/calm-pages-work-packages.md)); a change to such a route that does not make
 it worse against any criterion.
+The web client is brought to the limit of 10 entries and to loading while scrolling area by area.
+Until the guard's list of open places is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+The guard's list of open places only shrinks; an entry added to it is a defect.
 
 ## The hub does not delete (E-66)
 

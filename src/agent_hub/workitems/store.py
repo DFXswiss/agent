@@ -113,8 +113,9 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    rows of `agent_hub.sessions.taskstate` (module docstring), so no writer waits for the audit lock while it holds a
    task's row.
 
-A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
-sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
+A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows: the
+sprint's row, then the global audit lock and the rows of the tasks it moves in the order of their IDs, as in 4): the
+fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
 (`lock_keys`, before its reads and its audit row), a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves) and a step of the job `workitems.follow` (`agent_hub.workitems.follow.step`: 1 and 2, then the
