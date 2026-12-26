@@ -123,8 +123,8 @@ def test_the_measured_room_decides_and_the_real_floor_holds() -> None:
     tight = compute(
         physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=10 * VM
     )
-    assert (tight.room_now_mib, tight.room_mib, tight.slots_free, tight.slots_free_now) == (0, 2 * VM, 2, 0)
-    # the free slots say only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
+    assert (tight.room_now_mib, tight.room_mib, tight.slots_free) == (0, 2 * VM, 2)
+    # the room says only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
     assert "cpu_short" not in inspect.signature(compute).parameters
     assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, 10 * VM)
     # measured, stopping idle work VMs frees what the host really uses, not their configured size: idle VMs that use
@@ -434,15 +434,15 @@ def test_the_budget_alone_gives_the_slots_and_other_areas_hold_slots_and_memory(
     assert capacity.Usage() == capacity.NO_USAGE
 
 
-def test_yielding_usage_takes_no_slot_of_a_workgroup_vm() -> None:
-    """ADR-059 addendum 4: work VMs that give way on demand leave `slots_free` alone; `slots_free_now` counts them."""
+def test_yielding_usage_takes_no_room_of_a_workgroup_vm() -> None:
+    """ADR-059 addendum 4: work VMs that give way on demand leave `room_mib` alone; `room_now_mib` counts them."""
     host = 32768 + 4 * VM
     work = capacity.Usage(vms=3, memory_mib=3 * 8192, yielding_vms=2, yielding_mib=2 * 8192)  # one run VM is firm
     found = compute(physical_mib=host, reserve_mib=32768, vm_memory_mib=8192, vms=[("running", 8192)], other=work)
-    assert (found.slots_free, found.slots_yielding, found.slots_free_now) == (2, 2, 0)
+    assert (found.room_mib, found.room_now_mib) == (2 * VM, 0)
     assert (found.used_mib, found.other_vms) == (4 * VM, 3)
     full = compute(physical_mib=host, reserve_mib=32768, vm_memory_mib=8192, vms=[("running", 8192)] * 4, other=work)
-    assert (full.slots_free, full.slots_free_now) == (0, 0)
+    assert (full.room_mib, full.room_now_mib) == (0, 0)
     assert capacity.Usage(1, 2, 1, 2) + capacity.Usage(3, 4) == capacity.Usage(4, 6, 1, 2)
 
 
