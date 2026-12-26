@@ -9,7 +9,7 @@
 import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { controlSession, type ControlAction, sendPromptEvent } from '../../../core/chat/actions';
 import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
-import { sendable, sendErrorCode } from '../../../core/tasks/send';
+import { isReviewRunning, sendable, sendErrorCode } from '../../../core/tasks/send';
 import { formatNumber } from '../../../core/i18n';
 import { workManagementOn } from '../../../core/work/features';
 import { MENTION_MAX, mentionedIn, postMentions } from '../../../core/work/watchers';
@@ -137,7 +137,8 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
         void tell(sent.eventId, users, null);
       }
     } catch (thrown) {
-      setFailure({ key: 'task.chat.send.failed', code: sendErrorCode(thrown) });
+      const key = isReviewRunning(thrown) ? 'task.review_running' : 'task.chat.send.failed';
+      setFailure({ key, code: sendErrorCode(thrown) });
     }
     setSending(false);
   };

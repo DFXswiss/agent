@@ -130,6 +130,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // request page (the person's two approval keys are `SHARED`), and the one release action of a release pull request,
   // on that pull request's page only
   ReleaseSections: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  // docs/a38.md, "Stage 3": the release review and the security review of a release, on that pull request's page only
+  ReleaseReviews: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // ADR-849 section 4: the deploy targets of a workgroup, in its settings only
   DeployTargetsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request

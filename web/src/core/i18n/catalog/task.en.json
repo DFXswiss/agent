@@ -56,6 +56,7 @@
   "chat.offline": "Offline",
   "chat.send.shortcut": "Ctrl+Enter to send",
   "chat.send.failed": "Not sent: {reason}",
+  "review_running": "This task is a review of a release that is still running. Until it ends, it takes no messages, whiteboard entries, to-dos or working modes.",
   "chat.stop": "Stop",
   "chat.more": "Session",
   "chat.end": "End session",

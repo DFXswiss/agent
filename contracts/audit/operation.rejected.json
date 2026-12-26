@@ -107,9 +107,11 @@
         "not_release",
         "stale_head",
         "not_preparer",
+        "record_required",
+        "not_started",
         "release_recorded"
       ],
-      "description": "github.comment rejected params_invalid by check H3f (release) while the hub's switches pull_records and pull_records_release are on (docs/platform/pull-request-records.md, kind release): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+      "description": "github.comment rejected params_invalid by check H3f (release) while the hub's switches pull_records and pull_records_release are on, and of the task of a started review always (docs/platform/pull-request-records.md, 'How a release is recorded'): the reason, not_preparer only of an earlier hub; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     },
     "review_ended": {
       "type": "boolean",

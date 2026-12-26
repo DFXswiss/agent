@@ -2896,6 +2896,9 @@
   "src/agent_hub/release/review.py": {
    "MAX_WRITES": "retry"
   },
+  "src/agent_hub/release/review_page.py": {
+   "START_IN_MAX": "answer"
+  },
   "src/agent_hub/release/text.py": {
    "MAX_BYTES": "size",
    "MAX_VALIDITY": "time",
@@ -4377,6 +4380,7 @@
   "contracts/api/tasks-create.request.json": {
    "/properties/events/maxItems": "answer",
    "/properties/modes/maxItems": "answer",
+   "/properties/release_review/properties/number/maximum": "integer",
    "/properties/todos/maxItems": "answer"
   },
   "contracts/api/tasks-create.response.json": {
@@ -5995,6 +5999,10 @@
    "/properties/count/maximum": "integer",
    "/properties/pull/maximum": "integer"
   },
+  "contracts/audit/pr.release_review_run.json": {
+   "/properties/findings/anyOf/0/maximum": "integer",
+   "/properties/pull/maximum": "integer"
+  },
   "contracts/audit/pr.release_exception.json": {
    "/properties/count/maximum": "integer",
    "/properties/part/maximum": "integer",
@@ -6122,6 +6130,12 @@
   },
   "contracts/api/org-github-entries.response.json": {
    "/properties/entries/maxItems": "page"
+  },
+  "contracts/api/org-release-reviews.response.json": {
+   "/properties/number/maximum": "integer",
+   "/properties/reviews/items/properties/findings/anyOf/0/maximum": "integer",
+   "/properties/reviews/maxItems": "answer",
+   "/properties/start_in/maxItems": "answer"
   },
   "contracts/api/org-repairs.response.json": {
    "/properties/repairs/maxItems": "page"

@@ -10445,6 +10445,25 @@
       "owner": "ADR-2778"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/release-reviews",
+      "name": "org-release-reviews",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-release-reviews.request.json",
+      "response": "api/org-release-reviews.response.json",
+      "read_resource": "org.release_reviews",
+      "streaming": false,
+      "owner": "RELEASE-REVIEWS"
+    },
+    {
       "method": "POST",
       "path": "/v1/tasks/{task}/todos",
       "name": "task-todo-post",

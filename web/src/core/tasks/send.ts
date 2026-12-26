@@ -46,6 +46,7 @@ import { buildBatch } from '../log/rotation';
 import { epochKey, ORG, type OrgState, WG } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { HubError } from '../net/signedFetch';
+import type { ReleaseType } from '../records/model';
 import { isRecord } from '../registry';
 import { isAttentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
@@ -92,6 +93,14 @@ export function sendErrorCode(error: unknown): string {
   if (error instanceof SendError || error instanceof HubError || error instanceof CryptoError) return error.code;
   return 'unavailable';
 }
+
+/** Whether the hub refused to write into a task because it is a review of a release that still runs (`409 conflict`,
+ *  docs/platform/pull-request-records.md): the catalog text of the code says nothing of it. */
+export const isReviewRunning = (error: unknown): boolean =>
+  error instanceof HubError &&
+  error.code === 'conflict' &&
+  isRecord(error.detail) &&
+  error.detail.reason === 'release_review_running';
 
 /**
  * Whether a `POST /v1/tasks` that failed may have created its task - its answer was lost, so the request is kept and
@@ -216,6 +225,18 @@ export interface TaskAnalysis {
   readonly until: string;
 }
 
+/** The plaintext `release_review` of `POST /v1/tasks`: the pull request, the kind of review and the commits the hub
+ *  named for it; `builds_on` is the task of the earlier run. */
+export interface TaskReleaseReview {
+  readonly repo: string;
+  readonly number: number;
+  readonly type: ReleaseType;
+  readonly head_sha: string;
+  readonly base_sha: string;
+  readonly from_sha: string | null;
+  readonly builds_on: string | null;
+}
+
 /** A task ready to send; keep it to retry with the same IDs. */
 export interface PreparedTask {
   readonly org: string;
@@ -253,6 +274,8 @@ export interface PreparedTask {
     /** The release request whose canary the task is (ADR-1821 section 13, `core/release/canary.ts`); absent for every
      *  other task. */
     readonly release_request?: string;
+    /** The review of a release the task is (`core/release/reviewStart.ts`); absent for every other task. */
+    readonly release_review?: TaskReleaseReview;
     /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
      *  has `task_todos` on); absent without a list. */
     readonly todos?: readonly unknown[];
@@ -280,6 +303,7 @@ export async function prepareTask(
     /** Program, family and access kind chosen in the composer (ADR-1027); the model stays `modelId`. */
     readonly agent?: AgentTriple;
     readonly releaseRequest?: string;
+    readonly releaseReview?: TaskReleaseReview;
   },
 ): Promise<PreparedTask> {
   const { userId, log } = writer(context.store, input.org);
@@ -312,6 +336,7 @@ export async function prepareTask(
         access_kind: input.agent.access_kind,
       }),
       ...(input.releaseRequest !== undefined && { release_request: input.releaseRequest }),
+      ...(input.releaseReview !== undefined && { release_review: input.releaseReview }),
     },
   };
 }

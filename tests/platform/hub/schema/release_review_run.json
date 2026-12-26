@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["type", "text"],
+    ["base", "text"],
+    ["base_sha", "text"],
+    ["head_sha", "text"],
+    ["from_sha", "text"],
+    ["builds_on", "uuid"],
+    ["person_id", "uuid"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["findings", "smallint"],
+    ["record_id", "uuid"],
+    ["closing", "boolean"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["task_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "plaintext_allowed": ["repo_id"],
+  "notes": {
+    "columns": [
+      "a release or security review of a release pull request a person started (migration 20261226105959_release_review_run)"
+    ],
+    "primary_key": [
+      "a task is at most one review (migration 20261226105959_release_review_run)"
+    ],
+    "writer": [
+      "gets its result or its end once and then the closing of its replaced task, never deleted (E-66, migration 20261226105959_release_review_run)"
+    ]
+  }
+}

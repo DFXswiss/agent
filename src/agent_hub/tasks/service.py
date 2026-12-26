@@ -114,7 +114,7 @@ from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.records import store as todo_store
-from agent_hub.release import canary
+from agent_hub.release import canary, review_page
 from agent_hub.scheduler.core import (
     AFTER_ANSWER,
     CATEGORIES,
@@ -268,6 +268,8 @@ class Given:
     none repeats a task whose model came from its workgroup's default as well."""
     release_request: str | None = None
     """The release request whose canary the task is (ADR-1821 section 13): a repetition names the same."""
+    release_review: review_page.Asked | None = None
+    """The review of a release the task is (`agent_hub.release.review_page`): a repetition names the same."""
 
 
 def _same_combination(
@@ -343,6 +345,7 @@ def _replayed_create(
     if (
         hosted.is_hosted_task(connection, task_id) != given.orchestrator
         or canary.request_of(connection, task_id) != given.release_request
+        or review_page.asked_of(connection, task_id) != given.release_review
     ):
         raise HubError("id_conflict")
     if _was_imported(connection, task_id) != given.imported or (
@@ -373,18 +376,32 @@ def _replayed_create(
     }
 
 
-def _choose_modes(
+def _start_review_and_modes(
     context: HubContext,
     connection: Connection,
+    asked: review_page.Asked | None,
     *,
     principal: Principal | None,
     user: UUID,
     task: TaskRow,
     modes: Sequence[str],
+    now: datetime,
     effects: Effects,
 ) -> None:
-    """The working modes chosen with a new task: only what the person names, nothing by default (ADR-098 section 2);
-    a captured task keeps them for its first start (ADR-107)."""
+    """The review of a release the new task is (`review_page.start`, nothing for every other task), and the working
+    modes chosen with it, which a review never has (`_check_review`): only what the person names, nothing by default
+    (ADR-098 section 2); a captured task keeps them for its first start (ADR-107)."""
+    review_page.start(
+        connection,
+        asked,
+        user=user,
+        org=task.org_id,
+        wg=task.wg_id,
+        task=task.id,
+        now=now,
+        switches=context.config.features,
+        effects=effects,
+    )
     if modes:
         choose(
             context,
@@ -575,6 +592,49 @@ def _canary_of(
     return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
 
 
+def _check_review(
+    principal: Principal | None, given: Given, *, captured: bool, handling: str, modes: bool, todos: bool
+) -> None:
+    """The form of a task that is a review of a release (`review_page`), nothing for every other one: an ordinary task
+    with its prompt like a canary (`_canary_of`), which is no canary itself and takes no working mode, whose driver
+    would write into it, no to-dos, whose texts its session reads, and no orchestrator session, when the request names
+    one; without a name it is handled by one session (`400 request_invalid` with the pointer). Only a
+    person's own click starts one: every agent - of a platform session, the hosted orchestrator, one connected by a
+    person - is refused (`403 mode_needs_instruction`)."""
+    if given.release_review is None:
+        return
+    special = given.start or given.analysis is not None or given.orchestrator or given.release_request is not None
+    refused = {
+        "/release_review": captured or special,
+        "/placement": given.requested is not None and not isinstance(given.requested, str),
+        "/handling": handling == handling_settings.ORCHESTRATOR,
+        "/modes": modes,
+        "/todos": todos,
+    }
+    pointers = [pointer for pointer, holds in refused.items() if holds]
+    if pointers:
+        raise HubError("request_invalid", detail={"pointers": pointers})
+    if principal is None or principal.kind == "agent":
+        raise HubError("mode_needs_instruction")
+
+
+def _release_of(
+    connection: Connection,
+    principal: Principal | None,
+    wg_id: UUID,
+    given: Given,
+    *,
+    captured: bool,
+    handling: str,
+    modes: bool,
+    todos: bool,
+) -> UUID | None:
+    """What the new task has to do with a release: the request it is the canary of (`_canary_of`), after the form of
+    a review (`_check_review`); None for every other task."""
+    _check_review(principal, given, captured=captured, handling=handling, modes=modes, todos=todos)
+    return _canary_of(connection, principal, wg_id, given, captured=captured, handling=handling)
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -597,6 +657,7 @@ def create_task(
     combination: pinning.Requested = pinning.NONE,
     todos: Sequence[dict[str, Any]] = (),
     release_request: str | None = None,
+    release_review: review_page.Asked | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -628,7 +689,9 @@ def create_task(
     `text_event_id` the text's event); an ID of an existing to-do is
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
     `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
-    `_canary_of`) and waits without a device."""
+    `_canary_of`) and waits without a device. `release_review`: the task is this review of a release pull request
+    (`_check_review`, `_start_review_and_modes`), placed like every task, without a working mode,
+    to-dos or a link of the pull request."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -643,6 +706,7 @@ def create_task(
         handling=handling,
         combination=combination,
         release_request=release_request,
+        release_review=release_review,
     )
     actor = Actor("user", user)
     switches = context.config.features
@@ -672,7 +736,13 @@ def create_task(
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
         org_id, stored_handling = _org_handling(
-            connection, wg_id, named, captured=captured, special=orchestrator or analysis is not None, switches=switches
+            connection,
+            wg_id,
+            named,
+            captured=captured,
+            # a review of a release is one session's work, whatever the organization preselects
+            special=orchestrator or analysis is not None or release_review is not None,
+            switches=switches,
         )
         pinned, model_id = _pin_for_new_task(
             context,
@@ -692,7 +762,16 @@ def create_task(
         )
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
-        release = _canary_of(connection, principal, wg_id, given, captured=captured, handling=stored_handling)
+        release = _release_of(
+            connection,
+            principal,
+            wg_id,
+            given,
+            captured=captured,
+            handling=stored_handling,
+            modes=bool(modes),
+            todos=bool(todos),
+        )
         stored = append_events(
             connection,
             [*events, *todos],
@@ -789,8 +868,17 @@ def create_task(
         canary.attach(connection, release, task_id, org=org_id, wg=wg_id, user=user, now=now)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
-        _choose_modes(
-            context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
+        # after `append_events`, so the audit lock comes before the pull request's row
+        _start_review_and_modes(
+            context,
+            connection,
+            release_review,
+            principal=principal,
+            user=user,
+            task=task,
+            modes=modes,
+            now=now,
+            effects=outcome.effects,
         )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)

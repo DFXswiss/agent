@@ -378,7 +378,7 @@
           ]
         },
         "release_record": {
-          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switches pull_records and pull_records_release are on, also on a repetition: accepted - the hub stored the release record in the transaction that accepted the registration, and post says whether the device still posts the comment (true while records_decide is off; false while it is on: the record alone counts and the device posts nothing); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
+          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switches pull_records and pull_records_release are on, also on a repetition: accepted - the hub stored the release record as the result of the review a person started with the session's task, in the transaction that accepted the registration, and post is false: the device posts nothing (true only on a repetition of a registration of an earlier hub); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
           "oneOf": [
             {
               "type": "object",
@@ -676,7 +676,7 @@
         },
         "release_record": {
           "type": "object",
-          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_synced (a listed coordinated core repository whose pull request the hub keeps no row of yet while the record alone counts: repeat the comment once the hub has read it), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_preparer (the session's task has no link of the pull request) or release_recorded (a release record of the same type exists for the head); nothing was stored and nothing was posted",
+          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_synced (a listed coordinated core repository whose pull request the hub keeps no row of yet while the record alone counts: repeat the comment once the hub has read it), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_started (no person started this review with the session's task, or another repository, pull request, head or type, or the session is not its main session), record_required (the task is a review a person started and the comment names no release_record: the text of a review is never posted; also in a registration without release_record, and whatever the switches say) or release_recorded (the review has its result already or was ended); not_preparer only on a repetition of a registration of an earlier hub; nothing was stored and nothing was posted",
           "properties": {
             "refused": {
               "type": "string",
@@ -686,6 +686,8 @@
                 "not_release",
                 "stale_head",
                 "not_preparer",
+                "record_required",
+                "not_started",
                 "release_recorded"
               ]
             }

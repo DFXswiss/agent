@@ -155,7 +155,7 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
 
 TRUNCATED_WITH = {
     "core_pull_open_snapshot": ("core_pull_open_person",),
-    "pull_record": ("pull_finding", "task_todo_item", "core_review"),
+    "pull_record": ("pull_finding", "task_todo_item", "core_review", "release_review_run"),
 }
 """An append-only table others reference: PostgreSQL refuses its TRUNCATE for the foreign key before any trigger runs,
 so the TRUNCATE names the referencing tables too, after it - the table's own truncate guard fires first."""

@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-release-reviews.response.json",
+  "title": "GET /v1/orgs/{org}/release-reviews response",
+  "description": "The release review and the security review of the release pull request staging -> main (pull-request-records.md, 'How a release is recorded'; 03-api.md section 4.6): their state at the present head and what a person's start reviews next. POST /v1/tasks with release_review starts one and names exactly these values. Everything is the hub's own; nothing asks GitHub.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
+      "description": "the repository in lower case"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "open": {
+      "type": "boolean"
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "base_sha": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the tip of main as the hub keeps it; null while it knows none"
+    },
+    "start_in": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "maxItems": 10,
+      "description": "the workgroups in which the caller may start a review: it may write them and has a live grant to merge this repository into main there"
+    },
+    "reviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "release_review",
+              "security_review"
+            ],
+            "description": "the kind of review; the first item is the release review, the second the security review"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "running",
+              "passed",
+              "failed",
+              "unfinished",
+              "outdated"
+            ],
+            "description": "the state for exactly head_sha of the answer: the newest review of the type at that head decides; without one the newest finished review of an older head is outdated, else not_started. passed and failed only by the release record its main session gave; unfinished: it has no result and its task is closed, its main session failed or was stopped, or nothing happened in it for 15 minutes; a person may start it again"
+          },
+          "can_start": {
+            "type": "boolean",
+            "description": "whether the state allows a start (every one but running and passed), the pull request is open, its head is known to be the repository's own (no fork's), base_sha is known and the hub takes release records; says nothing about the caller's grant (start_in)"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the blocking findings of the shown review, null without a result"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the shown review got its result, else when it was started; null when none is shown"
+          },
+          "head_sha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the head the shown review is of, an older one when outdated; null when none is shown"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "wg_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "id",
+                  "wg_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the task of the shown review, only when the caller reads its workgroup"
+          },
+          "record_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the release record that is its result (GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records), only when the caller reads that workgroup"
+          },
+          "from_sha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "where the range of the next review starts: base_sha, or for a security review the head of builds_on; null while base_sha is unknown"
+          },
+          "builds_on": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null unless the caller reads the workgroup of that review or may start one (start_in is not empty)"
+                  },
+                  "head_sha": {
+                    "type": "string",
+                    "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "head_sha"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the newest finished security review of the pull request at another head, on which the next one builds; always null for a release review"
+          }
+        },
+        "required": [
+          "type",
+          "state",
+          "can_start",
+          "findings",
+          "at",
+          "head_sha",
+          "task",
+          "record_id",
+          "from_sha",
+          "builds_on"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "open",
+    "head_sha",
+    "base_sha",
+    "start_in",
+    "reviews"
+  ],
+  "additionalProperties": false
+}

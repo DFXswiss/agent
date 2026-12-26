@@ -19,7 +19,7 @@
 //   `HEAD_RECORDS`, also when they lie beyond the first page); it has no state and no stored decision. Without the row
 //   the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
-//   position (`{record, findings}`).
+//   position (`{record, findings}`); `readRecord` takes only the record of the same answer.
 //
 // The to-dos (the contracts of DFXswiss/agent#2291, `contracts/api/task-todo*.json`; the task names the organization):
 // - `readTaskTodos`: `GET /v1/tasks/{task}/todos?after=` - the to-dos of a task by position, 50 a page, `after` the
@@ -107,11 +107,19 @@ async function recordRows(
 /** The records of a page by their clear facts only (the earlier heads show no text). */
 const plainRows = (records: readonly PullRecord[]): RecordRow[] => records.map((record) => ({ record, text: null }));
 
+/** The branches of a pull request, by their names. */
+export interface PullBranches {
+  readonly base: string;
+  readonly head: string;
+}
+
 /** The pull request as the records show it. */
 export interface PullView {
   readonly headSha: string;
   /** The state the hub keeps; null for a pull request outside the core repositories, whose row keeps none. */
   readonly state: 'open' | 'merged' | 'closed' | null;
+  /** The base and head branch of the hub's row; null when the answer names them not. */
+  readonly branches: PullBranches | null;
   /** Whether the view is of a pull request outside the core repositories (`readOutside`). */
   readonly outside: boolean;
   /** Whether the hub's answer carries the records at all (an older hub, or the records not served yet: false). */
@@ -157,6 +165,10 @@ export async function readPull(
   return {
     headSha: answer.head_sha,
     state: answer.state,
+    branches:
+      typeof answer.base === 'string' && typeof answer.head === 'string'
+        ? { base: answer.base, head: answer.head }
+        : null,
     outside: false,
     served,
     head: await recordRows(context, org, ref.repo, head, wgOf),
@@ -192,6 +204,7 @@ export async function readOutside(
   return {
     headSha: pull.head_sha,
     state: null,
+    branches: null,
     outside: true,
     served: true,
     head: await recordRows(context, org, ref.repo, records, wgOf),
@@ -220,10 +233,24 @@ export async function readRecords(
   return { rows: plainRows(answer.records), nextCursor: cursorOf(answer.next) };
 }
 
-/** The findings of one record in their order, at most 50 (module comment). */
-export async function readFindings(context: Pick<Client, 'client'>, org: string, record: string): Promise<Finding[]> {
+/** The answer of one record with its findings (`GET …/records/{record}/findings`), its record checked. */
+async function recordAnswer(
+  context: Pick<Client, 'client'>,
+  org: string,
+  record: string,
+): Promise<{ readonly record: PullRecord; readonly findings?: unknown }> {
   const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/records/${enc(record)}/findings`);
   if (!isRecord(answer) || !isPullRecord(answer.record) || answer.record.id !== record) return invalid();
+  return { record: answer.record, findings: answer.findings };
+}
+
+/** One record by its ID, for example the result of a release review (`core/release/reviews.ts`). */
+export const readRecord = async (context: Pick<Client, 'client'>, org: string, record: string): Promise<PullRecord> =>
+  (await recordAnswer(context, org, record)).record;
+
+/** The findings of one record in their order, at most 50 (module comment). */
+export async function readFindings(context: Pick<Client, 'client'>, org: string, record: string): Promise<Finding[]> {
+  const answer = await recordAnswer(context, org, record);
   if (!Array.isArray(answer.findings) || answer.findings.length > MAX_FINDINGS) return invalid();
   if (!answer.findings.every(isFinding) || answer.findings.some((finding) => finding.record_id !== record))
     return invalid();
@@ -366,8 +393,10 @@ export async function reopenTodo(context: Pick<Client, 'client'>, task: string, 
   return written(answer, task, todo);
 }
 
-/** The reasons of a refused to-do write that have words of their own (`records.reason.<reason>`). */
-export const TODO_REASONS = ['todo_state', 'todo_exists', 'open_todos_limit'] as const;
+/** The refusal of a to-do's text while the task is a running review of a release (`task.review_running`). */
+export const REVIEW_RUNNING = 'release_review_running';
+/** The reasons of a refused to-do write that have words of their own (`records.reason.<reason>`, or the above). */
+export const TODO_REASONS = ['todo_state', 'todo_exists', 'open_todos_limit', REVIEW_RUNNING] as const;
 
 /** The reason of a refusal the hub names (`detail.reason` of `409 conflict` or `413 quota_exceeded`), else null. */
 export function todoErrorReason(error: unknown): string | null {

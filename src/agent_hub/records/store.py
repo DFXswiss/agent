@@ -113,9 +113,9 @@ Review records (switch `pull_records`; while `records_decide` is off the review 
   activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
   migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their
   values.
-- `release_recorded`: whether a release record of a type exists at a head, one probe of `pull_record_release` (the
-  release record of `agent_hub.operations.release_records`; `insert_record` stores it with `INSERT_RELEASE`, `conflict`
-  with the reason `release_recorded` for a second one of the type and head).
+- A release record (`agent_hub.operations.release_records`) is the result of a review a person started; `insert_record`
+  stores it with `INSERT_RELEASE`, `conflict` with the reason `release_recorded` for a second one of the type, head and
+  task (`pull_record_release`).
 
 Pull requests outside the core repositories (switch `pull_records_all_repositories`, migration
 `20261223213000_pull_record_pull`)
@@ -199,11 +199,11 @@ INSERT_LOCAL_CI: LiteralString = (
 )
 """A local CI record; nothing for a second record of the same session and run at the head (`pull_record_local_ci`)."""
 INSERT_RELEASE: LiteralString = (
-    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, release_type) WHERE kind = 'release' DO NOTHING"
-    " RETURNING id"
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, release_type, task_id) WHERE kind = 'release'"
+    " DO NOTHING RETURNING id"
 )
-"""A release record; nothing for a second release record of the type and head (`pull_record_release`, migration
-`20261223201500_pull_record_release`)."""
+"""A release record; nothing for a second release record of the type, head and task (`pull_record_release`, migration
+`20261226105959_release_review_run`)."""
 INSERT_VISUAL: LiteralString = _INSERT_RECORD + " RETURNING id"
 """A visual review record; any number of them stand at a head, the newest of a reviewed head decides (no conflict
 clause, so no duplicate rule)."""
@@ -409,13 +409,7 @@ HEAD_RECORDS: LiteralString = (
 )
 """The review record of each run, the release record of each type and the newest record of every other kind at a
 head: at most eight rows, each the first of a range of `pull_record_head` (a review range holds at most its two runs,
-a release range at most its two types)."""
-RELEASE_RECORDED: LiteralString = (
-    "SELECT 1 FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s AND release_type = %s"
-    " AND kind = 'release'"
-)
-"""The release record of a type at a head, if any (`pull_record_release`, one probe): the check of a new release
-record (`agent_hub.operations.release_records`)."""
+a release range the reviews of its two types)."""
 HEAD_RECORDS_OUTSIDE: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.pull_id = %(repo)s"
@@ -1701,11 +1695,6 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     """The review record of `run` at `head` of a pull request (`REVIEW_RECORDED`), None without one."""
     row = connection.execute(REVIEW_RECORDED, (repo, number, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
-
-
-def release_recorded(connection: Any, repo: UUID, number: int, head: str, release_type: str) -> bool:
-    """Whether a release record of `release_type` exists at `head` of a pull request (`RELEASE_RECORDED`)."""
-    return connection.execute(RELEASE_RECORDED, (repo, number, head, release_type)).fetchone() is not None
 
 
 def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> ReviewFacts | None:

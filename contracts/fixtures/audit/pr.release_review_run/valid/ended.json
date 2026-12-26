@@ -1,0 +1,7 @@
+{
+  "event": "ended",
+  "pull": 2855,
+  "type": "release_review",
+  "reason": "session_idle",
+  "findings": null
+}

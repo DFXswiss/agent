@@ -600,7 +600,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_record": (
             "record",
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
-            " record per session and run at a head and one release record per type and head, append-only",
+            " record per session and run at a head and one release record per type, head and task, append-only",
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
@@ -859,6 +859,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
+        "release_review_run": ("entity", "at most one per task: the review of a release a person started"),
         "release_update": ("entity", "at most one per release request and platform device (ADR-1821 section 14)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (

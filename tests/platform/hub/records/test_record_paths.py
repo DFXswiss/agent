@@ -25,6 +25,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import notice_records, release_records, review_records
 from agent_hub.records import hub_records, store
+from agent_hub.release import review_runs
 from agent_runner.operations import checks, notice_record, release_record, review_record
 
 REPO = "invented-org/invented-core"
@@ -139,31 +140,51 @@ def release_facts() -> release_records.ReleaseFacts:
     return release_records.ReleaseFacts.model_validate(sent)
 
 
-@pytest.mark.parametrize(("switches", "outcome"), [(IN_ADDITION, "accepted"), (ALL, release_records.ALONE)])
-def test_a_release_accepted_is_the_complete_record_the_store_takes(switches: Switches, outcome: str) -> None:
-    rows = {
-        review_records.REPO: (REPO_ID,),
-        release_records.PULL: (HEAD, True, "staging", True),
-        store.RELEASE_RECORDED: None,
-    }
-    answers, connection = connected(rows)
-    decision = release_records.decide(
+def decided(connection: Any, switches: Switches) -> review_records.Decision:
+    """The hub's decision on the comment of a main session with the facts of `release_facts`."""
+    found = release_records.decide(
         connection,
         "github.comment",
         release_facts(),
         switches=switches,
         org=ORG,
-        wg=WG,
         task=TASK,
         session=SESSION,
+        main=True,
         now=NOW,
     )
-    assert decision is not None
-    assert (decision.reason, decision.accepted_as, review_records.refusal(decision)) == (None, outcome, None)
+    assert found is not None
+    return found
+
+
+@pytest.mark.parametrize("switches", [IN_ADDITION, ALL])
+def test_a_release_accepted_is_the_complete_record_the_store_takes(switches: Switches) -> None:
+    """The result of a review a person started with this task; its comment is never posted."""
+    row = (TASK, ORG, WG, REPO_ID, REPO, 7, "release_review", "main", HEAD, "running")
+    answers, connection = connected({review_runs._OF_TASK: row})
+    decision = decided(connection, switches)
+    assert (decision.reason, decision.accepted_as, review_records.refusal(decision)) == (
+        None,
+        release_records.ALONE,
+        None,
+    )
+    assert decision.run == review_runs.Run(*row)
     assert decision.record is not None
-    assert decision.record.release == store.Release("release_review", "pass", 0, "staging")
+    assert decision.record.release == store.Release("release_review", "pass", 0, "main")
     store.check(decision.record)  # the one check `insert_record` makes before it writes: it passes
-    assert answers.statements() == [review_records.REPO, release_records.PULL, store.RELEASE_RECORDED]
+    assert answers.statements() == [review_runs._OF_TASK]
+
+
+def test_a_release_record_of_a_task_nobody_started_a_review_with_is_refused() -> None:
+    rows = {review_runs._OF_TASK: None, review_records.REPO: (REPO_ID,), release_records.PULL: (HEAD, True)}
+    answers, connection = connected(rows)
+    decision = decided(connection, ALL)
+    assert (decision.reason, decision.record, review_records.refusal(decision)) == (
+        "not_started",
+        None,
+        ("rejected", review_records.CODE),
+    )
+    assert answers.statements() == list(rows)
 
 
 @pytest.mark.parametrize(
@@ -174,36 +195,15 @@ def test_a_release_accepted_is_the_complete_record_the_store_takes(switches: Swi
     ],
 )
 def test_a_release_of_a_pull_request_not_read_yet(switches: Switches, reason: str, refused: Any) -> None:
-    answers, connection = connected({review_records.REPO: (REPO_ID,), release_records.PULL: None})
-    decision = release_records.decide(
-        connection,
-        "github.comment",
-        release_facts(),
-        switches=switches,
-        org=ORG,
-        wg=WG,
-        task=TASK,
-        session=SESSION,
-        now=NOW,
-    )
-    assert decision is not None
+    rows = {review_runs._OF_TASK: None, review_records.REPO: (REPO_ID,), release_records.PULL: None}
+    answers, connection = connected(rows)
+    decision = decided(connection, switches)
     assert (decision.reason, decision.record, review_records.refusal(decision)) == (reason, None, refused)
-    assert answers.statements() == [review_records.REPO, release_records.PULL]
-    outside, elsewhere = connected({review_records.REPO: None})
-    found = release_records.decide(
-        elsewhere,
-        "github.comment",
-        release_facts(),
-        switches=switches,
-        org=ORG,
-        wg=WG,
-        task=TASK,
-        session=SESSION,
-        now=NOW,
-    )
-    assert found is not None
+    assert answers.statements() == list(rows)
+    outside, elsewhere = connected({review_runs._OF_TASK: None, review_records.REPO: None})
+    found = decided(elsewhere, switches)
     assert (found.reason, review_records.refusal(found)) == ("not_core", None)  # outside the core as before
-    assert outside.statements() == [review_records.REPO]
+    assert outside.statements() == [review_runs._OF_TASK, review_records.REPO]
 
 
 def visual_facts(**change: Any) -> review_records.VisualFacts:

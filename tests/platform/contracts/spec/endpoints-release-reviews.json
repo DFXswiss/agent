@@ -1,0 +1,19 @@
+{
+  "description": "The reviews of a release a person starts (03-api.md section 4.6; contracts/changes/RELEASE-REVIEWS.md): their state, with the membership of the organization.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/release-reviews",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

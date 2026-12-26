@@ -314,6 +314,16 @@ describe('the actions of a person', () => {
     fireEvent.click(screen.getByTestId('todos.add.submit'));
     await waitFor(() => expect(screen.getByTestId('todos.add.error')).toHaveAttribute('data-code', 'todo_exists'));
     expect(screen.getByTestId('todos.add.error')).toHaveTextContent('This to-do was added already');
+    // the hub refuses the text itself while the task is a running review of a release
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('conflict', 409, { reason: 'release_review_running' });
+    });
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    await waitFor(() =>
+      expect(screen.getByTestId('todos.add.error')).toHaveTextContent(
+        'This task is a review of a release that is still running.',
+      ),
+    );
   });
 
   it('marks a to-do done with the pull request named and the head the hub keeps', async () => {

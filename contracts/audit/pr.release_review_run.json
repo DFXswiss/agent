@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.release_review_run.json",
+  "title": "audit detail pr.release_review_run",
+  "description": "detail of audit rows with action pr.release_review_run: a review of a release pull request a person started (pull-request-records.md, 'How a release is recorded'): event started (the person is the actor), passed or failed (its release record is stored; the actor is the hub, the row names the session) or ended (a person started a new review in its place, the actor; reason why it counted as unfinished), pull the number of the pull request, type the kind of review, findings the count of its record, null without a result. The review's task is target_id (target_kind task). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "started",
+        "passed",
+        "failed",
+        "ended"
+      ]
+    },
+    "pull": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "release_review",
+        "security_review"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "task_closed",
+            "session_failed",
+            "session_stopped",
+            "session_idle"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "findings": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "event",
+    "pull",
+    "type",
+    "reason",
+    "findings"
+  ],
+  "additionalProperties": false
+}

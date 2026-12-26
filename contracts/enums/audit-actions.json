@@ -1490,6 +1490,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_review_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -2523,6 +2527,10 @@
     },
     {
       "action": "read.org.github_entries",
+      "group": "read"
+    },
+    {
+      "action": "read.org.release_reviews",
       "group": "read"
     },
     {

@@ -1,0 +1,24 @@
+{
+  "repo": "dfxswiss/agent",
+  "number": 2790,
+  "open": true,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "start_in": [
+    "01930002-0000-7000-8000-000000000002"
+  ],
+  "reviews": [
+    {
+      "type": "release_review",
+      "state": "not_started",
+      "can_start": true,
+      "findings": null,
+      "at": null,
+      "head_sha": null,
+      "task": null,
+      "record_id": null,
+      "from_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "builds_on": null
+    }
+  ]
+}

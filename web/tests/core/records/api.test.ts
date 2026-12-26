@@ -263,6 +263,10 @@ describe('readPull', () => {
     const view = await readPull(t.context, t.org, REF);
     expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/pulls/DFXswiss/agent/${NUMBER}`);
     expect(view).toMatchObject({ headSha: HEAD, state: 'open', served: false, head: [], counts: null, decision: null });
+    // the branches only when the row names both
+    expect(view.branches).toBeNull();
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ base: 'main', head: 'staging' }));
+    expect((await readPull(t.context, t.org, REF)).branches).toEqual({ base: 'main', head: 'staging' });
   });
 
   it('takes the answer of the contract fixture with records and counts (#2293)', async () => {
@@ -1085,6 +1089,9 @@ describe('the to-dos of a task', () => {
     expect(todoErrorReason(new HubError('conflict', 409, { reason: 'todo_exists' }))).toBe('todo_exists');
     expect(todoErrorReason(new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' }))).toBe(
       'open_todos_limit',
+    );
+    expect(todoErrorReason(new HubError('conflict', 409, { reason: 'release_review_running' }))).toBe(
+      'release_review_running',
     );
     expect(todoErrorReason(new HubError('conflict', 409, { reason: 'other' }))).toBeNull();
     expect(todoErrorReason(new Error('x'))).toBeNull();
