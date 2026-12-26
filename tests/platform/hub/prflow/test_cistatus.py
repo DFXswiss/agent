@@ -95,7 +95,7 @@ def _mirrored(owner: Connection) -> None:
     )
 
 
-def _run(  # noqa: PLR0913 - the fields of a mirrored run a case changes
+def _run(
     owner: Connection,
     run: int,
     status: str,
@@ -136,7 +136,8 @@ def _started(
 
 def _reviewed(owner: Connection, repo: UUID, result: str = "no_defect", *, head: str = HEAD) -> None:
     owner.execute(
-        "UPDATE hub.core_pull SET review1_result = %s, review1_on_head = true, review1_head_sha = %s WHERE repo_id = %s",
+        "UPDATE hub.core_pull SET review1_result = %s, review1_on_head = true, review1_head_sha = %s"
+        " WHERE repo_id = %s",
         (result, head, repo),
     )
     record_reviews(owner, repo, head=head, results=(result,))
@@ -502,9 +503,9 @@ def test_two_pull_requests_with_one_head_share_the_entry_of_the_lower_number(
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id, repo_id,"
-        " 8, title, author, draft, state, base, 'other', head_sha, now(), now(), class, counted, merge_ready, release,"
-        " now(), written_by FROM hub.core_pull",
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, 8, title, author, draft, state, base, 'other', head_sha, now(), now(), class, counted, merge_ready,"
+        " release, now(), written_by FROM hub.core_pull",
         (uuid7(),),
     )
     owner.execute(
@@ -540,9 +541,9 @@ def test_the_rate_limit_ends_the_pass_and_keeps_nothing(
 ) -> None:
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id, repo_id,"
-        " 6, title, author, draft, state, base, 'other', %s, now(), now(), class, counted, merge_ready, release,"
-        " now(), written_by FROM hub.core_pull",
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, 6, title, author, draft, state, base, 'other', %s, now(), now(), class, counted, merge_ready,"
+        " release, now(), written_by FROM hub.core_pull",
         (uuid7(), NEXT),
     )
     owner.execute(
