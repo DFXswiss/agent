@@ -560,6 +560,7 @@
       "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
       "LINK_PHASE_SECONDS": "transport",
+      "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SYNC_TIMEOUT": "transport",

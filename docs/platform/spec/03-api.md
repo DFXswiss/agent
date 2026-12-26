@@ -5727,6 +5727,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.
     **ML-19** (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): no request waits for that lock, it only tries it (`occupancy.try_lock`), since every writer of the audit chain holds it until its commit.
     A new ticket, a due `poll` and a `refuse` that do not get it answer `waiting` (kind `run`: `unplaced`) with `poll_after_ms`: the ticket has its place in the order, a refused grant is given back, and the hub judges the ticket right after the answer (`agent_hub.capacity.later`).
+    A final answer that judgement found (`impossible`) is delivered by the next poll, also while the lock is held again: within 3 s, and only while the ticket is as the judgement left it, else it is judged anew.
+    A run whose attempts are used up ends without a judgement; an answer `waiting` with `poll_after_ms` may carry the `held_back` of the ticket's last judgement.
     The runner asks again after that time instead of its usual interval; an older runner ignores the field and asks at its interval.
     While another writer holds either row, a `poll` or `refuse` that is judged in its request answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.

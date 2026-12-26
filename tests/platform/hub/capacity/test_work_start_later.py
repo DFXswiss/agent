@@ -24,6 +24,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.capacity import disk, later, starts
+from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import occupancy
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -370,27 +371,127 @@ def test_a_wait_ends_although_every_poll_meets_the_held_lock(scene: Moves, kind:
 # --- the worker ------------------------------------------------------------------------------------------------------
 
 
-def test_the_final_answer_reaches_the_runner(scene: Moves) -> None:
-    """The worker takes `impossible` back to its reason: the next poll judges the ticket and gets the answer itself."""
-    found = start(scene, "placed")
+def never_fits(scene: Moves, kind: str) -> Start:
+    """A start whose disk no device ever holds, judged by the worker: its row waits, due at once."""
+    found = start(scene, kind)
     scene.desk.online(scene.short, NEVER)
     scene.desk.online(scene.room, NEVER)
     with held(scene):
-        assert found.post().json() == LEFT
+        assert found.post().json() == left(kind)
     later.wait()
     assert found.row("closed_at, reason, retry_at") == (None, starts.DISK, scene.now())
+    return found
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_final_answer_reaches_the_runner(scene: Moves, kind: str) -> None:
+    """The worker takes `impossible` back to its reason: with a free lock the next poll judges the ticket itself."""
+    found = never_fits(scene, kind)
     answer = found.post().json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
     assert found.row("closed_at IS NOT NULL") == (True,)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_final_answer_is_delivered_although_the_next_poll_meets_the_held_lock_again(scene: Moves, kind: str) -> None:
+    """The same answer as with a free lock, and the ticket keeps what the judgement recorded."""
+    found = never_fits(scene, kind)
+    elsewhere = found.row("room_elsewhere")
+    with held(scene):
+        answer = found.post().json()
+        assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
+        assert "can ever hold" in answer["message"]
+        assert found.row("closed_at, reason, target") == (scene.now(), starts.DISK, None)
+        assert found.row("room_elsewhere") == elsewhere
+        assert found.post().json() == {"state": "closed"}
+    later.wait()
+
+
+def test_a_final_answer_older_than_a_judgement_stands_is_made_anew(scene: Moves) -> None:
+    """A device got room since: after `starts.RETRY` the kept answer is no word on the ticket any more."""
+    found = never_fits(scene, "placed")
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    with held(scene):
+        assert found.post().json() == LEFT
+        assert found.row("closed_at") == (None,)
+    later.wait()
+    assert found.post().json()["state"] == "placed"
+
+
+def test_a_final_answer_of_a_ticket_that_changed_since_is_never_delivered(scene: Moves) -> None:
+    """Another judgement or refusal of the ticket writes its retry time: the kept answer is not about that ticket."""
+    found = never_fits(scene, "work")
+    scene.desk.hub.clock.advance(1)
+    scene.desk.execute("UPDATE hub.work_start SET retry_at = %s", scene.now())
+    with held(scene):
+        assert found.post().json() == LEFT
+        assert found.row("closed_at") == (None,)
+    later.wait()
+    assert found.post().json()["state"] == starts.IMPOSSIBLE  # judged anew, the disk is as before
+
+
+@pytest.mark.parametrize("settled", [True, False])
+def test_a_run_with_used_up_attempts_ends_although_its_poll_meets_the_held_lock(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, settled: bool
+) -> None:
+    """Its attempts never come back, so its end needs no judgement; an attempt whose lease ran out and that no request
+    settled yet (`settled` False) counts as well."""
+    monkeypatch.setattr(runplace, "RUN_ATTEMPTS", 1)
+    found = start(scene, "run")
+    assert found.post().json()["state"] == "placed"
+    if settled:
+        scene.desk.execute("UPDATE hub.run_placement SET state = 'lost', reason = 'device_lost', ended_at = created_at")
+        waits_again = "UPDATE hub.work_start SET target = NULL, reason = 'refused', retry_at = %s"
+        scene.desk.execute(waits_again, scene.now())
+    else:
+        scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    with held(scene):
+        answer = found.post().json()
+        assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+        assert "could not be started on 1 devices" in answer["message"]
+    later.wait()
+    assert found.row("closed_at IS NOT NULL, target, reason") == (True, None, starts.REFUSED)
+    assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("lost",)]
+
+
+def test_a_placement_whose_lease_ran_out_is_settled_without_the_lock(scene: Moves) -> None:
+    """As the poll without the lock settles it; else its lapsed placement would hide every final answer."""
+    found = start(scene, "placed")
+    assert found.post().json()["state"] == "placed"
+    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    with held(scene):
+        assert found.post().json() == LEFT
+        assert scene.desk.rows("SELECT state FROM hub.work_placement") == [("lost",)]
+        assert found.row("target") == (None,)
+    later.wait()
+
+
+def test_a_wait_the_worker_judged_names_its_reason_at_the_next_poll_that_meets_the_lock(scene: Moves) -> None:
+    found = start(scene, "work")
+    _, other = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    assert Start(scene, "work", other, 2).post().json() == {"state": "grant"}
+    with held(scene):
+        assert found.post().json() == LEFT  # never judged yet
+    later.wait()
+    assert found.row("reason") == (starts.BUSY,)
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
+    with held(scene):
+        answer = found.post().json()
+        assert answer.pop("held_back")["reason"] == starts.BUSY
+        assert answer == LEFT
+    later.wait()
+
+
 def test_a_judgement_that_meets_a_held_row_is_tried_again(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
     found = start(scene, "work")
     task = scene.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", found.session)[0][0]
-    tried: list[bool] = []
+    tried: list[str | None] = []
     original = later._judged
 
-    def judged(entry: later.Entry) -> bool:
+    def judged(entry: later.Entry) -> Any:
         tried.append(original(entry))
         return tried[-1]
 
@@ -404,7 +505,8 @@ def test_a_judgement_that_meets_a_held_row_is_tried_again(scene: Moves, monkeypa
         while len(tried) < seen + 2 and time.monotonic() < deadline:  # tried with the lock free, the task held
             time.sleep(0.01)
     later.wait()
-    assert (tried[0], tried[-1]) == (False, True)
+    assert (tried[0], tried[-1]) == ("lock", None)
+    assert "row" in tried
     assert found.post().json() == {"state": "grant"}
 
 
@@ -481,9 +583,64 @@ def test_a_judgement_nobody_asks_for_any_more_is_given_up_and_a_poll_brings_it_b
     with caplog.at_level(logging.WARNING, "agent_hub.capacity"), held(scene):
         assert found.post().json() == LEFT
         later.wait()
-    assert [record.getMessage() for record in caplog.records] == ["work_start.judgement_left kind=work"]
+    assert [record.getMessage() for record in caplog.records] == ["work_start.judgement_left kind=work waited_s=0"]
     assert found.row("target, closed_at") == (None, None)
     assert found.post().json() == {"state": "grant"}
+
+
+def test_a_long_wait_is_logged_once_while_the_runner_goes_on_asking(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each poll renews the time the worker tries the ticket, never the time it waits: the log names the wait while the
+    lock is held, once, and the ticket is granted after it."""
+
+    def told() -> list[str]:  # the hub's other jobs may warn about the held lock as well
+        return [text for one in caplog.records if (text := one.getMessage()).startswith("work_start.")]
+
+    found = start(scene, "work")
+    monkeypatch.setattr(later, "GIVE_UP_S", 0.5)
+    with caplog.at_level(logging.WARNING, "agent_hub.capacity"):
+        with held(scene):
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                assert found.post().json() == LEFT
+                time.sleep(0.05)
+            assert told() == ["work_start.judgement_left kind=work waited_s=0"]
+        later.wait()
+    assert len(told()) == 1
+    assert found.session not in {str(key[1]) for key in later._waiting}
+    assert found.post().json() == {"state": "grant"}
+
+
+@pytest.mark.parametrize(("met", "order"), [("lock", "00001"), ("row", "01010")])
+def test_a_held_lock_never_puts_a_younger_ticket_first_and_a_held_row_does(
+    monkeypatch: pytest.MonkeyPatch, met: str, order: str
+) -> None:
+    """Three failed tries, an odd number: the older ticket is tried again first when it met the held lock, also when a
+    newer request of it came during the try; behind the younger one when it met a held row."""
+    context, device, session = cast(Any, None), uuid.uuid4(), uuid.uuid4()
+    monkeypatch.setattr(later, "_pending", OrderedDict())
+    monkeypatch.setattr(later, "_waiting", {})
+    monkeypatch.setattr(later, "_drain", {"drain": Future()})
+    monkeypatch.setattr(later, "PAUSE_S", 0.0)
+    tried: list[str] = []
+
+    def ask(ticket: str) -> None:
+        asked = starts.Request(session_id=session, ticket=ticket * 16, cpus=1, kind="work", action="poll")
+        later.queue(context, device, asked)
+
+    def judged(entry: later.Entry) -> str | None:
+        tried.append(entry.req.ticket[0])
+        if len(tried) == 1 and met == "lock":
+            ask("0")
+        return met if len(tried) <= 3 else None
+
+    monkeypatch.setattr(later, "_judged", judged)
+    ask("0")
+    ask("1")
+    later._drained()
+    assert "".join(tried) == order
+    assert not later._waiting
 
 
 def test_a_judgement_that_fails_never_stops_the_next(
@@ -524,15 +681,16 @@ def test_a_judgement_the_hub_refuses_is_over_and_one_of_a_closed_pool_too(scene:
     context = scene.desk.hub.app.state.hub
     until = time.monotonic()
     foreign = later.Entry(context, uuid.UUID(scene.room.id), found.request(), until)  # not the session's device
-    assert later._judged(foreign)
+    assert later._judged(foreign) is None
     closed = cast(Any, SimpleNamespace(pool=SimpleNamespace(closed=True)))
-    assert later._judged(later.Entry(closed, foreign.device, foreign.req, until))
+    assert later._judged(later.Entry(closed, foreign.device, foreign.req, until)) is None
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start") == [(0,)]
 
 
 def test_a_ticket_is_queued_once_and_a_refusal_is_never_replaced_by_a_poll(monkeypatch: pytest.MonkeyPatch) -> None:
     pending: OrderedDict[later.Key, later.Entry] = OrderedDict()
     monkeypatch.setattr(later, "_pending", pending)
+    monkeypatch.setattr(later, "_waiting", {})
     monkeypatch.setattr(later, "_drain", {"drain": Future()})  # a drain that takes nothing
     context, device, session = cast(Any, None), uuid.uuid4(), uuid.uuid4()
 
