@@ -25,7 +25,7 @@ hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
 
 hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
-hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
+hub/attention,2026-12-26T17:04:53Z,135.373,2,pass,
 
 hub/audit,2026-12-26T16:22:31Z,138.960,2,pass,
 
@@ -303,11 +303,11 @@ runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
 
 runner/doctor and enroll,2026-12-26T10:27:00Z,114.687,4,pass,
 
-runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
+runner/github,2026-12-26T17:08:10Z,118.628,2,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
-runner/github: app and connection,2026-12-26T16:00:08Z,241.299,2,fail,2027-01-09T00:00:00Z
+runner/github: app and connection,2026-12-26T17:09:26Z,133.013,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T10:29:57Z,161.411,4,pass,
 
@@ -331,9 +331,9 @@ runner/mac,2026-12-26T10:43:59Z,22.206,2,pass,
 
 runner/model,2026-12-24T21:11:46Z,191.826,1,pass,
 
-runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
+runner/modes and profiles,2026-12-26T17:12:11Z,58.781,2,pass,
 
-runner/operations,2026-12-26T09:54:44Z,44.633,2,pass,
+runner/operations,2026-12-26T17:12:55Z,148.288,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
@@ -377,7 +377,7 @@ runner/workvm: test runs and results,2026-12-24T21:44:54Z,66.979,4,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
-tool/attention and boards,2026-12-24T14:11:06Z,201.127,4,pass,
+tool/attention and boards,2026-12-26T17:14:27Z,84.426,2,pass,
 
 tool/basics,2026-12-26T14:28:02Z,40.834,2,pass,
 
@@ -387,21 +387,21 @@ tool/community and mail,2026-12-24T14:13:59Z,364.138,4,pass,
 
 tool/devices,2026-12-25T12:18:26Z,185.452,4,pass,
 
-tool/github,2026-12-26T14:02:52Z,205.841,2,pass,
+tool/github,2026-12-26T17:15:27Z,192.624,2,pass,
 
 tool/identity and keys,2026-12-26T14:34:46Z,98.291,2,pass,
 
 tool/pull requests,2026-12-26T09:30:01Z,145.096,4,pass,
 
-tool/sessions,2026-12-25T04:36:35Z,156.246,4,pass,
+tool/sessions,2026-12-26T17:17:21Z,167.533,2,pass,
 
-tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
+tool/setup,2026-12-26T17:19:05Z,160.943,2,pass,
 
 tool/subscriptions,2026-12-25T12:02:11Z,358.848,4,pass,
 
 tool/tasks,2026-12-25T04:38:13Z,122.001,4,pass,
 
-tool/telegram and vault,2026-12-24T14:06:05Z,399.683,4,pass,
+tool/telegram and vault,2026-12-26T17:20:44Z,156.549,2,pass,
 
 tool/work management,2026-12-25T03:09:26Z,142.057,4,pass,
 
