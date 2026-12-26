@@ -1,0 +1,178 @@
+// Shared parts of the overview page of a GitHub owner and its lists (ADR-2895): the addresses, the counts that link to
+// the rows they count, the age of a repository's facts, the state of a list in words and who repairs an entry.
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  type Entry,
+  type EntryFilter,
+  type ListBranch,
+  type ListFile,
+  type ListName,
+  type ReadFacts,
+  TESTS,
+} from '../../../core/github/owner';
+import { formatNumber } from '../../../core/i18n';
+import { StateLabel } from '../../calm/StateLabel';
+import { TimeLabel } from '../../calm/TimeLabel';
+import type { Tone } from '../../calm/tone';
+import { useI18n } from '../../i18n';
+import { repoPath } from '../repos/parts';
+
+export const LINK =
+  'text-blue-800 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+
+/** The words of a list in the keys of the catalog. */
+export const listKey = (list: ListName): 'tests' | 'times' => (list === TESTS ? 'tests' : 'times');
+
+/** The name of a repository without its owner. */
+export const bareName = (repo: string): string => repo.slice(repo.indexOf('/') + 1);
+
+export const ownerPath = (owner: string): string => `/github/${encodeURIComponent(owner)}`;
+
+export interface EntriesAddress {
+  /** The page of one list, or of the ignored entries of both. */
+  readonly page: ListName | 'ignored';
+  readonly org: string;
+  readonly repo?: string;
+  readonly branch?: ListBranch;
+  readonly state?: EntryFilter;
+}
+
+/** The address of the rows behind a figure; `org` is the organization the figure is of. */
+export function entriesPath(owner: string, { page, org, repo, branch, state }: EntriesAddress): string {
+  const params = new URLSearchParams();
+  if (state !== undefined) params.set('state', state);
+  if (repo !== undefined) params.set('repo', bareName(repo));
+  if (branch === 'staging') params.set('branch', branch);
+  params.set('org', org);
+  const name = page === 'ignored' ? page : page === TESTS ? 'tests' : 'endpoints';
+  return `${ownerPath(owner)}/${name}?${params.toString()}`;
+}
+
+/** A count in words, in the singular where the catalog has one (`<key>.one`). */
+export function useCount(): (key: string, count: number, one?: boolean) => string {
+  const { t, locale } = useI18n();
+  return (key, count, one = false) =>
+    one && count === 1 ? t(`${key}.one`) : t(key, { count: formatNumber(count, locale) });
+}
+
+const PROBLEMS = new Set(['never_read', 'stale', 'not_installed', 'forbidden', 'rate_limited']);
+
+/** When GitHub was read last, and in words why the facts are not current. */
+export function ReadAt({ facts, now }: { readonly facts: ReadFacts; readonly now: number }) {
+  const { t } = useI18n();
+  const { problem, readAt } = facts;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-600" data-testid="github-owner.read-at">
+      {problem !== null && (
+        <StateLabel
+          label={t(`github-owner.problem.${PROBLEMS.has(problem) ? problem : 'other'}`)}
+          tone="warn"
+          code={problem}
+          wrap
+          testId="github-owner.problem"
+        />
+      )}
+      {readAt !== null && (
+        <span className="inline-flex items-center gap-1">
+          {t('github-owner.read-at')} <TimeLabel at={Date.parse(readAt)} now={now} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+const FILE_TONE: Readonly<Record<string, Tone>> = { refused: 'bad', none: 'neutral' };
+
+/** The state of a list that is not simply current: that there is none, or which figures the page shows instead. */
+export function FileNote({ file, now }: { readonly file: ListFile; readonly now: number }) {
+  const { t } = useI18n();
+  if (file.state === 'current') return null;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-600">
+      <StateLabel
+        label={t(`github-owner.file.${file.state}`)}
+        tone={FILE_TONE[file.state] ?? 'warn'}
+        code={file.state}
+        wrap
+        testId="github-owner.file"
+      />
+      {file.writtenAt !== null && (
+        <span className="inline-flex items-center gap-1">
+          {t('github-owner.file.at')} <TimeLabel at={Date.parse(file.writtenAt)} now={now} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Who repairs an ignored entry; nobody is said loudly, as someone has to take it. */
+export function TargetLabel({ org, entry }: { readonly org: string; readonly entry: Entry }) {
+  const { t } = useI18n();
+  const { target } = entry;
+  if (target === null) {
+    return (
+      <span
+        className="inline-flex items-center rounded border border-red-300 bg-red-50 px-2 text-xs font-semibold text-red-900"
+        data-testid="github-owner.target"
+        data-kind="none"
+      >
+        {t('github-owner.target.none')}
+      </span>
+    );
+  }
+  if (target.kind === 'pull') {
+    return (
+      <Link
+        className={`relative z-[1] ${LINK}`}
+        to={`${ownerPath(target.repo.split('/')[0]!)}/${encodeURIComponent(bareName(target.repo))}/pull/${target.number}`}
+        data-testid="github-owner.target"
+        data-kind="pull"
+      >
+        {t('github-owner.target.pull', { number: String(target.number) })}
+      </Link>
+    );
+  }
+  if (target.taskId === null) {
+    return (
+      <span className="text-gray-700" data-testid="github-owner.target" data-kind="hidden">
+        {t('github-owner.target.task.hidden')}
+      </span>
+    );
+  }
+  return (
+    <Link
+      className={`relative z-[1] ${LINK}`}
+      to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(target.taskId)}`}
+      data-testid="github-owner.target"
+      data-kind="task"
+    >
+      {t('github-owner.target.task')}
+    </Link>
+  );
+}
+
+/** The result of an entry in words: a test's colour, an endpoint's milliseconds, or that there is none. */
+export function useResult(): (entry: Entry) => { readonly text: string; readonly tone: Tone } {
+  const { t, locale } = useI18n();
+  return (entry) => {
+    if (entry.reason === 'unreadable' || entry.reason === 'never') {
+      return { text: t(`github-owner.reason.${entry.reason}`), tone: 'warn' };
+    }
+    if (entry.list !== TESTS && entry.duration !== null) {
+      const value = formatNumber(Math.round(entry.duration * 10) / 10, locale);
+      return { text: t('github-owner.result.ms', { value }), tone: entry.slow ? 'bad' : 'good' };
+    }
+    if (entry.result === null) return { text: t('github-owner.unknown'), tone: 'neutral' };
+    return { text: t(`github-owner.result.${entry.result}`), tone: entry.result === 'pass' ? 'good' : 'bad' };
+  };
+}
+
+/** The page of a repository's pull requests in the app. */
+export function RepoLink({ org, repo, children }: { org: string; repo: string; children: ReactNode }) {
+  return (
+    <Link className={LINK} to={repoPath(org, repo)} data-testid="github-owner.repo.link">
+      {children}
+    </Link>
+  );
+}
