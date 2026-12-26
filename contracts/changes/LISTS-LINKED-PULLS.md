@@ -24,7 +24,9 @@ A request without the new parameters gets exactly the answer of before.
 - `kept` and `auto` compare with the value the row shows (`watch.state`, `untold`, `auto_merge.state`).
 - `counts`, `stale_people` and `open_people` keep counting every open link of the `person` and `age`, whatever `kept`, `auto` and `sort`: they are the figures the filters are chosen from.
 - A cursor names its order; with another order it is `400 request_invalid` at `/cursor`.
+- Every page reads the links as the hub knows them at that moment.
   In the order `need` a link whose state changes between two pages can be in both or in none of them; a client keeps one row per link.
+  With `kept` or `auto`, in every order, a link whose value changes between two pages, and one that ends, can be in none of them.
 - With `people` the first persons of the two lists need not be the same, so each person of `open_people` carries its own `stale`.
 
 ## No search text

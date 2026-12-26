@@ -1,8 +1,9 @@
 """The ordered, filtered and counted lists of linked pull requests answer within 100 ms (KONZEPT E-87, ADR-1191 section
 6; contracts/changes/LISTS-LINKED-PULLS.md): `GET /v1/workgroups/{wg}/pr-links` with `sort`, `kept`, `auto`, `total` and
-`people` - the preview of 10 rows of a page, every page of a list page in each order and with each filter, alone, with a
-person and with an age -, the total of every link a workgroup ever had, the total of a task's list with more links than
-a page holds, and the preview of the open obligations.
+`people` - the preview of 10 rows of a page in each order, alone, with each person and with an age, every page of a list
+page in each order, alone and with an age, and every page of it with each filter in the order `need` -, the total of
+every link a workgroup ever had, the total of a task's list with more links than a page holds, and the preview of the
+open obligations.
 
 The volume is the one of `test_pr_age_filter_timing` (620 open links over 1000 tasks of several persons and agents,
 beside 6000 links that ended, with involvement rows), here with `INVOLVED` involvement rows for every link and every
@@ -286,10 +287,16 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`?state=obligation&limit=10&total=true`, alone, with each person and with an age, on 200 open obligations beside
-    20,000 of other workgroups."""
+    """`?state=obligation&limit=10&total=true`, alone, with the person responsible for all of them and with an age some
+    of them pass, on 200 open obligations beside 20,000 of other workgroups."""
     scene = checkpoints.scene
     obligations_seed(checkpoints, owner, [])
+    # the seed's links are all of the last two hours: about half of them become two days older than the hub's time
+    owner.execute(
+        "UPDATE hub.pr_link SET created_at = %s - (now() - created_at) - interval '2 days'"
+        " WHERE wg_id = %s AND ascii(tag) %% 2 = 0",
+        (checkpoints.outbox.hub.clock(), scene.wg),
+    )
     quiet(migrated_db, *OBLIGATIONS_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     read = reader(checkpoints)
     preview = {"state": "obligation", "limit": "10", "total": "true"}
@@ -301,7 +308,9 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
     measured: dict[str, list[float]] = {"previews": [], "of a person": [], "of an age": []}
     for _ in range(RUNS):
         measured["previews"].append(read(preview)[1])
-        measured["of an age"].append(read({**preview, "age": "24h"})[1])
+        aged, ms = read({**preview, "age": "24h"})
+        assert 10 < aged["total"] < owed
+        measured["of an age"].append(ms)
         of_writer, ms = read({**preview, "person": scene.writer.id})
         assert of_writer["total"] == owed
         measured["of a person"].append(ms)

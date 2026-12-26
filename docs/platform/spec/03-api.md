@@ -839,6 +839,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `sort` is `newest` (the order without it), `oldest` or `need`: a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet (none kept, `checking`, or a link without a body), then the clean ones, newest first within each.
     `kept` (`conflict`, `untold`, `checking`, `clean`, `unknown`: no state kept yet) and `auto` (`waiting`, `merging`, `stopped`) keep only the links whose row shows that value, in the rows, `next_cursor` and `total`; `counts`, `stale_people` and `open_people` stay those of every open link of the `person` and `age`.
     A cursor belongs to the order it was answered for (another one: `400 request_invalid` at `/cursor`).
+    A link whose state changes between two pages can be in both (`need`) or in none of them (`need`, `kept`, `auto`); a client keeps one row per link.
     `total=true` adds `total` to the first page: the links of the list with all its filters, at most 10,001, which says more than 10,000.
     `people` (1–50) answers only that many persons of `stale_people` and `open_people`, with `stale_people_total` and `open_people_total`, and gives each person of `open_people` its `stale` links.
     A malformed value of one of them is `400 request_invalid` at its name

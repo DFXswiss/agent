@@ -1093,8 +1093,9 @@ def open_counts(every: list[Any], facts: OpenFacts, now: datetime) -> dict[str, 
 
 def _chosen(rows: list[Any], facts: OpenFacts, sort: str, place: Place | None) -> list[Any]:
     """The rows - given newest first - in the order `sort`, those after `place` only. Each page orders every open link
-    again by what the hub knows now, so a link whose rank changed between two pages can be missing from the later page
-    or be in both; a client keeps one row per link."""
+    again by what the hub knows now, so in the order `need` a link whose rank changed between two pages can be missing
+    from the later page or be in both, and with a filter a link whose value changed can be in none; a client keeps one
+    row per link."""
 
     def position(row: Any) -> tuple[Any, ...]:
         return (row[6], row[0], row[1])

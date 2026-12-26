@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.contexts import store
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_merge_obligations import merged
@@ -177,6 +178,9 @@ def test_a_cursor_belongs_to_its_order(checkpoints: Checkpoints) -> None:
     for made, sort in itertools.product(store.SORTS, store.SORTS):
         answer = read(checkpoints, state="open", limit="1", sort=sort, cursor=cursors[made])
         assert (answer[0] == 200) if made == sort else (answer == refused), (made, sort)
+    # a rank of 130 digits, in the form of a cursor of the order `need`
+    far = b64u_encode(f'{{"at":1,"epoch":1,"rank":{"9" * 130},"sort":"need","tag":"x"}}'.encode())
+    assert read(checkpoints, state="open", limit="1", sort="need", cursor=far) == refused
     # the list without `sort` is the one newest first, so their cursors are the same
     assert cursors["newest"] == read(checkpoints, state="open", limit="1")[1]["next_cursor"]
 
@@ -187,10 +191,11 @@ def test_what_the_parameters_refuse(checkpoints: Checkpoints) -> None:
     plain = scene_of_links(checkpoints)[0]
     reader = checkpoints.scene.reader.browser
     malformed = [("sort", "changed"), ("sort", ""), ("kept", "merged"), ("auto", "merged"), ("total", "1")]
-    malformed += [("people", value) for value in ("0", "51", "01", "-1", "x", "")]
+    malformed += [("people", value) for value in ("0", "51", "01", "-1", "x", "", "1" * 4301)]
     for name, value in malformed:
         found = reader.get(path(checkpoints), params={"state": "open", name: value}, extensions=NOT_CONTRACT)
-        assert error(found) == (400, {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}}), (name, value)
+        refused = (400, {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}})
+        assert error(found) == refused, (name, value[:60])
     for query in ({}, {"state": "obligation"}, {"state": "open", "task": plain}, {"task": plain}):
         for name, value in (("sort", "newest"), ("kept", "clean"), ("auto", "waiting"), ("people", "10")):
             found = reader.get(path(checkpoints), params={**query, name: value}, extensions=NOT_CONTRACT)

@@ -683,12 +683,20 @@ def _one_of(name: str, value: str | None, allowed: tuple[str, ...]) -> str | Non
     return value
 
 
+def _count(text: str | None, default: int, maximum: int) -> int:
+    """A count of a query from 1 to `maximum` (`parse_count`), with its length bounded first: Python does not convert a
+    text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, 1, maximum)
+
+
 def _people(value: str | None) -> int | None:
     """The query `people`, from 1 to `store.PEOPLE_MAX`, else `400 request_invalid` at `/people`; None without it."""
     if value is None:
         return None
     try:
-        return parse_count(value, store.PEOPLE_MAX, 1, store.PEOPLE_MAX)
+        return _count(value, store.PEOPLE_MAX, store.PEOPLE_MAX)
     except HubError:
         raise HubError("request_invalid", detail={"pointers": ["/people"]}) from None
 
@@ -748,7 +756,7 @@ async def get_pr_links(
     if chosen and (found_task is not None or found_state != "open"):
         # the facts these parameters order, filter and count by are read for the open links of a workgroup only
         raise HubError("request_invalid")
-    count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
+    count = _count(limit, store.LIST_DEFAULT, store.LIST_MAX)
     work = functools.partial(
         _pr_links,
         context,

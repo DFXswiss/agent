@@ -18,7 +18,7 @@ from agent_hub.automerge import store as automerge
 from agent_hub.contexts import watch
 from agent_hub.contexts.store import OPEN_FILTER, STALE_AFTER, open_counts, open_facts
 from agent_hub.crypto import context
-from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import (
@@ -469,6 +469,11 @@ def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: C
     assert error(scene.stranger.browser.get(links(checkpoints), params={"state": "open"}))[0] == 404
 
 
+def far_cursor(at_digits: int, epoch_digits: int) -> str:
+    """A cursor of the right form whose moment and epoch are numbers of so many digits."""
+    return b64u_encode(f'{{"at":{"9" * at_digits},"epoch":{"9" * epoch_digits},"tag":"x"}}'.encode())
+
+
 @pytest.mark.parametrize(
     ("query", "pointer"),
     [
@@ -482,9 +487,14 @@ def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: C
         ({"cursor": "eyJhdCI6MSwiZXBvY2giOjEsInRhZyI6MX0"}, "/cursor"),  # a number tag
         ({"cursor": "eyJ0YWciOiJ4IiwiZXBvY2giOjEsImF0IjoxfQ"}, "/cursor"),  # not canonical
         ({"cursor": "eyJhdCI6OTk5OTk5OTk5OTk5OTk5OTk5LCJlcG9jaCI6MSwidGFnIjoieCJ9"}, "/cursor"),  # out of range
+        ({"cursor": ""}, "/cursor"),
+        ({"cursor": far_cursor(150, 1)}, "/cursor"),  # a moment beyond every date
+        ({"cursor": far_cursor(1, 150)}, "/cursor"),  # an epoch no column holds
+        ({"cursor": far_cursor(400, 1)}, "/cursor"),  # longer than any cursor
         ({"limit": ""}, None),
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
+        ({"limit": "1" * 4301}, None),
         ({"state": "merged"}, "/state"),
         ({"state": "OPEN"}, "/state"),
     ],
