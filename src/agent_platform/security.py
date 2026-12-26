@@ -31,7 +31,9 @@
 - `platform fleet`: every device and VM of the platform as `GET /v1/platform/fleet` sends it to a platform admin (role
   `operator` or `inviter`; the hub refuses everybody else); IDs and operational values, no names, and per device its
   `pause` (`agent-platform device pause`, `devicepause.py`) (the twin of `web/src/core/platform/fleet.ts`); a retired
-  device (`agent-platform device retire`, `deviceretire.py`, ADR-1006) is not in it.
+  device (`agent-platform device retire`, `deviceretire.py`, ADR-1006) is not in it. It carries the time the hub built
+  the answer for (`built_at`) and whether it is `outdated`; while it is outdated, or not stored yet (`503 unavailable`
+  with `Retry-After`), the tool reads again after a second, at most five times.
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
@@ -41,6 +43,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from typing import Any
 
 import httpx
@@ -50,7 +53,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
-from agent_platform.hub import ANON_TIMEOUT_S, segment
+from agent_platform.hub import ANON_TIMEOUT_S, TIME, segment
 from agent_platform.pairing import open_browser
 from agent_platform.revoke import agents_revoke
 from agent_runner.crypto import agent as agent_crypto
@@ -307,6 +310,35 @@ def platform_revoke(account: Account, invite_id: str) -> dict[str, Any]:
 
 
 FLEET_LISTS = ("devices", "vms", "orgs")
+FLEET_REREADS = 5
+"""How often `platform fleet` reads again at most while the hub's answer is `outdated` or not stored yet."""
+FLEET_PAUSE_S = 1.0
+"""The wait before each such read: the hub builds the answer at once when it is read, which takes about a second at
+most (`agent_hub.platform.fleet_store`), and its `503 unavailable` names `Retry-After: 1`."""
+
+
+def _not_stored_yet(error: PlatformError) -> bool:
+    """Whether `error` is the hub's `503 unavailable` with a `Retry-After`: no answer stored yet, the read asked for
+    the first build."""
+    fields = error.fields
+    return fields.get("hub_error") == "unavailable" and fields.get("status") == 503 and "retry_after" in fields
+
+
+def _fleet_answer(account: Account) -> dict[str, Any]:
+    """The hub's answer of `GET /v1/platform/fleet`, read again after `FLEET_PAUSE_S` while it is `outdated` or not
+    stored yet, at most `FLEET_REREADS` times: then the last answer with its `outdated`, or the last refusal."""
+    reads = 0
+    while True:
+        try:
+            answer = account.call("GET", "/v1/platform/fleet")
+        except PlatformError as error:
+            if reads >= FLEET_REREADS or not _not_stored_yet(error):
+                raise
+        else:
+            if reads >= FLEET_REREADS or answer.get("outdated") is not True:
+                return answer
+        reads += 1
+        time.sleep(FLEET_PAUSE_S)
 
 
 def platform_fleet(account: Account) -> dict[str, Any]:
@@ -314,8 +346,10 @@ def platform_fleet(account: Account) -> dict[str, Any]:
     hub answers holders of the platform role `operator` or `inviter` and refuses everybody else (`forbidden`).
     IDs and operational values only, no name: the lists as the hub sends them (each VM with its `group` and
     `memory_share`, each device with its `group_counts`, `cpu_share` and capacity figures, every sample with its
-    shares), the hub's `summary` of the whole platform, and its cut flags."""
-    answer = account.call("GET", "/v1/platform/fleet")
+    shares), the hub's `summary` of the whole platform, and its cut flags; the time the hub built the answer for
+    (`built_at`) and whether it is `outdated`, as the hub sends them (a hub that sends neither: left out). While the
+    answer is `outdated` or not stored yet the tool reads again (`_fleet_answer`)."""
+    answer = _fleet_answer(account)
     found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
     summary = answer.get("summary")
     if not isinstance(summary, dict):
@@ -324,6 +358,15 @@ def platform_fleet(account: Account) -> dict[str, Any]:
     for flag in ("devices_truncated", "vms_truncated", "orgs_truncated"):
         if answer.get(flag) is True:
             found[flag] = True
+    if "built_at" in answer:
+        built_at = answer["built_at"]
+        if not isinstance(built_at, str) or not TIME.fullmatch(built_at):
+            raise unverified("response_invalid")
+        found["built_at"] = built_at
+    if "outdated" in answer:
+        if not isinstance(answer["outdated"], bool):
+            raise unverified("response_invalid")
+        found["outdated"] = answer["outdated"]
     return found
 
 

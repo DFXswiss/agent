@@ -14,7 +14,8 @@ The lifespan opens the writer pool (unless one is given), verifies the stored pl
 (`agent_hub.orgs.logs.warm_platform_state`), does ahead what the first requests of a process would do
 (`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
-runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
+runner - with the jobs one build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
+shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
 pool it opened. A hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
 merge executor's assessor (`agent_hub.mergepolicy.engine.install`, ADR-1688) and restores the fail-closed one at stop.
 """
@@ -65,6 +66,7 @@ from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import fleet_store
+from agent_hub.platform.routes import fleet_builds
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -321,6 +323,9 @@ def create_app(
         installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
             runner.start()
+            # one build of the platform overview's answer, outside every request and not awaited here: the row holds
+            # an answer before the first reader comes (`agent_hub.platform.fleet_store`, "Built at the start")
+            fleet_builds(app.state, context).start()
         if freeze_heap:
             freeze_start_heap()
         try:

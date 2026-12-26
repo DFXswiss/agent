@@ -65,6 +65,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
+from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
@@ -594,6 +595,16 @@ def images_switch_unbound() -> Iterator[None]:
     scheduler_occupancy._bound["central_images"] = _LIVE_IMAGES[-1] if _LIVE_IMAGES else False
     yield
     scheduler_occupancy._bound["central_images"] = before
+
+
+@pytest.fixture(autouse=True)
+def fleet_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The builder of the platform overview's stored answer (`agent_hub.platform.fleet_store`) builds for a read and
+    ends, keeping the answer current for no span after it (`KEEP_SECONDS` 0): a test that reads the fleet - its own
+    checks, or the statement budget and timing tests of other areas through `tests/platform/hub/fleet_beat.py` - leaves
+    no builder that builds every `REFRESH_SECONDS` beside its later work. The tests of the span name their own
+    (`tests/platform/hub/monitoring/test_fleet.py`)."""
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", 0.0)
 
 
 @pytest.fixture

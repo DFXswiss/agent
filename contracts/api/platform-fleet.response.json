@@ -1043,11 +1043,11 @@
     },
     "built_at": {
       "$ref": "../common.json#/$defs/time",
-      "description": "FLEET-BUILT-AT: the hub time the answer was built for - the hub builds it outside the request while platform admins read, at most one build per second, stores it in the database and serves the answer stored last; what a platform operator changes through the hub (a device's pause, class and retirement) is read with each request and is current whatever this time says. Absent from an older hub"
+      "description": "FLEET-BUILT-AT: the hub time the answer was built for - the hub builds it outside the request once when it starts and, while platform admins read, again every 3 seconds for 20 seconds after each read (at most one build per second), stores it in the database and serves the answer stored last: a reader who polls every 15 seconds gets an answer at most 3 seconds and one build old; what a platform operator changes through the hub (a device's pause, class and retirement) is read with each request and is current whatever this time says. Absent from an older hub"
     },
     "outdated": {
       "type": "boolean",
-      "description": "FLEET-BUILT-AT: true when the build of this answer began more than 5 seconds ago (the hub logs it as well); never hidden. Absent from an older hub"
+      "description": "FLEET-BUILT-AT: true when the build of this answer began more than 5 seconds ago (the hub logs it as well), as for the first read after a pause in reading, which asks for a build at once: a read a second later gets the current answer; never hidden. Absent from an older hub"
     }
   },
   "required": [

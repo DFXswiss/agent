@@ -10,11 +10,13 @@ CI VMs of the past in `hub.ci_vm` and `COUNTERS` other rows of `hub.reservation_
 
 The hub builds the answer outside the request and stores it (`agent_hub.platform.fleet_store`); the estate is written
 and analysed before the first build, which the first read asks for. Measured at the hub as ADR-1191 section 2 says
-(`HubTime`: from the request handed to the application to the last byte handed to the transport): the first request
-after that build (`cold`), `TRIES` requests one after another (`warm`), `PARALLEL` clients at once, each in a process
-of its own over a socket as browsers are (`fleet_clients`), `ROUNDS` requests each (`concurrent`), and the same clients
-again while the devices' metrics items arrive at `LOAD_FACTOR` times the
-runners' rate (`mutation`, `Mutation`); in every phase the reads keep the builder building beside them. The read after a
+(`HubTime`: from the request handed to the application to the last byte handed to the transport): that first read,
+`503 unavailable` with `Retry-After: 1` (`unavailable`), the first request after the build (`cold`), `TRIES` requests
+one after another (`warm`), `PARALLEL` clients at once, each in a process of its own over a socket as browsers are
+(`fleet_clients`), `ROUNDS` requests each (`concurrent`), and the same clients again while the devices' metrics items
+arrive at `LOAD_FACTOR` times the runners' rate (`mutation`, `Mutation`); in every phase the reads keep the answer
+current as the served hub does (`fleet_store.KEEP_SECONDS`), so the builder builds every `fleet_store.REFRESH_SECONDS`
+and for each read beside them. The read after a
 mutation phase, once a build that began after its last item is stored, shows the newest sample of every device and VM
 written, with the statements of a warm request. Each statement of the route and of the builds is measured by the hub's
 own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and owner); the statement budget of the test run
@@ -45,6 +47,7 @@ from agent_core.signing import format_time as signing_time
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.http import timing
+from agent_hub.platform import fleet_store
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -58,6 +61,9 @@ from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
 """ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+SERVED_KEEP = fleet_store.KEEP_SECONDS
+"""The span in which the served hub keeps the answer current after a read, read when this module is imported (a test
+hub keeps none, the fixture `fleet_read_once`): the phases read with it."""
 ROUTE = "/v1/platform/fleet"
 TRIES = 20
 PARALLEL = 8
@@ -317,6 +323,8 @@ class Mutation:
             self.entities.setdefault(str(device), []).append((str(kind), str(entity)))
         self.pause = STEP / len(self.entities) / LOAD_FACTOR
         self.written: dict[str, datetime] = {}
+        self.slowest = 0.0
+        """The slowest transaction of one item, in seconds: the device writes beside the builds and renewals."""
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.write, name="fleet-writer")
 
@@ -335,6 +343,7 @@ class Mutation:
                 with connection.transaction():
                     connection.execute(_MUTATE, values)
                     connection.execute(_MUTATE_LATEST, values)
+                self.slowest = max(self.slowest, time.perf_counter() - began)
                 self.written[device] = ts
                 self.items += 1
                 time.sleep(max(self.pause - (time.perf_counter() - began), 0))
@@ -530,18 +539,26 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     hidden = _central_hosts(owner, scene.device.id, hub.clock())
     quiet(migrated_db, *dict.fromkeys((*SEEDED, *FLEET_TABLES)))
     browser = scene.writer.browser
-    # the estate is committed before the first build begins, as in production, where the fleet exists long before an
-    # admin first reads it: the first read of the database asks for the build (`503`), the phases read what it stored
-    # while their reads keep the builder building beside them, at most once a second (`agent_hub.platform.fleet_store`)
-    built(browser)
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    before = _route_statements()
     probe = GilProbe()
     probe.thread.start()
     phases = Phases(hub_time, probe, hub.pool)
+
+    def unavailable() -> None:
+        response = browser.get(ROUTE)
+        assert (response.status_code, response.headers.get("retry-after")) == (503, "1"), response.text
+
+    # the estate is committed before the first build begins (a test hub runs no jobs, so nothing was built at its
+    # start): the first read of the database finds no answer, is `503 unavailable` with `Retry-After: 1` and asks for
+    # the build; from then on every read keeps the answer current as the served hub does, a build every
+    # `REFRESH_SECONDS` beside the phases (`agent_hub.platform.fleet_store`)
+    phases.run("unavailable", unavailable)
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", SERVED_KEEP)
+    built(browser)
+    before = _route_statements()
 
     def timed(count: int) -> None:
         for _ in range(count):
@@ -569,13 +586,16 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     lines.extend(_client_lines("mutation", loaded_wall, loaded_reports))
     lines.append(
         f"fleet mutation: {len(mutation.written)} devices' items written, {mutation.samples()} newest samples,"
-        f" one item every {mutation.pause * 1000:.1f} ms"
+        f" one item every {mutation.pause * 1000:.1f} ms,"
+        f" the slowest item's transaction {mutation.slowest * 1000:.1f} ms"
     )
     lines.append(f"fleet statements of a warm request: {per_warm}")
     lines.extend(phases.lines())
     print("\n".join(lines))
     assert all(
-        len(phases.requests[name]) == PARALLEL * ROUNDS for name in phases.requests if name not in ("cold", "warm")
+        len(phases.requests[name]) == PARALLEL * ROUNDS
+        for name in phases.requests
+        if name not in ("unavailable", "cold", "warm")
     )
     # `_after_mutation` checked this answer with `_complete` (the estate, every VM once, the groups)
     assert set(hidden).isdisjoint(device["device_id"] for device in answer["devices"])

@@ -6,11 +6,14 @@ org, workgroup and sessions, and the orgs they name - IDs and operational values
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import itertools
 import json
 import logging
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +26,8 @@ from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, fleet_store, routes
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
-from tests.platform.hub.fleet_beat import builds, built
+from tests.platform.hub.conftest import start_hub
+from tests.platform.hub.fleet_beat import builds, built, idle
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
@@ -742,8 +746,11 @@ def stored_row(watch: Watch) -> tuple[Any, ...] | None:
     return None if row is None else tuple(row)
 
 
-def settled(user: Actor, timeout: float = 30.0) -> fleet_store.Builds:
-    """The app's builder once its task ended: no reader asks any more, and no build runs."""
+def settled(user: Actor, timeout: float = 30.0, *, end: bool = True) -> fleet_store.Builds:
+    """The app's builder once its task ended: no reader asks any more, and no build runs. With `end` the span of the
+    last read ends now (`fleet_beat.idle`), else the builder ends by itself when the span is over."""
+    if end:
+        idle(user.browser)
     deadline = time.monotonic() + timeout
     while True:
         found = builds(user.browser)
@@ -766,6 +773,8 @@ def test_nothing_is_built_without_a_reader_and_the_first_read_asks_for_it(watch:
     assert (stored_row(watch), builds(reader.browser)) == (None, None)
     first = reader.browser.get(ROUTE)
     assert (first.status_code, first.json()["error"], first.headers["retry-after"]) == (503, "unavailable", "1")
+    time.sleep(1.0)  # the reader's `Retry-After`: its read asked for the first build, which is stored by then
+    assert reader.browser.get(ROUTE).status_code == 200
     found = read(reader)
     assert found["devices"]
     assert found["outdated"] is False
@@ -821,17 +830,17 @@ def test_one_build_at_a_time_and_at_most_one_a_second_across_builders(
     try:
         assert reader.browser.get(ROUTE).status_code == 200
         assert held.started.wait(30)
-        assert other._step(True) == ("busy", fleet_store.TICK_SECONDS)  # the sign stands, the build is the other's
+        assert other._step("read") == ("busy", fleet_store.TICK_SECONDS)  # the sign stands, the build is the other's
     finally:
         held.released.set()
     settled(reader)
     row = stored_row(watch)
     assert row is not None
-    outcome, wait = other._step(True)
+    outcome, wait = other._step("read")
     if outcome == "wait":
         assert 0 < wait <= fleet_store.TICK_SECONDS
         time.sleep(wait)
-        outcome, wait = other._step(False)
+        outcome, wait = other._step("none")
     assert (outcome, wait) == ("built", 0.0)
     after = stored_row(watch)
     assert after is not None
@@ -876,6 +885,299 @@ def test_an_outdated_answer_says_so_and_is_logged_once(
     finally:
         held.released.set()
     assert read(reader)["outdated"] is False
+
+
+class CountedBuild:
+    """The real build of the answer (`routes._fleet_build`, which the builders call by its name), each call's start
+    (`time.monotonic`) and duration noted; with `fail` each call raises before it builds (`install` puts it in
+    place)."""
+
+    def __init__(self) -> None:
+        self.starts: list[float] = []
+        self.durations: list[float] = []
+        self.fail = False
+        self.real = routes._fleet_build
+
+    def __call__(self, context: Any, connection: Any, now: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        begun = time.monotonic()
+        self.starts.append(begun)
+        if self.fail:
+            raise RuntimeError("the counted build failed")
+        try:
+            return self.real(context, connection, now)
+        finally:
+            self.durations.append(time.monotonic() - begun)
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(routes, "_fleet_build", self)
+
+
+def kept_for(monkeypatch: pytest.MonkeyPatch, keep: float, refresh: float, tick: float | None = None) -> None:
+    """The span of a read, the age of the newest build at which a renewal builds, and the tick, in real seconds."""
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", keep)
+    monkeypatch.setattr(fleet_store, "REFRESH_SECONDS", refresh)
+    if tick is not None:
+        monkeypatch.setattr(fleet_store, "TICK_SECONDS", tick)
+
+
+def other_builder(watch: Watch) -> fleet_store.Builds:
+    """A builder on the same database as the app's, as another hub process has one."""
+    context = watch.hub.app.state.hub
+    return fleet_store.Builds(
+        watch.hub.pool, watch.hub.clock, lambda connection, now: routes._fleet_build(context, connection, now)
+    )
+
+
+def test_a_starting_hub_stores_an_answer_before_the_first_reader(watch: Watch) -> None:
+    """`agent_hub.platform.fleet_store`, "Built at the start": a hub that runs its jobs builds the answer once when it
+    starts serving, without any reader, and keeps nothing current after it; the first reader then gets `200` at once.
+    A test hub runs no jobs (the other tests of this file: its first reader gets `503`)."""
+    reader = admin(watch)
+    scene(watch)
+    assert stored_row(watch) is None
+    hub = watch.hub
+    with contextlib.contextmanager(start_hub)(hub.config, hub.pool, hub.clock, jobs=[], run_jobs=True) as started:
+        builder: fleet_store.Builds = started.app.state.fleet_builds
+        deadline = time.monotonic() + 30
+        while builder._task is None or not builder._task.done():
+            assert time.monotonic() < deadline, "the start build did not end"
+            time.sleep(0.01)
+        assert builder.stored > 0
+        assert not builder.keeping()  # the start keeps nothing current: one build
+        row = stored_row(watch)
+        assert row is not None
+        assert (row[1], row[2]) == (False, hub.clock())  # built for the hub's time, no sign left
+        first = reader.browser.get(ROUTE)
+        assert first.status_code == 200, first.text
+        assert (first.json()["built_at"], first.json()["outdated"]) == (format_time(hub.clock()), False)
+
+
+SERVED_KEEP = fleet_store.KEEP_SECONDS
+"""The span of the served hub, read when this module is imported (a test hub keeps none, the fixture
+`fleet_read_once`)."""
+SERVED_REFRESH = fleet_store.REFRESH_SECONDS
+SERVED_TICK = fleet_store.TICK_SECONDS
+SCALE = 5.0
+"""The poll test's hub clock runs this many times faster than real time, and the builder's spans and tick are this
+many times shorter: in the hub's time everything is as in production, a poll every 15 s included."""
+POLL_SECONDS = 15.0
+"""How often the web page reads the platform overview (06-web.md section 7.6)."""
+BUILD_MARGIN = 1.0
+"""Seconds of the hub's time beside the build itself for the step that begins it (thread, renewal, lock, claim)."""
+
+
+def test_the_span_outlasts_a_poll_and_a_renewal_comes_before_an_answer_is_outdated() -> None:
+    """The served hub's figures: a read keeps the answer current until after the next poll of the web page, and an
+    answer `REFRESH_SECONDS` and one step old is no `outdated` one; the tick never holds a renewal back."""
+    assert SERVED_KEEP > POLL_SECONDS
+    assert SERVED_TICK <= SERVED_REFRESH < fleet_store.OUTDATED_SECONDS - BUILD_MARGIN
+
+
+def test_a_reader_who_polls_every_15_seconds_gets_a_current_answer_and_no_warning(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`agent_hub.platform.fleet_store`, "Kept current for readers": while a platform admin polls every 15 s, each
+    answer was built at most `REFRESH_SECONDS` and one build before the request, is never `outdated`, and nothing is
+    logged; after the span of the last read the builder ends by itself and builds nothing more. The real builder,
+    renewals, claims and clocks, with the hub clock and the builder's seconds scaled by `SCALE`."""
+    reader = admin(watch)
+    scene(watch)
+    read(reader)
+    settled(reader)
+    counted = CountedBuild()
+    counted.install(monkeypatch)
+    kept_for(monkeypatch, SERVED_KEEP / SCALE, SERVED_REFRESH / SCALE, SERVED_TICK / SCALE)
+    clock = watch.hub.clock
+    base: datetime = clock()
+    begun = time.monotonic()
+
+    def running(_clock: Any) -> datetime:
+        return base + timedelta(seconds=(time.monotonic() - begun) * SCALE)
+
+    monkeypatch.setattr(type(clock), "__call__", running)
+    bound = 0.0
+    with caplog.at_level(logging.WARNING, logger="agent_hub.platform"):
+        for poll in range(4):
+            if poll:
+                time.sleep(POLL_SECONDS / SCALE)
+            response = reader.browser.get(ROUTE)
+            seen = clock()
+            assert response.status_code == 200, response.text
+            answer = response.json()
+            age = (seen - datetime.fromisoformat(answer["built_at"])).total_seconds()
+            bound = SERVED_REFRESH + max(counted.durations, default=0.0) * SCALE + BUILD_MARGIN
+            assert answer["outdated"] is False, (poll, age)
+            assert age <= bound, (poll, age, bound)
+            slowest = max(counted.durations, default=0.0)
+            print(
+                f"fleet poll {poll}: answer {age:.2f} s old in the hub's time (bound {bound:.2f} s),"
+                f" {len(counted.durations)} builds so far, the slowest {slowest * 1000:.1f} ms"
+            )
+    assert "the stored answer is outdated" not in caplog.text
+    builder = settled(reader, timeout=fleet_store.KEEP_SECONDS + 5, end=False)  # the span ends by itself
+    builds_then, row = len(counted.starts), stored_row(watch)
+    time.sleep(3 * fleet_store.REFRESH_SECONDS)
+    assert (len(counted.starts), stored_row(watch), builder._task is not None and builder._task.done()) == (
+        builds_then,
+        row,
+        True,
+    )
+
+
+def test_the_first_read_after_a_pause_says_outdated_and_the_next_read_is_current(watch: Watch) -> None:
+    """After a pause in reading the first read gets the answer stored last with its old `built_at` and `outdated`
+    true, and has asked for a build at once: a read a second later gets the current answer."""
+    reader = admin(watch)
+    before = read(reader)
+    builder = settled(reader)
+    watch.hub.clock.advance(SERVED_KEEP + 60)
+    time.sleep(fleet_store.TICK_SECONDS)  # the pause: the claim of the next build waits for no tick
+    since = time.monotonic()
+    late = reader.browser.get(ROUTE)
+    assert late.status_code == 200
+    assert (late.json()["outdated"], late.json()["built_at"]) == (True, before["built_at"])
+    while builder.stored <= since:
+        assert time.monotonic() < since + 1.0, "the read after a pause did not get a build within a second"
+        time.sleep(0.01)
+    fresh = reader.browser.get(ROUTE).json()
+    assert (fresh["outdated"], fresh["built_at"]) == (False, format_time(watch.hub.clock()))
+
+
+async def kept(builder: fleet_store.Builds, seconds: float) -> None:
+    """A read on `builder`'s own event loop, then `seconds` of its span, then its stop."""
+    builder.ask()
+    await asyncio.sleep(seconds)
+    await builder.stop()
+
+
+def test_the_renewals_of_two_builders_on_one_database_do_not_add_up(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two hub processes whose readers read at once: each keeps the answer current, but a renewal builds only when the
+    newest build of either is `REFRESH_SECONDS` old by the database's clock, so after the two reads' builds the builds
+    come no more often than one builder's."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    refresh = 0.3
+    kept_for(monkeypatch, 2.0, refresh, 0.05)
+    counted = CountedBuild()
+    counted.install(monkeypatch)
+    other = other_builder(watch)
+    elsewhere = threading.Thread(target=asyncio.run, args=(kept(other, 2.5),))
+    elsewhere.start()
+    assert reader.browser.get(ROUTE).status_code == 200  # this app's builder keeps the answer current too
+    elsewhere.join(30)
+    assert not elsewhere.is_alive()
+    settled(reader, end=False)
+    starts = sorted(counted.starts)
+    renewed = starts[2:]  # the builds of the two reads come first
+    assert len(renewed) >= 3, starts
+    gaps = [later - earlier for earlier, later in itertools.pairwise(renewed)]
+    assert min(gaps) >= refresh * 0.8, gaps
+    assert len(starts) <= 2.5 / refresh + 3, starts
+
+
+def test_a_renewal_builds_only_once_the_newest_build_is_refresh_seconds_old(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step of renewal (`fleet_store.RENEW_SQL`): on a database without the row it signs and builds; right after a
+    build it builds nothing and names the seconds until the newest build is `REFRESH_SECONDS` old, then it builds; a
+    sign that stands is taken at once."""
+    reader = admin(watch)
+    kept_for(monkeypatch, 0.0, 1.0, 0.1)
+    other = other_builder(watch)
+    assert stored_row(watch) is None
+    assert other._step("renew") == ("built", 0.0)  # nobody signed yet: the renewal signs
+    outcome, wait = other._step("renew")
+    assert outcome == "fresh"
+    assert 0 < wait <= fleet_store.REFRESH_SECONDS
+    time.sleep(wait)
+    assert other._step("renew") == ("built", 0.0)
+    row = stored_row(watch)
+    assert row is not None
+    assert row[1] is False
+    assert reader.browser.get(ROUTE).status_code == 200  # a read signs; its builder takes the sign
+    settled(reader)
+    time.sleep(fleet_store.TICK_SECONDS)
+    watch.desk.execute("UPDATE hub.fleet_answer SET wanted = true")  # a sign of another process stands
+    assert other._step("renew") == ("built", 0.0)
+
+
+def test_a_failing_build_in_the_span_waits_a_tick_between_tries_and_ends_with_the_span(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A build that fails while the span lasts is logged each time and tried again no sooner than `TICK_SECONDS`
+    after the one before (also when renewals are due sooner), and the builder ends with the span."""
+    reader = admin(watch)
+    before = read(reader)
+    settled(reader)
+    tick = 0.25
+    kept_for(monkeypatch, 1.5, 0.1, tick)
+    counted = CountedBuild()
+    counted.fail = True
+    counted.install(monkeypatch)
+    time.sleep(tick)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.platform"):
+        kept = reader.browser.get(ROUTE)
+        settled(reader, timeout=10, end=False)
+    assert (kept.status_code, kept.json()["devices"]) == (200, before["devices"])
+    assert len(counted.starts) >= 2, counted.starts
+    gaps = [later - earlier for earlier, later in itertools.pairwise(counted.starts)]
+    assert min(gaps) >= tick * 0.8, gaps
+    assert caplog.text.count("a build of the answer failed") == len(counted.starts)
+    tries = len(counted.starts)
+    time.sleep(2 * tick)
+    assert len(counted.starts) == tries  # ended with the span
+
+
+def test_the_stop_ends_a_builder_that_waits_for_its_next_renewal_at_once(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app's stop (`fleet_store.stop`) ends a builder that waits between two renewals at once, not after the wait,
+    and its worker thread ends."""
+    admin(watch)
+    kept_for(monkeypatch, 60.0, 30.0)
+    other = other_builder(watch)
+
+    async def scenario() -> float:
+        other.ask()
+        deadline = time.monotonic() + 30
+        while other.stored == 0.0 or other._stepping:
+            assert time.monotonic() < deadline, "the builder did not build"
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)  # the renewal after the build found it fresh: the builder waits 30 s
+        assert not other._stepping
+        begun = time.monotonic()
+        await other.stop()
+        return time.monotonic() - begun
+
+    took = asyncio.run(scenario())
+    assert took < 1.0, took
+    assert other._task is not None
+    assert other._task.done()
+    assert other._worker._shutdown
+    other.idle()  # its event loop is closed: nothing to wake
+
+
+def test_the_builder_without_a_task_and_its_waits_for_nothing() -> None:
+    """Edges of `fleet_store.Builds`: `idle` before any task wakes nothing; a stop without a task only ends the
+    worker; the wait for a renewal returns at once when a read came or the span is over."""
+    builder = fleet_store.Builds(None, datetime.now, lambda connection, now: ({}, []))
+    builder.idle()
+    assert not builder.keeping()
+
+    async def waits() -> None:
+        begun = time.monotonic()
+        await builder._pause(30.0)  # the span is over
+        builder._kept_until = time.monotonic() + 60
+        builder._asked = True
+        await builder._pause(30.0)  # a read came
+        assert time.monotonic() - begun < 1.0
+        await builder.stop()
+
+    asyncio.run(waits())
+    assert builder._worker._shutdown
 
 
 MIGRATIONS = Path(__file__).parents[4] / "src/agent_hub/db/migrations"
