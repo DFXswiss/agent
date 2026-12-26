@@ -70,8 +70,8 @@ SUBAGENT_NEXT = (
 """What a subagent does after a refusal for a right it lacks (ADR-2194 decision 2.3, #2310): it reports to its main
 agent, which decides; it asks no person."""
 MAIN_NEXT = (
-    "do the work that needs none of it first, then record an open step for the person with person.request and the reason"
-    " missing_access"
+    "do the work that needs none of it first, then record an open step for the person with person.request and the"
+    " reason missing_access"
 )
 """What a main session does after a refusal for a right it lacks (ADR-2911): its independent work first, then an open
 step with the reason `missing_access`."""

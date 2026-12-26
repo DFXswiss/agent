@@ -30,8 +30,8 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
    (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after a person
    closed the open step for it (`person.request` with the reason `reserved_approval`, ADR-084, KOR-48: deleting
-   uncommitted work is a person's decision, ADR-2911). The data notes whether the guest keeps file modes (`modes`, as for
-   `github.checkout`).
+   uncommitted work is a person's decision, ADR-2911). The data notes whether the guest keeps file modes (`modes`, as
+   for `github.checkout`).
 
 A failure of one of the four requests of steps 1 and 2 (the repository, the pull request, the base tip, the compare),
 including the checks of the shape of its answer, names that request and GitHub's answer instead of the general

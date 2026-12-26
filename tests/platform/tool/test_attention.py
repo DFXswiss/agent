@@ -429,7 +429,7 @@ def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub
         assert {key: printed[expected["task_id"]][key] for key in SERVED} == {key: expected[key] for key in SERVED}
 
 
-def _step(world: World, hub: HubFake, title: str, urgency: str, since: str, person: str | None = None) -> str:
+def _step(world: World, hub: HubFake, title: str, urgency: str, since: str, *, person: str = "") -> str:
     """A task that waits for a person (`needs_decision/assigned`, ADR-2911)."""
     task = world.task(title)
     hub.tasks[task]["task"]["urgency"] = urgency

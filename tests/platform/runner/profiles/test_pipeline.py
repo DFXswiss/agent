@@ -60,9 +60,9 @@ SUBAGENT_NEXT = (
 
 @pytest.mark.parametrize(("depth", "who"), [(0, MAIN_NEXT), (1, SUBAGENT_NEXT)])
 def test_a_type_outside_the_profile_is_rejected_locally(rig: Rig, depth: int, who: str) -> None:
-    """ADR-2911, #2310: the refusal tells a main session to do its independent work and then record an open step with the
-    reason `missing_access`, and a subagent to report the refusal and its completed work to its main agent, never to
-    ask a person."""
+    """ADR-2911, #2310: the refusal tells a main session to do its independent work and then record an open step with
+    the reason `missing_access`, and a subagent to report the refusal and its completed work to its main agent, never
+    to ask a person."""
 
     async def body(env: Env) -> None:
         kit_ = await setup(env, executors={"task.set_title": ok})

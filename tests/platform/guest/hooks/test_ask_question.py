@@ -52,8 +52,10 @@ def test_the_sentence_says_what_to_do_instead() -> None:
         assert "a session asks no question" in text
         assert "consistent with what exists, and professional" in text
         assert "person.request" in text
-        assert text.isascii() and text.isprintable() and len(text) <= 1024
-    assert questions.NEEDS_REASON.isascii() and len(questions.NEEDS_REASON) <= 1024
+        assert text.isprintable()
+    for text in (questions.ASK_REFUSED, questions.REFUSED, questions.NEEDS_REASON):
+        assert text.isascii()
+        assert len(text) <= 1024
 
 
 # ---------------------------------------------------------------- end to end

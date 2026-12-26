@@ -512,8 +512,8 @@ def test_the_checks_of_a_task_a_session_captures_for_a_person(desk: Desk) -> Non
 
     asker = UUID(scene.writer.id)
     with desk.hub.pool.connection() as connection:
-        assert requests.refusal(connection, request(scene.reader.id), row, asker) is None
-        assert requests.refusal(connection, request(outsider.id), row, asker) == "params_invalid"
+        assert requests.refusal(connection, request(scene.reader.id), row) is None
+        assert requests.refusal(connection, request(outsider.id), row) == "params_invalid"
         with pytest.raises(HubError) as malformed:
             requests.check_meta(request(scene.reader.id, meta={"header": "x"}), UUID(desk.wg))
         assert malformed.value.detail == {"pointers": ["/person_request/meta_event/header"]}

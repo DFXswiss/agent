@@ -10,11 +10,11 @@ hands it a prompt when the thing it waits for is done:
    (`runner.ping`), and the `whiteboard.entry` ping of an open step the session recorded with `person.request` once the
    person closed it (`STEP`; an entry on its whiteboard alone wakes nobody), that are not delivered (a session that was
    working when one came sees it with its next tool call and needs no wake), younger than `WINDOW_S`, of a main session
-   (depth 0; a subagent keeps waiting with `wait_seconds`) that is `idle` or `suspended`. Never a ping stored with `wake` false (`runner.ping.wake`, runner
-   migration `20261210102738_wait_wake`: the end of a child whose VM moved, `FinishedPing.wake` - the ping of its last
-   turn told the parent of that turn already), one of an operation of the class `ask` (`ASK`: the person's answer
-   comes as a prompt anyway), one whose wake the guest accepted, or one of an operation a working mode's driver
-   requested and wakes for itself (`modes.drivers.wake`, `_driven`). Nor one the hub's turn rules of a mode on for the
+   (depth 0; a subagent keeps waiting with `wait_seconds`) that is `idle` or `suspended`. Never a ping stored with
+   `wake` false (`runner.ping.wake`, runner migration `20261210102738_wait_wake`: the end of a child whose VM moved,
+   `FinishedPing.wake` - the ping of its last turn told the parent of that turn already), one of an operation of the
+   class `ask` (`ASK`: the person's answer comes as a prompt anyway), one whose wake the guest accepted, or one of an
+   operation a working mode's driver requested and wakes for itself (`modes.drivers.wake`, `_driven`). Nor one the hub's turn rules of a mode on for the
    task leave quiet (`runner.task_mode.turns`: an operation it named quiet, a child the session stopped itself;
    `_CANDIDATES`): in the coordinator mode the hub's next job is the session's next turn.
    A task whose hand-back no job of the hub continues gets no turn rules (ADR-1417 addendum "The hand-back"), so
@@ -62,8 +62,8 @@ STEP = "whiteboard.entry"
 TEXTS = {
     SUBAGENT: "A turn of your subagent {ref} ended. Read its answer with get_subagent_result and continue.",
     OPERATION: "Operation {ref} finished. Read its result with get_operation and continue.",
-    STEP: "The open step {ref} you recorded for a person was closed. Read its task with get_task and its whiteboard with"
-    " get_whiteboard (level task) and continue with what waited for it.",
+    STEP: "The open step {ref} you recorded for a person was closed. Read its task with get_task and its whiteboard"
+    " with get_whiteboard (level task) and continue with what waited for it.",
 }
 FREE = frozenset({"idle", "suspended"})
 WINDOW_S = 3600

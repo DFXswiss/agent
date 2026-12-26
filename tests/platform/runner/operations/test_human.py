@@ -1,8 +1,8 @@
 """U-RUN-operations: `human.question` and `human.approval` (KOR-39, ADR-076 section 3; 03-api.md section 9) through the
-real pipeline with the contract-checking hub. No session asks a question (ADR-2911): with the registered pre-check a main
-session's is rejected `question_needs_reason` with the sentence that says what to do instead. A question a runner before
-that rule let through still ends as it did: checked, registered without a dedupe slot (idempotency key only), the
-question sealed in the `operation.params` event, `succeeded` with `{}` at once. A subagent's request is denied by the
+real pipeline with the contract-checking hub. No session asks a question (ADR-2911): with the registered pre-check a
+main session's is rejected `question_needs_reason` with the sentence that says what to do instead. A question a
+runner before that rule let through still ends as it did: checked, registered without a dedupe slot (idempotency key
+only), the question sealed in the `operation.params` event, `succeeded` with `{}` at once. A subagent's request is denied by the
 hub, and one a hub accepts anyway is never answered `succeeded`."""
 
 from __future__ import annotations

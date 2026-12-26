@@ -485,7 +485,7 @@ Operation types and parameter examples:
   `text` says what is to be done, why only a person can do it and the link or command (up to 4000 characters);
   `reason` is `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` or `security`; `urgency` is optional
   (`low`, `normal`, `high`, `urgent`); the result names the task (`task_id`):
-  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Give the GitHub account write access to example-org/example-repo", "text": "What: give the connected GitHub account the role write in example-org/example-repo.\nWhy only you: only an admin of the repository grants it.\nLink: https://github.com/example-org/example-repo/settings/access", "reason": "missing_access"}}`
+  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Give the GitHub account write access", "text": "What: give the connected GitHub account the role write in example-org/example-repo.\nWhy only you: only an admin of the repository grants it.\nLink: https://github.com/example-org/example-repo/settings/access", "reason": "missing_access"}}`
   There is no operation that asks a person: `human.question` and `human.approval` are refused.
 - `github.list_identities` – the GitHub accounts you may act with in this task (the task owner's own accounts where
   released to this workgroup, company accounts of the organization, the operator's account), the one that applies now

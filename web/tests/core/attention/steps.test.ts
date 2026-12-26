@@ -32,7 +32,7 @@ describe('loadOpenSteps', () => {
     expect(found.steps.map((one) => one.task.task_id)).toEqual([id(3), id(1), id(2)]);
     expect(found.more).toBe(false);
     expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/me/open-steps?limit=${STEPS_PAGE}`]);
-    expect(t.store.getState().tasks.rows[id(1)]).toBeDefined();
+    expect(t.store.getState().tasks.tasks[id(1)]).toBeDefined();
   });
 
   it('follows the cursor for as many pages as asked for, and stops at the last one', async () => {
@@ -69,6 +69,6 @@ describe('loadOpenSteps', () => {
       return { items: [step(t, 1)], next_before: null };
     });
     await loadOpenSteps(t.context, 1);
-    expect(t.store.getState().tasks.rows[id(1)]).toBeUndefined();
+    expect(t.store.getState().tasks.tasks[id(1)]).toBeUndefined();
   });
 });

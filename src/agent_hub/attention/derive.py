@@ -683,10 +683,9 @@ def _idle(inputs: Inputs) -> Attention:
     credit = IDLE_REASONS.get(inputs.main_reason or "")
     if credit is not None:
         return _session(credit, inputs.main_id)
-    if inputs.step_of is not None:
-        return Attention(*ASSIGNED, "user", inputs.step_of)
-    if inputs.main_id is None and inputs.assigned_to is not None:
-        return Attention(*ASSIGNED, "user", inputs.assigned_to)
+    person = inputs.step_of or (inputs.assigned_to if inputs.main_id is None else None)
+    if person is not None:
+        return Attention(*ASSIGNED, "user", person)
     held = _held_pulls(inputs)
     if held is not None:
         return _session(held, inputs.main_id)
