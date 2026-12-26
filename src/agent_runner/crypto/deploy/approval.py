@@ -36,7 +36,8 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_runner.crypto.deploy import gate, mailbox, sshsig
+from agent_runner.crypto.deploy import gate, mailbox
+from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.errors import CryptoError
 
 RP_ID = "agent.dfx.swiss"

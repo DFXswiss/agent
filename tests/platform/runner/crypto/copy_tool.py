@@ -14,7 +14,7 @@
 | `src/agent_hub/central/{vectors,secretformat,buildrule}.py` | `src/agent_runner/crypto/centralsecrets/...` |
 | `src/agent_hub/deploy/sshsig.py` | `src/agent_runner/crypto/deploysig/sshsig.py` |
 | `src/agent_hub/directmessages/vectors.py` | `src/agent_runner/crypto/directmessages/vectors.py` |
-| `src/agent_hub/deploy/{approval,gate,mailbox,record,sshsig}.py` | `src/agent_runner/crypto/deploy/...` |
+| `src/agent_hub/deploy/{approval,gate,mailbox,record,vectors}.py` | `src/agent_runner/crypto/deploy/...` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
 | `tests/platform/hub/log/...`     | `tests/platform/runner/crypto/log/...`        |
 
@@ -78,13 +78,13 @@ SOURCE_FILES = (
     # ADR-1050: the vector section of the direct message (`direct-message.json`).
     ("src/agent_hub/directmessages/vectors.py", "src/agent_runner/crypto/directmessages/vectors.py"),
     # ADR-849 step 7: the reader's side of the deploy mailbox, which `agent-platform deploy pending` and `deploy sign`
-    # run exactly as the approval page does (the gate's parser, the mailbox, the SSHSIG formats and the reader's checks)
+    # run exactly as the approval page does (the gate's parser, the mailbox and the reader's checks); their SSHSIG
+    # formats are the one copy in `deploysig` above, which the adaptations below import
     ("src/agent_hub/deploy/__init__.py", "src/agent_runner/crypto/deploy/__init__.py"),
     ("src/agent_hub/deploy/approval.py", "src/agent_runner/crypto/deploy/approval.py"),
     ("src/agent_hub/deploy/gate.py", "src/agent_runner/crypto/deploy/gate.py"),
     ("src/agent_hub/deploy/mailbox.py", "src/agent_runner/crypto/deploy/mailbox.py"),
     ("src/agent_hub/deploy/record.py", "src/agent_runner/crypto/deploy/record.py"),
-    ("src/agent_hub/deploy/sshsig.py", "src/agent_runner/crypto/deploy/sshsig.py"),
     ("src/agent_hub/deploy/vectors.py", "src/agent_runner/crypto/deploy/vectors.py"),
 )
 TEST_DIRS = (
@@ -167,14 +167,17 @@ SOURCE_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
             '            module = importlib.import_module(f"agent_runner.crypto.{area}.vectors")\n',
         ),
     ],
-    # After renaming, agent_runner.crypto.deploy sorts before agent_runner.crypto.encoding and .errors (ruff isort).
+    # The deploy copies take `sshsig` from its one copy `agent_runner.crypto.deploysig` (written here as
+    # `agent_hub.crypto.deploysig`, which the renaming turns into it); after renaming, agent_runner.crypto.deploy and
+    # .deploysig sort before agent_runner.crypto.encoding and .errors (ruff isort).
     "src/agent_hub/deploy/approval.py": [
         (
             "from agent_hub.crypto.errors import CryptoError\nfrom agent_hub.deploy import gate, mailbox, sshsig\n",
-            "from agent_hub.deploy import gate, mailbox, sshsig\nfrom agent_hub.crypto.errors import CryptoError\n",
+            "from agent_hub.deploy import gate, mailbox\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.errors import CryptoError\n",
         ),
     ],
-    # After renaming, agent_runner.crypto.deploy sorts before agent_runner.crypto.encoding and .errors (ruff isort).
     "src/agent_hub/deploy/vectors.py": [
         (
             "from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical\n"
@@ -183,7 +186,8 @@ SOURCE_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
             "x25519_private, x25519_public_raw\n"
             "from agent_hub.crypto.vectors import Section, fixed, fixed_id\n"
             "from agent_hub.deploy import mailbox, sshsig\n",
-            "from agent_hub.deploy import mailbox, sshsig\n"
+            "from agent_hub.deploy import mailbox\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
             "from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical\n"
             "from agent_hub.crypto.errors import CryptoError\n"
             "from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, "
@@ -197,7 +201,7 @@ SOURCE_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
             "require_keys\n"
             "from agent_hub.crypto.errors import fail\n"
             "from agent_hub.deploy import sshsig\n",
-            "from agent_hub.deploy import sshsig\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
             "from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, "
             "require_keys\n"
             "from agent_hub.crypto.errors import fail\n",
@@ -270,7 +274,8 @@ TEST_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
             "from agent_hub.crypto.errors import CryptoError\n"
             "from agent_hub.crypto.keys import ed25519_private, x25519_private\n"
             "from agent_hub.deploy import mailbox, sshsig, vectors\n",
-            "from agent_hub.deploy import mailbox, sshsig, vectors\n"
+            "from agent_hub.deploy import mailbox, vectors\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
             "from agent_hub.crypto.encoding import b64u_decode, body_json, canonical\n"
             "from agent_hub.crypto.errors import CryptoError\n"
             "from agent_hub.crypto.keys import ed25519_private, x25519_private\n",
@@ -285,7 +290,7 @@ TEST_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
             "from agent_hub.crypto.encoding import b64u_decode, b64u_encode\n"
             "from agent_hub.crypto.errors import CryptoError\n"
             "from agent_hub.deploy import sshsig\n",
-            "from agent_hub.deploy import sshsig\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
             "from agent_hub.crypto.encoding import b64u_decode, b64u_encode\n"
             "from agent_hub.crypto.errors import CryptoError\n",
         ),
@@ -297,7 +302,8 @@ TEST_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
             "from agent_hub.crypto.ids import uuid7\n"
             "from agent_hub.crypto.keys import ed25519_public_raw, x25519_public_raw\n"
             "from agent_hub.deploy import approval, gate, mailbox, sshsig, vectors\n",
-            "from agent_hub.deploy import approval, gate, mailbox, sshsig, vectors\n"
+            "from agent_hub.deploy import approval, gate, mailbox, vectors\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
             "from agent_hub.crypto.errors import CryptoError\n"
             "from agent_hub.crypto.ids import uuid7\n"
             "from agent_hub.crypto.keys import ed25519_public_raw, x25519_public_raw\n",
@@ -327,7 +333,8 @@ TEST_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
             "from agent_hub.crypto.errors import CryptoError\n"
             "from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private\n"
             "from agent_hub.deploy import mailbox, sshsig, vectors\n",
-            "from agent_hub.deploy import mailbox, sshsig, vectors\n"
+            "from agent_hub.deploy import mailbox, vectors\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
             "from agent_hub.crypto.encoding import b64u_decode\n"
             "from agent_hub.crypto.errors import CryptoError\n"
             "from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private\n",

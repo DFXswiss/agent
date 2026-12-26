@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner.crypto.deploy import mailbox, sshsig, vectors
+from agent_runner.crypto.deploy import mailbox, vectors
+from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_decode, body_json, canonical
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.keys import ed25519_private, x25519_private

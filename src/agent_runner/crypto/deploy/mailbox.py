@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner.crypto import fields, hpke
-from agent_runner.crypto.deploy import sshsig
+from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, require_keys
 from agent_runner.crypto.errors import fail
 

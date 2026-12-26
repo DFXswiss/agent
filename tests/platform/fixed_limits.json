@@ -2881,9 +2881,6 @@
    "MAX_EPOCH": "integer",
    "MAX_LABEL": "size"
   },
-  "src/agent_runner/crypto/deploy/sshsig.py": {
-   "MAX_SIGNATURE_BYTES": "size"
-  },
   "src/agent_hub/contexts/same.py": {
    "ALIASES_MAX": "answer",
    "PLACES_MAX": "answer"

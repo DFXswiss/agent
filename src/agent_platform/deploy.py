@@ -68,7 +68,7 @@ from agent_platform.vault import Collection, _org_of, _writer_key
 from agent_runner.crypto import fields, hpke, signed
 from agent_runner.crypto.deploy import approval, gate
 from agent_runner.crypto.deploy import mailbox as deploy_mailbox
-from agent_runner.crypto.deploy import sshsig as deploy_sshsig
+from agent_runner.crypto.deploysig import sshsig as deploy_sshsig
 from agent_runner.crypto.encoding import (
     P,
     b64u_decode,

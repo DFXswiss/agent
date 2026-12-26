@@ -20,7 +20,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_runner.crypto.deploy import approval, gate, mailbox, sshsig, vectors
+from agent_runner.crypto.deploy import approval, gate, mailbox, vectors
+from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import ed25519_public_raw, x25519_public_raw
