@@ -126,8 +126,9 @@ def wire(context: Any) -> bool:
     if source == SHARED:
         tokens = cast(Any, tokens_of(context))
         # the scope of the installation that acts: what the organization's chosen installation reaches, as the provider
-        # reads it, and what the organization lists (ADR-1778)
-        scope = github_access.Scope(str(context.config.core_repos_org), tokens.installed, pending=tokens.pending)
+        # reads it, and what the organization lists (ADR-1778); a source of one installation has no `pending` (ADR-2842)
+        pending = getattr(tokens, "pending", lambda: False)
+        scope = github_access.Scope(str(context.config.core_repos_org), tokens.installed, pending=pending)
         # while the hub acts outside the core repositories, also a repository the installation reaches and the
         # organization does not list (switch `pull_records_outside_hub`, `agent_hub.records.outside_merge.access`)
         from agent_hub.records import outside_merge  # noqa: PLC0415 - the records area imports the merging area
