@@ -192,6 +192,8 @@ Each stage is a separate signed commit per repository.
 
 ## 6. Web views: the shared windowed list (stage b)
 
+Amended 2026-12-26 by [ADR-1516](../adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: "Load more" and the buttons with a count named in this file no longer exist; a list page moves its window and loads while scrolling.
+
 1. **Follow grows, then slides.**
    In follow mode the window keeps its oldest row while it grows up to `maxRows` and
    only then drops rows at the oldest end.

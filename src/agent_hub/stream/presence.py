@@ -232,7 +232,9 @@ def heartbeat(
 ) -> Heartbeat:
     """Record a heartbeat of this connection, the reported capacity and its load measurement, if it carries one
     (`record_load`; lock order: device row, presence row - the same as `connect`)."""
-    device = _device(connection, device_id, "UPDATE")
+    # `NO KEY UPDATE` (`agent_hub.platform.pause.DEVICE_ROW_LOCK`): the heartbeat changes no key of the row, and the
+    # weaker lock never holds up the `FOR KEY SHARE` of an insert that names the device under the audit lock
+    device = _device(connection, device_id, "NO KEY UPDATE")
     owned = connection.execute(
         "UPDATE hub.device_presence SET last_heartbeat_at = %s"
         " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",

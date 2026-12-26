@@ -1,12 +1,14 @@
 """The reader's GraphQL queries and the parsing of GitHub's answers (ADR-1137 section 3).
 
-Two queries, each asking `rateLimit { remaining resetAt }` (the guard of `github_app`):
+Three queries, each asking `rateLimit { remaining resetAt }` (the guard of `github_app`):
 
-- `reconcile_query(branches)`: one page of 100 open pull requests of a repository with their state fields (title,
+- `reconcile_query(branches, lists)`: one page of 100 open pull requests of a repository with their state fields (title,
   draft, times, branches, head SHA, merge state, labels, the count of comments, the head's CI rollup, the review
   decision), and on the first page the repository's facts (GitHub's ID, `private`, default branch, open issues), the
-  head and CI of each listed branch (variables `branch0`, `branch1`, ...) and, when asked, `.github/pr-guard.json` of
-  the default branch;
+  head and CI of each listed branch (variables `branch0`, `branch1`, ...), the blob IDs of the lists of test runs and
+  response times (variables `list0`, `list1`, ..., ADR-2784) and, when asked, `.github/pr-guard.json` of the default
+  branch;
+- `lists_query(files)`: the content of such lists by their blob IDs, asked only for an ID the hub does not hold;
 - `PULL_QUERY`: one pull request by number with every field the reader keeps (among them `changedFiles`, the count of
   files of its diff against the merge base, ADR-1417 addendum of 2026-12-22), a page of 100 of its comments (with
   their bodies, which the reader parses for A38 reviews and does not keep) and a page of 100 check runs and commit
@@ -29,7 +31,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -96,10 +98,28 @@ PULL_QUERY = (
 )
 
 
-def reconcile_query(branches: int) -> str:
-    """The query of one page of a repository's open pull requests, with `branches` listed branches on page one."""
+def lists_query(files: int) -> str:
+    """The query of the content of `files` blobs of a repository by their IDs (variables `list0`, `list1`, ...)."""
+    names = "".join(f", $list{index}: GitObjectID!" for index in range(files))
+    blobs = "".join(
+        f"\n    list{index}: object(oid: $list{index}) {{ ... on Blob {{ isTruncated text }} }}"
+        for index in range(files)
+    )
+    return (
+        f"query Lists($owner: String!, $name: String!{names}) {{\n  rateLimit {{ remaining resetAt }}\n"
+        f"  repository(owner: $owner, name: $name) {{{blobs}\n  }}\n}}"
+    )
+
+
+def reconcile_query(branches: int, lists: int = 0) -> str:
+    """The query of one page of a repository's open pull requests, with `branches` listed branches and the blob IDs of
+    `lists` files (`agent_hub.pulls.lists`) on page one."""
     names = "".join(f", $branch{index}: String!" for index in range(branches))
+    names += "".join(f", $list{index}: String!" for index in range(lists))
     refs = "".join(
+        f"\n    list{index}: object(expression: $list{index}) @include(if: $first) {{ oid }}" for index in range(lists)
+    )
+    refs += "".join(
         f"""
     branch{index}: ref(qualifiedName: $branch{index}) @include(if: $first) {{ target {{ ... on Commit {{
       oid statusCheckRollup {{ state contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{{_CHECK_FIELDS}
@@ -432,6 +452,18 @@ class Page:
     branches: tuple[Branch, ...] = ()
     guard: tuple[str, ...] | None = None
     """`one_review_authors` of `.github/pr-guard.json` on the default branch; None when not read."""
+    lists: Mapping[int, str | None] = field(default_factory=dict)
+    """The blob IDs of the asked files by their index, None for one its branch does not have; a file whose part of the
+    query failed is not in it."""
+
+
+@dataclass(frozen=True)
+class ListText:
+    """The content of a list as GitHub answers it: `text` is None for what is no text (a binary file, a directory),
+    `cut` whether GitHub left its end out."""
+
+    text: str | None
+    cut: bool = False
 
 
 def _branch(repository: Any, index: int, name: str) -> Branch:
@@ -470,7 +502,39 @@ def _guard(repository: Any) -> tuple[str, ...]:
     return one_review_authors(None if blob is None else _optional_text(blob, "text"))
 
 
-def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Sequence[str]) -> Page:
+def _blob_ids(answer: GraphQLAnswer, repository: Any, count: int) -> dict[int, str | None]:
+    """The blob IDs of `Page.lists`. GitHub answers null for a file the branch does not have and for a part that
+    failed; only the second one has an error, on its path or, when GitHub does not say which part, on none."""
+    failed = {issue.path[1] if len(issue.path) > 1 else None for issue in answer.issues}
+    found: dict[int, str | None] = {}
+    for index in range(count):
+        blob = _get(repository, f"list{index}")
+        if blob is not None:
+            found[index] = _sha(blob, "oid")
+        elif not failed & {None, f"list{index}"}:
+            found[index] = None
+    return found
+
+
+def parse_lists(answer: GraphQLAnswer, files: int) -> tuple[ListText, ...]:
+    """The contents of the blobs of a `lists_query` answer. `repository` must be present, as for `parse_page`. An ID of
+    something else (a directory) has no text; a blob GitHub no longer has makes the answer invalid: the next
+    reconciliation names the current one."""
+    repository = _get(answer.data, "repository")
+    found = []
+    for index in range(files):
+        blob = _get(repository, f"list{index}")
+        if blob == {}:  # the fragment on a blob matched nothing
+            found.append(ListText(None))
+            continue
+        text = _get(blob, "text")
+        if text is not None and not isinstance(text, str):
+            raise AnswerInvalid("text")
+        found.append(ListText(text, bool(_get(blob, "isTruncated"))))
+    return tuple(found)
+
+
+def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Sequence[str], lists: int = 0) -> Page:
     """One page of the reconciliation (module docstring); `repository` must be present (the caller maps a missing one
     to its read error first)."""
     repository = _get(answer.data, "repository")
@@ -495,6 +559,7 @@ def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Seq
         _count(repository, "issues", "totalCount"),
         tuple(_branch(repository, index, name) for index, name in enumerate(branches)),
         _guard(repository) if guard else None,
+        _blob_ids(answer, repository, lists),
     )
 
 

@@ -258,6 +258,7 @@ Size limits from `04-crypto.md` E8.
     Its second key is an expression only that read names, so no plan of the read takes `task_count_xid` instead.
   - Partial index `task_model_access_failed` (`owner_id`, `state_at`, `id`) WHERE `state` = `failed` AND `state_reason` = `model_access_unavailable` (ADR-2431, hub migration `20261224160513_task_model_access_failed`, built concurrently): an owner's tasks that failed for want of model access, oldest failure first.
     It serves the credential write, which reads at most six of them (`agent_hub.sessions.model_retry.FAILED_SQL`), and the scheduler's worker and the job `scheduler.reschedule`, which read at most 21 of a marked owner's after the mark's cursor (`DUE_SQL`, table `model_retry_due`); both name the state and the reason as constants.
+  - Partial index `task_placement_vm` (`placement_vm_id`) WHERE `placement_vm_id` IS NOT NULL (hub migration `20261224164543_task_placement_vm_index`, built concurrently, ADR-1191): the tasks that chose a VM, which a switch of the device hands to the VM's successor under the global audit lock (`agent_hub.vmswitch.service.apply_report`), one probe instead of a read of every task.
   - Columns: `id` PK, `org_id`, `wg_id`, `owner_id`, `github_identity` NULL (KOR-47), `state` CHECK in (`scheduling`,`starting`,`working`,`idle`,`failed`,`closed`), `state_reason` NULL, `created_at`, `state_at`, `last_activity_at`, `closed_at` NULL, `placement_device_id` NULL, `placement_vm_id` NULL (the chosen device and VM, ADR-075 §6), `number` bigint (KOR-52:
     1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`)), `handling` text NOT NULL default `session` CHECK in (`todo`,`session`,`orchestrator`) (ADR-1012 §1, hub migration `20261212092241_task_handling`: how the task is handled;
     a task that never had a session was set `todo`), `model_by_role` boolean NOT NULL default false (the same migration: the hub stored the task's `model_id` as the role model of its handling, ADR-1012 §4; cleared by a person's `PUT /v1/tasks/{task}/model`; while set the model is a preference: neither
@@ -1537,6 +1538,19 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: who repairs an ignored entry of a core repository's list, assigned by a session with `task.capture`, one target per entry for the whole organization: exactly one of `task_id` and `number` (a pull request of the same repository); the names are in the clear (04-crypto.md §7).
     Whether the target is open is read from `task.state` and `core_pull.state` and never kept here; the row passes to another target only once its own is closed or merged; `row_history` keeps the old row (E-66).
     `asking_task_id` is the task whose session assigned it (index `entry_repair_asking`): at most 50 of its assignments have an open target; `operation_id` is the operation, so its repetition answers the same.
+- Table: `measuring_run` (migration `20261226105500_measuring_runs`, [ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md))
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head` (40 hex), `night` date NULL, `started_by` uuid NULL (exactly one of both), `state` (`listing`, `measuring`, `entering`, `publishing`, `done`, `failed`, `stopped`), `reason` NULL, `stopped_by` NULL, `commit_sha` NULL, `number` NULL, `created_at`, `ended_at` NULL
+  - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC)
+  - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` and `number` are the commit and the pull request it ended with.
+    Never deleted (E-66); every overwrite of the three tables is kept by `hub.keep_row()`.
+- Table: `measuring_job` (same migration)
+  - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`list`, `test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `ended_at` NULL
+  - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
+  - Notes: one VM of a run; one the platform lost is placed once more, then the job is `unfinished`.
+- Table: `measuring_row` (same migration)
+  - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none)
+  - Keys: index (`job_id`)
+  - Notes: one row of the two lists a run renews; `report` is the line the repository's own script printed, kept as soon as it is there; the names are in the clear as in `entry_repair` (04-crypto.md §7).
 
 ### 2.6 Whiteboards and notifications
 
@@ -1672,9 +1686,15 @@ The backup exports none of them: a restored hub projects its audit again.
     `stopped_at` timestamptz NULL, `created_at`, `updated_at`;
     partial index of the waiting ones (`created_at`, `task_id`)
   - Notes: the canary task of a release request (ADR-1821 section 13, hub migration `20261224114757_release_canary`, `agent_hub.release.canary`).
-    While it is `waiting` and its task had no device yet, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`).
+    While it is `waiting`, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`); every end closes the task in the same transaction.
     The job `release.facts` alone reads the branch at GitHub; the binding and the result use the row (rule E-93).
     Bound once and ended once, never deleted (rule E-66), every update kept in `row_history` except one that changes only `read_at` or `error_at`
+- Table: `release_update`
+  - Columns: PK (`release_id` → `release_request`, `device_id`), `org_id`, `wg_id`, `commit_sha`, `state` (`ordered`, `started`, `done`, `failed`), `reason` text NULL (1-64 of `[a-z0-9_]`, exactly when `failed`), `exit_status` integer NULL (0-255), `runner_sha` text NULL (only when `done`: the release the device reports for its runner; no check reads it), `ordered_at`, `updated_at`;
+    partial index `release_update_open` (`device_id`) of the open ones
+  - Notes: the update of one runner device in a production rollout (ADR-1821 section 14, hub migration `20261225105448_release_update`, `agent_hub.release.update`).
+    Ordered by the operator command `agent-hub release update`, served to exactly that device and ended by its report or by the command's time limits.
+    One row per request and device, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_manager`
   - Columns: `id` PK, `org_id`, `person_id`, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither);
     unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, index (`org_id`, `set_at` DESC, `id` DESC)
@@ -1699,10 +1719,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the hub's record of every attempt of a `loki.query` it ran (ADR-775 §5, hub migration `0106_production_logs`): the query text and metadata, never a line of the result; it counts the bounds (an attempt unfinished after 120 s no longer counts as open); the writer inserts and updates, never deletes
 - Table: `github_app`
   - Columns: `identity_id` PK → `credential.id` ON DELETE CASCADE, `app_id` bigint (> 0), `slug` text (`^[a-z0-9][a-z0-9-]{0,33}$`), `set_by`, `set_at`, `installation_id` bigint NULL (> 0), `account_id` bigint NULL (> 0), both or neither (`github_app_installation_pair`),
-    `head_read_installation_id` bigint NULL (> 0), `head_read_account_id` bigint NULL (> 0), both or neither (`github_app_head_read_pair`)
+    `head_read_installation_id` bigint NULL (> 0), `head_read_account_id` bigint NULL (> 0), both or neither (`github_app_head_read_pair`),
+    `further_installations` jsonb (an array of at most 4 objects `{installation_id, account_id}`, default `[]`; empty without a chosen installation, `github_app_further_needs_choice`)
   - Notes: the public part of a company GitHub record that holds a GitHub App (ADR-681, hub migration `0080_github_app`): written with the record's `PUT` by an admin of the owning organization, removed by a version without `app` and with the record; never for a personal record or in a private organization; the private key, a JWT or a token never reach the hub.
     `installation_id` and `account_id` are the installation of that App the organization chose and the ID of the GitHub account it is on (ADR-1759 §1, hub migration `20261219114809_github_app_installation`).
-    They are set by an admin of the owning organization with `PUT /v1/github-identities/{id}/installation` and cleared by a version of the record that names another App; the hub's provider of the one App acts for the organization only with exactly this installation and account, except the head read of ADR-1778 §9 below.
+    They are set by an admin of the owning organization with `PUT /v1/github-identities/{id}/installation` and cleared by a version of the record that names another App; the hub's provider of the one App acts for the organization only with exactly this installation and account, except the further installations and the head read of ADR-1778 §9 below.
+    `further_installations` are further installations of the same App on other GitHub accounts ([ADR-2842](../adr/2842-the-hub-acts-through-further-installations-of-its-app.md), hub migration `20261226102800_github_app_further_installations`).
+    They are set with the same route, sorted by installation and emptied like the choice; the provider checks each at GitHub and acts through it for the repositories of its account.
     `head_read_installation_id` and `head_read_account_id` are one more installation of the same App on another GitHub account that the organization authorized for the central builds' head read alone (ADR-1778 §9, hub migration `20261221090532_github_app_head_read_installation`), set with `PUT /v1/github-identities/{id}/head-read-installation` and cleared like the choice; they never change it.
     Since 2026-12-22 the partial index `github_app_installations` (`app_id`, `installation_id`) WHERE `installation_id` IS NOT NULL serves the webhook route's lookup of a delivery's installation (hub migration `20261222181539_github_hook_kind`, ADR-2032 S2).
     The chosen installation is the organization admin's unverified choice, written without a GitHub call; the webhook route reads it as a binding of an `app` hook's deliveries, and until S5 such deliveries are never handed to the pull reader (`github_hook` below).
@@ -1937,6 +1960,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `reconciled_at` NULL (the start time of the newest reconciliation that completed: every page answered and every pull request it queued written; a pass a hold or a failure ended leaves it; a bump column of the history like `read_at`; ADR-1490, hub migration `20261217214854_core_repo_reconciled`)
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
+    An entry of that file with `when: reached` is listed only while `installation_reach.repos` of that organization names it (ADR-2869).
     GitHub's facts, `read_at`, `read_error` (`not_installed`, `forbidden`) and the reader's state are written by the pull reader, the job `pulls.read` (`agent_hub.pulls.reader`), the state on every pass and only when it changed.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
 - Table: `core_branch` **(new, ADR-1137)**
@@ -1944,6 +1968,18 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`repo_id`, `name`)
   - Notes: a listed branch of a core repository; a branch removed from the repository's row gets `unlisted_at` (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
     Its head and CI are written by the reconciliation of the job `pulls.read`; a branch GitHub does not have keeps its last head.
+- Table: `core_list` **(new, ADR-2784)**
+  - Columns: `org_id`, `repo_id` → `core_repo`, `branch` (`develop`, `staging`), `list` (`test-results`, `response-times`), `path`, `seen_sha` NULL (the blob ID GitHub named last; NULL for a branch without the file), `seen_at` NULL (when it was named first; NULL while GitHub never answered this file), `failed_at` NULL (since when GitHub fails on this file; NULL while it answers),
+    `blob_sha` NULL and `written_at` NULL (both or neither: the file whose rows `core_list_row` holds, and when they were written), `refused_sha` NULL and `refused` NULL (both or neither: a file the hub did not take over, `unreadable` or `too_large`),
+    `asked_at` NULL (when the hub last asked GitHub for the content of lists of the repository, the same on all of its files)
+  - Keys: PK (`repo_id`, `branch`, `list`)
+  - Notes: one list of a core repository on one branch (hub migration `20261226090000_core_lists`), written by the job `pulls.read` (`agent_hub.pulls.lists`) only when something changed; when GitHub was asked last is `core_repo.read_at`.
+    The rows are current exactly while `blob_sha` = `seen_sha` and `failed_at` is NULL, and only of a repository and a branch that are still listed; every overwrite is kept by `hub.keep_row()` (bump column `asked_at`).
+- Table: `core_list_row` **(new, ADR-2784)**
+  - Columns: `org_id`, `repo_id`, `branch`, `list`, `entry` (the name of the test run or endpoint, at most 1,024 bytes), `state` (`run`, `never`, `unreadable`), `at` NULL (set for `run`), `duration` NULL (seconds for a test run, ms for an endpoint), `cores` NULL, `result` NULL (`pass`, `fail`), `ignored_until` NULL, `ignored_unreadable`, `gone_at` NULL (the file no longer has the row)
+  - Keys: PK (`repo_id`, `branch`, `list`, `entry`); (`repo_id`, `branch`, `list`) → `core_list`; partial index (`repo_id`, `branch`, `list`) WHERE `gone_at` IS NULL
+  - Notes: one row of such a list as the file has it; whether it is due or red is judged at the time of the question and stored nowhere.
+    A row the file no longer has is marked, never deleted (E-66); every overwrite is kept by `hub.keep_row()`.
 - Table: `core_pull` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `title` (at most 300 characters), `author`, `draft`, `labels` text[], `state` (`open`, `merged`, `closed`), `base`, `head`, `head_sha`, `merged_by` NULL, `created_at`, `updated_at`, `merged_at` NULL, `closed_at` NULL,
     `review_decision` NULL (`APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`; display only), `mergeable` NULL (`clean`, `conflict`), `mergeable_head_sha` NULL, `mergeable_base_sha` NULL, `mergeable_current`, `mergeable_pending_since` NULL, `ci`, `ci_counts` jsonb,
@@ -2630,7 +2666,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
-  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, `device.launcher_order`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`), `chained_seq` bigint NULL UNIQUE
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, `device.launcher_order`, `pr.release_approval`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`), `chained_seq` bigint NULL UNIQUE
   - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
     One write route takes the same way for its rows, proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
@@ -2641,6 +2677,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     The write log's first row of a key of `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` takes the same way (ML-18, second part, `readwait.WORK_PLACEMENT_ROUTES`, migration `20261222222426_work_placement`).
     So does that of `POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll` and `POST /v1/guest/health` (ML-06, first part, `readwait.GUEST_LINK_ROUTES`, migration `20261223113814_guest_link`).
     So does that of `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` (ML-05, `readwait.IMAGE_ROUTES`, migration `20261223114500_vm_images`).
+    So does that of `POST /v1/device/release-update/report`, and every row `pr.release_approval` of a device's update is stored behind any waiting row of the same request (ADR-1821 section 14, `readwait.RELEASE_ROUTE`, migration `20261225105448_release_update`).
     So does that of a refusal of the two routes of one sealed piece, and the row of accepted pieces of `audit_piece_window` below when a sweep finds the lock held: `PUT /v1/device/contexts/{object}/chunks/{index}` and `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (`readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`).
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
