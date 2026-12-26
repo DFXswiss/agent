@@ -390,11 +390,7 @@ export function MilestonesScreen() {
                   </Link>
                 )}
                 {read.value.counts.ended > 0 && (
-                  <Link
-                    className={MORE_LINK}
-                    to={every('ended')}
-                    data-testid="milestones.open.remainder"
-                  >
+                  <Link className={MORE_LINK} to={every('ended')} data-testid="milestones.open.remainder">
                     {t('milestone.overview.ended', { count: formatNumber(read.value.counts.ended, locale) })}
                   </Link>
                 )}
