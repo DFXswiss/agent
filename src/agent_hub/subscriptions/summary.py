@@ -195,7 +195,7 @@ class Query:
     """The page of the course asked for (`cursor`, only with a span; `coursepages.cursor_of`), None: the first."""
     open_end: bool = False
     """The span was asked for without `until`: it ends at the time of the request, and every page of a pass at the
-    end of its first one (`coursepages.Pass.span`)."""
+    end of its first one (`coursepages.Pass.span`, `coursepages.end_of`)."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -229,8 +229,10 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
             raise HubError("request_invalid", detail={"pointers": ["/names"]})
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
-    span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
     cursor = coursepages.cursor_of(params.get("cursor"))
+    # a further page without `until` ends where its pass does, so a span at the upper limit stays within it
+    end = coursepages.end_of(cursor) or now
+    span = None if since is None and until is None and step is None else history.checked(since, until, step, end)
     if cursor is not None and span is None:
         raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
     ahead, variants = _ahead(params.get("ahead"), span), _variants(params.get("variant"))
