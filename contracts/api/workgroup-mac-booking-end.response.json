@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-mac-booking-end.response.json",
   "title": "POST /v1/workgroups/{wg}/mac-booking/end response",
-  "description": "Body of a successful response to POST /v1/workgroups/{wg}/mac-booking/end (03-api.md section 4.5, ADR-1106): the ended booking.",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/mac-booking/end (03-api.md section 4.5, ADR-1106): the ended booking (state ended), or the cancelled one (state void).",
   "type": "object",
   "properties": {
     "booking": {
@@ -123,7 +123,10 @@
                     "enum": [
                       "moved",
                       "released",
-                      "ended"
+                      "ended",
+                      "session_ended",
+                      "task_closed",
+                      "request_failed"
                     ]
                   },
                   {
