@@ -632,6 +632,25 @@ def _closed(private: str, counted: int, read: str) -> None:
     )
 
 
+def admin_within_bound(connection: Connection, private: str, orgs: Sequence[str], *, served: int) -> bool:
+    """Whether a set of `served` releases, read already from the prepared lists of the private organization `private`
+    and of the organizations `orgs` it is served for (`agent_hub.models.candidate_rows.admin_read`, ADR-1963), may be
+    served under the volume bound (ADR-1907 section 7a): the set itself holds at most `ADMIN_PRIVATE_LIMIT` releases,
+    and the candidates over `private` and `orgs` counted after it was read (`CANDIDATES`, both programs) are within the
+    bound. A release committed between the reading of the rule's organizations and this count is either in the set and
+    counted, or not served. False is logged as a read that failed closed (`_closed`); the caller then serves only the
+    private organization's own releases. One statement, none when the set alone exceeds the bound."""
+    if served > ADMIN_PRIVATE_LIMIT:
+        _closed(private, served, "prepared")
+        return False
+    rows = pinned(connection, CANDIDATES, _bounded_names(private, sorted(set(orgs))))
+    counted = int(rows[0][1]) if rows else 0
+    if counted > ADMIN_PRIVATE_LIMIT:
+        _closed(private, counted, "prepared")
+        return False
+    return True
+
+
 def admin_records(
     connection: Connection, private: UUID | str, admin: Sequence[UUID | str], kind: str
 ) -> dict[str, UUID]:
