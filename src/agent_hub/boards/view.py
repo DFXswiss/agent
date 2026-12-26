@@ -93,8 +93,8 @@ STATUS_KEY = (
 with the function evaluated once per status of the organization (`MAP_CTE`, joined as `m`) instead of once per task -
 the function's sub-selects keep the planner from inlining it, and per task it took 165 to 224 ms per statement over a
 topic of 30,000 tasks (E-87). Without a status ID the function answers the category; a status ID the map does not hold
-is answered by the function itself, so the value is the function's for every task. The cards of `_cards` stand where
-this places them, read per status instead (`CARD_STATUSES`)."""
+is answered by the function itself, so the value is the function's for every task. The cards of a column stand
+where this places them, read per status instead (`CARD_STATUSES`)."""
 MAP_CTE = (
     "m AS MATERIALIZED (SELECT s.id AS status_id, hub.board_status_key(%s, s.id, NULL) AS key"
     " FROM hub.workflow_status s WHERE s.org_id = %s)"
@@ -217,59 +217,97 @@ status the function answers no key for stands where the task's category stands (
 category key), as `STATUS_KEY` answers `t.status` then. `k` are the live columns' `(column_id, key)` pairs."""
 
 
-def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked) -> tuple[str, list[Any]]:
-    """The statement of the board's cards (`id`, `rank`, `column_id`, `lane`, `category` and the values of their
-    estimate: `points`, `remaining_seconds`, `estimate_seconds`) under the request's filters, of a Scrum board those of
-    the sprint it shows. The tasks of the board's topic in the board's organization (a topic ref is unique only within
-    it, ADR-906 section 1) are read per column along the index `task_org_topic_status`: those with a status ID by the
-    statuses that stand in a live column (`CARD_STATUSES`), those without one by their category - the column
-    `STATUS_KEY` gives each task, without evaluating it per task, so a column reads its own tasks only (E-87; [V32])."""
-    columns, keys = _keys(board)
+def _shown(board: dict[str, Any], readable: Sequence[UUID], asked: Asked) -> tuple[str, list[Any]]:
+    """The condition of the tasks `t` a request shows, with its values: those of the workgroups the caller reads under
+    the request's query and lane, of a Scrum board those of the sprint it shows."""
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
     clauses = ["t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
-    filters: list[Any] = [list(readable), *asked.where[1]]
+    values: list[Any] = [list(readable), *asked.where[1]]
     if asked.lane == NO_VALUE:
         clauses.append(f"{lane} IS NULL")
     elif asked.lane is not None:
         clauses.append(f"{lane} = %s")
-        filters.append(asked.lane)
+        values.append(asked.lane)
     if asked.scrum:
         clauses.append("t.sprint_id = %s")
-        filters.append(asked.sprint)
+        values.append(asked.sprint)
+    return " AND ".join(clauses), values
+
+
+def _statuses_params(board: dict[str, Any], org: UUID) -> list[Any]:
+    """The values of `CARD_STATUSES` for a board."""
+    columns, keys = _keys(board)
     topic = board["topic_id"]
-    shown = (
-        f"t.id, t.rank, {lane} AS lane, t.status AS category, t.points, t.remaining_seconds, t.estimate_seconds"
-        f" FROM hub.task t{LANE_JOIN.get(board['swimlane'], '')}"
-    )
-    where = " AND ".join(clauses)
-    sql = (
+    return [org, topic, org, topic, columns, keys, topic, list(STATUSES)]
+
+
+def _column_total(
+    connection: Connection, board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked, *, column: str
+) -> int:
+    """The number of a column's cards under the request's filters (`_shown`). The tasks of the board's topic in the
+    board's organization (a topic ref is unique only within it, ADR-906 section 1) are read along the index
+    `task_org_topic_status`: those with a status ID by the statuses that stand in the column (`CARD_STATUSES`), those
+    without one by their category - the column `STATUS_KEY` gives each task, without evaluating it per task, so a column
+    reads its own tasks only (E-87; [V32]). Each status counts its tasks where it reads them, so no task leaves its
+    scan."""
+    where, values = _shown(board, readable, asked)
+    counted = f"SELECT count(*) AS n FROM hub.task t{LANE_JOIN.get(board['swimlane'], '')}"
+    topic = board["topic_id"]
+    found = connection.execute(
         f"{CARD_STATUSES}"
-        # a task with a status ID stands where its status stands (`hit`), one column's statuses at a time
-        f" SELECT c.id, c.rank, h.column_id, c.lane, c.category, c.points, c.remaining_seconds, c.estimate_seconds"
-        f" FROM hit h CROSS JOIN LATERAL (SELECT {shown} WHERE t.org_id = %s AND t.topic_id = %s"
-        f" AND t.status_id = h.status_id AND (h.category IS NULL OR t.status = h.category) AND {where} OFFSET 0) c"
+        # a task with a status ID stands where its status stands (`hit`)
+        f" SELECT COALESCE(sum(n), 0)::bigint FROM (SELECT c.n FROM hit h CROSS JOIN LATERAL ({counted}"
+        " WHERE t.org_id = %s AND t.topic_id = %s AND t.status_id = h.status_id"
+        f" AND (h.category IS NULL OR t.status = h.category) AND {where}) c WHERE h.column_id = %s"
         # a task without one stands where its category stands
-        f" UNION ALL SELECT c.id, c.rank, k.column_id, c.lane, c.category, c.points, c.remaining_seconds,"
-        f" c.estimate_seconds FROM k CROSS JOIN LATERAL (SELECT {shown} WHERE t.org_id = %s AND t.topic_id = %s"
-        f" AND t.status_id IS NULL AND t.status = k.key AND {where} OFFSET 0) c"
-    )
-    params: list[Any] = [
-        org,
-        topic,
-        org,
-        topic,
-        columns,
-        keys,
-        topic,
-        list(STATUSES),
-        org,
-        topic,
-        *filters,
-        org,
-        topic,
-        *filters,
-    ]
-    return sql, params
+        f" UNION ALL SELECT c.n FROM k CROSS JOIN LATERAL ({counted} WHERE t.org_id = %s AND t.topic_id = %s"
+        f" AND t.status_id IS NULL AND t.status = k.key AND {where}) c WHERE k.column_id = %s) s",
+        (*_statuses_params(board, org), org, topic, *values, column, org, topic, *values, column),
+        prepare=PREPARED,
+    ).fetchone()
+    return int(cast(tuple[int], found)[0])
+
+
+def _column_page(
+    connection: Connection,
+    board: dict[str, Any],
+    org: UUID,
+    readable: Sequence[UUID],
+    asked: Asked,
+    *,
+    column: str,
+    after: str | None,
+    limit: int,
+) -> list[tuple[UUID, str]]:
+    """The first `limit` cards `(id, rank)` of a column by rank after the rank `after`, under the request's filters. A
+    card stands where `_column_total` counts it; each status and category answers its own first `limit` cards from its
+    range of the index `task_org_topic_status`, and the page is the first of those."""
+    where, values = _shown(board, readable, asked)
+    if after is not None:
+        where += " AND t.rank > %s"
+        values.append(after)
+    read = f"SELECT t.id, t.rank FROM hub.task t{LANE_JOIN.get(board['swimlane'], '')}"
+    topic = board["topic_id"]
+    return connection.execute(
+        f"{CARD_STATUSES}"
+        f" SELECT id, rank FROM (SELECT c.id, c.rank FROM hit h JOIN unnest(%s::text[]) AS s(key)"
+        f" ON h.category IS NULL OR s.key = h.category CROSS JOIN LATERAL ({read} WHERE t.org_id = %s"
+        f" AND t.topic_id = %s AND t.status_id = h.status_id AND t.status = s.key AND {where}"
+        " ORDER BY t.rank LIMIT %s) c WHERE h.column_id = %s"
+        # the whole key of the index orders the tasks without a status ID: `IS NULL` alone does not tell the planner
+        # that they come in the order of the rank
+        f" UNION ALL SELECT c.id, c.rank FROM k CROSS JOIN LATERAL ({read} WHERE t.org_id = %s"
+        f" AND t.topic_id = %s AND t.status_id IS NULL AND t.status = k.key AND {where}"
+        " ORDER BY t.status_id, t.status, t.rank LIMIT %s) c WHERE k.column_id = %s) p ORDER BY rank LIMIT %s",
+        (
+            *_statuses_params(board, org),
+            list(STATUSES),
+            *(org, topic, *values, limit, column),
+            *(org, topic, *values, limit, column),
+            limit,
+        ),
+        prepare=PREPARED,
+    ).fetchall()
 
 
 WORK_MEM = "32MB"
@@ -309,12 +347,13 @@ def _view_figures(
     """Every figure of the view from one read of the topic's tasks (E-87): the tasks of the board's topic in the board's
     organization (a topic ref is unique only within it, ADR-906 section 1) - of a Scrum
     board those of the sprint it shows (WM-07) - with their column, lane and category, and `shown` - in a workgroup the
-    caller reads, under the request's query and lane (the cards of `_cards`). The WIP count of a column is over all of
+    caller reads, under the request's query and lane (`_shown`). The WIP count of a column is over all of
     them - every workgroup, without the request's filters, the same for every reader of the board, the exception of a
     bound that ADR-906 section 12, invariant 2 names for it; it tells a number, never a task. Every other figure is
     over the shown ones only, the lanes in the order of `_lanes`: the figures six statements answered before, from one
-    grouped pass over the topic (a group per column, category, lane and `shown`, with its estimate in the board's unit,
-    `agent_hub.workplan.store.UNIT_SQL`) instead of six scans, and each column's first cards from a walk of the index
+    grouped pass over the topic instead of six scans - a group per status, category, lane and `shown`, with its estimate
+    in the board's unit (`agent_hub.workplan.store.UNIT_SQL`), and only then the column of each group (`STATUS_KEY`), so
+    no task is placed on its own -, and each column's first cards from a walk of the index
     `task_org_topic_rank` that stops after `CARDS` (`STATUS_KEY_ROW`). A board whose live columns show no status has no
     task on it: every figure is empty, without a statement (its column `CASE` would have no `WHEN`)."""
     columns, keys = _keys(board)
@@ -333,8 +372,7 @@ def _view_figures(
     shown_sql = f"COALESCE(({' AND '.join(shown)}), false)"
     joined = LANE_JOIN.get(board["swimlane"], "")
     live = list(dict.fromkeys(columns))
-    # the column of a task as its number in `live` (a CASE, not a join: the planner then counts the topic's tasks
-    # rightly, hashes instead of sorting and groups by a number)
+    # the column of a group or task as its number in `live` (a CASE, not a join)
     place: list[Any] = []
     for column_id, key in zip(columns, keys, strict=True):
         place += [key, live.index(column_id)]
@@ -342,12 +380,14 @@ def _view_figures(
     roomy(connection)
     found = connection.execute(
         f"WITH {MAP_CTE},"
-        # the topic's tasks once, grouped: a group per column, category, lane and whether the caller is shown them
-        f" g AS (SELECT col, category, lane, shown, count(*) AS n, {sprints.UNIT_SQL[board['estimate_unit']]} AS e"
-        f" FROM (SELECT CASE {STATUS_KEY} {numbered} END AS col, t.status AS category, {lane} AS lane,"
-        f" {shown_sql} AS shown, t.points, t.remaining_seconds, t.estimate_seconds"
-        f" FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id{joined}"
-        f" WHERE t.org_id = %s AND t.topic_id = %s{sprint}) t"
+        # the topic's tasks once, grouped by what places and shows them: status, category, lane, shown to the caller
+        f" a AS (SELECT t.status_id, t.status, {lane} AS lane, {shown_sql} AS shown, count(*) AS n,"
+        f" {sprints.UNIT_SQL[board['estimate_unit']]} AS e FROM hub.task t{joined}"
+        f" WHERE t.org_id = %s AND t.topic_id = %s{sprint} GROUP BY 1, 2, 3, 4),"
+        # the column of each of those groups, and a group per column, category, lane and `shown`
+        " g AS (SELECT col, category, lane, shown, sum(n)::bigint AS n, sum(e)::bigint AS e"
+        f" FROM (SELECT CASE {STATUS_KEY} {numbered} END AS col, t.status AS category, t.lane, t.shown, t.n, t.e"
+        " FROM (SELECT a.*, %s::uuid AS topic_id FROM a) t LEFT JOIN m ON m.status_id = t.status_id) t"
         " WHERE col IS NOT NULL GROUP BY 1, 2, 3, 4),"
         " l AS (SELECT lane, sum(n)::bigint AS n FROM g WHERE shown GROUP BY lane)"
         " SELECT (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], n), '{}')"
@@ -370,11 +410,12 @@ def _view_figures(
         (
             board["topic_id"],
             org,
-            *place,
             *shown_params,
             org,
             board["topic_id"],
             *sprint_params,
+            *place,
+            board["topic_id"],
             live,
             live,
             org,
@@ -519,8 +560,9 @@ def view(
 def _lanes(
     connection: Connection,
     board: dict[str, Any],
-    cards: str,
-    params: list[Any],
+    org: UUID,
+    readable: Sequence[UUID],
+    asked: Asked,
     *,
     after: tuple[int, int, str] | None,
     limit: int,
@@ -529,11 +571,24 @@ def _lanes(
     key)` of the last lane of the page before), and the number of all lanes."""
     if board["swimlane"] == store.NO_LANE:
         return [], 0
-    grouped = f"SELECT lane, count(*) AS n FROM ({cards}) c GROUP BY lane"
+    # the topic's tasks once, counted by what places them (status and category) and their lane; then the groups that
+    # stand in a live column (`STATUS_KEY`), so no task is placed on its own, as `_view_figures` reads them
+    where, values = _shown(board, readable, asked)
+    topic, keys = board["topic_id"], _keys(board)[1]
+    grouped = (
+        "SELECT t.lane, sum(t.n)::bigint AS n FROM (SELECT a.*, %s::uuid AS topic_id FROM a) t"
+        f" LEFT JOIN m ON m.status_id = t.status_id WHERE {STATUS_KEY} = ANY(%s::text[]) GROUP BY t.lane"
+    )
+    counted = (
+        f"WITH {MAP_CTE}, a AS (SELECT t.status_id, t.status, {LANE_SQL[board['swimlane']]} AS lane, count(*) AS n"
+        f" FROM hub.task t{LANE_JOIN.get(board['swimlane'], '')} WHERE t.org_id = %s AND t.topic_id = %s AND {where}"
+        " GROUP BY 1, 2, 3)"
+    )
+    params = [topic, org, org, topic, *values, topic, keys]
     # the page and the number of all lanes from one grouping (the window counts before the page's place and limit)
     page = "" if after is None else " WHERE ((lane IS NULL)::int, -n, COALESCE(lane, '')) > (%s, %s, %s)"
     found = connection.execute(
-        f"SELECT lane, n, total FROM (SELECT lane, n, count(*) OVER () AS total FROM ({grouped}) g) w{page}"
+        f"{counted} SELECT lane, n, total FROM (SELECT lane, n, count(*) OVER () AS total FROM ({grouped}) g) w{page}"
         " ORDER BY (lane IS NULL), n DESC, lane LIMIT %s",
         (*params, *(after or ()), limit),
         prepare=PREPARED,
@@ -542,7 +597,8 @@ def _lanes(
         total = int(found[0][2])
     else:  # a page after the last lane names none, so the number comes on its own
         total = cast(
-            tuple[int], connection.execute(f"SELECT count(*) FROM ({grouped}) g", params, prepare=PREPARED).fetchone()
+            tuple[int],
+            connection.execute(f"{counted} SELECT count(*) FROM ({grouped}) g", params, prepare=PREPARED).fetchone(),
         )[0]
     return [{"key": NO_VALUE if lane is None else lane, "count": count} for lane, count, _total in found], total
 
@@ -620,21 +676,10 @@ def column_cards(
         raise HubError("not_found")
     asked = _asked(connection, org, board, readable, lane=lane, where=where, sprint=sprint)[0]
     after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
-    cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):
         roomy(connection)
-        total = cast(
-            tuple[int],
-            connection.execute(
-                f"SELECT count(*) FROM ({cards}) c WHERE column_id = %s", (*params, column), prepare=PREPARED
-            ).fetchone(),
-        )[0]
-        page = "" if after is None else " AND rank > %s"
-        found = connection.execute(
-            f"SELECT id, rank FROM ({cards}) c WHERE column_id = %s{page} ORDER BY rank LIMIT %s",
-            (*params, column, *(() if after is None else (after,)), limit + 1),
-            prepare=PREPARED,
-        ).fetchall()
+        total = _column_total(connection, board, org, readable, asked, column=column)
+        found = _column_page(connection, board, org, readable, asked, column=column, after=after, limit=limit + 1)
     shown = found[:limit]
     tasks, readers = _rows(connection, user, [task for task, _rank in shown], options)
     more = len(found) > limit
@@ -663,10 +708,9 @@ def lanes(
     board, readable = _board(connection, user, org, ref)
     asked = _asked(connection, org, board, readable, lane=None, where=where, sprint=sprint)[0]
     after = None if cursor is None else _lane_cursor(cursor)
-    cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):
         roomy(connection)
-        found, total = _lanes(connection, board, cards, params, after=after, limit=limit + 1)
+        found, total = _lanes(connection, board, org, readable, asked, after=after, limit=limit + 1)
     shown = found[:limit]
     more = len(found) > limit
     last = shown[-1] if shown else None
