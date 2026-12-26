@@ -110,6 +110,7 @@ def estate(world: World, owner: psycopg.Connection[Any]) -> Iterator[Estate]:
 
 
 @pytest.mark.timing
+@pytest.mark.timeout(900)
 def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
