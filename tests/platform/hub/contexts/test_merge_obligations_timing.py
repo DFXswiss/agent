@@ -28,7 +28,8 @@ hub), and every single one must hold the bound - no percentile and no second rou
 statements are inside that time, so none of them exceeds it either. The first two tests send one warm-up first, which
 is not measured and whose answer they check: the first page of a report, one read of each list. The two completing
 tests send one page of 50 tasks first and hold it to the bound like every other page (ADR-1191 binds every single
-request, the first call of a process included); every request is measured exactly once. The seeded tables are
+request, the first call of a process included); every request is measured exactly once. Every connection is warmed
+before the first request, as the served hub warms its own before it serves (`warm`). The seeded tables are
 quieted before the first request
 (`tests/platform/hub/quiet.py`, CONTRIBUTING): without it the server's checkpoints and autovacuum of the millions of
 seeded rows fell into the measured pages (develop ad2afe52 on 4 cores: among pages of 45 to 92 ms, one took 197 ms).
@@ -49,6 +50,7 @@ import pytest
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.contexts import jobs
+from agent_hub.db.pool import configure_warm
 from agent_hub.http import timing
 from agent_hub.tasks import completion
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -313,6 +315,19 @@ def own_history(checkpoints: Checkpoints, owner: psycopg.Connection[Any], own: l
             owner.execute(statement, params)
 
 
+def warm(checkpoints: Checkpoints) -> None:
+    """Every connection of the scene's pool opened and warmed (`configure_warm`), as the served hub opens and warms
+    every connection of its lanes on its seeded database before it serves (`agent_hub.db.pool.open_served_pool`; the
+    pool of the scene opens them cold, during its first requests). So the first page is the first request after a
+    start of the served hub: the catalog caches know the tables of `hub`, no statement is prepared."""
+    pool = checkpoints.outbox.hub.pool
+    opened = [pool.getconn() for _ in range(pool.max_size)]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
+
+
 def timed(call: Callable[[], Any]) -> tuple[Any, float]:
     """The answer of one request and its time in ms."""
     start = time.perf_counter()
@@ -353,6 +368,7 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
         ),
     )
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
+    warm(checkpoints)
     client = checkpoints.client()
     pages = [
         {
@@ -493,6 +509,7 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
     _without_access(owner, monkeypatch, [str(task) for task, _session in own] + [str(other)], live=live)
     owner.execute("ANALYZE hub.review2_fallback, hub.core_pull_task, hub.credential")
     quiet(migrated_db, *SEEDED, "hub.review2_fallback", "hub.core_pull_task", "hub.credential")
+    warm(checkpoints)
     client = checkpoints.client()
     pages = [
         {
@@ -560,6 +577,7 @@ def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_1
     scene = checkpoints.scene
     seed(checkpoints, owner, [])
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
+    warm(checkpoints)
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
     def read(query: dict[str, str]) -> tuple[list[dict[str, Any]], float]:
@@ -665,6 +683,7 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
         (scene.wg, [link[1] for link in links], [link[2] for link in links], [link[0] for link in links]),
     )
     quiet(migrated_db, *VOLUME_SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
+    warm(checkpoints)
     client = checkpoints.client()
 
     def body(page: list[tuple[str, str, str]], reviews: bool) -> dict[str, Any]:
@@ -764,6 +783,7 @@ def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms
         if statement.strip():
             owner.execute(statement, params)
     quiet(migrated_db, *VOLUME_SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
+    warm(checkpoints)
     client = checkpoints.client()
 
     def post(page: list[tuple[str, str, str]]) -> float:
@@ -847,6 +867,7 @@ def test_a_page_of_links_the_hub_booked_answers_within_100_ms(
         if statement.strip():
             owner.execute(statement, {"wg": scene.wg, "tags": tags, "at": MERGED_AT})
     quiet(migrated_db, *SEEDED, "hub.pr_link_outcome_booking")
+    warm(checkpoints)
     client = checkpoints.client()
     other = "2026-11-30T09:15:01.000Z"
     pages = [
