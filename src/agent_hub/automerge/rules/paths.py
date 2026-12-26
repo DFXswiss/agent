@@ -19,7 +19,8 @@ CLASS_PATTERN_RE = re.compile(r"^[ -~]{1,255}$")
 
 def glob(pattern: str) -> re.Pattern[str]:
     """A `gitignore`-like pattern: `**/` any directories, `**` anything, `*` and `?` within one segment; a pattern
-    without a slash matches in every directory, a directory's pattern also what lies below it."""
+    without a slash matches in every directory, a directory's pattern also what lies below it. A line break in a file
+    name is a character like any other (`re.DOTALL`; the device's original left such a name out)."""
     text = pattern.strip("/") if pattern.strip("/") else pattern
     found = [] if "/" in text else ["(?:.*/)?"]
     index = 0
@@ -39,7 +40,7 @@ def glob(pattern: str) -> re.Pattern[str]:
         else:
             found.append(re.escape(text[index]))
             index += 1
-    return re.compile("".join(found) + "(?:/.*)?")
+    return re.compile("".join(found) + "(?:/.*)?", re.DOTALL)
 
 
 def matches(paths: Iterable[str], patterns: Iterable[str]) -> bool:

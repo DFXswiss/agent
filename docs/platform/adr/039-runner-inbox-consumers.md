@@ -52,6 +52,8 @@ Since then (05-runner.md §2.3, `agent_runner/inbox/pull.py`):
   A consumer may get a later event before an earlier one, and MUST NOT take the last arrival for the latest event.
 - An event ID handled at the same `scope_seq` is passed without a second hand-over; at another `scope_seq` it is
   refused (`event_conflict`) as before.
+  A begin and a named fetch skip an ID handled before they checked it at any place, without an audit; ahead of the
+  cursor the pull still refuses the one at another place when it gets there.
   A pull and a fetch may check one event side by side, so this is judged again right before the hand-over, one at a
   time per event ID.
 

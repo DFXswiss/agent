@@ -47,6 +47,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -58,7 +59,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -94,7 +95,11 @@ BROKEN = 3
 """`runner_update.py` ends so when the runner may be stopped (`EXIT_BROKEN`)."""
 START_TRIES = 3
 START_PAUSE_S = 20
-PS = ("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=")
+LOCK = Path("/var/run/agent-runner-release.lock")
+"""One release run at a time on a device (`runner_update.py` `LOCK_PATH`)."""
+PS = ("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "lstart=")
+LOOK_S = 2
+"""How often a running command's processes are noted (`descendants`), so one whose parent ended is still known."""
 FRESH = timedelta(minutes=1)
 """How long ago the runner may have confirmed the order (its file's time); it does so every 15 seconds while the hub
 names the update."""
@@ -173,6 +178,7 @@ class Place:
     git: str = GIT
     ssh_keygen: str = SSH_KEYGEN
     launchctl: str = LAUNCHCTL
+    lock: Path = LOCK
     owner: int = 0
     """The account every trusted file belongs to."""
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
@@ -474,32 +480,39 @@ def check_signatures(place: Place, config: Config, order: Order) -> None:
 # --- the commit ---------------------------------------------------------------------------------------------------
 
 
-def descendants(root: int) -> list[int]:
-    """Every process `root` started, directly or not, also one in a session of its own (the health probes of
-    `runner_update.py`); none when the list cannot be read."""
+def descendants(root: int, seen: Mapping[int, str]) -> dict[int, str]:
+    """Every living process `root` started, directly or not, by its start time, also one in a session of its own (the
+    health probes of `runner_update.py`). `seen` is the answer of the look before: a process noted there counts also
+    after its parent ended, unless its number belongs to another one by now. None when the list cannot be read."""
     try:
-        listed = subprocess.run(PS, capture_output=True, text=True, timeout=KILLED_S, check=False).stdout
+        listed = subprocess.run(
+            PS, capture_output=True, text=True, timeout=KILLED_S, check=False, env={"LC_ALL": "C"}
+        ).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return []
+        return {}
     children: dict[int, list[int]] = {}
+    began: dict[int, str] = {}
     for line in listed.splitlines():
         words = line.split()
-        if len(words) == 2 and all(word.isdigit() for word in words):
+        if len(words) > 2 and words[0].isdigit() and words[1].isdigit():
             children.setdefault(int(words[1]), []).append(int(words[0]))
-    found, rest = [], [root]
+            began[int(words[0])] = " ".join(words[2:])
+    found: dict[int, str] = {}
+    rest = [root, *(known for known, start in seen.items() if began.get(known) == start)]
     while rest:
-        started = children.pop(rest.pop(), [])
-        found += started
-        rest += started
+        pid = rest.pop()
+        if pid != root and pid in began:
+            found[pid] = began[pid]
+        rest += children.pop(pid, [])
     return found
 
 
-def end(root: int) -> None:
-    """Kill the process group `root` leads and every process it started; stopped first, so it starts no other one. macOS
-    may refuse the signal (`PermissionError`) for a group whose processes all ended."""
+def end(root: int, seen: Mapping[int, str]) -> None:
+    """Kill the process group `root` leads and every process it started (`descendants`); stopped first, so it starts no
+    other one. macOS may refuse the signal (`PermissionError`) for a group whose processes all ended."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(root, signal.SIGSTOP)
-    started = descendants(root)
+    started = descendants(root, seen)
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(root, signal.SIGKILL)
     for pid in started:
@@ -511,24 +524,33 @@ def bounded(
     argv: Sequence[str], env: Mapping[str, str], cwd: Path, seconds: float, stdin: bytes = b""
 ) -> subprocess.CompletedProcess[bytes] | None:
     """A command that ends within `seconds`; one that does not is killed with every process it started (`end`):
-    None."""
-    with subprocess.Popen(
-        list(argv),
-        env=env,
-        cwd=cwd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=True,
-    ) as process:
-        try:
-            stdout, stderr = process.communicate(stdin, timeout=seconds)
-        except subprocess.TimeoutExpired:
-            end(process.pid)
-            with contextlib.suppress(subprocess.TimeoutExpired):  # one whose parent ended before may hold the output
-                process.communicate(timeout=KILLED_S)
-            return None
-    return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
+    None. It reads `stdin` from a file: `communicate` does not go on with what a pipe did not take before a look."""
+    with tempfile.TemporaryFile() as given:
+        given.write(stdin)
+        given.seek(0)
+        process = subprocess.Popen(
+            list(argv),
+            env=env,
+            cwd=cwd,
+            stdin=given,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    with process:
+        limit = time.monotonic() + seconds
+        seen: dict[int, str] = {}
+        while True:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                stdout, stderr = process.communicate(timeout=max(0, min(LOOK_S, limit - time.monotonic())))
+                return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
+            if time.monotonic() >= limit:
+                break
+            seen = descendants(process.pid, seen) or seen
+        end(process.pid, seen)
+        with contextlib.suppress(subprocess.TimeoutExpired):  # one nobody noted may hold the output
+            process.communicate(timeout=KILLED_S)
+    return None
 
 
 def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
@@ -648,24 +670,48 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
     return order, check_commit(place, config, order, release, last.get("floor"))
 
 
+@contextlib.contextmanager
+def release_lock(place: Place) -> Iterator[bool]:
+    """Hold the device's release lock (`runner_update.py` `lock`); False when another run holds it or it cannot be
+    taken."""
+    try:
+        handle = os.open(place.lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    except OSError:
+        yield False
+        return
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            ours = True
+        except OSError:
+            ours = False
+        yield ours
+    finally:
+        os.close(handle)
+
+
 def start_runner(place: Place, config: Config) -> None:
     """Start the runner's LaunchDaemon when an update that was killed (by this service at its limit, or by any signal)
     or broke off (`BROKEN`) left it stopped. It looks
     `START_TRIES` times, because launchd may end a daemon it was told to stop only now; one that does not answer says
     nothing, so the start is tried: launchd refuses it for a loaded daemon. Not while a switch is unfinished
-    (`SWITCH_PENDING`, also when that cannot be read): its store may be half moved, so a person looks first."""
+    (`SWITCH_PENDING`, also when that cannot be read): its store may be half moved, so a person looks first. Not while
+    a release command runs (`release_lock`): it stopped the runner to copy the store and starts it again itself."""
     for attempt in range(START_TRIES):
         if attempt:
             place.sleep(START_PAUSE_S)
-        try:
-            config.current.with_name(SWITCH_PENDING).lstat()
-            return
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return
-        if command(place, [place.launchctl, "print", f"system/{RUNNER}"]).returncode != 0:
-            command(place, [place.launchctl, "bootstrap", "system", str(RUNNER_PLIST)])
+        with release_lock(place) as ours:
+            if not ours:
+                continue
+            try:
+                config.current.with_name(SWITCH_PENDING).lstat()
+                return
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return
+            if command(place, [place.launchctl, "print", f"system/{RUNNER}"]).returncode != 0:
+                command(place, [place.launchctl, "bootstrap", "system", str(RUNNER_PLIST)])
 
 
 def install(place: Place, config: Config, commit: str, script: bytes) -> None:
