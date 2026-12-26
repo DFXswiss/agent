@@ -1159,7 +1159,7 @@ def test_a_pull_request_text_that_breaks_the_rule_blocks_the_merge(
         assert refused(prose) == "rights_denied"
         assert message(prose).startswith("comment_rules=section_line_missing: The title or text of the pull request")
         assert "Depends on / Merge order" in message(prose)
-        pull.body = KEPT_BODY
+        pull.body = KEPT_BODY  # without a German block, which holds no merge (ADR-702, amendment of 2026-12-26)
         done = await r.run(sid, "github.merge", merge(head), key="kept")
         hub_requested(r, done, head)
         assert repo(github).pulls[1].state == "open"

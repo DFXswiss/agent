@@ -87,7 +87,9 @@ def _task_wg(connection: Any, user: UUID, query: str, key: UUID) -> None:
 
 
 def _list(context: HubContext, user: UUID, task: UUID, before: str | None, limit: int) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    # one snapshot for the page and its total
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         _task_wg(connection, user, "SELECT wg_id FROM hub.task WHERE id = %s", task)
         return read.list_operations(connection, task, before=before, limit=limit)
 
