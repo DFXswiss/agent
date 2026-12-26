@@ -323,6 +323,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
+                excluded=("record_digest",),
                 when="OLD.kind = 'personal_rules'",
                 suffix="history_rules",
                 timing="BEFORE",
@@ -330,7 +331,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct",),
+                excluded=("ct", "record_digest"),
                 when="OLD.kind <> 'personal_rules'",
                 timing="BEFORE",
             ),
@@ -1002,6 +1003,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "access_candidate": (
+            "3c",
+            "derived from the records, uses and logs (ADR-1963, job access.candidate_rows): a rebuild overwrites a"
+            " row and removes the row of a release that no longer exists, owner's decision of 2026-12-22 (migration"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "3c",
+            "the versions of a prepared candidate list, overwritten by its rebuild (ADR-1963, migration"
+            " 20261222133005_access_candidate)",
+        ),
         "device_decision_carry": (
             "additive",
             "one row per device that reported a former operator root; the job only sets decided_at once, the decision"
@@ -1101,6 +1113,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "fleet_answer": (
+            "3c",
+            "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
+            " (platform.fleet_store, 20261226085904_fleet_answer); derived from the tables it reads, which keep their"
+            " own history",
         ),
         "metric_latest": (
             "3c",

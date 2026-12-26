@@ -138,22 +138,15 @@ def check_resolvers(resolvers: Mapping[str, KeyResolver]) -> None:
 
 
 def resolve_session(context: KeyContext, key_id: str) -> ResolvedKey | None:
-    """The principal and verifier of a browser session key (02-data-model.md section 2.1 `browser_session`): one
-    statement in autocommit, so no `BEGIN` before it and no `ROLLBACK` of an open transaction when the pool takes the
-    connection back (as `agent_hub.http.nonces.insert_nonce`); the connection is handed back as it was lent."""
+    """The principal and verifier of a browser session key (02-data-model.md section 2.1 `browser_session`)."""
     with context.pool.connection() as connection:
-        connection.autocommit = True
-        try:
-            row = connection.execute(
-                "SELECT s.user_id, s.public_key, s.expires_at,"
-                " s.ended_at IS NOT NULL OR p.removed_at IS NOT NULL OR u.disabled_at IS NOT NULL"
-                " FROM hub.browser_session s JOIN hub.passkey p ON p.credential_id = s.credential_id"
-                " JOIN hub.principal u ON u.id = s.user_id WHERE s.key_id = %s",
-                (key_id,),
-            ).fetchone()
-        finally:
-            if not connection.closed:  # a broken connection is closed, and the pool discards it
-                connection.autocommit = False
+        row = connection.execute(
+            "SELECT s.user_id, s.public_key, s.expires_at,"
+            " s.ended_at IS NOT NULL OR p.removed_at IS NOT NULL OR u.disabled_at IS NOT NULL"
+            " FROM hub.browser_session s JOIN hub.passkey p ON p.credential_id = s.credential_id"
+            " JOIN hub.principal u ON u.id = s.user_id WHERE s.key_id = %s",
+            (key_id,),
+        ).fetchone()
     if row is None:
         return None
     user_id, public_key, expires_at, revoked = row

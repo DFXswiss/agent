@@ -63,7 +63,7 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
-from agent_hub.platform.routes import close_fleet, start_fleet
+from agent_hub.platform import fleet_store
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -221,21 +221,6 @@ async def _shutdown_begun(context: HubContext, stream: StreamService) -> None:
     await stream.stop()
 
 
-async def _serving_started(context: HubContext, read_log: ReadLog, stream: StreamService) -> None:
-    """The read log's sweeper and the live streams start; then the fleet's first answer is built and its beat begins,
-    before the hub serves: the hub is ready only once that answer stands (`agent_hub.platform.routes.start_fleet`,
-    ADR-1191)."""
-    await read_log.start()
-    await stream.start()
-    try:
-        await start_fleet(context)
-    except BaseException:  # the start fails: what started stops again
-        await stream.stop()
-        await read_log.stop()
-        await close_fleet(context)
-        raise
-
-
 def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
@@ -317,13 +302,14 @@ def create_app(
             await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
-            stream = StreamService(context)
-            app.state.stream = stream
-            await _serving_started(context, read_log, stream)
-        except BaseException:  # also a cancelled start, or a fleet answer that cannot be built, closes the own pool
+        except BaseException:  # also a cancelled start closes the own pool
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
             raise
+        stream = StreamService(context)
+        app.state.stream = stream
+        await read_log.start()
+        await stream.start()
         installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
             runner.start()
@@ -337,7 +323,7 @@ def create_app(
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
-            await close_fleet(context)
+            await fleet_store.stop(app.state)  # a running build of the fleet's answer ends before its pool closes
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 

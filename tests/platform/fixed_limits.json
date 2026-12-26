@@ -830,7 +830,6 @@
   },
   "src/agent_hub/db/pool.py": {
    "DEVICE_POOL_MAX": "rate",
-   "GENERAL_LANE_MAX": "rate",
    "GENERAL_POOL_MAX": "rate"
   },
   "src/agent_hub/db/arrays.py": {
@@ -2622,6 +2621,10 @@
   "src/agent_hub/operations/review_records.py": {
    "MAX_GIVEN_FINDINGS": "answer",
    "MAX_GIVEN_COUNT": "answer"
+  },
+  "src/agent_hub/automerge/holds.py": {
+   "ANSWER_MAX": "size",
+   "NUMBERS_MAX": "size"
   },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",

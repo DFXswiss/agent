@@ -205,16 +205,16 @@ def test_an_old_start_expires_and_a_refusal_of_github_is_its_outcome(ops: Ops) -
 def test_the_read_keeps_the_head_branch_of_the_repository_and_the_trusted_light_workflows() -> None:
     pull = {**ANSWER["repository"]["pullRequest"], "headRefName": BRANCH, "isCrossRepository": False}
     guard = {"text": '{"lifecycle": {"light_workflows": [".github/workflows/lint.yml"]}}', "isTruncated": False}
-    _state, facts = outside_read.facts_of({"repository": {"guard": guard, "pullRequest": pull}})
+    _state, facts = outside_read.facts_of({"repository": {"guard": guard, "pullRequest": pull}}, REPO, NUMBER)
     assert facts is not None
     assert (facts["head_ref"], facts["light_workflows"], facts["auto_ready"]) == (BRANCH, LIGHT[:1], False)
     fork = {**pull, "isCrossRepository": True}
-    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": fork}})
+    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": fork}}, REPO, NUMBER)
     assert facts is not None
     assert (facts["head_ref"], facts["light_workflows"]) == (None, [])
     many = {"text": '{"lifecycle": {"light_workflows": ' + str(["x"] * 11).replace("'", '"') + "}}"}
     guarded = {"guard": {**many, "isTruncated": False}, "pullRequest": pull}
-    _state, facts = outside_read.facts_of({"repository": guarded})
+    _state, facts = outside_read.facts_of({"repository": guarded}, REPO, NUMBER)
     assert facts is not None
     assert facts["light_workflows"] == []
 

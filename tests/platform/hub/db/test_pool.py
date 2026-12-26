@@ -196,17 +196,16 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
 
 def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
     """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
-    process, its pool of 10, its general lane and the fleet's own connection together `GENERAL_POOL_MAX`."""
+    process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
     assert GENERAL_POOL_MAX == 10
     assert pool_module.DEVICE_POOL_MAX == 10
-    assert pool_module.GENERAL_LANE_MAX + pool_module.FLEET_CONNECTIONS == GENERAL_POOL_MAX
 
 
 def test_both_served_lanes_open_all_their_connections_warm(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """V1 (#1894) and V7 (#2161): both lanes of the served hub hold all of their connections before the hub serves -
-    `DEVICE_POOL_MAX` in the device lane, `GENERAL_LANE_MAX` in the general lane - each with the hub's tables planned
+    `DEVICE_POOL_MAX` in the device lane, `GENERAL_POOL_MAX` in the general lane - each with the hub's tables planned
     once (`WARM`), and lend them idle, outside a transaction and with the hub's settings (no `lock_timeout` left over);
     each lane lends to its own borrowers."""
     sent: list[str] = []
@@ -222,12 +221,11 @@ def test_both_served_lanes_open_all_their_connections_warm(
         assert isinstance(pool, HubPool)
         general = pool.general
         assert general is not None
-        lane = pool_module.GENERAL_LANE_MAX
-        assert (general.min_size, general.max_size) == (lane, lane)
-        assert general.get_stats()["pool_size"] == lane
+        assert (general.min_size, general.max_size) == (GENERAL_POOL_MAX, GENERAL_POOL_MAX)
+        assert general.get_stats()["pool_size"] == GENERAL_POOL_MAX
         assert (pool.min_size, pool.max_size) == (pool_module.DEVICE_POOL_MAX, pool_module.DEVICE_POOL_MAX)
         assert pool.get_stats()["pool_size"] == pool_module.DEVICE_POOL_MAX
-        assert sent.count(pool_module.WARM) == lane + pool_module.DEVICE_POOL_MAX
+        assert sent.count(pool_module.WARM) == GENERAL_POOL_MAX + pool_module.DEVICE_POOL_MAX
         with timing.attributed("test.job"), pool.connection() as connection:
             assert getattr(connection, "_pool", None) is general
             assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE

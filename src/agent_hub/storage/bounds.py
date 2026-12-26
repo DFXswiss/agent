@@ -291,6 +291,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
         ),
+        "fleet_answer": (
+            "latest",
+            "one row: the newest answer of the platform overview the hub built (20261226085904_fleet_answer)",
+        ),
         "subscription_usage_hour_fill": (
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
@@ -780,6 +784,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one per occasion, subject and trigger: an owner, a task, a session, an access key or a credential record,"
             " made open again by the next change (models.pending, 20261218193348_access_pending)",
+        ),
+        "access_candidate": (
+            "entity",
+            "one per organization, mode and released further subscription, removed when the release ends (ADR-1963,"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "entity",
+            "one per organization and mode whose access decision was prepared (ADR-1963)",
         ),
         "wg_merge_constraints": (
             "latest",

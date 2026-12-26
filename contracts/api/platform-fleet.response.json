@@ -1043,7 +1043,7 @@
     },
     "built_at": {
       "$ref": "../common.json#/$defs/time",
-      "description": "FLEET-BUILT-AT: the hub time the answer was built for - the hub builds it outside the request in a beat of at most one build per second and serves the newest one built; what a platform operator changes through the hub (a device's pause, class and retirement) is read with each request and is current whatever this time says. Absent from an older hub"
+      "description": "FLEET-BUILT-AT: the hub time the answer was built for - the hub builds it outside the request while platform admins read, at most one build per second, stores it in the database and serves the answer stored last; what a platform operator changes through the hub (a device's pause, class and retirement) is read with each request and is current whatever this time says. Absent from an older hub"
     },
     "outdated": {
       "type": "boolean",

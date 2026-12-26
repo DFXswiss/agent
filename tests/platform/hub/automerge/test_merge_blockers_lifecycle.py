@@ -23,7 +23,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import holds, review_columns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.features import (
@@ -226,16 +226,19 @@ def test_a_review_with_only_to_dos_and_hints_stays_mergeable(
 # ------------------------------------------------------------------ the two switches: finding_classes, records_decide
 
 DEVELOP_ROW = (
-    "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
+    "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, "
+    + holds.FACTS
+    + ", f.checks_read, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
     " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated)"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The stored decision's read of a pull request as it was before both switches, word for word."""
+"""The stored decision's read of a pull request as it was before both switches, word for word, with the two holds of
+every decision (`holds.FACTS`)."""
 DEVELOP_ENGINE_ROW = (
-    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
+    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, " + holds.FACTS + ", f.checks_read, f.failure,"
     " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number"
     " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
     " AND r.unlisted_at IS NULL AND r.coordinated"
@@ -243,7 +246,7 @@ DEVELOP_ENGINE_ROW = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
     " WHERE m.id = %s"
 )
-"""The merge executor's read of a request as it was before both switches, word for word."""
+"""The merge executor's read of a request as it was before both switches, word for word, with the same two holds."""
 STATES = [(False, False), (False, True), (True, False), (True, True)]
 """(`finding_classes`, `records_decide`): both off, records only, classes only, both on."""
 

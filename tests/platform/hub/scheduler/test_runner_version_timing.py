@@ -269,7 +269,8 @@ def _http_figures(
     with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool (as `_estate`)
         connection.execute(_WAITING_STARTS, {"now": hub.clock(), "count": WAITING_STARTS})
         connection.execute("ANALYZE hub.work_start")
-    built()  # the next build of the fleet's beat holds the waiting starts
+    if not BASE:
+        built(browser)  # the stored answer holds the waiting starts (`agent_hub.platform.fleet_store`)
     at_hub("GET /v1/platform/fleet", lambda: _ok(browser.get("/v1/platform/fleet")))
     waits = browser.get("/v1/platform/fleet").json()["devices"]
     assert sum((device["work_starts"] or {}).get("waiting", 0) for device in waits) == WAITING_STARTS

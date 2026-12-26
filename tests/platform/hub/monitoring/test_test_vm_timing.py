@@ -8,11 +8,13 @@ of the whole platform); `PEOPLE` people with their hours of 91 days in the four 
 kinds and days.
 
 Measured at the hub as ADR-1191 section 2 says (`Timer` around the app's whole ASGI stack), the slowest of `CALLS`
-calls each, after one warm call: `GET /v1/platform/fleet` (with `fleet.KIND_SQL`, and for the record with it
-replaced by the CI rule alone, the read from before the change) and `GET /v1/monitoring/runner-hours` of every
-range. The statements of one rollup pass that read `hub.test_vm` (the hours it recomputes, `NAMED_VMS` and
-`_HOUR_KIND`) are timed one by one through `psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and
-held to 100 ms; the tables are vacuumed and analyzed first (`tests.platform.hub.quiet`)."""
+calls each, after one warm call: `GET /v1/platform/fleet` and `GET /v1/monitoring/runner-hours` of every range. The
+fleet's answer is built outside the request (`agent_hub.platform.fleet_store`): its build is timed whole, with
+`fleet.KIND_SQL` and for the record with it replaced by the CI rule alone (the build from before the change), and each
+of its statements is held to 100 ms by the statement budget. The statements of one rollup pass that read
+`hub.test_vm` (the hours it recomputes, `NAMED_VMS` and `_HOUR_KIND`) are timed one by one through
+`psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and held to 100 ms; the tables are vacuumed and
+analyzed first (`tests.platform.hub.quiet`)."""
 
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ import pytest
 
 from agent_hub.monitoring import capacity, rollup
 from agent_hub.monitoring.rollup import hour_start
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, routes
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
@@ -46,7 +48,7 @@ CALLS = 20
 BOUND_SECONDS = 0.100
 """ADR-1191 section 1, for every single request and statement."""
 SLOWER_SECONDS = 0.010
-"""How much slower the median of `GET /v1/platform/fleet` may be with the change than with the read from before it:
+"""How much slower the median build of the fleet's answer may be with the change than with the build from before it:
 the key probe of `hub.test_vm` per listed work VM."""
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
 WVM = "'wvm-' || lpad(to_hex({0}), 8, '0')"
@@ -150,6 +152,34 @@ def _slowest(timer: Timer, call: Any) -> tuple[float, float]:
     return max(timer.seen), statistics.median(timer.seen)
 
 
+def _build(watch: Watch) -> None:
+    """One build of the fleet's stored answer as its builder runs it (`fleet_store.Builds._built`)."""
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        routes._fleet_build(watch.hub.app.state.hub, connection, watch.now())
+
+
+def _build_times(watch: Watch) -> tuple[float, float]:
+    """The slowest and the median of `CALLS` builds, after one warm build."""
+    _build(watch)
+    seen = []
+    for _ in range(CALLS):
+        begun = time.perf_counter()
+        _build(watch)
+        seen.append(time.perf_counter() - begun)
+    return max(seen), statistics.median(seen)
+
+
+def _builds(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[float, float]]:
+    """The key probes of `hub.test_vm` run in the build outside the request, each statement held to the bound by the
+    statement budget: the whole build with the change, and for the record the build from before it, never held to
+    100 ms as a whole (`fleet.KIND_SQL` stays replaced until the caller's `monkeypatch.undo`)."""
+    found = {"build of the fleet's answer": _build_times(watch)}
+    monkeypatch.setattr(fleet, "KIND_SQL", "(CASE WHEN {ci} THEN 'ci' ELSE 'work' END)")
+    found["build of the fleet's answer (before ADR-1836, for the record)"] = _build_times(watch)
+    return found
+
+
 @pytest.fixture
 def seeded(watch: Watch, migrated_db: HubDatabase) -> tuple[Watch, str]:
     """The estate of the module docstring, quieted, with the session of its work VMs; its bulk inserts are the test's
@@ -170,19 +200,16 @@ def test_the_test_vm_designation_holds_the_bound(seeded: tuple[Watch, str], monk
     monkeypatch.setattr(watch.hub.app, "middleware_stack", timer)
 
     def read_fleet() -> dict[str, Any]:
-        # after the next build of the beat (`fleet_beat.built`), also across `KIND_SQL`; the build's statements are
-        # measured by the statement budget, the request by `_slowest`
-        built()
         response = reader.browser.get("/v1/platform/fleet")
         assert response.status_code == 200, response.text
         return dict(response.json())
 
+    built(reader.browser)  # the stored answer holds the estate (`agent_hub.platform.fleet_store`)
     found = read_fleet()
     assert found["summary"]["test_vms"]["ci"] > 0
     assert found["summary"]["test_vms"]["test_run"] > 0
     figures["GET /v1/platform/fleet"] = _slowest(timer, read_fleet)
-    monkeypatch.setattr(fleet, "KIND_SQL", "(CASE WHEN {ci} THEN 'ci' ELSE 'work' END)")
-    figures["GET /v1/platform/fleet (before ADR-1836, for the record)"] = _slowest(timer, read_fleet)
+    builds = _builds(watch, monkeypatch)
     monkeypatch.undo()
     monkeypatch.setattr(watch.hub.app, "middleware_stack", timer)
     for range_id in capacity.RANGES:
@@ -224,17 +251,15 @@ def test_the_test_vm_designation_holds_the_bound(seeded: tuple[Watch, str], monk
     for seconds, text in timed:
         figures[f"rollup statement {text}"] = (seconds, seconds)
     shown = "; ".join(
-        f"{name}: slowest {top * 1000:.1f} ms, median {mid * 1000:.1f} ms" for name, (top, mid) in figures.items()
+        f"{name}: slowest {top * 1000:.1f} ms, median {mid * 1000:.1f} ms"
+        for name, (top, mid) in (*figures.items(), *builds.items())
     )
     print(
         f"ADR-1836 at the hub (work VMs {WORK_VMS}, samples {WORK_VMS * SAMPLES}, test_vm {OTHER_TEST_VMS}+): {shown}"
     )
     job_summary(f"`monitoring/test_test_vm_timing.py`: {shown}")
     # the read from before the change is printed for the record; the change adds at most its two key probes per VM
-    before = figures.pop("GET /v1/platform/fleet (before ADR-1836, for the record)")
-    assert figures["GET /v1/platform/fleet"][1] <= before[1] + SLOWER_SECONDS, (
-        figures["GET /v1/platform/fleet"],
-        before,
-    )
+    before = builds["build of the fleet's answer (before ADR-1836, for the record)"]
+    assert builds["build of the fleet's answer"][1] <= before[1] + SLOWER_SECONDS, (builds, before)
     over = {name: top for name, (top, _mid) in figures.items() if top >= BOUND_SECONDS}
     assert over == {}, over

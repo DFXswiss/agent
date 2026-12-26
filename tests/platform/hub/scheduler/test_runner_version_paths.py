@@ -93,7 +93,7 @@ def test_what_a_runner_names_decides_its_candidacy_and_the_overview(
     desk.online(desk.scene.other_device)
     _connect(desk, device, header)
     assert _below(desk)[device] is (shown["state"] == runner_version.BELOW_MINIMUM_VERSION), name
-    built()  # the next build of the fleet's beat
+    built(desk.scene.writer.browser)
     answer = desk.scene.writer.browser.get("/v1/platform/fleet")
     assert answer.status_code == 200, answer.text
     row = next(item for item in answer.json()["devices"] if item["device_id"] == device)

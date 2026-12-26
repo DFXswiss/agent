@@ -8,16 +8,18 @@ tasks, 500,000 ended and 20,000 resting main sessions): `AGENT_VMS` workgroup VM
 `STEP` seconds over the raw retention (`HISTORY` samples), `OLD_WORK_VMS` work VMs that ended within it, `OLD_CI_VMS`
 CI VMs of the past in `hub.ci_vm` and `COUNTERS` other rows of `hub.reservation_counter`.
 
-Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request handed to the application to the last
-byte handed to the transport): the first request after the estate was written and analysed (`cold`), `TRIES`
-requests one after another (`warm`), `PARALLEL` clients at once, `ROUNDS` requests each (`concurrent`), and the same
-clients again while the devices' metrics items arrive at `LOAD_FACTOR` times the runners' rate (`mutation`, `Mutation`):
-the read two beats of the fleet's builds after it (FLEET-BUILT-AT) shows the newest sample of every device and VM
-written, with the statements of a warm request. Each
-statement of the route is measured by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and
-owner); the statement budget of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any one over
-100 ms as well. Printed: per phase the slowest request and the number over the bound, per statement shape its count
-and slowest run, and the statements of one request. The bound holds for the slowest single request and statement."""
+The hub builds the answer outside the request and stores it (`agent_hub.platform.fleet_store`); the estate is written
+and analysed before the first build, which the first read asks for. Measured at the hub as ADR-1191 section 2 says
+(`HubTime`: from the request handed to the application to the last byte handed to the transport): the first request
+after that build (`cold`), `TRIES` requests one after another (`warm`), `PARALLEL` clients at once, `ROUNDS` requests
+each (`concurrent`), and the same clients again while the devices' metrics items arrive at `LOAD_FACTOR` times the
+runners' rate (`mutation`, `Mutation`); in every phase the reads keep the builder building beside them. The read after a
+mutation phase, once a build that began after its last item is stored, shows the newest sample of every device and VM
+written, with the statements of a warm request. Each statement of the route and of the builds is measured by the hub's
+own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and owner); the statement budget of the test run
+(`tests/platform/hub/statement_budget.py`) fails the test on any one over 100 ms as well. Printed: per phase the slowest
+request and the number over the bound, per statement shape of the route and of the builds its count and slowest run,
+and the statements of one request. The bound holds for the slowest single request and statement."""
 
 from __future__ import annotations
 
@@ -42,10 +44,10 @@ from agent_core.signing import format_time as signing_time
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.http import timing
-from agent_hub.platform import routes
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring import fleet_clients
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
@@ -270,11 +272,16 @@ def _fleet(owner: psycopg.Connection[Any], wg: str, now: Any) -> None:
     owner.execute("ANALYZE " + ", ".join(FLEET_TABLES))
 
 
-def _route_statements() -> dict[str, tuple[int, float]]:
-    """Per statement shape of the route: how many ran so far and the slowest, from the hub's own timing."""
+BUILDER = "fleet_answer"
+"""The owner of the builder's statements (`agent_hub.platform.fleet_store.Builds`, task `fleet_answer`)."""
+
+
+def _route_statements(owner: str = ROUTE) -> dict[str, tuple[int, float]]:
+    """Per statement shape of the route (or of the builds of its stored answer, `BUILDER`): how many ran so far and the
+    slowest, from the hub's own timing."""
     found: dict[str, tuple[int, float]] = {}
     for item in timing.TIMINGS.snapshot().statements:
-        if ROUTE in item.owner:
+        if owner in item.owner:
             found[f"{item.shape.digest} {item.shape.text}"] = (item.count, item.largest)
     return found
 
@@ -515,10 +522,10 @@ class Phases:
 
 
 def _after_mutation(browser: Any, mutation: Mutation, per_warm: int) -> dict[str, Any]:
-    """The read after a mutation phase, two beats of the fleet's builds after the writer stopped
-    (`routes.FLEET_TICK_SECONDS`, FLEET-BUILT-AT): the newest sample of every device and VM written, with the
-    statements of a warm request (no extra read)."""
-    time.sleep(2 * routes.FLEET_TICK_SECONDS)
+    """The read after a mutation phase, once a build that began after its last item is stored (`fleet_beat.built`: the
+    answer holds a change after at most two builds, `agent_hub.platform.fleet_store`): the newest sample of every device
+    and VM written, with the statements of a warm request (no extra read)."""
+    built(browser)
     counted = _statement_count()
     answer = _get(browser)
     after = _statement_count() - counted
@@ -545,6 +552,10 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     hidden = _central_hosts(owner, scene.device.id, hub.clock())
     quiet(migrated_db, *dict.fromkeys((*SEEDED, *FLEET_TABLES)))
     browser = scene.writer.browser
+    # the estate is committed before the first build begins, as in production, where the fleet exists long before an
+    # admin first reads it: the first read of the database asks for the build (`503`), the phases read what it stored
+    # while their reads keep the builder building beside them, at most once a second (`agent_hub.platform.fleet_store`)
+    built(browser)
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
@@ -580,8 +591,7 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
             loaded_wall, loaded_reports = phases.run("mutation (processes)", lambda: _processes(spec))
     answer = _after_mutation(browser, separate, per_warm)
     probe.stop.set()
-    statements = _route_statements()
-    lines = _figures(phases.requests, statements, wall, per_request)
+    lines, slowest_statement = _figures(phases.requests, _route_statements(), wall, per_request)
     lines.extend(_client_lines("concurrent (processes)", process_wall, process_reports))
     lines.extend(_client_lines("mutation (processes)", loaded_wall, loaded_reports))
     lines.extend(
@@ -597,15 +607,17 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     )
     # `_after_mutation` checked this answer with `_complete` (the estate, every VM once, the groups)
     assert set(hidden).isdisjoint(device["device_id"] for device in answer["devices"])
-    slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
     over = sum(value > BOUND for found in phases.requests.values() for value in found)
     assert (over, slowest_statement <= BOUND) == (0, True), "\n".join(lines)
 
 
 def _figures(
     phases: dict[str, list[float]], statements: dict[str, tuple[int, float]], wall: float, per_request: int
-) -> list[str]:
-    """The printed figures (module docstring): per phase every request, then per statement shape its slowest run."""
+) -> tuple[list[str], float]:
+    """The printed figures (module docstring): per phase every request, then per statement shape of the route and of
+    the builds of its stored answer (`BUILDER`) its slowest run; and the slowest statement of both."""
+    builds = _route_statements(BUILDER)
+    assert builds, "no build of the stored answer ran"
     lines = [
         f"fleet {name}: {len(found)} requests, slowest {max(found) * 1000:.1f} ms,"
         f" {sum(value > BOUND for value in found)} over 100 ms; every request ms"
@@ -618,7 +630,12 @@ def _figures(
         f"fleet statement: {count} runs, slowest {largest * 1000:.1f} ms: {shape[:160]}"
         for shape, (count, largest) in sorted(statements.items(), key=lambda item: -item[1][1])
     )
-    return lines
+    lines.extend(
+        f"fleet build statement: {count} runs, slowest {largest * 1000:.1f} ms: {shape[:160]}"
+        for shape, (count, largest) in sorted(builds.items(), key=lambda item: -item[1][1])
+    )
+    slowest = max((largest for _, largest in (*statements.values(), *builds.values())), default=0.0)
+    return lines, slowest
 
 
 def _complete(answer: dict[str, Any]) -> None:

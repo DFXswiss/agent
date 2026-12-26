@@ -53,7 +53,7 @@ def test_an_operator_chooses_the_class_of_a_device(desk: Desk, fleet: Fleet) -> 
     refused = _put(desk, desk.scene.writer, device, "M5")
     assert refused.status_code == 403
     grant_operator(desk, fleet, desk.scene.writer)
-    built()  # the fleet's answer holds the device
+    built(desk.scene.writer.browser)
     overview = desk.scene.writer.browser.get("/v1/platform/fleet").json()
     assert {row["device_id"]: row["vm_class"] for row in overview["devices"]}[device] == "M6"
     answer = _put(desk, desk.scene.writer, device, "M5")
@@ -64,7 +64,7 @@ def test_an_operator_chooses_the_class_of_a_device(desk: Desk, fleet: Fleet) -> 
     assert [row[3] for row in audit_rows(desk, "device.vm_class")] == [{"vm_class": "M5", "previous": "M6"}]
     assert _put(desk, desk.scene.writer, device, "M4").status_code == 400
     assert _put(desk, desk.scene.writer, new_id(), "M6").status_code == 404
-    # the operator's own change at once, before any build of the beat (`fleet.marked`)
+    # the operator's own change is in the very next answer, before any build (`fleet.marked`)
     overview = desk.scene.writer.browser.get("/v1/platform/fleet").json()
     assert {row["device_id"]: row["vm_class"] for row in overview["devices"]}[device] == "M5"
 

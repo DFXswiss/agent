@@ -302,7 +302,7 @@ def test_the_platform_overview_shows_the_runner_version(world: World, fleet: Fle
     desk = Desk(org_device_scene(world))
     grant_operator(desk, fleet, desk.scene.writer)
     _set(desk, desk.scene.other_device.id, None)
-    built()  # the next build of the fleet's beat
+    built(desk.scene.writer.browser)
     answer = desk.scene.writer.browser.get("/v1/platform/fleet")
     assert answer.status_code == 200, answer.text
     shown = {row["device_id"]: row["runner_version"] for row in answer.json()["devices"]}
