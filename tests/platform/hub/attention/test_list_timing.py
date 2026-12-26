@@ -8,7 +8,9 @@ the plans of the hub's own statement hold that for a list in each order and one 
 planner's custom plan and its generic plan, which a statement prepared by the pool may run.
 
 Measured (`QUERIES`): every category, overview and situation, and five lists with `mine`, `since` or both; each with 10
-and with 100 rows, the first page and the second.
+and with 100 rows, the first page and the second. Beside these full pages the ones that end early: the last page of
+every category, with `LAST` records left, and the lists `mine` of a member of as many workgroups who owns `FEW_OWN` of
+the tasks, all closed (`FEW`): the page is never full, so the statement reads every record of the category.
 
 Volume (synthetic): `TASKS` tasks in the scene's organization over `WORKGROUPS` workgroups, half of them in the first
 one, of which the reader reads `READABLE`, and as many tasks in another organization; each with a main session and an
@@ -27,14 +29,15 @@ import psycopg
 import pytest
 
 from agent_hub.attention import read
-from agent_hub.attention.derive import CATEGORIES, OVERVIEW
+from agent_hub.attention.derive import ASCENDING, CATEGORIES, OVERVIEW
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.tasks import encode_cursor
 from agent_hub.http import limits
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.quiet import quiet
 
 TASKS = 40_000
@@ -56,7 +59,7 @@ CREATE TEMP TABLE seed AS SELECT i, {V7} AS id, k.org,
   %(now)s - i * interval '97 seconds' AS at,
   (ARRAY['closed','closed','idle','working','closed','idle','failed','closed','idle','closed'])[1 + (i / 3) %% 10]
     AS state,
-  CASE WHEN i %% 7 = 0 THEN %(reader)s::uuid ELSE %(writer)s::uuid END AS owner
+  CASE WHEN i %% 3000 = 1 THEN %(few)s::uuid WHEN i %% 7 = 0 THEN %(reader)s::uuid ELSE %(writer)s::uuid END AS owner
 FROM generate_series(1, %(tasks)s) i, (VALUES (%(org)s::uuid, %(wgs)s::uuid[]), (%(other)s::uuid, %(others)s::uuid[]))
   AS k(org, wgs);
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, number,
@@ -93,6 +96,14 @@ QUERIES: dict[str, dict[str, str]] = {
     "closed mine since": {"situation": "closed", "mine": "1", "since": "SINCE"},
 }
 """The measured lists; the value of `since` is the time `SINCE` before the hub's clock."""
+LAST = 5
+FEW_OWN = 14
+FEW: dict[str, tuple[dict[str, str], int]] = {
+    "done": ({"category": "done"}, FEW_OWN),
+    "needs_decision": ({"category": "needs_decision"}, 0),
+    "no_agent": ({"overview": "no_agent"}, 0),
+}
+"""The lists `mine` of the member with few tasks and how many tasks each holds."""
 PLANNED: tuple[dict[str, str | None], ...] = (
     {"category": "needs_decision"},
     {"category": "done"},
@@ -116,6 +127,7 @@ def volume(situation: Situation, migrated_db: HubDatabase) -> Situation:
         "others": others,
         "writer": scene.writer.id,
         "reader": scene.reader.id,
+        "few": scene.admin.id,
     }
     with statement_budget.fixture_setup("volume"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
         # rows of the past, not writes of the hub: no trigger runs for them (as `test_inputs_timing.py`)
@@ -126,11 +138,12 @@ def volume(situation: Situation, migrated_db: HubDatabase) -> Situation:
                 " SELECT id, %s, false, 0 FROM unnest(%s::uuid[]) id",
                 (name, owned),
             )
-        admin.execute(
-            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)"
-            " SELECT id, %s, 'read', 0 FROM unnest(%s::uuid[]) id",
-            (scene.reader.id, wgs[:READABLE]),
-        )
+        for person in (scene.reader, scene.admin):
+            admin.execute(
+                "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)"
+                " SELECT id, %s, 'read', 0 FROM unnest(%s::uuid[]) id",
+                (person.id, wgs[:READABLE]),
+            )
         for statement in _VOLUME.split(";"):
             admin.execute(statement, values)
         admin.execute("DROP TABLE seed")
@@ -193,19 +206,33 @@ def _reads_the_page_alone(situation: Situation) -> None:
                 assert max(tasks) <= ROWS, (asked, mode, tasks)
 
 
+def _near_the_end(situation: Situation, category: str) -> str:
+    """The cursor of the reader's list of the category that leaves its last `LAST` records."""
+    org, reader = UUID(situation.desk.org), UUID(situation.scene.reader.id)
+    backwards = "DESC" if CATEGORIES[category][0] == ASCENDING else "ASC"
+    with situation.hub.pool.connection() as connection:
+        found = connection.execute(
+            "SELECT since, task_id FROM hub.task_attention WHERE org_id = %s AND category = %s AND wg_id = ANY(%s)"
+            f" ORDER BY since {backwards}, task_id {backwards} LIMIT 1 OFFSET %s",
+            (org, category, read.readable_workgroups(connection, org, reader), LAST),
+        ).fetchone()
+    assert found is not None
+    return encode_cursor(*found)
+
+
 @pytest.mark.timing
 def test_every_list_answers_within_100_ms_from_the_tasks_of_its_page(
     volume: Situation, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
-    hub, reader, org = volume.hub, volume.scene.reader, volume.desk.org
+    hub, reader, few, org = volume.hub, volume.scene.reader, volume.scene.admin, volume.desk.org
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     timed = Bench(timer)
 
-    def page(params: dict[str, str]) -> dict[str, Any]:
-        response = reader.browser.get(f"/v1/orgs/{org}/attention", params=params)
+    def page(params: dict[str, str], actor: Actor = reader) -> dict[str, Any]:
+        response = actor.browser.get(f"/v1/orgs/{org}/attention", params=params)
         assert response.status_code == 200, response.text
         return dict(response.json())
 
@@ -222,9 +249,19 @@ def test_every_list_answers_within_100_ms_from_the_tasks_of_its_page(
             timed.routes[f"{name}, {limit} rows, the second page"] = partial(
                 page, {**asked, "before": first["next_before"]}
             )
+    for category in CATEGORIES:
+        asked = {"category": category, "limit": "10", "before": _near_the_end(volume, category)}
+        ended = page(asked)
+        assert (len(ended["items"]), ended["next_before"]) == (LAST, None), category
+        timed.routes[f"category {category}, the last page"] = partial(page, asked)
+    for name, (params, own) in FEW.items():
+        asked = {**params, "mine": "1", "limit": "100"}
+        found = page(asked, few)
+        assert (len(found["items"]), found["next_before"]) == (own, None), name
+        timed.routes[f"{name} mine, of a member with few tasks"] = partial(page, asked, few)
     measured = {name: timed.measure(name, calls=CALLS, warm=WARM) for name in timed.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    over = {name: max(found) for name, found in measured.items() if max(found) >= BOUND_SECONDS}
+    over = {name: max(times) for name, times in measured.items() if max(times) >= BOUND_SECONDS}
     assert not over, over
     _reads_the_page_alone(volume)
