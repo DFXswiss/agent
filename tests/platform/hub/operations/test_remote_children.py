@@ -940,10 +940,11 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     assert other.id not in found, found
     assert ops.device.id in found, found
     assert len(found) == 1 + 2 * 298 // 3, len(found)
-    # the filter of a child placed later reads every condition for all candidates at once as well; the parent's device
-    # is left out, and devices the hub does not know announced nothing it would leave out
+    # the filter of a child placed later reads every condition for all candidates at once as well; whether the parent's
+    # device takes one is one read more, whatever their number (`child_retry.taking`), and devices the hub does not know
+    # announced nothing it would leave out
     fitting = child_retry.fitting
-    one, _ = sent(lambda connection: fitting(connection, many[2:3], ops.device.id, now, setting=setting, attempt=False))
+    one, _ = sent(lambda connection: fitting(connection, many[1:3], ops.device.id, now, setting=setting, attempt=False))
     alls, _ = sent(lambda connection: fitting(connection, many[1:], ops.device.id, now, setting=setting, attempt=False))
     assert len(alls) == len(one), (one, alls)
     # five more tasks a move books on the other device: their needs are read in one batch (`capacity_room.need_many`),
@@ -1023,6 +1024,7 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     fourth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
     # the device's next capacity report shows the child's VM: its booking ends
+    ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", ops.desk.vm(other, "running"), first)
     ops.hub.clock.advance(1)
     ops.desk.online(
         other,
@@ -1033,6 +1035,7 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
             "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
         },
     )
+    ops.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", ops.hub.clock(), other.id)
     fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, fifth) == other.id
 
@@ -1469,12 +1472,13 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
 
 
 def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) -> None:
-    """Review 2 of #675: the parent's device is not short and has room for one child (1.5), another device for five;
+    """Review 2 of #675: the parent's device is not short and has room for its own VM, which it has not reported
+    yet, and for one child (2.5), another device for five;
     four requests in a row keep the first with its parent and send the next three to the other device, because the
     first is booked on the parent's device until that device shows it."""
     _task, parent = ops.session()
     other = ops.scene.other_device
-    _capacity(ops, ops.device, children=1.5)
+    _capacity(ops, ops.device, children=2.5)
     _capacity(ops, other, children=5)
     ops.occupy(other, 1)  # as occupied as the parent's device: the first child stays (ADR-1452)
     children = [ops.decide(parent, SUBAGENT)[1]["child_session_id"] for _ in range(4)]
@@ -2631,6 +2635,7 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
     fourth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
     # the device's next capacity report shows the child's VM: its booking ends
+    ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", ops.desk.vm(other, "running"), first)
     ops.hub.clock.advance(1)
     ops.desk.online(
         other,
@@ -2641,5 +2646,6 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
             "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
         },
     )
+    ops.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", ops.hub.clock(), other.id)
     fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, fifth) == other.id
