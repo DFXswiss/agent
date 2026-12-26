@@ -395,12 +395,7 @@ def _personal_rules(body: dict[str, Any]) -> bool:
 
 def _words(value: object, limit: int) -> bool:
     """1 to `limit` characters, at least one that is not a space, tab or line break, no NUL."""
-    return (
-        isinstance(value, str)
-        and len(value) <= limit
-        and value.strip("\t\n\r ") != ""
-        and "\x00" not in value
-    )
+    return isinstance(value, str) and len(value) <= limit and value.strip("\t\n\r ") != "" and "\x00" not in value
 
 
 def _words_body(limit: int) -> Callable[[dict[str, Any]], bool]:

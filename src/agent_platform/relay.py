@@ -140,7 +140,8 @@ STAGE_ENV = "AGENT_PLATFORM_STAGE"
 runs, never taken from the model's call."""
 STAGED_INPUTS = ("--file", "--private-key")
 """Options that read a file and take a staged input file of the stage's `in` directory (ADR-1750 gap G2): the file of a
-prompt, of a task import, a workflow or several subscriptions, and the private key of a company GitHub App."""
+prompt, of a task import, a workflow, several subscriptions or a document of the shared mission, and the private key
+of a company GitHub App."""
 STAGED_OUTPUTS = ("--output", "--out")
 """Options that write a file or a directory and take a staged path of the stage's `out` directory, whose files the
 server returns in its result (ADR-1750 gap G2): a saved attachment, a test log, a check's picture, live pictures."""

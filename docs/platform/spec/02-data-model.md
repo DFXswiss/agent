@@ -1576,13 +1576,14 @@ The backup exports none of them: a restored hub projects its audit again.
     one `kas` record per user from before the owner decision of 2026-12-23 (the KAS login of `subscriptions mailbox --from-kas`, hub migration `0061_kas_credential`; with both switches `org_kas` and `org_subscriptions` on no user stores a new one, and its owner moves it to the organization, ADR-418 as amended),
     one `cloudflare_pages` record per user (the Cloudflare Pages token, CFP-01, hub migration `0090_cloudflare_pages_credential`,
     ADR-524), one `telegram_bot` record per user (the user's Telegram bot of the hosted orchestrator, hub migration `0099_telegram_bot`, which also admits the kind in `credential_notice`; ADR-706);
+    one record per user of each kind `orchestrator_mission`, `orchestrator_repositories`, `orchestrator_instructions` and `orchestrator_state`: the mission every orchestrator of the user shares (04-crypto.md §4.4, 11-agent-access.md §8.4), which no device is noticed of;
     the records of an organization by the check `credential_org_check`: its company `github` records and its `claude_subscription` records never primary (hub migration `20261221110000_subscription_transfer`, ADR-1892),
     and its `openai_subscription` records, its subscriptions of the second agent program: at most one primary (hub migration `20261221215857_org_program_subscription`, ADR-1882 as amended on 2026-12-21),
     and further ones never primary (hub migration `20261224093007_org_program_subscriptions`, ADR-1882 as amended on 2026-12-24), created only while the switch `org_program_subscriptions` is on; at most 200 further records per organization of each of the two kinds, counted apart (owner decision of 2026-12-24, ADR-1882),
     and at most one primary `kas` record, its KAS login of the mail provider (hub migration `20261224120548_org_kas`, ADR-418 and ADR-1892 as amended on 2026-12-23; a user's record moved there keeps its row and ID);
     a person's `openai_subscription` record is always primary (`credential_primary_check`);
     on disconnect the live row is deleted (only mutable content table);
-    its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
+    its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record and the records of the shared mission (`orchestrator_*`), the user's own texts, kept sealed; nothing reads the kept row, so the record stays unusable
   - Index `credential_owner_kinds` (`owner_id`, `kind`) (rule E-87, hub migration `20261217172331_quota_push_indexes`): an owner's subscription records by kind, which the election of the polling device joins (`agent_hub.usage.polling._ELIGIBLE_OWNERS`), not every stored record.
 - Table: `model_retry_due` **(new, [ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md))**
   - Columns: `owner_id` PK (a user, or an organization whose subscription was written), `written_at`, `done_at` NULL, `writes` bigint DEFAULT 0, `after_at` DEFAULT 1970-01-01 UTC (older than every task; a finite time the backup export and restore carry), `after_id` DEFAULT the zero UUID,
@@ -2605,6 +2606,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     All three are built concurrently (migration `20261214164819_routing_indexes`).
     The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves the list's filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
     The partial index `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) WHERE both are set and `action IS NOT NULL` narrows that window to one action without dotted children; migration `20261218203702_audit_target_action` builds both concurrently and drops `audit_org_target` of migration `20261218190123_audit_target`.
+    The partial index `audit_account_credential` (`actor_id`, `target_id`, `(- seq)`) WHERE `org_id IS NULL` and `action = 'credential.put'` serves the filter `credential` of `GET /v1/me/audit`: the versions of one own credential record, newest first; migration `20261226100841_audit_account_credential` builds it concurrently.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
 - Table: `audit_checkpoint` [AO]
   - Columns: (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature`
@@ -2734,8 +2736,8 @@ by its `org_id`, else (an account notification) by its recipient; `github_app` b
 `mailbox_write`) by their owner, a user or an organization (ADR-1892, migration
 `20261221110000_subscription_transfer`).
 Tables with two triggers: `credential`
-(`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history` for every other kind,
-without `ct`) and `device` (`device_history`; `device_history_platform` for a platform device,
+(`credential_history_rules` for `personal_rules` and the four `orchestrator_*` kinds, kept whole and sealed; `credential_history` for every other kind,
+without `ct`; migration `20261226100834_orchestrator_mission_history`) and `device` (`device_history`; `device_history_platform` for a platform device,
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
 `session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
 `task` has one trigger per group of watched columns: `task_history`, `task_history_workflow`, `task_history_tree`, `task_history_rank`, `task_history_time`, `task_history_sprint` and `task_history_dates`.

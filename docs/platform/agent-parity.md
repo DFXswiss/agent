@@ -426,6 +426,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: settings/personal-rules (remove the rules)
   - Command: `rules clear`
   - State: done
+- Action: mission-show
+  - Screen: – (agent only: the mission every orchestrator of the user shares is the agents' working document, read and written with the agent tool alone; settings/credentials lists its records with their size)
+  - Command: `mission show`, `mission history`
+  - State: done
+- Action: mission-change
+  - Screen: – (agent only, as mission-show; settings/credentials removes a record)
+  - Command: `mission set`, `mission repositories add`, `mission repositories remove`, `mission instructions add`
+  - State: done
 - Action: telegram-status
   - Screen: settings/telegram (the own Telegram bot of the hosted orchestrator, ADR-706: bot ID, username, the linked accounts with their link time, the time the notice on end-to-end encryption was confirmed, never the token; the state the platform reports, `GET /v1/me/telegram`)
   - Command: `telegram status`

@@ -1400,6 +1400,8 @@ bearing on keys).
     The step confirmation of gap G1 (feature `step_confirmation`) uses the existing passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added.
     The hub keeps only the SHA-256 of the confirmed request's body, its decisive fields and the reference of the confirming passkey.
     The decisive fields are the top-level booleans, integers, nulls and UUIDs the person sees, with the defaults the handler fills in, and never text, so no secret.
+    The mission every orchestrator of a user shares is four credential records of the user (`orchestrator_mission`, `orchestrator_repositories`, `orchestrator_instructions`, `orchestrator_state`), sealed under the user's `CK` like the user's other credential records and sealed again by its rotation; the hub stores ciphertext only.
+    The user's clients and agents open them, the local ones and the hosted orchestrator's; the hub refuses them to a device and to an agent that acts as a session of a task, which is a rule of the hub, since a device that serves the user holds `CK`.
     No new key, no new key holder.
   - Status: none
   - Section: –

@@ -12,10 +12,10 @@ too. All of them work from the same four documents, each one credential record o
 The repository holds no user's content: `mission_default.md` is a general mission that names nobody, shown while a user
 has stored none.
 
-- `mission show`: each document with its version, author and time. One that does not open is `unverifiable` with its code
-  and never hides the others.
-- `mission set`: replaces a document. The call names the version it is based on (`--base-version`); on another version it
-  is refused with the present one, also when another orchestrator writes at the same time, so nobody's text is lost.
+- `mission show`: each document with its version, author and time. One that does not open is `unverifiable` with its
+  code and never hides the others.
+- `mission set`: replaces a document. The call names the version it is based on (`--base-version`); on another version
+  it is refused with the present one, also when another orchestrator writes at the same time, so nobody's text is lost.
 - `mission repositories add|remove` and `mission instructions add`: change the stored list. On a write of somebody else
   meanwhile they read it again and make the same change there. A stored list that does not open is never replaced.
 - `mission history`: who wrote which version when, from the account's audit; the hub never knows the content.

@@ -505,7 +505,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
-`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
+`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`, `orchestrator_mission`,
+`orchestrator_repositories`, `orchestrator_instructions`, `orchestrator_state`}; `openai_api_key {key}` and
 `openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
@@ -514,6 +515,11 @@ Its `relogin` `logged_out` is the form of a record an admin logged out: no token
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
+`orchestrator_mission {text}` (at most 20 000 characters), `orchestrator_repositories {repositories: ["owner/name"]}` (at most 200),
+`orchestrator_instructions {instructions: [{text, date}]}` (at most 100 of 4 000 characters) and `orchestrator_state {text}` (at most 40 000 characters) are the mission every orchestrator of a user shares: no secret, but user content the hub must not read.
+Only the user's clients and the user's agents open them; the hub gives them to no device and to no agent that acts as a session of a task.
+That is a rule of the hub and no key of its own: whoever holds `CK` could open a copy.
+The rotation of `CK` (§5.10) seals them again like every primary record.
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
@@ -2330,6 +2336,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only the user ID of an organization share both are active members of, ADR-754)
 - Data: Subscription addresses sealed for the members (ADR-1892 §6c, §4.4d): per record and organization whether an address is stored, under which epoch, by whom and when, and that a login with a new account cleared it; never the address
   - Purpose: returning each row's address with the row and telling the writers where one is due
+- Data: The shared mission of a user's orchestrators (`orchestrator_*`, §4.4): that a user stored each of its four documents, its version, its size, when it changed and which agent changed it (audit `credential.put`) – never the mission, the repositories, the instructions or the state;
 - Data: Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text;
   the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's
   - Purpose: one record per user and workgroup, the device read of a workgroup's record

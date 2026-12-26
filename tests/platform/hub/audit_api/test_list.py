@@ -3,6 +3,7 @@ validation (03-api.md section 4.11, 06-web.md section 9.2; R-6.7, R-8.9)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -13,6 +14,7 @@ import pytest
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
     ACCOUNT_ROWS,
+    CREDENTIAL_VERSIONS,
     SEQ_MAX,
     decode_before,
     encode_before,
@@ -295,6 +297,96 @@ def test_the_time_window_of_the_account_audit(watch: Watch) -> None:
             400,
             {"error": "request_invalid", "detail": {"pointers": [pointer]}},
         )
+
+
+def version(watch: Watch, owner: Actor, record: str, number: int, *, agent: UUID | None = None, **other: Any) -> int:
+    """The account's row of version `number` of the credential record `record`; `other` replaces fields; its `seq`."""
+    row = AuditRow(
+        at=watch.now(),
+        actor_kind="user",
+        actor_id=UUID(owner.id),
+        action="credential.put",
+        result="ok",
+        target_kind="credential",
+        target_id=record,
+        detail={"kind": "orchestrator_state", "version": number, "owner_kind": "user"},
+        agent_id=agent,
+    )
+    with watch.hub.pool.connection() as connection:
+        return append_audit(connection, replace(row, **other)).seq
+
+
+def test_the_versions_of_one_credential(watch: Watch) -> None:
+    """`credential` lists the rows `credential.put` of one own record, newest first and in pages: no other record, no
+    other action, no row of an organization and nothing of another person's record."""
+    record, other = new_id(), new_id()
+    agent = stored_agent(watch.hub, UUID(watch.admin.id)).agent_id
+    written = [
+        version(watch, watch.admin, record, number, agent=agent if number == 3 else None) for number in range(1, 6)
+    ]
+    version(watch, watch.admin, other, 1)
+    version(watch, watch.admin, record, 6, action="credential.delete")
+    version(
+        watch,
+        watch.admin,
+        record,
+        7,
+        org_id=UUID(watch.mine.id),
+        detail={"kind": "github", "version": 7, "owner_kind": "org"},
+    )
+    client = watch.admin.browser
+
+    def page(**query: str) -> tuple[list[int], str | None]:
+        response = client.get("/v1/me/audit", params={"credential": record, **query})
+        assert response.status_code == 200, response.text
+        return seqs(response.json()["rows"]), response.json()["next_before"]
+
+    assert page() == (written[::-1], None)
+    first, cursor = page(limit="2")
+    assert first == written[:2:-1]
+    assert cursor is not None
+    second, cursor = page(limit="2", before=cursor)
+    assert second == written[2:0:-1]
+    assert cursor is not None
+    assert page(limit="2", before=cursor) == ([written[0]], None)
+    named = client.get("/v1/me/audit", params={"credential": record}).json()["rows"][2]
+    assert (named["agent_id"], named["detail"]["version"]) == (str(agent), 3)
+    foreign = watch.member.browser.get("/v1/me/audit", params={"credential": record}).json()
+    assert foreign == {"rows": [], "next_before": None}
+
+
+@pytest.mark.parametrize("name", ["from", "to"])
+def test_the_versions_of_a_credential_take_no_time_window(watch: Watch, name: str) -> None:
+    query = {"credential": new_id(), name: format_time(watch.now())}
+    response = watch.admin.browser.get("/v1/me/audit", params=query, extensions={"contract": False})
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/credential"]}}
+    assert (response.status_code, response.json()) == (400, refused)
+
+
+@pytest.mark.parametrize("text", ["", "nope", "01930014-0000-7000-8000-00000000001A"])
+def test_a_malformed_credential_is_refused(watch: Watch, text: str) -> None:
+    response = watch.admin.browser.get("/v1/me/audit", params={"credential": text}, extensions={"contract": False})
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/credential"]}}
+    assert (response.status_code, response.json()) == (400, refused)
+
+
+def test_the_versions_of_a_credential_have_their_index(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """A page is a range of `audit_account_credential` in its order, also when the account has many newer rows: no sort
+    and no filter over the rows of the account."""
+    record = new_id()
+    for number in range(1, 200):
+        version(watch, watch.admin, record if number < 60 else new_id(), number)
+    owner.execute("ANALYZE hub.audit")
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        found = "\n".join(
+            str(line[0])
+            for line in connection.execute(
+                f"EXPLAIN {CREDENTIAL_VERSIONS}", (UUID(watch.admin.id), record, -(SEQ_MAX + 1), 51)
+            ).fetchall()
+        )
+    assert "Index Scan using audit_account_credential" in found, found
+    assert "Sort" not in found, found
+    assert "Filter" not in found, found
 
 
 def test_paging(watch: Watch) -> None:
