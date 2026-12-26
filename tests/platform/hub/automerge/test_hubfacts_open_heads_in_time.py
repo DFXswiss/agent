@@ -292,7 +292,8 @@ def test_neither_side_starves_while_a_moved_head_takes_every_other_build(
     contested = started[1::2]
     assert [number == ordinary for number in contested] == [True, False] * (passes // 2), started
     renewed = [number for number in contested if number != ordinary]
-    assert len(set(renewed)) == passes // 2 and set(renewed) <= set(reviewed), started
+    assert len(set(renewed)) == passes // 2, started
+    assert set(renewed) <= set(reviewed), started
 
 
 def test_while_the_guard_is_slow_no_facts_are_renewed_also_on_their_turn(replay: Replay) -> None:
@@ -314,7 +315,8 @@ def test_while_the_guard_is_slow_no_facts_are_renewed_also_on_their_turn(replay:
     setattr(guard, "reconcile_seconds", usual)  # noqa: B010 - the stand-in's guard
     replay.run()
     renewed = replay.started["urgent"] + replay.started["after"]
-    assert renewed and not changed & set(renewed)
+    assert renewed
+    assert not changed & set(renewed)
 
 
 def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
@@ -338,9 +340,9 @@ def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
     renewed, waiting = [(expiring, True), (changed, False)], [(changed, False), (expiring, False)]
     monkeypatch.setattr(selfmerge, "_BOUND", [True])
     assert order() == waiting
-    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({(scene.repo.full_name.lower(), "main")}))
+    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({("invented-org/invented-core", "main")}))
     assert order() == waiting
-    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({(scene.repo.full_name.lower(), "develop")}))
+    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({("invented-org/invented-core", "develop")}))
     assert order() == renewed
     monkeypatch.setattr(selfmerge, "_BOUND", [False])
     assert order() == waiting
