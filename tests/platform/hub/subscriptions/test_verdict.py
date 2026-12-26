@@ -4,9 +4,11 @@ what a client could open or load (the query parameters `skip` and `unloaded` of 
 
 from __future__ import annotations
 
+import ast
 import json
 from dataclasses import replace
-from typing import Any
+from pathlib import Path
+from typing import Any, TypeGuard
 from uuid import UUID
 
 import pytest
@@ -27,6 +29,63 @@ from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, insert
 from tests.platform.hub.usage.support import window
 
 KIND = "claude_subscription"
+HUB = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
+
+
+def _takes_check(node: ast.AST) -> TypeGuard[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Whether a function takes the keyword `check` that is on by default (`verdict.verdicts` and what hands it on)."""
+    if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        return False
+    named = zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True)
+    return any(arg.arg == "check" and isinstance(on, ast.Constant) and on.value is True for arg, on in named)
+
+
+def _without_check(root: Path = HUB) -> list[str]:
+    """`module:function` of every call that asks for a verdict with `check` off: it gives such a function another
+    `check` than `True` or its own `check`, which is on by default."""
+    modules = {path.relative_to(root).as_posix(): ast.parse(path.read_text("utf-8")) for path in root.rglob("*.py")}
+    judging = {node.name for tree in modules.values() for node in ast.walk(tree) if _takes_check(node)}
+    found: list[str] = []
+
+    def visit(node: ast.AST, place: str, hands_on: bool) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            place, hands_on = f"{place.split(':')[0]}:{node.name}", _takes_check(node)
+        if isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+            for given in node.keywords:
+                on = isinstance(given.value, ast.Constant) and given.value.value is True
+                own = hands_on and isinstance(given.value, ast.Name) and given.value.id == "check"
+                if called in judging and given.arg == "check" and not (on or own):
+                    found.append(place)
+        for child in ast.iter_child_nodes(node):
+            visit(child, place, hands_on)
+
+    for module, tree in modules.items():
+        visit(tree, module, False)
+    return sorted(found)
+
+
+def test_nobody_but_the_organizations_list_asks_with_check_off() -> None:
+    """The third answer `unchecked` reaches the list alone (`agent_hub.subscriptions.verdict`, module docstring), so no
+    decision ever meets it: a second caller with `check` off fails here."""
+    assert _without_check() == ["subscriptions/summary.py:org_asking"]
+
+
+def test_the_scan_finds_every_caller_with_check_off(tmp_path: Path) -> None:
+    (tmp_path / "rule.py").write_text(
+        "def verdicts(owner, *, check=True): ...\n"
+        "def handed(owner, *, check=True):\n    return verdicts(owner, check=check)\n"
+        "def rebuild(*, check): ...\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "late.py").write_text(
+        "def on(owner):\n    return rule.verdicts(owner, check=True), rule.verdicts(owner), rebuild(check=False)\n"
+        "def off(owner):\n    return rule.handed(owner, check=False)\n"
+        "async def chosen(owner, check=False):\n    return rule.verdicts(owner, check=check)\n"
+        "KEPT = rule.verdicts(None, check=False)\n",
+        encoding="utf-8",
+    )
+    assert _without_check(tmp_path) == ["late.py", "late.py:chosen", "late.py:off"]
 
 
 def _store(desk: Desk, owner: Actor, record: Json, record_id: str | None = None, owner_kind: str = "user") -> UUID:
