@@ -46,6 +46,9 @@ jobs:
       A38_TEST_DOCKER: "1"
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       WEB_E2E_PYTHON: python
+      # tests/platform/runner/workvm/test_slots.py imports agent_monitoring, whose folder only the conftest of
+      # tests/platform/monitoring puts on the path; a run that starts without that folder needs it here
+      PYTHONPATH: deploy/monitoring
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
