@@ -3375,9 +3375,11 @@ class WorkVms:
         found: set[str] = set() if holders is None else holders
         async with self._lock(vm.id):
             current = await records.get(self.deps.db, vm.id)
-            if current is None or current.state == "deleted":
-                return False
-            if saved_for is not None and (current.stopped_at != vm.stopped_at or not self._saved(current)):
+            if (
+                current is None
+                or current.state == "deleted"
+                or (saved_for is not None and (current.stopped_at != vm.stopped_at or not self._saved(current)))
+            ):
                 return False
             if keep_for is not None and (held := await self._held_by(current, keep_for)):
                 found.update(held)

@@ -160,7 +160,7 @@ def first_argv() -> list[str]:
     for a path that does not exist: these are in every image."""
     running = (f"{CGROUPS}/*/workvm-job-*.service", f"{CGROUPS}/*/docker-*.scope", f"{CGROUPS}/*/libpod-*.scope")
     made = (
-        *("/etc/cron*", "/etc/init.d/*", "/etc/rc.local", "/etc/systemd/*", "/usr/lib/systemd/*"),
+        *("/etc/cron*", "/etc/init.d/*", "/etc/rc.*", "/etc/systemd/*", "/usr/lib/systemd/*"),
         *("/usr/local/lib/systemd/*", "/var/spool/cron/*"),
     )
     return [
