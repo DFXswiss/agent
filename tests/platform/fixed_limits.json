@@ -888,6 +888,9 @@
   "src/agent_hub/orgs/routes.py": {
    "LOG_PAGE_MAX": "time"
   },
+  "src/agent_hub/orgs/unique_name.py": {
+   "MAX_NAMES": "open"
+  },
   "src/agent_hub/outbox/bodies.py": {
    "MAX_INT4": "integer",
    "MAX_ITEMS": "page",

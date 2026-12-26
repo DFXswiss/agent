@@ -2,7 +2,8 @@
 
 `POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log`, `POST /v1/orgs/{org}/log` and, for admins,
 `GET /v1/orgs/{org}/access` (the accounts and access of the members, `agent_hub.orgs.access`, read-logged as
-`read.org.access`).
+`read.org.access`) and `PUT /v1/orgs/{org}/unique-name` (the name links carry in place of the ID, ADR-2813,
+`agent_hub.orgs.unique_name`; its frame `org` tells the org's browsers to read `GET /v1/me` again).
 
 A request that creates a workgroup - the genesis of `POST /v1/orgs`, a `wg_create` of `POST /v1/orgs/{org}/log` - names
 the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`), stored in the same transaction.
@@ -21,7 +22,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from agent_hub import signals
 from agent_hub.agents import orchestrator
@@ -29,6 +30,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
 from agent_hub.features import STEP_CONFIRMATION
@@ -37,7 +39,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.models import candidate_rows
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
-from agent_hub.orgs import access, access_totals, logs, rights
+from agent_hub.orgs import access, access_totals, logs, rights, unique_name
 from agent_hub.orgs.append import (
     Appender,
     AppendResult,
@@ -78,6 +80,14 @@ class AppendRequest(BaseModel):
     wraps: list[dict[str, Any]] = Field(max_length=10000)
     events: list[dict[str, Any]] = Field(max_length=100)
     session_vm_cpus: Any = None
+
+
+class UniqueNameRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/unique-name`: the name (`agent_hub.orgs.unique_name.normalized`), or null to remove
+    the current one."""
+
+    model_config = ConfigDict(extra="forbid")
+    unique_name: StrictStr | None
 
 
 def parse_id(text: str) -> UUID | None:
@@ -310,6 +320,30 @@ async def get_access(
     start = _after(after)
     size = _page(limit, access.PAGE_DEFAULT, 1, access.PAGE_MAX)
     return await asyncio.to_thread(access_page, context, org_id, user_id(principal), start, size)
+
+
+def _put_unique_name(
+    context: HubContext, org_id: UUID, user: UUID, body: UniqueNameRequest
+) -> tuple[dict[str, Any], bool]:
+    """The answer of `PUT /v1/orgs/{org}/unique-name` and whether the name changed."""
+    with transaction(context.pool) as connection:
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
+        before = unique_name.lock(connection, org_id)
+        # again under the lock: an append that took the right away holds the same row until it commits
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
+        changed = unique_name.put(connection, org_id, user, body.unique_name, before=before, now=context.clock())
+        return unique_name.answer(connection, org_id), changed
+
+
+@router.put("/v1/orgs/{org}/unique-name", auth="browser", right="org:admin")
+async def put_unique_name(
+    context: Context, principal: CurrentPrincipal, org: str, body: UniqueNameRequest
+) -> dict[str, Any]:
+    org_id = _org_id(org)
+    answer, changed = await asyncio.to_thread(_put_unique_name, context, org_id, user_id(principal), body)
+    if changed:
+        unique_name.announce(org_id)  # after the commit
+    return answer
 
 
 def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendRequest) -> AppendResult:

@@ -498,6 +498,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_binding": ("entity", "at most one per login request whose write was stored: the record it named"),
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
+        "org_unique_name": (
+            "record",
+            "every name an organization ever had, at most 20 per organization, append-only (ADR-2813)",
+        ),
         "org_member": ("entity", "one per member of an org"),
         "org_member_span": ("entity", "one per membership of a member of an org (a rejoin adds one)"),
         "org_device": ("entity", "one per device given to an org"),

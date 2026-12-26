@@ -220,6 +220,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device", "id = ANY(%(devices)s)"),
     TableRule("device_enrollment", DEVICE_ROWS),
     TableRule("invite", "org_id = %(org)s OR scope = 'platform'"),
+    # every unique name the org ever had (ADR-2813), before the org, whose current name refers to its row; the reference
+    # of a name to its org is checked at the commit of the restore
+    TableRule("org_unique_name", ORG_ROWS, append_only=True),
     TableRule("org", "id = %(org)s"),
     TableRule("membership_entry", ORG_ROWS, append_only=True),
     TableRule("platform_entry", ALL_ROWS, append_only=True),

@@ -12,11 +12,12 @@ notification worker or a request).
 
 The payload holds no content (the hub sees no task titles or texts in plaintext, and the push service sees nothing at
 all: the payload is encrypted for the browser, RFC 8291): `v`, the notification `kind`, a `variant` the service worker
-turns into a fixed sentence in the subscription's language, the in-app path `url` (`/o/<org>/t/<task>`; the approval
-page `/deploy/<target>/<request>` for `deploy.attention`; else `/notifications`), a `tag` (`<kind>:<task>`, so a
-newer notification of the task replaces the older one), the `notification_id`, `lang` and the recipient's unread
-count `unread` (the app badge: the number `publish_rows` read after the commit, which the row's stream frame carries
-as well).
+turns into a fixed sentence in the subscription's language, the in-app path `url` (`/o/<org>/t/<task>`, with the unique
+name of the organization in place of its ID where the recipient's client can resolve it, ADR-2813; the approval page
+`/deploy/<target>/<request>` for `deploy.attention`; else `/notifications`), a `tag` (`<kind>:<task>`, so a newer
+notification of the task replaces the older one), the `notification_id`, `lang` and the recipient's unread count
+`unread` (the app badge: the number `publish_rows` read after the commit, which the row's stream frame carries as
+well).
 
 A push service that answers 404 or 410 no longer knows the subscription: it is deleted. Every other failure is logged
 with the subscription ID and the status only (an endpoint is an address anybody could send to and is never logged) and
@@ -27,16 +28,19 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
+from uuid import UUID
 
 import httpx
 
+from agent_hub import links
 from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.notifications import view
+from agent_hub.orgs import unique_name
 from agent_hub.push import store, webpush
 
 LOG = logging.getLogger("agent_hub.push")
@@ -98,10 +102,16 @@ def _attention_variant(ref: str | None) -> str | None:
     return "answer" if reason in ANSWER_REASONS else "decision"
 
 
-def payload(row: Any, lang: str, unread: int) -> bytes:
-    """The plaintext of the message of a notification row (module docstring)."""
+NO_NAMES: Mapping[tuple[UUID, UUID], str] = {}
+
+
+def payload(row: Any, lang: str, unread: int, names: Mapping[tuple[UUID, UUID], str] = NO_NAMES) -> bytes:
+    """The plaintext of the message of a notification row (module docstring); `names` holds the unique names by
+    organization and recipient (`agent_hub.orgs.unique_name.readable`), a link without its name carries the ID."""
     org, task = row.org_id, row.task_id
-    url = f"/o/{org}/t/{task}" if org is not None and task is not None else "/notifications"
+    url = "/notifications"
+    if org is not None and task is not None:
+        url = links.task_page(org, names.get((org, row.recipient_id)), task)
     deploy = view.detail(row.kind, row.ref) if row.kind == DEPLOY_ATTENTION else None
     if deploy is not None:  # the approval page of the request (ADR-849 section 7)
         url = f"/deploy/{deploy['target']}/{deploy['request']}"
@@ -131,6 +141,8 @@ def send(context: Any, rows: list[Any], client: httpx.Client) -> int:
     with transaction(context.pool) as connection:
         private, _public = store.key(connection, context.clock())
         targets = store.targets(connection, [row.recipient_id for row in rows])
+        linked = [row for row in rows if row.org_id is not None and row.task_id is not None]
+        names = unique_name.readable(connection, (row.org_id for row in linked), (row.recipient_id for row in linked))
     signer = webpush.private_key(private)
     subject = context.config.public.origin
     accepted = 0
@@ -138,7 +150,7 @@ def send(context: Any, rows: list[Any], client: httpx.Client) -> int:
         kind_variant = variant(row.kind, row.ref)
         for target in (target for target in targets if target.user_id == row.recipient_id):
             # the count `publish_rows` read after the commit, the same number as the row's stream frame
-            body = webpush.encrypt(payload(row, target.lang, row.unread), target.p256dh, target.auth)
+            body = webpush.encrypt(payload(row, target.lang, row.unread, names), target.p256dh, target.auth)
             vapid = webpush.vapid_header(target.endpoint, signer, subject)
             status = _post(client, target, body, str(kind_variant), vapid)
             accepted += _settle(context, target, status)

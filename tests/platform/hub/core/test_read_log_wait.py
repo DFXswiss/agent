@@ -1012,10 +1012,12 @@ def test_the_table_admits_the_write_log_rows_of_the_overview_save_only(hub_pool:
     with hub_pool.connection() as connection:
         readwait.store(connection, write_row())
         readwait.store(connection, write_row(action="request.refused"))
+        # the route of an organization's unique name takes the same way (migration `20261226101626_org_unique_name`)
+        readwait.store(connection, write_row(route=readwait.UNIQUE_NAME_ROUTE[1]))
         for row in (write_row(method="POST"), write_row(route="/v1/orgs/{org}/handling")):
             with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
                 readwait.store(connection, row)
-    assert [row[1] for row in waiting_rows(hub_pool)] == ["request.write", "request.refused"]
+    assert [row[1] for row in waiting_rows(hub_pool)] == ["request.write", "request.refused", "request.write"]
 
 
 def test_a_pass_leaves_out_a_write_log_row_of_another_route(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:

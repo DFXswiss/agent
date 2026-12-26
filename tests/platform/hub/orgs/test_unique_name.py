@@ -1,0 +1,404 @@
+"""U-HUB-orgs unique name: `PUT /v1/orgs/{org}/unique-name` and the names in `GET /v1/me` (03-api.md sections 4.1 and
+4.3, ADR-2813).
+
+The form of a name; a name belongs to one organization for ever, also when two take it at once; who may set it; the
+former names, the way back to an own one and the limit; the audit row, also while the audit lock is held; the frame
+`org`; and what the reads of the names answer.
+"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import verify_chain
+from agent_hub.errors import HubError
+from agent_hub.orgs import unique_name
+from agent_hub.stream import publish
+from tests.platform.hub.agents.support import agent_client
+from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+
+Json = dict[str, Any]
+NO_CONTRACT = {"contract": False}
+"""A deliberately invalid request is not validated against its schema by the test client."""
+UUID_TEXT = "01a20964-2442-7c23-b94c-42cbc7f9d1fe"
+
+
+def put(client: SignedClient, org: str, name: Any, status: int = 200) -> Json:
+    response = client.put(
+        f"/v1/orgs/{org}/unique-name", json={"unique_name": name}, extensions={} if status == 200 else NO_CONTRACT
+    )
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def names(client: SignedClient) -> dict[str, tuple[str | None, list[str]]]:
+    """The names of the caller's organizations as `GET /v1/me` gives them."""
+    response = client.get("/v1/me")
+    assert response.status_code == 200, response.text
+    return {org["org_id"]: (org["unique_name"], org["former_names"]) for org in response.json()["orgs"]}
+
+
+def audited(world: World) -> list[tuple[str, Json]]:
+    rows = world.rows("SELECT actor_id, detail FROM hub.audit WHERE action = 'org.unique_name' ORDER BY seq")
+    return [(str(actor), dict(detail)) for actor, detail in rows]
+
+
+def registered(world: World) -> list[tuple[str, str]]:
+    rows = world.rows("SELECT name, org_id FROM hub.org_unique_name ORDER BY name")
+    return [(name, str(org)) for name, org in rows]
+
+
+def frames(published: publish.MemoryPublisher) -> list[Any]:
+    return [item for item in published.items() if item.frame == "org"]
+
+
+def leave(world: World, draft: OrgDraft, person: Actor) -> None:
+    """The membership ends in the projection, as a `remove` entry of the log writes it."""
+    with world.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+            (draft.id, person.id),
+        )
+
+
+@pytest.fixture
+def draft(world: World) -> OrgDraft:
+    return world.public_org()
+
+
+# --- the form -----------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("given", "stored"),
+    [
+        ("dfx", "dfx"),
+        ("DFX", "dfx"),
+        ("Dfx-Swiss-2", "dfx-swiss-2"),
+        ("a1", "a1"),  # 2 characters
+        ("7-eleven", "7-eleven"),
+        ("a--b", "a--b"),
+        ("a" * 40, "a" * 40),
+        (UUID_TEXT + "0", UUID_TEXT + "0"),  # one character more than an ID
+        ("g" + UUID_TEXT[1:], "g" + UUID_TEXT[1:]),  # not hexadecimal
+        (UUID_TEXT.replace("-", ""), UUID_TEXT.replace("-", "")),
+    ],
+)
+def test_a_name_in_the_form_is_stored_in_lower_case(given: str, stored: str) -> None:
+    assert unique_name.normalized(given) == stored
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "",
+        "a",
+        "a" * 41,
+        "-dfx",
+        "dfx-",
+        "--",
+        " dfx",
+        "dfx ",
+        "dfx\n",
+        "d\nfx",
+        "dfx\x00",
+        "d_x",
+        "d.x",
+        "d/x",
+        "d%20x",
+        "zürich",
+        "ZÜRICH",
+        "\u212aelvin",  # the Kelvin sign, which `str.lower` turns into a k
+        "\u0131stanbul",
+        "\uff44\uff46\uff58",  # full-width letters
+        "١٢٣",  # digits outside ASCII
+        UUID_TEXT,
+        UUID_TEXT.upper(),
+        "00000000-0000-0000-0000-000000000000",
+    ],
+)
+def test_a_text_out_of_form_is_refused_and_never_repaired(given: str) -> None:
+    with pytest.raises(HubError) as refused:
+        unique_name.normalized(given)
+    assert (refused.value.code, refused.value.detail) == ("params_invalid", {"pointers": ["/unique_name"]})
+
+
+def test_the_route_refuses_what_is_out_of_form(world: World, draft: OrgDraft) -> None:
+    admin = draft.founder.browser
+    for name in ("x", "dfx\n", UUID_TEXT):
+        assert put(admin, draft.id, name, 400) == {
+            "error": "params_invalid",
+            "detail": {"pointers": ["/unique_name"]},
+        }
+    for body in ({}, {"unique_name": 7}, {"unique_name": "dfx", "more": 1}):
+        response = admin.put(f"/v1/orgs/{draft.id}/unique-name", json=body, extensions=NO_CONTRACT)
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert (registered(world), audited(world)) == ([], [])
+
+
+@pytest.mark.parametrize("name", ["DFX", "a", "a" * 41, "-a", "a-", "a_b", "dfx\n", UUID_TEXT])
+def test_the_database_refuses_a_text_out_of_form_as_well(world: World, draft: OrgDraft, name: str) -> None:
+    with world.hub.pool.connection() as connection:
+        with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+            connection.execute(unique_name._TAKE, (name, draft.id, draft.founder.id, world.hub.clock()))
+        with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+            connection.execute(unique_name._SET, (name, draft.id))
+
+
+# --- setting, changing, removing ----------------------------------------------------------------------------------
+
+
+def test_an_admin_sets_changes_and_removes_the_name(
+    world: World, draft: OrgDraft, published: publish.MemoryPublisher
+) -> None:
+    admin, org = draft.founder, draft.id
+    assert names(admin.browser) == {org: (None, [])}
+    assert put(admin.browser, org, "DFX") == {"org_id": org, "unique_name": "dfx", "former_names": []}
+    assert names(admin.browser) == {org: ("dfx", [])}
+    world.hub.clock.advance(1)
+    changed = {"org_id": org, "unique_name": "dfx-swiss", "former_names": ["dfx"]}
+    assert put(admin.browser, org, "dfx-swiss") == changed
+    world.hub.clock.advance(1)
+    assert put(admin.browser, org, "acme")["former_names"] == ["dfx-swiss", "dfx"]  # the newest first
+    # a removed name stays the organization's: links with it still lead there
+    removed = {"org_id": org, "unique_name": None, "former_names": ["acme", "dfx-swiss", "dfx"]}
+    assert put(admin.browser, org, None) == removed
+    assert names(admin.browser) == {org: (None, ["acme", "dfx-swiss", "dfx"])}
+    # back to a former name of its own: no new row, and it is no former name any more
+    assert put(admin.browser, org, "dfx") == {
+        "org_id": org,
+        "unique_name": "dfx",
+        "former_names": ["acme", "dfx-swiss"],
+    }
+    assert registered(world) == [("acme", org), ("dfx", org), ("dfx-swiss", org)]
+    assert audited(world) == [
+        (admin.id, {"before": None, "after": "dfx"}),
+        (admin.id, {"before": "dfx", "after": "dfx-swiss"}),
+        (admin.id, {"before": "dfx-swiss", "after": "acme"}),
+        (admin.id, {"before": "acme", "after": None}),
+        (admin.id, {"before": None, "after": "dfx"}),
+    ]
+    sent = frames(published)
+    assert [(item.audience, item.data) for item in sent] == [
+        (publish.Audience("org", uuid.UUID(org)), {"org_id": org})
+    ] * 5
+
+
+def test_the_same_name_again_changes_nothing(world: World, draft: OrgDraft, published: publish.MemoryPublisher) -> None:
+    admin = draft.founder.browser
+    without = put(admin, draft.id, None)  # there was none
+    assert without == {"org_id": draft.id, "unique_name": None, "former_names": []}
+    assert (audited(world), frames(published)) == ([], [])
+    first = put(admin, draft.id, "dfx")
+    assert put(admin, draft.id, "dfx") == first
+    assert put(admin, draft.id, "Dfx") == first
+    assert (len(audited(world)), len(frames(published))) == (1, 1)
+
+
+def test_a_name_stays_with_its_first_organization_for_ever(world: World, draft: OrgDraft) -> None:
+    other = world.public_org()
+    taken = {"error": "conflict", "detail": {"reason": "name_taken"}}
+    put(draft.founder.browser, draft.id, "dfx")
+    assert put(other.founder.browser, other.id, "DFX", 409) == taken  # the current name of another
+    put(draft.founder.browser, draft.id, "dfx-swiss")
+    assert put(other.founder.browser, other.id, "dfx", 409) == taken  # a former name
+    put(draft.founder.browser, draft.id, None)
+    assert put(other.founder.browser, other.id, "dfx-swiss", 409) == taken  # a removed name
+    assert names(other.founder.browser) == {other.id: (None, [])}
+    assert [detail for actor, detail in audited(world) if actor == other.founder.id] == []
+    # the database refuses it by itself: neither a second owner nor a current name of another organization's
+    with world.hub.pool.connection() as connection:
+        with pytest.raises(psycopg.errors.ForeignKeyViolation), connection.transaction():
+            connection.execute(unique_name._SET, ("dfx", other.id))
+        with pytest.raises(psycopg.errors.ForeignKeyViolation), connection.transaction():
+            connection.execute(unique_name._SET, ("never-registered", other.id))
+
+
+def test_two_organizations_take_one_name_at_once_and_one_gets_it(world: World, draft: OrgDraft) -> None:
+    """A real race: the second transaction meets the first one's uncommitted row, waits for it and is refused."""
+    other = world.public_org()
+    pool, now = world.hub.pool, world.hub.clock()
+    waiting = threading.Event()
+
+    def second() -> str:
+        with pool.connection() as connection, connection.transaction():
+            before = unique_name.lock(connection, uuid.UUID(other.id))
+            waiting.set()
+            try:
+                unique_name.put(
+                    connection, uuid.UUID(other.id), uuid.UUID(other.founder.id), "dfx", before=before, now=now
+                )
+            except HubError as refused:
+                return str((refused.detail or {})["reason"])
+        return "taken"
+
+    with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as connection:
+        with connection.transaction():
+            org, admin = uuid.UUID(draft.id), uuid.UUID(draft.founder.id)
+            before = unique_name.lock(connection, org)
+            assert unique_name.put(connection, org, admin, "dfx", before=before, now=now)
+            answer = worker.submit(second)
+            assert waiting.wait(10)
+            with pytest.raises(TimeoutError):  # it waits for the outcome of the first
+                answer.result(timeout=0.3)
+        assert answer.result(timeout=10) == "name_taken"
+    assert registered(world) == [("dfx", draft.id)]
+
+
+def test_the_name_of_a_transaction_that_did_not_commit_is_free(world: World, draft: OrgDraft) -> None:
+    other = world.public_org()
+    with world.hub.pool.connection() as connection:
+        org, admin = uuid.UUID(draft.id), uuid.UUID(draft.founder.id)
+        before = unique_name.lock(connection, org)
+        assert unique_name.put(connection, org, admin, "dfx", before=before, now=world.hub.clock())
+        connection.rollback()
+    assert put(other.founder.browser, other.id, "dfx")["unique_name"] == "dfx"
+
+
+def test_an_organization_takes_at_most_twenty_names(world: World, draft: OrgDraft) -> None:
+    admin, other = draft.founder.browser, world.public_org()
+    put(other.founder.browser, other.id, "foreign")
+    for index in range(unique_name.MAX_NAMES):
+        world.hub.clock.advance(1)
+        put(admin, draft.id, f"name-{index}")
+    limit = {"error": "conflict", "detail": {"reason": "names_limit"}}
+    assert put(admin, draft.id, "one-more", 409) == limit
+    # the limit is decided first: the refusal does not tell whether another organization has the name
+    assert put(admin, draft.id, "foreign", 409) == limit
+    back = put(admin, draft.id, "name-0")  # an own name is always free
+    assert back["unique_name"] == "name-0"
+    assert back["former_names"] == [f"name-{index}" for index in range(19, 0, -1)]
+    assert len(put(admin, draft.id, None)["former_names"]) == unique_name.MAX_NAMES
+    assert len(names(admin)[draft.id][1]) == unique_name.MAX_NAMES
+
+
+# --- who may ------------------------------------------------------------------------------------------------------
+
+
+def test_only_an_active_admin_sets_the_name(world: World, draft: OrgDraft) -> None:
+    member, second, stranger, device = world.user(), world.user(), world.user(), world.device()
+    world.join(draft, member)
+    world.join(draft, second, role="admin")
+    world.join(draft, device)
+    put(member.browser, draft.id, "dfx", 403)
+    put(stranger.browser, draft.id, "dfx", 403)
+    assert put(second.browser, draft.id, "dfx")["unique_name"] == "dfx"
+    leave(world, draft, second)
+    put(second.browser, draft.id, "acme", 403)  # a removed admin
+    put(draft.founder.browser, new_id(), "acme", 404)  # no such organization
+    put(draft.founder.browser, "dfx", "acme", 404)  # the route takes the ID, never a name
+    response = world.hub.device(uuid.UUID(device.id)).put(
+        f"/v1/orgs/{draft.id}/unique-name", json={"unique_name": "acme"}, extensions=NO_CONTRACT
+    )
+    assert response.status_code == 403
+    response = world.hub.anon.put(
+        f"/v1/orgs/{draft.id}/unique-name", json={"unique_name": "acme"}, extensions=NO_CONTRACT
+    )
+    assert response.status_code == 401
+    assert registered(world) == [("dfx", draft.id)]
+
+
+def test_a_refusal_of_the_right_does_not_tell_that_a_name_exists(world: World, draft: OrgDraft) -> None:
+    member, other = world.user(), world.public_org()
+    world.join(draft, member)
+    put(other.founder.browser, other.id, "taken")
+    assert put(member.browser, draft.id, "taken", 403) == put(member.browser, draft.id, "free", 403)
+    assert put(member.browser, draft.id, "out of form", 403) == put(member.browser, draft.id, "free", 403)
+
+
+def test_a_right_that_went_while_the_request_waited_is_gone(world: World, draft: OrgDraft) -> None:
+    """The right is asked again under the lock of the organization's row, which an append of its log holds."""
+    second = world.user()
+    world.join(draft, second, role="admin")
+    pool = world.hub.pool
+    with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as connection:
+        with connection.transaction():
+            connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (draft.id,))
+            answer = worker.submit(put, second.browser, draft.id, "dfx", 403)
+            with pytest.raises(TimeoutError):
+                answer.result(timeout=0.5)
+            connection.execute(
+                "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+                (draft.id, second.id),
+            )
+        assert answer.result(timeout=10)["error"] == "forbidden"
+    assert registered(world) == []
+
+
+def test_an_agent_of_an_admin_sets_the_name_and_one_of_a_member_does_not(world: World, draft: OrgDraft) -> None:
+    member = world.user()
+    world.join(draft, member)
+    agent = agent_client(world.hub, uuid.UUID(draft.founder.id))
+    assert put(agent, draft.id, "dfx")["unique_name"] == "dfx"
+    assert names(agent) == {draft.id: ("dfx", [])}
+    put(agent_client(world.hub, uuid.UUID(member.id)), draft.id, "acme", 403)
+    assert audited(world) == [(draft.founder.id, {"before": None, "after": "dfx"})]
+
+
+# --- the reads ----------------------------------------------------------------------------------------------------
+
+
+def test_me_names_only_the_callers_organizations(world: World, draft: OrgDraft) -> None:
+    member, other = world.user(), world.public_org()
+    second = world.public_org(member)
+    world.join(draft, member)
+    put(draft.founder.browser, draft.id, "dfx")
+    put(other.founder.browser, other.id, "other")
+    assert names(member.browser) == {draft.id: ("dfx", []), second.id: (None, [])}
+    leave(world, draft, member)
+    assert names(member.browser) == {second.id: (None, [])}
+
+
+def test_the_names_of_a_link_are_those_the_receiver_resolves(world: World, draft: OrgDraft) -> None:
+    member, removed, stranger = world.user(), world.user(), world.user()
+    unnamed = world.public_org(member)
+    for person in (member, removed):
+        world.join(draft, person)
+    leave(world, draft, removed)
+    put(draft.founder.browser, draft.id, "dfx")
+
+    def readable(orgs: list[str], people: list[Actor]) -> dict[tuple[str, str], str]:
+        with world.hub.pool.connection() as connection:
+            found = unique_name.readable(
+                connection, [uuid.UUID(org) for org in orgs], [uuid.UUID(person.id) for person in people]
+            )
+        return {(str(org), str(person)): name for (org, person), name in found.items()}
+
+    assert readable([draft.id, unnamed.id, draft.id], [member, removed, stranger]) == {(draft.id, member.id): "dfx"}
+    assert readable([], [member]) == {}
+
+
+# --- the audit row ------------------------------------------------------------------------------------------------
+
+
+def test_a_change_does_not_wait_for_the_audit_lock(world: World, draft: OrgDraft) -> None:
+    """While another transaction holds the global audit lock the change commits with its row stored to wait
+    (`agent_hub.audit.readwait`); the rows reach the chain in the order of the changes."""
+    admin, pool = draft.founder.browser, world.hub.pool
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(pool):
+        assert worker.submit(put, admin, draft.id, "dfx").result(timeout=10)["unique_name"] == "dfx"
+        assert worker.submit(put, admin, draft.id, "acme").result(timeout=10)["former_names"] == ["dfx"]
+        # the write log's rows of an unchanged and of a refused save wait as well
+        worker.submit(put, admin, draft.id, "acme").result(timeout=10)
+        worker.submit(put, admin, draft.id, "x", 400).result(timeout=10)
+    readwait.chain_all(pool)
+    assert [detail for _actor, detail in audited(world)] == [
+        {"before": None, "after": "dfx"},
+        {"before": "dfx", "after": "acme"},
+    ]
+    route = "/v1/orgs/{org}/unique-name"
+    logged = world.rows(
+        "SELECT action FROM hub.audit WHERE action LIKE 'request.%%' AND detail->>'route' = %s ORDER BY action", route
+    )
+    assert logged == [("request.refused",), ("request.write",)]
+    with pool.connection() as connection:
+        assert verify_chain(connection).ok

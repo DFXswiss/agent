@@ -112,10 +112,23 @@ def _device(connection: psycopg.Connection[Any]) -> uuid.UUID:
     return device
 
 
+def _org(connection: psycopg.Connection[Any]) -> uuid.UUID:
+    """An organization row: what a unique name refers to (ADR-2813, foreign key)."""
+    org = uuid.uuid4()
+    connection.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, %s)",
+        (org, uuid.uuid4(), uuid.uuid4(), NOW, HASH),
+    )
+    return org
+
+
 def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     row = _row(table)
     if table == "device_load":
         row["device_id"] = _device(connection)
+    if table == "org_unique_name":
+        row["org_id"] = _org(connection)
     if table == "milestone_transition":
         row["milestone_id"] = _milestone(connection)
     if table in ("core_pull_change", "core_pull_task", "core_pull_revert", "pull_record"):
@@ -155,6 +168,13 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
 
 TRUNCATED_WITH = {
     "core_pull_open_snapshot": ("core_pull_open_person",),
+    "org_unique_name": (
+        "org",
+        "agent_profile",
+        "org_rotation_record",
+        "subscription_transfer",
+        "subscription_transfer_item",
+    ),
     "pull_record": ("pull_finding", "task_todo_item", "core_review"),
 }
 """An append-only table others reference: PostgreSQL refuses its TRUNCATE for the foreign key before any trigger runs,
