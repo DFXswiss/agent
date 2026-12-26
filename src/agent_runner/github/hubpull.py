@@ -36,12 +36,18 @@ everything else - `kept` false, a release pull request (GitHub decides `pull_tex
 none of, a refusal (an older hub or the switch off: `400`), a hub out of reach or an answer outside the contract - it
 returns None and the caller reads GitHub exactly as before, so nothing is less exact than without the hub; nothing
 fails because of this read.
+
+**The end of a pull request** (`outcome`, ADR-2032 S11): the outcome round (`agent_runner.contexts.outcomes`) asks the
+same query, with the operation that opened the pull request, for one its conflict watch holds no state of, and takes
+open, merged or closed with GitHub's time and the head and base from it. An end without its time (`ended_at` null, or
+absent from an older hub) and every other answer than a kept one is None: the round reads GitHub as before.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -189,21 +195,57 @@ def _rest(found: Mapping[str, Any], repo: str, number: int) -> dict[str, Any] | 
     return pull
 
 
-async def facts(holder: Any, repo: str, number: int, need: Sequence[str] = ()) -> dict[str, Any] | None:
-    """The hub's facts of the pull request for the write of `holder` (a pre-check request or an operation context:
-    its `context`, `session` and `operation`) in the shape of GitHub's answer when they hold every key of `need`;
-    None: the caller reads GitHub as before (module docstring)."""
-    sync = runtime(holder.context)
+async def _kept_facts(context: Any, session: str, operation: str, repo: str, number: int) -> Mapping[str, Any] | None:
+    """The hub's facts of the pull request for `operation` of `session` (module docstring), None for any other answer
+    than a kept one: `kept` false, an older hub, the switch off (`400`) or a hub out of reach."""
+    sync = runtime(context)
     owner, _, name = repo.partition("/")
-    session, operation = getattr(holder.session, "id", None), getattr(holder.operation, "id", None)
-    if sync is None or not owner or not name or session is None or operation is None:
+    if sync is None or not owner or not name:
         return None
     query = TARGET + FACTS
     target = query.format(owner=quote(owner), name=quote(name), number=number, session=session, operation=operation)
     try:
         answer = await sync.client.request("GET", target)
     except (HubTransportError, HubRefusal):
-        return None  # an older hub, the switch off (`400`) or a hub out of reach: GitHub, as before
+        return None
     found = answer.get("facts") if isinstance(answer, Mapping) and answer.get("kept") is True else None
-    pull = _rest(found, repo, number) if isinstance(found, Mapping) else None
+    return found if isinstance(found, Mapping) else None
+
+
+async def facts(holder: Any, repo: str, number: int, need: Sequence[str] = ()) -> dict[str, Any] | None:
+    """The hub's facts of the pull request for the write of `holder` (a pre-check request or an operation context:
+    its `context`, `session` and `operation`) in the shape of GitHub's answer when they hold every key of `need`;
+    None: the caller reads GitHub as before (module docstring)."""
+    session, operation = getattr(holder.session, "id", None), getattr(holder.operation, "id", None)
+    if session is None or operation is None:
+        return None
+    found = await _kept_facts(holder.context, session, operation, repo, number)
+    pull = _rest(found, repo, number) if found is not None else None
     return pull if pull is not None and all(key in pull for key in need) else None
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What became of a pull request as the hub keeps it: `state` `open`, `merged` or `closed`, GitHub's time of its
+    end (None while it is open), the head commit and the base branch."""
+
+    state: str
+    at: datetime | None
+    head_sha: str
+    base: str
+
+
+async def outcome(context: Any, session: str, operation: str, repo: str, number: int) -> Outcome | None:
+    """The outcome of the pull request `operation` of `session` opened, from the hub (module docstring, "The end of a
+    pull request"); None: the caller reads GitHub as before."""
+    found = await _kept_facts(context, session, operation, repo, number)
+    if found is None or found.get("number") != number:
+        return None
+    state, head, base, ended = found.get("state"), _branch(found.get("head")), found.get("base"), found.get("ended_at")
+    if state not in STATES or head is None or not isinstance(base, str) or not base:
+        return None
+    if state == "open":
+        return Outcome("open", None, head["sha"], base)
+    if not isinstance(ended, str) or ops.TIME_RE.fullmatch(ended) is None:
+        return None
+    return Outcome(str(state), datetime.fromisoformat(ended), head["sha"], base)
