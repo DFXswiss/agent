@@ -621,7 +621,7 @@ function OfferPart({
           <InfoRow
             info={
               <Info topic={t('automation.task.offer.prompt')} testId="task.automation.offer.info">
-                {t('automation.task.offer.intro')}
+                {t('automation.task.offer.prompt.info')}
               </Info>
             }
           >

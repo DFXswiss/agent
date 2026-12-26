@@ -112,7 +112,7 @@
   "type.date": "Datum",
   "type.bool": "Ja/Nein",
   "fields.heading": "Felder des Themas {topic}",
-  "fields.intro": "Jede Aufgabe des Themas bietet diese Felder. Ein archiviertes Feld oder eine archivierte Option behält die Werte, die Aufgaben schon haben.",
+  "fields.new.info": "Jede Aufgabe des Themas bietet diese Felder. Ein archiviertes Feld oder eine archivierte Option behält die Werte, die Aufgaben schon haben.",
   "fields.empty": "Noch kein Feld.",
   "fields.options-too-many": "Nichts wurde gespeichert: Die Felder eines Themas haben zusammen höchstens {max} Optionen, archivierte mitgezählt. Entferne Optionen, die du hinzugefügt hast.",
   "fields.name": "Name",

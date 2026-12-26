@@ -629,7 +629,7 @@ export function CaptureForm({
         <InfoRow
           info={
             <Info topic={t('tickets.capture.heading')} testId="tickets.capture.info">
-              {t('tickets.capture.intro')}
+              {t('tickets.capture.heading.info')}
             </Info>
           }
         >

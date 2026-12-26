@@ -201,7 +201,7 @@
   "task.offer.start": "Einen Agenten starten",
   "task.offer.dismiss": "Verwerfen",
   "task.offer.prompt": "Prompt für den Agenten",
-  "task.offer.intro": "Der Agent erhält diesen Text als ersten Prompt. Sobald er gestartet ist, gilt das Angebot als angenommen.",
+  "task.offer.prompt.info": "Der Agent erhält diesen Text als ersten Prompt. Sobald er gestartet ist, gilt das Angebot als angenommen.",
   "task.offer.submit": "Agent starten",
   "task.offer.cancel": "Abbrechen",
   "task.offer.starting": "Der Agent wird gestartet …",

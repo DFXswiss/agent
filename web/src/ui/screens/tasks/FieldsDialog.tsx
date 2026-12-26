@@ -320,7 +320,7 @@ export function FieldsDialog({
           <InfoField
             info={
               <Info topic={t('ticketing.fields.new.name')} testId="fields.info">
-                {t('ticketing.fields.intro')}
+                {t('ticketing.fields.new.info')}
               </Info>
             }
           >

@@ -443,7 +443,7 @@ export function StartAgent({
           <InfoRow
             info={
               <Info topic={t('tickets.start.prompt')} testId="task.start.info">
-                {t('tickets.start.intro')}
+                {t('tickets.start.prompt.info')}
               </Info>
             }
           >

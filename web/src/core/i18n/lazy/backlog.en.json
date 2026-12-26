@@ -63,7 +63,7 @@
   "start.missing": "Choose the first and the last day.",
   "start.order": "The last day cannot be before the first day.",
   "start.long": "A sprint lasts at most 366 days.",
-  "start.utc": "The days are UTC days: today is {today} in UTC.",
+  "start.first.info": "The days are UTC days: today is {today} in UTC.",
   "complete.title": "Complete {sprint}",
   "complete.intro": "The completed tasks stay in the sprint. Its open tasks move on, each with its sub-tasks.",
   "complete.to": "Open tasks go to",

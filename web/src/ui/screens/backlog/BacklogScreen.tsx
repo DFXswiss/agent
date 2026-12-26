@@ -1185,7 +1185,7 @@ function StartDialog({
         label={t('backlog.start.first')}
         info={
           <Info topic={t('backlog.start.first')} testId="backlog.start.utc">
-            {t('backlog.start.utc', { today: formatDay(today, locale) })}
+            {t('backlog.start.first.info', { today: formatDay(today, locale) })}
           </Info>
         }
       >

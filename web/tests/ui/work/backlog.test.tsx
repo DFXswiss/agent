@@ -481,10 +481,8 @@ describe('the acts on a sprint', () => {
     expect(utc).toContain('UTC days');
     // with the UTC day of today by the language, never raw
     const today = new Date(w.t.app.tasks.now()).toISOString().slice(0, 10);
-    expect(within(dialog).getByTestId('backlog.start.utc')).toHaveTextContent(
-      `today is ${formatDay(today, 'en')} in UTC`,
-    );
-    expect(within(dialog).getByTestId('backlog.start.utc').textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(utc).toContain(`today is ${formatDay(today, 'en')} in UTC`);
+    expect(utc).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     fireEvent.change(within(dialog).getByTestId('backlog.start.first'), { target: { value: '2027-01-10' } });
     fireEvent.change(within(dialog).getByTestId('backlog.start.last'), { target: { value: '2027-01-09' } });
     fireEvent.click(within(dialog).getByTestId('backlog.start.dialog.save'));

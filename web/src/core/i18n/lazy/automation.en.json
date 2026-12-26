@@ -201,7 +201,7 @@
   "task.offer.start": "Start an agent",
   "task.offer.dismiss": "Dismiss",
   "task.offer.prompt": "Prompt for the agent",
-  "task.offer.intro": "The agent receives this text as its first prompt. Once it has started, the offer counts as taken.",
+  "task.offer.prompt.info": "The agent receives this text as its first prompt. Once it has started, the offer counts as taken.",
   "task.offer.submit": "Start agent",
   "task.offer.cancel": "Cancel",
   "task.offer.starting": "Starting the agent …",
