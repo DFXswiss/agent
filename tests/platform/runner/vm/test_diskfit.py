@@ -45,7 +45,11 @@ def test_written_bytes_count_once_beside_the_free_space() -> None:
     assert asked.count("golden-a") == 1  # each golden measured once
     found = figures(100 * GIB, None, disks)
     assert found is not None
-    assert found.heartbeat() == {"disk_container_free_mib": 100 * 1024, "disk_container_growth_mib": 151 * 1024}
+    assert found.heartbeat() == {
+        "disk_container_free_mib": 100 * 1024,
+        "disk_container_growth_mib": 151 * 1024,
+        "disk_container_expected_mib": (8 + 8 + 8 + 40) * 1024,  # the unreadable one counts whole
+    }
 
 
 def test_free_space_is_reported_raw_per_volume_without_a_reserve() -> None:
@@ -60,13 +64,21 @@ def test_free_space_is_reported_raw_per_volume_without_a_reserve() -> None:
         "disk_container_growth_mib": 140 * 1024,
         "disk_work_free_mib": 85 * 1024,
         "disk_work_growth_mib": 100 * 1024,
+        "disk_container_expected_mib": 56 * 1024,
+        "disk_work_expected_mib": 16 * 1024,
     }
+    assert found.room_mib() == 69 * 1024  # the work volume binds: 85 less 16
+    assert found.room_mib(reserve=True) == 49 * 1024
 
 
 def test_a_migrated_device_reports_the_container_alone_and_rounding_never_promises_a_byte() -> None:
     found = figures(15 * GIB + MIB - 1, None, [Disk(MIB + 1, None, work_volume=True)])
     assert found is not None
-    assert found.heartbeat() == {"disk_container_free_mib": 15 * 1024, "disk_container_growth_mib": 2}
+    assert found.heartbeat() == {
+        "disk_container_free_mib": 15 * 1024,
+        "disk_container_growth_mib": 2,
+        "disk_container_expected_mib": 2,
+    }
     assert figures(None, None, []) is None
     empty = figures(-5, 0, [])
     assert empty is not None
@@ -84,6 +96,7 @@ def test_the_container_size_is_reported_as_measured_rounded_down() -> None:
         "disk_container_free_mib": 110 * 1024,
         "disk_container_growth_mib": 0,
         "disk_container_size_mib": 228 * 1024 + 225,
+        "disk_container_expected_mib": 0,
     }
     unread = figures(110 * GIB, None, [])
     assert unread is not None
