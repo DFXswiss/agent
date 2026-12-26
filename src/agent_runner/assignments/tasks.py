@@ -47,9 +47,9 @@ async def probe(context: Any) -> bool:
 
 
 async def _revoke(context: Any, engine: Any, reason: str) -> None:
-    """The teardown under the engine's lock: no reconcile run (session starts, wraps, catch-up) interleaves, and the
-    gate step halts every later run."""
-    async with engine.lock:
+    """The teardown with the engine to itself (`Engine.exclusive`): no part of a reconcile run (session starts, wraps,
+    catch-up) interleaves, and the gate step halts every later run."""
+    async with engine.exclusive():
         await teardown.revoke(context, reason)
 
 

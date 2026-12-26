@@ -263,8 +263,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'Home lists open tasks by situation (HOT-53); "All tasks" ' +
       'offers the situation ' +
       'filter and, in board mode, the ' +
-      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
-      'first ten entries of the list its sub-page shows in full (ADR-796)',
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -374,13 +373,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
       'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
       'both at once',
-  },
-  // the card table of the DFX Work design (`screens/tasks/TaskCardTable.tsx`)
-  TaskCardTable: {
-    modules: ['src/ui/screens/home/AttentionGroup.tsx', 'src/ui/screens/tasks/TaskTable.tsx'],
-    reason:
-      'the rows of a list of tasks as the design shows them: the task lists and the attention lists of Home ("Waiting ' +
-      'for you", "Finished today") - one table, the same cells',
   },
   ElsewhereList: {
     modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
