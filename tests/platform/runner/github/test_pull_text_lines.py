@@ -19,7 +19,10 @@ _RULE = text_rules.repo_rule(CONTRIBUTING, "CONTRIBUTING.md of o/r at develop")
 assert _RULE is not None
 RULE: Rule = _RULE
 TITLE = "01a27549 - Every line of the template is answered"
-SUMMARY = "EN:\nThe hub refuses a pull request text whose sections leave a line of the template unanswered.\n\n"
+GERMAN = "**DE:** Der Hub weist einen Text ab, der eine Zeile der Vorlage offen lässt.\n\n"
+SUMMARY = (
+    "**EN:** The hub refuses a pull request text whose sections leave a line of the template unanswered.\n\n" + GERMAN
+)
 DETAILS = "<details>\n<summary>Details</summary>\n\nEverything else.\n\n</details>\n"
 IMPACT_LINES = (
     "Running processes",
@@ -79,8 +82,11 @@ def test_a_fully_answered_text_is_accepted() -> None:
 
 def test_the_template_left_unedited_is_refused() -> None:
     found = broken(TEMPLATE)
-    assert [item.code for item in found] == ["summary_missing", "section_line_empty"]
-    empty = found[1].text
+    # neither the English nor the German block has a text
+    assert [item.code for item in found] == ["summary_missing", "summary_missing", "section_line_empty"]
+    assert "Nothing outside <details> summarises the text" in found[0].text
+    assert "The DE: label has no text under it" in found[1].text
+    empty = found[2].text
     for name in IMPACT_LINES:
         assert f"Production impact / {name}" in empty
     for name in DEPENDS_LINES:
@@ -88,7 +94,10 @@ def test_the_template_left_unedited_is_refused() -> None:
 
 
 def test_the_template_filled_in_is_accepted() -> None:
-    filled = TEMPLATE.replace("EN:\n", "EN:\nThe hub refuses unanswered lines.\n", 1)
+    filled = TEMPLATE
+    for label, sentence in (("**EN:** ", "The hub refuses unanswered lines."), ("**DE:** ", "Der Hub weist sie ab.")):
+        start = filled.index(label + "<!--") + len(label)
+        filled = filled[:start] + sentence + filled[filled.index("-->", start) + 3 :]
     for name, answer in ANSWERS.items():
         start = filled.index(f"- {name}: <!--")
         end = filled.index("-->", start) + 3
@@ -320,7 +329,8 @@ def test_each_refusal_names_every_line_it_concerns() -> None:
 PROSE_1184 = (
     "EN:\nA `401`/`403` of a subscription record of the organization whose record was written within 60 s before the"
     " refusal or after it no longer blocks the record for everybody.\n\n"
-    "## Production impact\n\n"
+    + GERMAN
+    + "## Production impact\n\n"
     "The hub judges `access_observation` items differently for subscription records of the organization only.\n"
     "No migration and no changed column; hub only, no feature switch.\n\n"
     "## Depends on / conflicts with\n\n"
@@ -332,8 +342,7 @@ PROSE_1184 = (
 TEXT_1184 = (
     "EN:\nA `401`/`403` of a subscription record of the organization whose record was written within 60 s before the"
     " refusal or after it no longer blocks the record for everybody; it is kept as an observation with effect `none`,"
-    " as the own subscription already does.\n\n"
-    "## Production impact\n"
+    " as the own subscription already does.\n\n" + GERMAN + "## Production impact\n"
     "- Running processes: the hub judges `access_observation` items differently for subscription records of the"
     " organization only - a refusal right after a record write makes no `blocked` limit and no new decision; running"
     " sessions keep their order.\n"
