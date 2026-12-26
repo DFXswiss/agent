@@ -70,6 +70,11 @@ def shown(github: FakeGitHub) -> set[str]:
     return {str(url).removeprefix(ORIGIN).split("/")[0] for url in links}
 
 
+def known(control: Controller) -> OrgName | None:
+    """The organization the controller knows now; a call, since a tick between two reads changes it."""
+    return control.org_name
+
+
 @pytest.mark.parametrize("configured", [ORG, ORG.upper(), "dfx", "DFX", "older"])
 def test_the_links_follow_the_name_without_a_change_of_the_configuration(tmp_path: Path, configured: str) -> None:
     """The configuration names the ID, the current name or a former one; the first poll of a start has the name
@@ -135,14 +140,14 @@ def test_an_older_runner_and_one_that_is_away_change_no_link(tmp_path: Path) -> 
     assert shown(github) == {ORG}
     assert not control.org_asked
     _tick(control)
-    assert control.org_name is None
+    assert known(control) is None
     _tick(control)
-    assert control.org_name == OrgName(ORG, "dfx")
+    assert known(control) == OrgName(ORG, "dfx")
     link.desired = None  # the runner restarted
     link.fail["retry"] = [LinkDown("x")]
     _tick(control)
     _tick(control)
-    assert control.org_name == OrgName(ORG, "dfx")
+    assert known(control) == OrgName(ORG, "dfx")
 
 
 def test_the_name_costs_no_call_of_its_own_per_link(tmp_path: Path) -> None:
