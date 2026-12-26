@@ -1242,6 +1242,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.github_mirror_pulls",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_reviews",
       "group": "read"
     },

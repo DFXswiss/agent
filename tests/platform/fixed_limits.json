@@ -1312,6 +1312,9 @@
    "MAX_PAGES": "external",
    "MESSAGE_LIMIT": "size"
   },
+  "src/agent_runner/github/absent.py": {
+   "LISTING_MAX": "answer"
+  },
   "src/agent_runner/github/archives.py": {
    "ARCHIVE_LIMIT": "page",
    "CONTENT_LIMITS": "size"
@@ -2192,6 +2195,10 @@
   },
   "src/agent_hub/ghmirror/figures.py": {
    "MAX_DELIVERIES": "page"
+  },
+  "src/agent_hub/ghmirror/sessionlist.py": {
+   "PAGE_MAX": "answer",
+   "PER_PAGE_MAX": "answer"
   },
   "src/agent_hub/ghmirror/totals.py": {
    "NAMES_MAX": "answer",
@@ -3307,6 +3314,12 @@
   "contracts/api/device-github-mirror-checks.response.json": {
    "/properties/check_runs/maxItems": "answer",
    "/properties/statuses/maxItems": "answer",
+   "/properties/through/maximum": "integer"
+  },
+  "contracts/api/device-github-mirror-pulls.response.json": {
+   "/properties/next_page/anyOf/0/maximum": "answer",
+   "/properties/pulls/items/properties/number/maximum": "integer",
+   "/properties/pulls/maxItems": "answer",
    "/properties/through/maximum": "integer"
   },
   "contracts/api/device-github-mirror-runs.response.json": {

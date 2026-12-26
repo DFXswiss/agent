@@ -34,6 +34,7 @@ from tests.platform.hub.centralbuilds import test_store as build_rules
 from tests.platform.hub.ciplace import test_routes as ciplace
 from tests.platform.hub.community.conftest import Community
 from tests.platform.hub.contexts import test_mirror_session_checks as mirror_checks
+from tests.platform.hub.contexts import test_mirror_session_list as mirror_list
 from tests.platform.hub.contexts import test_mirror_session_read as mirror_read
 from tests.platform.hub.contexts import test_pr_links as pr_links
 from tests.platform.hub.contexts.test_core_local_ci_read import record as local_ci
@@ -106,7 +107,7 @@ def mirrored(stage: Stage) -> None:
     stage.core_org()
     with stage.hub.app.state.hub.pool.connection() as connection:
         connection.autocommit = True
-        found = mirror_read.Scene(stage.ops, connection, connection)
+        found = mirror_list.Listing(stage.ops, connection, connection)
         found.deliver(found.comment(901), pull_review(found.double, "submitted", found.second))
         connection.autocommit = False
     found.reader(comments=1)
@@ -116,6 +117,7 @@ def mirrored(stage: Stage) -> None:
         "session": found.session,
         "operation": found.reads,
         "listing": found.lists,
+        "pulls": found.asks,
     }
     stage.values.update(owner=owner, name=name, **values)
 

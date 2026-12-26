@@ -7793,6 +7793,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/pulls",
+      "name": "device-github-mirror-pulls",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-pulls.request.json",
+      "response": "api/device-github-mirror-pulls.response.json",
+      "read_resource": "device.github_mirror_pulls",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/core-reviews/{owner}/{name}/{head}",
       "name": "device-core-reviews",
       "section": "6.1",

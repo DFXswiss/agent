@@ -56,6 +56,9 @@ CALLS: dict[str, Call] = {
     "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews": Call(
         "device", "mirrored", query={**READING, "operation": "{listing}"}, answer={"kept": True, "reviews": ...}
     ),
+    "GET /v1/device/github-mirror/{owner}/{name}/pulls": Call(
+        "device", "mirrored", query={**READING, "operation": "{pulls}"}, answer={"kept": True, "pulls": ...}
+    ),
     "GET /v1/device/github-mirror/{owner}/{name}/checks": Call(
         "device", "mirrored_checks", query={**READING, "number": "{number}"}, answer={"kept": True, "check_runs": ...}
     ),

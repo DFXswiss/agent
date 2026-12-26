@@ -6304,6 +6304,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: as above → `{kept:true,head_sha,as_of?,total,runs:[{id,name,event,status,conclusion,run_attempt,html_url,failed}]}` or `{kept:false,reason,through?}`.
     The newest 20 workflow runs of the commit; `total` counts all of them, `failed` whether a finished check run of the run did not succeed, so the device asks GitHub for the jobs of those runs alone.
     Read audit `read.device.github_mirror_runs`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls?session=<id>&operation=<id>&base=<ref>&direction=<d>&page=<n>&per_page=<n>` **(ADR-2032 S9b, #3054)**
+  - Right: device:wg
+  - Request → Response: `direction` `desc` (default) or `asc`, `page` 1 to 1000 and `per_page` 1 to 100 as GitHub takes them → `{kept:true,next_page,pulls:[{number,title,draft,author,head,base,created_at,updated_at}]}` or `{kept:false,reason,through?}`.
+    The open pull requests by their creation, of one base branch or of all (`agent_hub.ghmirror.sessionlist`); a malformed value is `400 request_invalid`.
+    `kept` under the rules above, and only while the reader and the mirror name the same open pull requests in the same state; while they differ the answer is `projecting`.
+    Read audit `read.device.github_mirror_pulls`
 - Endpoint: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` **(pull request records, switch `records_decide`)**
   - Right: device:wg
   - Request → Response: `number` (optional) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,review1,review2}`, each run `{at,defects,model,counts,clean}` or null.

@@ -117,8 +117,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    the action alone starts checks (`comments_end`); the repository is `seeding` meanwhile, so after the way back the
    first read marks the commands written until then handled and none applies (ADR-2032 S10, #3054). A command the poll
    of the activation still reads is dropped (`ci.order_dropped reason=start_action`), also one of another head; while
-   the read of the action fails a new command waits unseen for the next poll. Before a command starts checks, and when a command of
-   another head is read the first time, the controller reads the action afresh, at most once per poll
+   the read of the action fails a new command waits unseen for the next poll. Before a command starts checks, and when a
+   command of another head is read the first time, the controller reads the action afresh, at most once per poll
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.

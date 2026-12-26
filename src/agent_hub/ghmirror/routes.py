@@ -53,7 +53,7 @@ from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import GITHUB_OWNER_MAP
-from agent_hub.ghmirror import ci, owners, sessionchecks, sessionread
+from agent_hub.ghmirror import ci, owners, sessionchecks, sessionlist, sessionread
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -180,10 +180,10 @@ def _asked(  # noqa: PLR0917 - the route's own path and query, in their order
     return sessionread.Asked(repo, found, *_proof(session, operation), last)
 
 
-def _of_a_commit(
+def _of_the_repo(
     owner: str, name: str, session: str | None, operation: str | None, through: str | None
 ) -> sessionread.Asked:
-    """What a device asks of a commit: no pull request's number is part of it (0)."""
+    """What a device asks of a commit or of the repository: no pull request's number is part of it (0)."""
     last = None if through is None else _seq("through", through)
     return sessionread.Asked(_repo(owner, name), 0, *_proof(session, operation), last)
 
@@ -323,7 +323,7 @@ async def get_mirror_checks(
     ref: str | None = None,
     number: str | None = None,
 ) -> dict[str, Any]:
-    asked = _of_a_commit(owner, name, session, operation, through)
+    asked = _of_the_repo(owner, name, session, operation, through)
     return await _commit_read(context, principal, asked, (ref, number), runs=False)
 
 
@@ -340,5 +340,52 @@ async def get_mirror_runs(
     ref: str | None = None,
     number: str | None = None,
 ) -> dict[str, Any]:
-    asked = _of_a_commit(owner, name, session, operation, through)
+    asked = _of_the_repo(owner, name, session, operation, through)
     return await _commit_read(context, principal, asked, (ref, number), runs=True)
+
+
+def _page(base: str | None, direction: str | None, page: str | None, per_page: str | None) -> sessionlist.Page:
+    found, size = _seq("page", page or "1"), _seq("per_page", per_page or "30")
+    wrong = [
+        name
+        for name, bad in (
+            ("/base", base is not None and not 0 < len(base) <= REF_LENGTH),
+            ("/direction", direction not in (None, "asc", "desc")),
+            ("/page", not 0 < found <= sessionlist.PAGE_MAX),
+            ("/per_page", not 0 < size <= sessionlist.PER_PAGE_MAX),
+        )
+        if bad
+    ]
+    if wrong:
+        raise HubError("request_invalid", detail={"pointers": wrong})
+    return sessionlist.Page(base, direction == "asc", found, size)
+
+
+@router.get(
+    MIRROR + "/pulls",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror_pulls",
+    read_cursor=("page",),
+)
+async def get_mirror_pulls(
+    context: Context,
+    principal: ActiveDevice,
+    owner: str,
+    name: str,
+    *,
+    session: str | None = None,
+    operation: str | None = None,
+    through: str | None = None,
+    base: str | None = None,
+    direction: str | None = None,
+    page: str | None = None,
+    per_page: str | None = None,
+) -> dict[str, Any]:
+    asked = _of_the_repo(owner, name, session, operation, through)
+    wanted = _page(base, direction, page, per_page)
+
+    def work(connection: Any, asking: sessionread.Asking) -> dict[str, Any]:
+        return sessionlist.answer(connection, asked, wanted, asking)
+
+    return await _behind_the_gate(context, principal, work)

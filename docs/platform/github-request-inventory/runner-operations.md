@@ -356,6 +356,7 @@ Notes:
 25. 2026-12-26 (ADR-2032 S9e, #3054), always: `github.get_checks` with its wait and `github.get_job_logs` by number or ref ask the hub's mirror first (`mirror.checks`, `mirror.runs`).
     R-030 and R-031 of `github.get_checks`, R-119 and R-120 are sent only for a commit the hub does not answer; R-030 and R-031 of a brief read's fallback and of `github.merge` stay.
     R-121 is sent only for the runs the hub names `failed`; without the hub's answer for every run, as before.
+26. 2026-12-26 (ADR-2032 S9b, #3054), always: R-074 is sent only for a list the hub does not answer (`mirror.pulls`): ended pull requests, the order `updated`, and a repository whose two witnesses differ.
 
 ## 3. Timers and constants
 

@@ -303,7 +303,7 @@ Amended on 2026-12-26 (#3032), a slice of S11, step 4 of the order above, withou
 - The hub answers under the rules of the facts of a write (`agent_hub.pulls.device_pull`): a reader that is `ok`, a row at most 120 seconds old and no unread write of the task; every other answer is today's read at GitHub (section 3.5).
 - The conflict watch no longer reads a due title and text with REST because GitHub had not settled the merge state or because the link named itself after the round's first query (B-003, notes 17 and 18 of [runner-background.md](../github-request-inventory/runner-background.md)).
 
-Amended on 2026-12-26 (#3054), by the owner's order of that day: the packages this section named "not built for now" are built now, S9b to S9e and S10, the rest of S11, and of S3c, S5 and S6 exactly what those need.
+Amended on 2026-12-26 (#3054), by the owner's order of that day: the packages this section named "not built for now" are built now as far as the list below names them: of S9b to S9e, S10 and S11, and of S3c, S5 and S6 exactly what those need.
 The order's reason is the measurement of that evening: the installation's `core` quota of 7850 requests an hour ran out every hour, and 4277 requests were counted in 17 minutes.
 Of these `github.get_pull_request` sent 455 (157 of the pull request, 132 of comments, 128 of files), `keeper` 331 (173 of pull requests), `github.get_checks` 198, the outcomes 166, `github.get_job_logs` 147 and `ci` 108.
 The packages are built without a new switch: a read asks the hub first and stays a read of GitHub whenever the hub does not hold the fact or cannot prove that it is current.
@@ -318,8 +318,29 @@ The packages are built without a new switch: a read asks the hub first and stays
 - The hub's own reads: a facts build takes a pull request's files from the comparison of its base and head SHA, read once per pair (H-16, H-33, H-46), and a file a repository does not have costs no repeated `404` (H-18, H-19, H-36, H-45, H-50).
   The checks of a draft's head come from the mirror while it is current (`agent_hub.automerge.heldchecks`; H-20 to H-24, H-26, H-29, H-30); a pull request that may merge, and the merge commit, are read from GitHub.
   The hub's own requests are kept per caller and endpoint in `hub.github_call_hour` as `hub.<job>`, at most 100 rows per pass.
+- S9b, the list: the open pull requests by their creation of `github.list_pull_requests` come from the pull reader while the mirror names the same ones (`agent_hub.ghmirror.sessionlist`).
+- S10, the CI controller: it reads no comments while the hub offers the start of checks as an action, and a file a repository does not have is asked again through the listing of its directory, a request that costs nothing while it is unchanged (`agent_runner.github.absent`).
 - S11, the conflict watch and the outcome round: the watch assignment names the hub's own judgement of a due title and text (`text_kept`) and the reader's count of changed files (`changed_files`), so the device sends no B-001, B-003, B-019 or B-020 for a kept text.
   The outcome round reads a repository's approval rule once per round and identity (B-034).
+
+Counted requests per hour, before and after.
+"Before" is the count of the 17 minutes from 20:00 UTC of 2026-12-26 times 60/17, so it is a projection of a busy quarter of an hour, not a measured hour.
+"After" is the most the hub's answers can leave when they answer every read, from the count per read of the named test; how often the hub may answer in production is not measured yet.
+
+| Caller | Before | Per read, before → after | After, at best | Test |
+|---|---|---|---|---|
+| `github.get_pull_request` | 1606 | pull 1 → 0, comments 1 → 0, files 1 → 1 per head | 586 | `test_mirror.py` |
+| `keeper` | 1168 | due text 3 → 0 | 558 | `test_watch_hub_text.py` |
+| `github.get_checks` | 699 | 2 → 0 | 0 | `test_mirror.py` |
+| `outcomes` | 586 | rule of three merged pulls 3 → 0 | not derivable | `test_watch_hub_text.py` |
+| `github.get_job_logs` | 519 | head, runs and jobs of good runs → 0 | not derivable | `test_mirror.py` |
+| `ci` | 381 | comments 1 → 0 per poll, missing file 1 → 0 | not derivable | `test_absent.py` |
+| `github.list_pull_requests` | not measured | 1 → 0 | 0 | `test_mirror.py` |
+| the hub, rebuild of a draft | not measured | 6 → 0 | not derivable | `test_hubfacts_requests.py` |
+
+The 586 of `github.get_pull_request` are its 128 file reads and 38 others of the 17 minutes, and the 558 of `keeper` everything but its 173 pull request reads.
+The six measured callers are 1405 of the 4277 counted requests, so this change alone can never save more than a third; the rest is Git data (#3055), writes, and reads this section does not name.
+Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.
 
 ## 10. Open decisions of the owner
 

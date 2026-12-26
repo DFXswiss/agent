@@ -443,6 +443,8 @@ GET /v1/device/github-mirror/{owner}/{name}/checks,0,0,
 
 GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,0,0,
 
+GET /v1/device/github-mirror/{owner}/{name}/pulls,0,0,
+
 GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},0,0,
 
 GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,0,0,

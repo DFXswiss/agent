@@ -149,6 +149,8 @@ BOUNDS: dict[str, str] = {
     # ADR-2032 S9d and S9e: a head with more checks than `ghmirror.ci.MAX_ROWS` is not answered; the newest runs
     # (`ghmirror.sessionchecks.RUNS_SHOWN`)
     "/v1/device/github-mirror/{owner}/{name}/checks": "capped:300",
+    # ADR-2032 S9b: a page of open pull requests, at most GitHub's own largest (`ghmirror.sessionlist.PER_PAGE_MAX`)
+    "/v1/device/github-mirror/{owner}/{name}/pulls": "capped:100",
     "/v1/device/github-mirror/{owner}/{name}/actions/runs": "capped:20",
     "/v1/device/moved-target-rule": "structural: the fixed text rule of the release (`movedtarget.rule.RULE`)",
     "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)

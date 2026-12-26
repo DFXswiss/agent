@@ -450,6 +450,48 @@ def test_only_the_jobs_of_failed_runs_are_read(
     with_env(store_dsn, github, body)
 
 
+def test_the_open_pull_requests_cost_no_request(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def target(rest: str = "") -> str:
+        paged = "&direction=desc&page=1&per_page=30"
+        return f"/v1/device/github-mirror/{REPO}/pulls?{QUERY}{paged}{rest}"
+
+    entry = {"number": 1, "title": "Feature", "draft": False, "author": "octo-user", "head": "feature", "base": "main"}
+    entry.update(created_at="2026-12-26T20:00:00.000Z", updated_at="2026-12-26T20:01:00.000Z")
+    hub = use(
+        monkeypatch,
+        {
+            target(): {"kept": True, "next_page": 2, "pulls": [entry, {**entry, "head": "..bad"}]},
+            target("&base=release%2Fx"): NOT_KEPT,
+            target("&base=broken"): {"kept": True, "pulls": []},
+        },
+    )
+
+    async def body(env: Env) -> None:
+        env.context.config.github_web_url = "https://github.example"
+        kept = await run(env, "github.list_pull_requests")
+        assert github.paths() == []
+        page = f"https://github.example/{REPO}/pull/1"
+        assert kept == {
+            "pull_requests": [{**entry, "state": "open", "url": page}],
+            "next_page": 2,
+            "truncated": True,  # the entry outside the contract is left out, as from GitHub
+        }
+        listing = f"GET /repos/{REPO}/pulls"
+        await run(env, "github.list_pull_requests", base="release/x")
+        assert github.paths() == [listing]
+        asked = len(hub.calls)
+        for other in ({"state": "all"}, {"sort": "updated"}):
+            await run(env, "github.list_pull_requests", **other)
+        assert (len(hub.calls), github.paths()) == (asked, [listing] * 3)
+        with pytest.raises(OperationFailed) as failed:
+            await run(env, "github.list_pull_requests", base="broken")
+        assert failed.value.code == "upstream_error"
+
+    with_env(store_dsn, github, body)
+
+
 def test_without_a_hub_or_a_repository_name_no_hub_is_asked(
     store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

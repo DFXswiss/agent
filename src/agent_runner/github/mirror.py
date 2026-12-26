@@ -15,6 +15,7 @@ are `upstream_error` (as `hubpull.brief`, ADR-820 section 4).
   pages is no list GitHub ever had, so GitHub is read instead.
 - `checks`, `runs`: the checks of a commit and its newest workflow runs (S9d, S9e), named by a full SHA or a branch or
   by the number of a pull request. The answer's `head_sha` names the commit.
+- `pulls`: a page of the open pull requests by their creation, GitHub's default list, as the list's entries.
 - `files`: the changed files with their patches. The hub holds no patch (E-67), so GitHub is asked for the comparison
   of the pull request's base and head commit named by their SHAs, which never changes and is kept for good
   (`quota.immutable`): one request per head, none for a second read. It is taken only when it lists exactly the
@@ -46,6 +47,10 @@ REVIEWS = (
 )
 CHECKS = "/v1/device/github-mirror/{owner}/{name}/checks?session={session}&operation={operation}&{key}={value}"
 RUNS = "/v1/device/github-mirror/{owner}/{name}/actions/runs?session={session}&operation={operation}&{key}={value}"
+PULLS = (
+    "/v1/device/github-mirror/{owner}/{name}/pulls"
+    "?session={session}&operation={operation}&direction={direction}&page={page}&per_page={per_page}{base}"
+)
 REASONS = frozenset({"session", "access", "scope", "not_current", "projecting", "incomplete", "written"})
 PROJECTING = "projecting"
 AGAIN = (1.0, 2.0)
@@ -163,6 +168,19 @@ async def runs(ctx: OperationContext, repo: str, named: str | int) -> Mapping[st
     """`{head_sha, total, runs}` of the commit `named`: a ref, or the number of a pull request for its head; None: read
     GitHub. `failed` of a run says whether one of its finished jobs did not succeed."""
     return await _of_commit(ctx, RUNS, repo, ("runs",), named)
+
+
+async def pulls(ctx: OperationContext, repo: str, query: Mapping[str, str | int]) -> Mapping[str, Any] | None:
+    """`{pulls, next_page}` of GitHub's list `query` (`pull_list`), None: read GitHub. The hub answers the open ones by
+    their creation; for any other list it is not asked."""
+    if query["state"] != "open" or query["sort"] != "created":
+        return None
+    named = {name: query[name] for name in ("direction", "page", "per_page")}
+    base = f"&base={quote(str(query['base']), safe='')}" if "base" in query else ""
+    answer = await ask(ctx, PULLS, repo, base=base, **named)
+    if answer is not None and not (isinstance(answer.get("pulls"), list) and "next_page" in answer):
+        raise broken()
+    return answer
 
 
 async def files(client: GitHubClient, repo: str, found: Mapping[str, Any]) -> list[Any] | None:

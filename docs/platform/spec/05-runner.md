@@ -5434,6 +5434,7 @@ Pipeline for every `request_operation`:
     on every other host and path (another service's GraphQL API, every REST write) only `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` in any text are refused
 - Type: `github.list_pull_requests`
   - Steps: `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header)
+    The open ones by their creation come from the hub first (`GET /v1/device/github-mirror/{owner}/{name}/pulls`, ADR-2032 S9b, #3054), and GitHub is asked only for what the hub does not answer.
 - Type: `github.request_connection`
   - Steps: no GitHub call: `{login}` of the task owner's credential
 - Type: `github.get_job_logs` (ADR-552)

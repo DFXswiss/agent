@@ -5,7 +5,7 @@ It is written once, before the routes are built, so every slice and every consum
 It belongs to the plan [github-request-inventory.md](../github-request-inventory.md), section 8, package S9; the rows it serves are those [runner-operations.md](runner-operations.md) assigns to S9 in its "Verdict per row".
 Where this page and the code differ, the code holds and the page is corrected.
 
-Status: the routes of sections 2.1 (without the fields it does not name below), 2.2 (for a pull request), 2.5 and 2.7 (the runs of a head), and a route for the checks of a commit, are built by #3054 as this amendment says; no other route of section 2 is built.
+Status: the routes of sections 2.1 (without the fields it does not name below), 2.2 (for a pull request), 2.3 (the open ones by their creation), 2.5 and 2.7 (the runs of a head), and a route for the checks of a commit, are built by #3054 as this amendment says; no other route of section 2 is built.
 
 Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to S9e now; where it differs from the sections below, it holds for the built routes:
 
@@ -25,6 +25,8 @@ Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to 
 - What gates the use of S4's answers: the mirror's state and counts of the commit must equal those the pull reader stored; a difference that stays sends the device to GitHub.
   So a check run of another App that never arrives, and a re-run that sent no event, show as a difference and are never answered.
 - The commit is the head of an open pull request or the tip of a listed branch; a branch name of a fork is not served.
+- The list of section 2.3 answers only `state` `open` in the order of creation, for which the reader's last complete reconciliation is the proof of completeness; the device asks GitHub for every other list.
+  Both witnesses must name the same open pull requests, not only those of the page, since one more or less moves every later page.
 - The jobs stay a read at GitHub (R-121), but only of the runs whose check runs name a failure.
 
 ## 1. The rule for every route
