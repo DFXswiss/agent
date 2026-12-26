@@ -10,8 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agent_hub.agents import scope
 from agent_hub.crypto.ids import uuid7
+from agent_hub.deploy import targets
+from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.deploy.support import BODY_LABEL, Bench, Device
 
 
@@ -156,6 +160,31 @@ def test_the_list_pages_newest_first(bench: Bench) -> None:
         f"/v1/workgroups/{bench.wg}/deploy-targets", params={"limit": "2", "before": before}
     ).json()
     assert ([item["id"] for item in rest["targets"]], rest["more"]) == ([min(made)], False)
+
+
+def test_the_first_page_names_the_total_when_asked(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """contracts/changes/LISTS-RELEASE.md. Red without the change: the parameter was refused."""
+    scene = bench.desk.scene
+    path = f"/v1/workgroups/{bench.wg}/deploy-targets"
+
+    def read(**params: str) -> dict[str, Any]:
+        answer = scene.reader.browser.get(path, params=params)
+        assert answer.status_code == 200, answer.text
+        return dict(answer.json())
+
+    assert read(total="true") == {"targets": [], "more": False, "total": 0}
+    made = [bench.created(scene.writer)[0] for _ in range(3)]
+    retired = scene.writer.browser.post(f"/v1/deploy-targets/{made[0]}/retire", json={})
+    assert retired.status_code == 200, retired.text
+    first = read(limit="2", total="true")
+    assert (len(first["targets"]), first["more"], first["total"]) == (2, True, 3)  # the retired one counts
+    assert read(limit="3", total="true")["total"] == 3
+    assert "total" not in read(limit="2")
+    assert "total" not in read(limit="2", total="true", before=first["targets"][-1]["id"])
+    monkeypatch.setattr(targets, "TOTAL_MAX", 1)
+    assert read(limit="1", total="true")["total"] == 2  # more than the bound, not how many
+    refused = scene.reader.browser.get(path, params={"total": "yes"}, extensions=NOT_CONTRACT)
+    assert (refused.status_code, refused.json()["detail"]["pointers"]) == (400, ["/total"])
 
 
 def test_a_session_agent_neither_creates_targets_nor_signs() -> None:

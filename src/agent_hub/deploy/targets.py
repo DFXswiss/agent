@@ -15,7 +15,8 @@ access to any target.
   `409 version_conflict`), and the trigger keeps the old value (E-66).
 - `retire`: a member with write access sets `retired_at`; nothing else changes and nothing is deleted (E-66). A retired
   target accepts no entry; its entries stay readable for members.
-- `listing` and `one`: members who read the workgroup (`wg:read`), retired targets included.
+- `listing` and `one`: members who read the workgroup (`wg:read`), retired targets included; `total` counts them up to
+  `TOTAL_MAX` + 1, which says more than `TOTAL_MAX`.
 
 Another module reads a target with `load` (any state) or `active` (`404 not_found` for an unknown or retired one):
 `Target.wg_id`, `Target.org_id` and `Target.device_sig_raw` (the 32 raw bytes of the device's Ed25519 key, the key of
@@ -31,7 +32,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -51,6 +52,8 @@ MAX_ASK = 20
 """The most people to ask of one target (`ask`)."""
 PAGE_MAX = 50
 PAGE_DEFAULT = 20
+TOTAL_MAX = 10_000
+"""The most targets `total` counts exactly; one more says that there are more."""
 COLUMNS = (
     "id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version, epoch, header_text, ct, sig, created_by,"
     " created_at, updated_by, updated_at, retired_by, retired_at"
@@ -334,3 +337,11 @@ def listing(
     ).fetchall()
     found = [_target(row) for row in rows[:limit]]
     return found, len(rows) > limit
+
+
+def total(connection: Connection, wg: UUID) -> int:
+    """How many targets the workgroup has, retired ones included (`TOTAL_MAX`): the entries of the index of its list.
+    Only after `listing`, which asks the right to read."""
+    counted = "SELECT count(*) FROM (SELECT 1 FROM hub.deploy_target WHERE wg_id = %s LIMIT %s) counted"
+    [found] = cast(tuple[int], connection.execute(counted, (wg, TOTAL_MAX + 1)).fetchone())
+    return found

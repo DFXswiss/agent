@@ -191,6 +191,11 @@ def label(workflow: str, name: str) -> str:
 _ORDER = ("failed", "missing", "running", "skipped", "passed")
 
 
+def rank(check: Check) -> int:
+    """The place of the check's state in the order of the lists, the worst first."""
+    return _ORDER.index(check.state)
+
+
 def _worse(check: Check, before: Check | None) -> bool:
     return before is None or _ORDER.index(check.state) < _ORDER.index(before.state)
 
@@ -436,6 +441,24 @@ def refusal(found: Found | None) -> str | None:
     if found.workgroup not in (None, constraints.APPROVALS):
         return found.workgroup
     return None if found.state == GREEN else f"checks_{found.state}"
+
+
+def shown(found: Found, limit: int) -> tuple[Check, ...]:
+    """The checks of a list in short (`release.parts`): every one that did not pass and is not skipped, every one an
+    exception names, the release gate and every one GitHub requires on `main` - what a person confirms with the approval
+    is never cut -, then the skipped and passed ones up to `limit` in all. Without a fresh read of what GitHub requires
+    nothing says which these are, so all are named."""
+    if found.rules is None:
+        return found.checks
+    needs = {*found.rules.required, *declared(REPO, BRANCH)}
+    kept = {
+        item.name
+        for item in found.checks
+        if item.state not in ("skipped", "passed") or item.context in needs or item in found.open
+    }
+    others = [item.name for item in found.checks if item.name not in kept]
+    kept.update(others[: max(0, limit - len(kept))])
+    return tuple(item for item in found.checks if item.name in kept)
 
 
 def withheld(found: Found, *, admin: bool) -> tuple[str, tuple[str, ...]] | None:

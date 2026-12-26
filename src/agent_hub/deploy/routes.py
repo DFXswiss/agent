@@ -3,7 +3,7 @@
 | Route | Caller |
 |---|---|
 | `POST /v1/workgroups/{wg}/deploy-targets` | a member who writes the workgroup (`targets.create`) |
-| `GET /v1/workgroups/{wg}/deploy-targets?before=&limit=` | a member who reads the workgroup: one page, newest first |
+| `GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=` | a member who reads the workgroup: one page |
 | `GET /v1/deploy-targets/{id}` | a member who reads the target's workgroup |
 | `PUT /v1/deploy-targets/{id}/ask` | a member who writes the workgroup: the people to ask (`targets.set_ask`) |
 | `POST /v1/deploy-targets/{id}/retire` | a member who writes the workgroup (`targets.retire`) |
@@ -161,17 +161,29 @@ async def create_target(wg: str, body: CreateBody, context: Context, principal: 
     "/v1/workgroups/{wg}/deploy-targets", auth="browser", right="wg:read", read_resource="workgroup.deploy_targets"
 )
 async def list_targets(
-    wg: str, context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+    wg: str,
+    context: Context,
+    principal: CurrentPrincipal,
+    before: str | None = None,
+    limit: str | None = None,
+    total: str | None = None,
 ) -> dict[str, Any]:
     wg_id, user = _path(wg), user_id(principal)
     count = _count(limit, targets.PAGE_DEFAULT, 1, targets.PAGE_MAX)
     cursor = None if before is None else parse_id(before)
     if before is not None and cursor is None:
         raise HubError("request_invalid")
-    found, more = await _in_transaction(
-        context, lambda c: targets.listing(c, user=user, wg=wg_id, before=cursor, limit=count)
-    )
-    return {"targets": [targets.view(target) for target in found], "more": more}
+    if total not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/total"]})
+
+    def work(connection: Any) -> dict[str, Any]:
+        found, more = targets.listing(connection, user=user, wg=wg_id, before=cursor, limit=count)
+        answer: dict[str, Any] = {"targets": [targets.view(target) for target in found], "more": more}
+        if total is not None and cursor is None:  # the first page names it, the count only when more follow
+            answer["total"] = targets.total(connection, wg_id) if more else len(found)
+        return answer
+
+    return await _in_transaction(context, work)
 
 
 @router.get("/v1/deploy-targets/{id}", auth="browser", right="wg:read", read_resource="deploy_target")

@@ -2838,7 +2838,8 @@
   },
   "src/agent_hub/deploy/targets.py": {
    "MAX_ASK": "open",
-   "PAGE_MAX": "page"
+   "PAGE_MAX": "page",
+   "TOTAL_MAX": "page"
   },
   "src/agent_hub/release/canary.py": {
    "RUN_MAX": "time"
@@ -5857,7 +5858,8 @@
   },
   "contracts/api/deploy-targets-list.response.json": {
    "/$defs/target/properties/ask/maxItems": "open",
-   "/properties/targets/maxItems": "page"
+   "/properties/targets/maxItems": "page",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/device-request-release-review.response.json": {
    "/properties/approved/items/maximum": "integer",
@@ -5876,13 +5878,17 @@
   "contracts/api/workgroup-release-overview.response.json": {
    "/properties/checks/items/properties/run/anyOf/0/maximum": "integer",
    "/properties/checks/maxItems": "answer",
+   "/properties/checks_total/maximum": "integer",
    "/properties/exception/anyOf/0/properties/checks/maxItems": "answer",
+   "/properties/migrations/anyOf/0/items/properties/total/maximum": "integer",
    "/properties/migrations/anyOf/0/maxItems": "answer",
    "/properties/open/maxItems": "answer",
    "/properties/pull/maximum": "integer",
    "/properties/pulls/anyOf/0/items/properties/number/maximum": "integer",
    "/properties/pulls/anyOf/0/maxItems": "answer",
-   "/properties/pulls_total/anyOf/0/maximum": "integer"
+   "/properties/pulls_total/anyOf/0/maximum": "integer",
+   "/properties/switches_total/anyOf/0/maximum": "integer",
+   "/properties/total/anyOf/0/maximum": "integer"
   },
   "contracts/audit/pr.release_approval.json": {
    "/properties/count/maximum": "integer",

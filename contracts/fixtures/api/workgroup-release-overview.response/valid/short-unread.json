@@ -1,0 +1,17 @@
+{
+  "pull": 2274,
+  "head": "2222222222222222222222222222222222222222",
+  "base": null,
+  "read_at": null,
+  "pulls": null,
+  "pulls_total": null,
+  "migrations": null,
+  "switches": null,
+  "checks": [],
+  "checks_state": "unread",
+  "open": [],
+  "exception": null,
+  "lock": "facts_missing",
+  "switches_total": null,
+  "checks_total": 0
+}
