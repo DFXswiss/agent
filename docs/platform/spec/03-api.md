@@ -2285,7 +2285,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Body / response: `{}` → `{workflow}`: a workflow a topic still uses is not archived (`409 conflict`, `detail.reason` `in_use`); a repetition changes nothing
 - Endpoint: `GET /v1/orgs/{org}/resolutions`
   - Right: org:member
-  - Body / response: `?archived=true` → `{resolutions:[{resolution_id, position, created_by, created_at, archived_at}]}` by position, then ID; at most 100, the stored bound.
+  - Body / response: `?archived=true&after=<resolution_id>&limit=` → `{resolutions:[{resolution_id, position, created_by, created_at, archived_at}], total}` by position, then ID; at most 100, the stored bound.
+    `limit` (1-100, absent: the whole list) and `after` page through it (`400 request_invalid` at `/after` for a resolution the list does not hold); `total` is the number of the whole list (#2893).
     The built-in resolution has no row
 - Endpoint: `PUT /v1/orgs/{org}/resolutions/{resolution}`
   - Right: org:admin
@@ -2296,7 +2297,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
 - Endpoint: `GET /v1/orgs/{org}/topics/work`
   - Right: org:member
   - Body / response: `?workflow=<id>&before=<topic_id>&limit=` (1-200, default 50) → `{topics:[topic_work], total}`: the topics that use an own workflow, newest first (`topic_id` descending), with `workflow` only those that use it; `total` is the hub's number of the topics the filter selects.
-    A topic the list does not name uses the built-in default workflow
+    A topic the list does not name uses the built-in default workflow.
+    With `all=true` (not beside `workflow`, `400 request_invalid` at `/all`) the list holds every topic of the organization, `workflow_id` null for the built-in default workflow, and `total` is counted up to 1001 (that many or more, #2893)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Right: org:member
   - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03).
@@ -2583,8 +2585,9 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
 
 - Endpoint: `GET /v1/orgs/{org}/issue-types`
   - Right: org:member
-  - Body / response: `?archived=true` → `{built_in:[{issue_type, level, icon}], types:[issue_type_own], icons:[code], colors:[name]}`: the five built-in types, the live own types (with `archived` the archived ones as well) newest first, at most 100, the stored bound; `icons` and `colors` are the closed lists a type takes.
-    `issue_type_own {type_id, level, icon, color|null, created_by, created_at, archived_at|null}`
+  - Body / response: `?archived=true&before=<type_id>&limit=` → `{built_in:[{issue_type, level, icon}], types:[issue_type_own], total, icons:[code], colors:[name]}`: the five built-in types, the live own types (with `archived` the archived ones as well) newest first, at most 100, the stored bound; `icons` and `colors` are the closed lists a type takes.
+    `issue_type_own {type_id, level, icon, color|null, created_by, created_at, archived_at|null}`.
+    `limit` (1-100, absent: the whole list) and `before` page through the own types; `total` is the number of the own types of the whole list (#2893)
 - Endpoint: `PUT /v1/orgs/{org}/issue-types/{type_id}`
   - Right: org:admin
   - Body / response: `{level, icon, color?}` → `{type}`: a new own type under the client-chosen UUIDv7, or the new icon and colour of a stored one; its level never changes (`400` at `/level`); a code outside the closed lists is `400` at its pointer; beyond 50 live or 100 stored types `413 quota_exceeded`, scope `org`
@@ -2593,7 +2596,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Body / response: `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/types`
   - Right: org:member
-  - Body / response: → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden, version}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+  - Body / response: `?limit=` → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden, version}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+    `limit` (1-100, absent: the whole list) answers only the first entries; `offered` and `hidden` stay those of the whole list (#2893).
     `version` is the version of the list (`hub.topic_type_list`, counted once per transaction that changed it; 0: no list), which a write names as `expected_version`.
     A route of its own beside `GET …/topics/{topic}/work`: the list is read and written whole by admins and grows to 105 entries, while `topic_work` is the small summary of a topic that `GET …/topics/work` pages through
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/types`
@@ -3285,7 +3289,8 @@ pointer.
 
 ### 4.7 Operations (read-only for browsers)
 
-`GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
+`GET /v1/tasks/{task}/operations?before=&limit=` (task:read) → `{operations, next_before, total}`, newest first; `total`
+is the number of the task's operations whatever the page, counted up to 10001 (that many or more, #2893); `GET /v1/operations/{id}` (task:read) → operation
 with transitions and the IDs of the `operation.params` / `operation.result` events.
 
 ### 4.8 Credentials
@@ -3597,7 +3602,7 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Request → Response: `notify:true` allowed only on `whiteboard.entry`
 - Endpoint: `GET /v1/whiteboards`
   - Right: org:member (org level) / wg:read
-  - Request → Response: `?org=&wg=&task=&level=` → entries `{entry_id,author_id,created_at,updated_at,deleted,latest_event:{scope_id,scope_seq}}` newest first
+  - Request → Response: `?org=&wg=&task=&level=&before=&limit=` → entries `{entry_id,author_id,created_at,updated_at,deleted,latest_event:{scope_id,scope_seq}}` newest first, `next_before` and `total`, the number of entries the filters select whatever the page, counted up to 10001 (that many or more, #2893)
 - Endpoint: `GET /v1/whiteboards/{entry}/history`
   - Right: same
   - Request → Response: → all events of the entry ascending (at most 10 000, `truncated`); `?before=<scope_seq>&limit=` (optional): one page newest first `{events,next_before}`
@@ -5256,6 +5261,28 @@ A record whose person no longer reads the workgroup is neither listed nor counte
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
 The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
 
+### 4.22 Measuring runs of develop **(new, ADR-2852)**
+
+A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
+No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop whose lists the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
+The job `measuring.place` puts the VMs on runner devices (spec 16 §18.1b).
+
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
+  - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
+  - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}], setting:{task_id, free_percent}|null}`, ten runs per page, the newest first;
+    `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
+- Method and path: `POST /v1/orgs/{org}/measuring-runs`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{repo}` (`owner/name` in any case, the alias, or null for every measured repository) → `{runs:[{repo, alias, id, joined, reason}]}`; `joined` true: a run of the repository was under way and no second one began;
+    `id` null with the reason `not_read`: the hub does not know the head of develop or its lists yet, or `no_task`: the organization has no setting yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
+- Method and path: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`; audit `measuring_run.stop`
+- Method and path: `PUT /v1/orgs/{org}/measuring-setting`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{task_id, free_percent}` → the same: the task of the organization the VMs belong to and are billed to, and the share (0 to 90 percent) of every device's VM memory they leave free; a task of another organization or without a main session `404 not_found`; audit `measuring_setting.set`, none for an unchanged setting
+
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
@@ -5994,6 +6021,16 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `gone` (no `result_sealed`): the target cannot seal the result of the check (it holds the key of the order's epoch no longer); the check ends `gone` with `unsealed`, is never placed anew, and its controller ends it `error` with that reason.
     `claimed` is true while the check is `running` on the caller: the acknowledgement of the claim, without which the target obtains no VM and starts nothing (spec 16 §18.1a, D-14); a repeated claim of its own row is acknowledged again, a claim of a row no longer placed on the caller is not.
     A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
+- Endpoint: `POST /v1/device/measuring-jobs/{id}/start` **(ADR-2852)**
+  - Right: device
+  - Request → Response: `{placement, claim}` → `{order}`: the start of a VM of a measuring run placed on the caller (field `measuring` of the device state), sent before the device obtains the VM; `placement` is the number the state lists, `claim` an ID the device makes for this start and repeats when the answer was lost.
+    The order is `{org_id, wg_id, task_id, session_id, kind, cpus, timeout_seconds, head, url, rows, results}`: whom the VM is billed to, its size, GitHub's archive of the commit, the rows still to renew and, for `enter`, the lines to enter; it names no command.
+    `order` null: nothing may start, because the job ended or moved on, because the organization's VMs belong to another task by now (the job is placed again), or because another claim shows that the runner restarted and lost its VM.
+- Endpoint: `POST /v1/device/measuring-jobs/{id}/end` **(ADR-2852)**
+  - Right: device
+  - Request → Response: `{placement, outcome, reason?, rows?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
+    `rows` are `{list, entry, line, verdict}` with the line the repository's own script printed; the hub leaves out a row it cannot keep, which then stays not finished.
+    `taken` false: the report does not fit the job any more; either way the device is done with it.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
   - Request → Response: → `{items:[{wg_id,epoch,tag,sealed,task_id,origin,session_id,session_state,state,told_key,checked_at}], notices:[{wg_id,epoch,tag,task_id,conflict_key,sealed,session_id}]}`: the central conflict watch (`agent_hub.contexts.watch`).

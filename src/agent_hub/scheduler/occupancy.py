@@ -49,9 +49,9 @@ no two of them ever take the same room. Two kinds of transaction take it:
 
 1. A writer of the audit chain that places work as well - a new session's request, a registration
    (`agent_hub.operations.register`), the placement of a waiting session, a move, a central or an image build, a placed
-   CI check, a VM of a measuring run. It takes the audit lock before the placement lock (`lock`, `try_lock` and `tried` take both in that order)
-   and the rows of the task and the session (`agent_hub.sessions.taskstate`) where its own area names. It may wait for
-   the placement lock while it holds the audit lock and rows.
+   CI check, a VM of a measuring run. It takes the audit lock before the placement lock (`lock`, `try_lock` and `tried`
+   take both in that order) and the rows of the task and the session (`agent_hub.sessions.taskstate`) where its own
+   area names. It may wait for the placement lock while it holds the audit lock and rows.
 2. The judgement of a work start (`agent_hub.capacity.starts`), inside `agent_hub.audit.chain.without_audit_lock`: it
    changes no state the chain records, so it appends no audit row. Its order is: the placement lock alone (`try_alone`,
    the worker `lock_alone`), then the rows of the task, the session and the ticket, each only tried (`SKIP LOCKED`).
