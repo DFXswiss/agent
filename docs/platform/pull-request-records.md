@@ -899,7 +899,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
 - The writer: the hub's start registers a Ready-only writer for the organization of the installation (`agent_hub.prflow.ready_writer`), through the role `coordinator` and its operation `pull.lifecycle` of the one App of DFX Agent.
   It writes only Ready and the way back to draft, with the node ID of the hub's own read, and refuses every other write.
   The same registration lets the hub's own Ready of the core repositories write (`agent_hub.prflow.ready`), which no writer reached before; it is behind the same switch.
-  While the switch `hub_pr_live` is on, the start registers nothing, since `prflow.live` would then hand every other write of the organization to this writer, which refuses it.
+  While the switch `hub_pr_live` is on, the start registers the full writer instead (`agent_hub.prflow.full_writer`, #2801), which writes Ready and the way back to draft alike and also carries out the other writes of `prflow.live`.
   Which switches register it is a predicate of the caller (`register`, keyword `wanted`); the hub's start passes `ready_writer.wanted`: `pull_records_outside_hub` as above, or the hub's own merge (switch `hub_self_merge`).
   The other conditions hold for every predicate.
 - The writer's outcomes (#2549): a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write, since someone else marked it ready.

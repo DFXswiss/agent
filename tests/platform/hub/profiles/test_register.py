@@ -118,10 +118,11 @@ def test_narrowing_the_task_reaches_a_child_started_before(ops: Ops) -> None:
     assert ops.decide(session, SUBAGENT)[1]["state"] == "accepted"
 
 
-def test_the_orchestrator_registers_only_its_read_only_lookups(ops: Ops) -> None:
-    """ADR-912 sections 1 and 2 at H2b: a session of a task with the built-in `orchestrator` gets every lookup accepted
-    and every other type denied (`rights_denied`, audited) - GitHub writes, merges, verdicts, work VMs, tests, mail,
-    `dfx.debug`, subagents, questions and the task's own writes alike."""
+def test_the_orchestrator_registers_only_its_lookups_and_the_writes_of_its_mission(ops: Ops) -> None:
+    """ADR-912 sections 1 and 2 and ADR-2807 at H2b: a session of a task with the built-in `orchestrator` gets every
+    lookup and every coordinating GitHub write accepted and every other type denied (`rights_denied`, audited) -
+    commits, merges, verdicts, workflow starts, work VMs, tests, mail, `dfx.debug`, subagents, questions and the task's
+    own writes alike."""
     task, session = ops.session()
     _task_profile(ops, task, ORCHESTRATOR)
     for op_type in sorted(ORCHESTRATOR_OPERATIONS):
