@@ -139,7 +139,18 @@ function countsAnswer(t: TaskWorld, target: string, people: unknown = PEOPLE): R
     by_status: { todo: 9, inProgress: 0, completed: 0 },
     by_urgency: { low: 0, normal: 9, high: 0, urgent: 0 },
     by_overview: { working: 0, waiting: 0, no_agent: 9 },
-    by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 9, working: 0 },
+    by_situation: {
+      answer: 0,
+      person: 0,
+      merge: 0,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      pull: 0,
+      result: 0,
+      todo: 9,
+      working: 0,
+    },
     total: 9,
     ...(target.includes('people=1') && people !== null && { people: withMe(people, t.me.id) }),
   };
@@ -353,7 +364,7 @@ describe('the dashboard by responsible person', () => {
     );
     expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now');
     expect(screen.getByTestId('tasks.group.person.narrowed')).toHaveTextContent(
-      "The figures per person count the open tasks under the hub's filters; the search, labels and the table's filters narrow only the rows below them.",
+      "The figures per person ignore the search, labels and the table's filters.",
     );
     // without a browser filter the person is a group again
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: '' } });

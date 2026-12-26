@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-runs.response.json",
+  "title": "GET /v1/device/github-mirror/{owner}/{name}/actions/runs response",
+  "description": "The newest workflow runs of a commit as the hub's mirror holds them (ADR-2032 S9e, agent_hub.ghmirror.sessionchecks); total counts all of them, failed says whether a finished job of the run did not succeed. The commit is named by ref, a full SHA or a branch name, or by number, a pull request's (exactly one); head_sha is that commit.  kept false carries only the reason: session (the named session is not placed on this device), access (the operation is not one of this session that this read serves), scope (another organization or no listed core repository), not_current (the reader or the mirror is behind, or they disagree), projecting (a stored delivery of the repository is not in the mirror yet: ask again shortly with through, the last such delivery), incomplete (the mirror does not hold everything), written (the session's task has a write the hub may not have read). The device then reads GitHub as before.",
+  "type": "object",
+  "properties": {
+    "kept": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "session",
+        "access",
+        "scope",
+        "not_current",
+        "projecting",
+        "incomplete",
+        "written"
+      ]
+    },
+    "through": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "as_of": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "runs": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999999999
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,64}$"
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,64}$"
+          },
+          "conclusion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_attempt": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "html_url": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "failed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "event",
+          "status",
+          "conclusion",
+          "run_attempt",
+          "html_url",
+          "failed"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "kept"
+  ],
+  "additionalProperties": false
+}

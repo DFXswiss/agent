@@ -147,6 +147,17 @@
             "closed"
           ]
         },
+        "ended_at": {
+          "description": "GitHub's time of the merge of a merged pull request or of the close of a closed one; null for an open one or when the hub keeps none; absent from a hub before ADR-2032 S11",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "draft": {
           "type": "boolean"
         },
