@@ -22,7 +22,7 @@ every boundary.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
@@ -103,37 +103,50 @@ def evaluate(m: Milestone, prs: Sequence[Pr], items: Sequence[Item], now: dateti
     """The state of a milestone at `now` from its live pull requests and items (module docstring); `tasks` is the
     number of its live tasks (a figure only: tasks do not decide)."""
     counts = {state: sum(1 for pr in prs if pr.state == state) for state in PR_STATES}
-    done = sum(1 for item in items if item.done)
-    figures = {
-        "prs": {"total": len(prs), **counts},
-        "items": {"total": len(items), "done": done},
-        "tasks": {"total": tasks},
-    }
+    given = figures(counts, len(items), sum(1 for item in items if item.done), tasks)
     missing = {
         "prs": [pr.id for pr in ordered_prs(prs) if pr.state != MERGED],
         "items": [item.id for item in sorted(items, key=lambda item: (item.position, item.id)) if not item.done],
     }
+    state, reasons = decide(m, given, now)
+    return State(state, reasons, given, missing)
+
+
+def figures(prs: Mapping[str, int], items: int, done: int, tasks: int) -> dict[str, Any]:
+    """The figures of a milestone: `prs` the number of its live pull requests per state (a state without one may be
+    absent), `items` and `done` its live items and those done, `tasks` its live tasks."""
+    counts = {state: prs.get(state, 0) for state in PR_STATES}
+    return {
+        "prs": {"total": sum(counts.values()), **counts},
+        "items": {"total": items, "done": done},
+        "tasks": {"total": tasks},
+    }
+
+
+def decide(m: Milestone, given: Mapping[str, Any], now: datetime) -> tuple[str, tuple[str, ...]]:
+    """The state and its reasons from the figures alone (`figures`): the whole rule of section 3."""
     if m.cancelled_at is not None:
-        return State(CANCELLED, (), figures, missing)
+        return CANCELLED, ()
     if m.reached_at is not None:
-        return State(REACHED, (), figures, missing)
-    live = len(prs) + len(items)
-    if live > 0 and counts[MERGED] == len(prs) and done == len(items):
-        return State(REACHED, (), figures, missing)
+        return REACHED, ()
+    prs, items = given["prs"], given["items"]
+    live = prs["total"] + items["total"]
+    if live > 0 and prs[MERGED] == prs["total"] and items["done"] == items["total"]:
+        return REACHED, ()
     holds = {
         "due_soon": now >= m.due_at - RISK,
-        "pr_closed": counts[CLOSED] > 0,
-        "pr_missing": counts[MISSING] > 0,
+        "pr_closed": prs[CLOSED] > 0,
+        "pr_missing": prs[MISSING] > 0,
         "empty": live == 0,
-        "prs_open": counts[PR_OPEN] > 0,
-        "items_open": done < len(items),
+        "prs_open": prs[PR_OPEN] > 0,
+        "items_open": items["done"] < items["total"],
     }
     reasons = tuple(reason for reason in REASONS if holds[reason])
     if now >= m.due_at:
-        return State(OVERDUE, reasons, figures, missing)
+        return OVERDUE, reasons
     if (holds["due_soon"] and live > 0) or holds["pr_closed"] or holds["pr_missing"]:
-        return State(AT_RISK, reasons, figures, missing)
-    return State(OPEN, reasons, figures, missing)
+        return AT_RISK, reasons
+    return OPEN, reasons
 
 
 def due_at(day: date, at: time | None, zone: tzinfo) -> datetime:

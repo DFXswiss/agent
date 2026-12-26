@@ -251,6 +251,11 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
+            # the kept state of a pull request of a milestone (ADR-1049 section 3, migration
+            # 20261226105659_milestone_pr_state)
+            ("milestone_pr_state",),
+            ("milestone_pr_state_kept",),
+            ("milestone_pr_state_new",),
             ("nonce_owner",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
@@ -638,6 +643,9 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_title_task",
         "core_pull_changed",
         "core_pull_changed_by",
+        "milestone_pr_state",  # migration 20261226105659_milestone_pr_state
+        "milestone_pr_state_kept",
+        "milestone_pr_state_new",
         "session_parent_device",  # ADR-1191, migration 20261224133000_session_parent_device_kept
         "session_children_device",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull

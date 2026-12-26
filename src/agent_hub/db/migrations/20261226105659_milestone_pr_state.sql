@@ -1,0 +1,76 @@
+-- 20261226105659_milestone_pr_state: A pull request of a milestone keeps its state, so the milestone list counts it without reading the link rows (ADR-1191)
+-- requires: 20261212151830_milestones
+-- requires: 0093_pr_watch
+--
+-- `milestone_pr.state` is the state of ADR-1049 section 3 (`agent_hub.milestones.state.pr_state`): `missing` when the
+-- link row is gone, `merged` or `closed` by its outcome or its watch, else `open`. The milestone list needs the figures
+-- of every open milestone of an organization, up to 500 with 100 pull requests each; reading their link and watch rows
+-- took hundreds of milliseconds, counting this column takes a few. Every existing row gets its value here.
+--
+-- The database keeps the column in the transaction of every write of its inputs, for the live rows:
+--   1. a pull request linked to a milestone (`milestone_pr_state_new`): its own value;
+--   2. a link row written, deleted or its outcome changed (`pr_link_milestones`, `pr_link_milestones_outcome`);
+--   3. a watch row that names or named an end (`pr_link_watch_milestones`, `pr_link_watch_milestones_state`,
+--      `pr_link_watch_milestones_gone`).
+-- An ended row keeps the value it had. Two transactions that link a pull request to a milestone and end that pull
+-- request at the same moment do not see each other; no lock guards that, since a writer of a link row may ask for the
+-- audit lock the other one holds. The job `milestones.evaluate` corrects such a row within its next pass, a minute
+-- (`agent_hub.milestones.service.evaluate_open`), and the milestone itself and its parts always read the link rows.
+--
+-- A change of the column alone keeps no version (`agent_hub.storage.history`: only `ended_at` and `ended_by` are
+-- watched). The previous hub code writes the same rows and names the column nowhere: its default and the triggers fill
+-- it.
+
+ALTER TABLE hub.milestone_pr ADD COLUMN state text NOT NULL DEFAULT 'open'
+  CHECK (state IN ('merged', 'open', 'closed', 'missing'));
+
+CREATE FUNCTION hub.milestone_pr_state(wg uuid, key_epoch integer, link_tag text) RETURNS text
+  LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT COALESCE((
+    SELECT CASE WHEN 'merged' IN (l.outcome, w.state) THEN 'merged'
+                WHEN 'closed' IN (l.outcome, w.state) THEN 'closed'
+                ELSE 'open' END
+      FROM hub.pr_link l
+      LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag
+     WHERE l.wg_id = wg AND l.epoch = key_epoch AND l.tag = link_tag), 'missing')
+$$;
+REVOKE ALL ON FUNCTION hub.milestone_pr_state(uuid, integer, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub.milestone_pr_state(uuid, integer, text) TO {writer};
+
+UPDATE hub.milestone_pr SET state = hub.milestone_pr_state(wg_id, epoch, tag);
+
+CREATE FUNCTION hub.milestone_pr_state_new() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  NEW.state := hub.milestone_pr_state(NEW.wg_id, NEW.epoch, NEW.tag);
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.milestone_pr_state_new() FROM PUBLIC;
+CREATE TRIGGER milestone_pr_state_new BEFORE INSERT ON hub.milestone_pr
+  FOR EACH ROW WHEN (NEW.ended_at IS NULL) EXECUTE FUNCTION hub.milestone_pr_state_new();
+
+CREATE FUNCTION hub.milestone_pr_state_kept() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  link  record := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+BEGIN
+  UPDATE hub.milestone_pr m SET state = hub.milestone_pr_state(m.wg_id, m.epoch, m.tag)
+    WHERE m.wg_id = link.wg_id AND m.epoch = link.epoch AND m.tag = link.tag AND m.ended_at IS NULL
+      AND m.state <> hub.milestone_pr_state(m.wg_id, m.epoch, m.tag);
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.milestone_pr_state_kept() FROM PUBLIC;
+CREATE TRIGGER pr_link_milestones AFTER INSERT OR DELETE ON hub.pr_link
+  FOR EACH ROW EXECUTE FUNCTION hub.milestone_pr_state_kept();
+CREATE TRIGGER pr_link_milestones_outcome AFTER UPDATE OF outcome ON hub.pr_link
+  FOR EACH ROW WHEN (OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION hub.milestone_pr_state_kept();
+CREATE TRIGGER pr_link_watch_milestones AFTER INSERT ON hub.pr_link_watch
+  FOR EACH ROW WHEN (NEW.state IN ('merged', 'closed')) EXECUTE FUNCTION hub.milestone_pr_state_kept();
+CREATE TRIGGER pr_link_watch_milestones_state AFTER UPDATE OF state ON hub.pr_link_watch
+  FOR EACH ROW WHEN (OLD.state <> NEW.state
+    AND (OLD.state IN ('merged', 'closed') OR NEW.state IN ('merged', 'closed')))
+  EXECUTE FUNCTION hub.milestone_pr_state_kept();
+CREATE TRIGGER pr_link_watch_milestones_gone AFTER DELETE ON hub.pr_link_watch
+  FOR EACH ROW WHEN (OLD.state IN ('merged', 'closed')) EXECUTE FUNCTION hub.milestone_pr_state_kept();

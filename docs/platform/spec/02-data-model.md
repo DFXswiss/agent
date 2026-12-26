@@ -637,8 +637,11 @@ Size limits from `04-crypto.md` E8.
   - Notes: a dated goal of an organization decided by pull requests and checklist items (ADR-1049 §1, `agent_hub.milestones`); the workgroup never changes; title and goal sealed; the grants hold no DELETE, an overwritten target, responsible person or end is kept in `row_history` (E-66); exported with the org
 - Table: `milestone_pr`
   - Columns: `id` PK, `milestone_id` FK, `wg_id`, `epoch`, `tag` (a link row of `pr_link`, no FK: a person may remove that row, the milestone then shows it `missing`), `task_id`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`wg_id`,`epoch`,`tag`) WHERE live, index (`wg_id`,`epoch`,`tag`) WHERE live,
-    index (`task_id`) WHERE live (hub migration `20261226103700_milestone_list_indexes`)
-  - Notes: the pull requests of a milestone; unlinking ends a row
+    index (`task_id`) WHERE live (hub migration `20261226103700_milestone_list_indexes`),
+    `state` CHECK in (`merged`,`open`,`closed`,`missing`) (hub migration `20261226105659_milestone_pr_state`)
+  - Notes: the pull requests of a milestone; unlinking ends a row.
+    `state` is the state of ADR-1049 §3, kept by triggers on this table, `pr_link` and `pr_link_watch` in the transaction of every write of its inputs, so the milestone list counts it without reading the link rows; an ended row keeps its last one.
+    The job `milestones.evaluate` corrects a live row whose link rows say otherwise.
 - Table: `milestone_task`
   - Columns: `id` PK, `milestone_id` FK, `task_id` FK `task`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`task_id`) WHERE live, index (`task_id`) WHERE live
   - Notes: the tasks of a milestone (they do not decide its state)

@@ -257,6 +257,8 @@ goal and item texts stay sealed."
 the one place the state is computed; every route, the job and the operations call it with rows read in the same
 transaction.
 No client computes a state (`CONTRIBUTING.md`, "The frontend shows what the database holds"; E-58).
+The list decides by the same rule from counts (`state.decide`, which `evaluate` calls as well): it reads the state of each pull request from `hub.milestone_pr.state`, which triggers keep in the transaction of every write of a link row or its watch.
+Two transactions that do not see each other can leave that column behind; the job corrects it on its next pass, and the milestone's own page always reads the link rows.
 
 **Inputs.**
 
@@ -349,7 +351,7 @@ request a device registered keeps getting its outcome from that device (`POST /v
 - **When.** (a) In the transaction of every write of section 7 (create, edit, link, unlink, add, tick, remove,
   cancel; cause `write`). (b) The job `milestones.evaluate` (`agent_hub.milestones.jobs:JOBS`, every 60 seconds,
   `initial_delay_seconds` 30; it does nothing while the switch is off) evaluates every milestone that is neither
-  reached nor cancelled, in pages of 200 by `due_at`, one transaction per milestone, under the row lock of the
+  reached nor cancelled, in pages of 50 by `due_at`, one transaction per milestone, under the row lock of the
   milestone (cause `job`).
   It catches what changes without a write of this area: the clock (at risk, overdue) and the
   state of a pull request (an outcome or a watch report).
@@ -461,7 +463,8 @@ the contract index knows bodies only for `POST` and `PUT`.
   - Request: `state=open|ended` (default `open`), `status?` (`open|at_risk|overdue`: only the open ones in that state now, not with `ended`), `wg?`, `task?` (the milestones the task, or one of its link rows, belongs to), `limit` 1–50 (default 20), `cursor`
   - Answer: `{items: [milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles {<id>: <newest milestone.profile event>}}`; `open` ordered by `due_at` ascending then `id`, `ended` by `updated_at` descending then `id` descending;
     `counts` over the readable milestones within the filters (`wg`, `task`), the same for `state=open` and `state=ended` and for every page:
-    `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their state now, `live` all of them (the length of the open list), `ended` the reached and cancelled ones (the length of the ended list), `all` both - the numbers of "Show all {n}", so no client counts; `ended` is counted up to 1,001, which means more than 1,000
+    `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their state now, `live` all of them (the length of the open list), `ended` the reached and cancelled ones (the length of the ended list), `all` both - the numbers of "Show all {n}", so no client counts; `ended` is counted up to 1,001, which means more than 1,000.
+    The list counts the pull requests of its milestones by the state the database keeps in `hub.milestone_pr.state` (migration `20261226105659_milestone_pr_state`), so 500 open milestones of 100 pull requests answer within 100 ms (ADR-1191)
 - Route: `GET /v1/orgs/{org}/milestones/{milestone}`
   - Request: `limit?` 1–50: only the first rows of each part and of each list of `missing`, with `totals {prs, tasks, items, missing_prs, missing_items}` and `missing_items` (the rows of `missing.items`)
   - Answer: `{milestone, prs: [pr], tasks: [task], items: [item], hidden {prs, tasks}, missing {prs, items}, profiles, item_texts {<item>: <newest milestone.item event>}}`; `missing`: the IDs of the visible pull requests that are not merged and of the items not done, in list order (section 3)

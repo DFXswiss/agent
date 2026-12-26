@@ -10,12 +10,24 @@
     ["added_by", "uuid"],
     ["session_id", "uuid"],
     ["ended_at", "timestamp with time zone"],
-    ["ended_by", "uuid"]
+    ["ended_by", "uuid"],
+    ["state", "text"]
   ],
   "indexes": [
     "(milestone_id, wg_id, epoch, tag) WHERE (ended_at IS NULL)",
     "(task_id) WHERE (ended_at IS NULL)",
     "(wg_id, epoch, tag) WHERE (ended_at IS NULL)"
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"]
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["milestone_pr_state_new", "O", ["row", "before", "insert"], "milestone_pr_state_new"]
+  ],
+  "notes": {
+    "columns": [
+      "the kept state of the pull request (ADR-1049 section 3), migration 20261226105659_milestone_pr_state"
+    ],
+    "triggers": [
+      "the state of a pull request linked to a milestone, before its insert (the same migration)"
+    ]
+  }
 }

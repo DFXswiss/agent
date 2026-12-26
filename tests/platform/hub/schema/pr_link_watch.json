@@ -27,6 +27,11 @@
     "repo_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["pr_link_watch_milestones", "O", ["row", "insert"], "milestone_pr_state_kept"],
+    ["pr_link_watch_milestones_state", "O", ["row", "update"], "milestone_pr_state_kept"],
+    ["pr_link_watch_milestones_gone", "O", ["row", "delete"], "milestone_pr_state_kept"]
+  ],
   "notes": {
     "columns": [
       "ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session",
@@ -44,6 +49,9 @@
     "plaintext_allowed": [
       "the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository",
       "(ADR-1316 P3, migration 20261221213001_pr_watch_pull; ADR-1137 section 8)"
+    ],
+    "triggers": [
+      "the kept state of the link's pull request in its milestones (migration 20261226105659_milestone_pr_state)"
     ]
   }
 }
