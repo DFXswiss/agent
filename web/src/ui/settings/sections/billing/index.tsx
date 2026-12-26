@@ -49,7 +49,6 @@ import { useQueryParam } from '../../../calm/useQuery';
 import { useTableSort } from '../../../calm/useTableSort';
 import { Card } from '../../../calm/Card';
 import { Info } from '../../../calm/Info';
-import { Info } from '../../../calm/Info';
 import { ShortId } from '../../../calm/ShortId';
 import { selectDirectory } from '../../../../core/tasks/directory';
 import type { RowAttributes } from '../../../lists/WindowedList';

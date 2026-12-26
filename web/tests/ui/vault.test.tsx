@@ -193,7 +193,9 @@ describe('VaultSection', () => {
     // an emptied date keeps the stored expiry (as the tool, which cannot remove it); a new date replaces it
     fireEvent.click(within(card).getByTestId(/^vault\.actions\..*\.more$/));
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
-    expect(within(card).getByTestId('vault.form.expires.keep')).toHaveTextContent('Without a date the stored expiry stays');
+    expect(within(card).getByTestId('vault.form.expires.keep')).toHaveTextContent(
+      'Without a date the stored expiry stays',
+    );
     fireEvent.change(within(card).getByTestId('vault.form.expires'), { target: { value: '' } });
     fireEvent.click(within(card).getByTestId('vault.form.save'));
     await waitFor(() => expect(hub.rows.get(ITEM)!.version).toBe(3));

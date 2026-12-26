@@ -283,7 +283,9 @@ describe('own accounts in the settings', () => {
     // who can use the key stays on the page; what the key does stands behind the (i)
     expect(screen.getByTestId('github.accounts.add-panel')).toHaveTextContent('can use the key');
     fireEvent.click(screen.getByTestId('github.accounts.add-panel.signing.info'));
-    expect(screen.getByTestId('github.accounts.add-panel.signing.info.text')).toHaveTextContent('signs commits with it');
+    expect(screen.getByTestId('github.accounts.add-panel.signing.info.text')).toHaveTextContent(
+      'signs commits with it',
+    );
     fireEvent.click(screen.getByTestId('github.accounts.add-panel.signing.info.close'));
     fireEvent.click(screen.getByTestId('github.accounts.add-panel.signing'));
     fireEvent.click(screen.getByTestId('github.accounts.add-panel.device-flow'));
