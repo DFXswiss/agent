@@ -140,7 +140,7 @@ def test_a_row_that_stands_twice_is_unreadable() -> None:
         "endpoint,duration_ms\nGET /a,1\n",
         TIME_HEADER + ",1,0,\n",
         TIME_HEADER + "GET /\x00,1,0,\n",
-        TIME_HEADER + "x" * 1025 + ",1,0,\n",
+        TIME_HEADER + "x" * 201 + ",1,0,\n",
         TIME_HEADER + '"GET /a"b,0,0,\n',
     ],
     ids=["empty", "header", "no name", "nul", "name too long", "quote"],
@@ -184,7 +184,8 @@ def test_the_contents_of_an_answer() -> None:
     assert graphql.parse_lists(answer({"isTruncated": True, "text": "x"}), 1) == (graphql.ListText("x", cut=True),)
     assert graphql.parse_lists(answer({"isTruncated": False, "text": None}), 1) == (graphql.ListText(None),)
     assert graphql.parse_lists(answer({}), 1) == (graphql.ListText(None),)  # a directory
-    for wrong in (None, {"text": "x"}, {"isTruncated": False, "text": 5}):
+    assert graphql.parse_lists(answer(None), 1) == (None,)
+    for wrong in ({"text": "x"}, {"isTruncated": False, "text": 5}):
         with pytest.raises(AnswerInvalid):
             graphql.parse_lists(answer(wrong), 1)
 
@@ -319,6 +320,18 @@ def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
     held.run()
     assert _files(held)[("develop", TESTS)][2:] == (None, None, binary, "unreadable")
     assert _files(held)[("develop", TIMES)][5] is None  # the other files of the query are taken over
+
+
+def test_a_blob_github_does_not_find_holds_no_other_list_back(held: Scene) -> None:
+    github = held.github.repos[NAME]
+    sha = blob_id(github.files[("develop", TEST_PATH)])
+    github.lost.add(sha)
+    held.run()
+    assert _files(held)[("develop", TESTS)] == (sha, FIXED_NOW, None, None, None, None)  # it waits, it is not refused
+    assert _files(held)[("develop", TIMES)][3] == FIXED_NOW
+    github.lost.clear()
+    held.run(300)
+    assert _files(held)[("develop", TESTS)][2] == sha
 
 
 @pytest.mark.parametrize(
