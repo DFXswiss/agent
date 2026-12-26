@@ -522,6 +522,12 @@ class Estate:
                 " VALUES (%s, %s, 'dfxswiss/agent', %s, %s, 3)",
                 (core_repo, org, now, now),
             ),
+            # who repairs an ignored entry of the repository's lists (ADR-2778)
+            (
+                "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
+                " assigned_at) VALUES (%s, %s, 'test-results', 'hub/tasks', %s, %s, %s, %s)",
+                (org, core_repo, self.task, self.task, new_id(), now),
+            ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
                 "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",

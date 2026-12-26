@@ -380,6 +380,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.pulls_auto_fix',
   'read.org.pulls_summary',
   'read.org.quotas',
+  'read.org.repairs',
   'read.org.repo_overview',
   'read.org.repo_watches',
   'read.org.resolutions',

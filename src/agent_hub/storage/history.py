@@ -778,6 +778,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update): ordered once,
         # ended once, never deleted
         "release_update": (Kept(WG, ("release_id", "device_id")),),
+        # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
+        # the entry's next target once its target is closed or merged, never deleted
+        "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

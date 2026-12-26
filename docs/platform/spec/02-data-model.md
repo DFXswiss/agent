@@ -743,8 +743,8 @@ The task row names
 `outcome` is not `closed`; the task list shows "No PR" from that time on.
 
 Agreements with people ([ADR-351](../adr/351-agreements-with-people-on-the-platform.md), migration
-`0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request` that captured the task, unique
-where set; its session is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:
+`0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request`, or `task.capture` of ADR-2778, that captured the task, unique
+where set; the session of a `person.request` is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:
 the person a `todo` task captured for another person than its owner waits for), the notification kind `task.reply`.
 
 Device failure (KOR-58, ADR-087, migration `0031_device_failure`): `device.offline_since` (hub time the device went
@@ -1532,6 +1532,11 @@ The backup exports none of them: a restored hub projects its audit again.
     The hub claims under an advisory lock of pull request, head and kind, and also refuses a claim of the same result next to a live row of an unknown model, or of an unknown model next to a live row of any model.
     A live row with `model_read` false holds every model while its operation is not `succeeded` and always holds a review of an unknown model; it stops holding a Review 2 of a known model once its operation succeeded at least `reviews.SETTLED` (15 minutes) ago, and the posted reviews then decide.
     A row is released when its operation fails or expires (`released_at`, set once, `agent_hub.operations.reviews.release`) and never deleted (E-66).
+- Table: `entry_repair` (migration `20261225111114_entry_repair`, [ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
+  - Columns: (`repo_id` uuid FK `core_repo`,`list` text `test-results`/`response-times`,`entry` text 1-200) PK, `org_id` uuid, `task_id` uuid NULL, `number` integer NULL, `asking_task_id` uuid, `operation_id` uuid, `assigned_at` timestamptz
+  - Notes: who repairs an ignored entry of a core repository's list, assigned by a session with `task.capture`, one target per entry for the whole organization: exactly one of `task_id` and `number` (a pull request of the same repository); the names are in the clear (04-crypto.md §7).
+    Whether the target is open is read from `task.state` and `core_pull.state` and never kept here; the row passes to another target only once its own is closed or merged; `row_history` keeps the old row (E-66).
+    `asking_task_id` is the task whose session assigned it (index `entry_repair_asking`): at most 50 of its assignments have an open target; `operation_id` is the operation, so its repetition answers the same.
 
 ### 2.6 Whiteboards and notifications
 

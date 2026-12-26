@@ -257,6 +257,7 @@ AUDIT_ACTIONS = frozenset(
         "task.todo_reopen",
         "read.task.todos",
         "read.org.pull_todos",
+        "read.org.repairs",  # ADR-2778
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",

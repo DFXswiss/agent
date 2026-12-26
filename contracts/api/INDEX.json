@@ -10326,6 +10326,27 @@
       "owner": "TASK-TODOS"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/repairs/{owner}/{name}",
+      "name": "org-repairs",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/org-repairs.request.json",
+      "response": "api/org-repairs.response.json",
+      "read_resource": "org.repairs",
+      "streaming": false,
+      "owner": "ADR-2778"
+    },
+    {
       "method": "POST",
       "path": "/v1/tasks/{task}/todos",
       "name": "task-todo-post",
