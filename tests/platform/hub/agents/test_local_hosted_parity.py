@@ -179,6 +179,7 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
     "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "orchestration/delivery.py": (1, "the delivery of a pass to the hosted orchestrator's session, no admission"),
     "orchestration/holder.py": (
         2,
         "who a caller is among its user's orchestrators: a local agent by the name its session declares, the hosted "

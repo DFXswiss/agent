@@ -690,9 +690,10 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
-ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.watch"
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.pass orchestration.watch"
 """An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
-(contracts/changes/ORCHESTRATOR-CLAIM.md); the read comes from INDEX.json."""
+(contracts/changes/ORCHESTRATOR-CLAIM.md), or a pass of the hosted one was ordered, delivered, cancelled, paused or
+resumed (contracts/changes/ORCHESTRATOR-PASSES.md); the reads come from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""

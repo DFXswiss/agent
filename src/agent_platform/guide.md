@@ -3038,6 +3038,19 @@ agent-platform mission watch remove --task <task_id>
 agent-platform mission watch list
 ```
 
+The platform starts the passes of the hosted orchestrator by itself: every 10 minutes while a watched task works, else every 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+While you hold the claim it starts none; after your release, a handover to `hosted` or the expiry the hosted orchestrator goes on.
+
+```sh
+agent-platform mission passes show      # state, reason and its end, the last and the next pass
+agent-platform mission passes pause     # no more passes until they are resumed; one that runs goes on
+agent-platform mission passes resume
+```
+
+`state` is `scheduled` (see `next_at`), `ordered`, `running`, `waiting` (the session starts, moves or connects), `held` (another orchestrator holds the claim, `until`), `paused`, `stopped` or `none` (no hosted orchestrator).
+`stopped` names the `reason`: a used-up model quota with its end in `until`, credit or cost bound (new credit ends it), a session a person stopped or a closed task (the next prompt ends it).
+Tell your user the reason and the next time; pause and resume only on your user's word.
+
 **Telegram channel of the hosted orchestrator (ADR-706).**
 Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it

@@ -7080,6 +7080,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well.
+   Only the fixed answer of a pass that found nothing (`mirror.NOTHING_NEW`, ADR-2807) goes to no chat.
    A chat
    gets the messages written from its `linked_at` on.
    The mirror sends only with the cached record whose version

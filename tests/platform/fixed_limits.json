@@ -3047,6 +3047,13 @@
   },
   "src/agent_hub/orchestration/store.py": {
    "LIST_LIMIT": "page"
+  },
+  "src/agent_hub/orchestration/events.py": {
+   "EVENTS_MAX": "answer",
+   "SCAN_MAX": "page"
+  },
+  "src/agent_hub/orchestration/jobs.py": {
+   "SWEEP_LIMIT": "page"
   }
  },
  "slices": {
@@ -4111,7 +4118,9 @@
    "/$defs/pr_link_aliases/maxItems": "answer",
    "/$defs/pull_record/properties/visual/anyOf/0/properties/defects/maximum": "answer",
    "/$defs/pull_record/properties/visual/anyOf/0/properties/files/maximum": "answer",
-   "/$defs/orchestration_lead/properties/target/oneOf/1/properties/number/maximum": "integer"
+   "/$defs/orchestration_lead/properties/target/oneOf/1/properties/number/maximum": "integer",
+   "/$defs/orchestration_passes/properties/events/maximum": "page",
+   "/$defs/orchestration_passes/properties/open/anyOf/0/properties/events/maximum": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -6196,6 +6205,10 @@
   "contracts/api/me-orchestration.response.json": {
    "/properties/leads/maxItems": "page",
    "/properties/watched/maxItems": "page"
+  },
+  "contracts/audit/orchestration.pass.json": {
+   "/properties/events/maximum": "answer",
+   "/properties/led/maximum": "answer"
   }
  }
 }

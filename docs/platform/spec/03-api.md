@@ -339,6 +339,12 @@ The hub is operated as exactly one process
 - Endpoint: `POST /v1/me/orchestration/watched`
   - Right: as for the read
   - Request → Response: `{action,task_id}` → `{task_id,watched,changed}`
+- Endpoint: `GET /v1/me/orchestration/passes`
+  - Right: as for the read
+  - Request → Response: → `{state,reason,until,next_at,holder,paused_at,interval_seconds,events,open,last}`: where the passes stand that the platform starts for the user's hosted orchestrator, why they stand still and until when, the next, the open and the last one (`contracts/changes/ORCHESTRATOR-PASSES.md`, ADR-2807)
+- Endpoint: `POST /v1/me/orchestration/passes`
+  - Right: as for the read
+  - Request → Response: `{action}` (`pause`, `resume`) → as the read; `409 conflict` `no_orchestrator` without a hosted orchestrator
 - Endpoint: `GET /v1/me/step-confirmations`
   - Right: user (feature `step_confirmation`, ADR-1750 gap G1)
   - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50, each with the decisive fields of its body (`fields`, with the defaults the handler fills in); the web client and every agent of the user read it

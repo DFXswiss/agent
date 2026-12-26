@@ -4121,6 +4121,40 @@
       "owner": "ADR-2807"
     },
     {
+      "method": "GET",
+      "path": "/v1/me/orchestration/passes",
+      "name": "me-orchestration-passes",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-orchestration-passes.request.json",
+      "response": "api/me-orchestration-passes.response.json",
+      "read_resource": "me.orchestration_passes",
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/passes",
+      "name": "me-orchestration-passes-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-passes-post.request.json",
+      "response": "api/me-orchestration-passes-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
       "method": "POST",
       "path": "/v1/me/orchestration/watched",
       "name": "me-orchestration-watched-post",

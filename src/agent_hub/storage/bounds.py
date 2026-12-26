@@ -841,6 +841,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per user and task or pull request an orchestrator of the user led, its last lead (E-66)",
         ),
+        "orchestrator_passes": ("latest", "one per user: the schedule and the open pass of the hosted orchestrator"),
         "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
         "release_request": (
             "entity",

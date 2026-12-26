@@ -134,10 +134,12 @@ NOTICES = (
     f"SELECT DISTINCT h.task_id FROM {HOSTED_ROWS} h WHERE h.task_id = ANY(%s::uuid[]) AND (EXISTS"
     " (SELECT 1 FROM hub.monitor_notice n WHERE n.owner_id = h.user_id AND n.delivered_at IS NULL)"
     " OR EXISTS (SELECT 1 FROM hub.monitor_message m WHERE m.owner_id = h.user_id AND m.channel = 'orchestrator'"
-    " AND m.outcome IS NULL))"
+    " AND m.outcome IS NULL)"
+    " OR EXISTS (SELECT 1 FROM hub.orchestrator_passes p WHERE p.user_id = h.user_id AND p.pass_id IS NOT NULL))"
 )
-"""The tasks of hosted orchestrators whose owner has a notice not yet delivered or an open orchestrator message of
-ADR-1495 (`monitor_work`; the indexes `monitor_notice_open` and `monitor_message_orchestrator_open`)."""
+"""The tasks of hosted orchestrators whose owner has a notice not yet delivered, an open orchestrator message of
+ADR-1495 or an open pass (`monitor_work`; the indexes `monitor_notice_open` and `monitor_message_orchestrator_open`,
+the primary key of `hub.orchestrator_passes`)."""
 
 
 def monitor_work(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> set[UUID]:

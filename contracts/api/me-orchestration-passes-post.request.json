@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-passes-post.request.json",
+  "title": "POST /v1/me/orchestration/passes request",
+  "description": "Body of POST /v1/me/orchestration/passes (ADR-2807): pause the passes of the user's hosted orchestrator, or resume them.",
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "pause",
+        "resume"
+      ]
+    }
+  },
+  "required": [
+    "action"
+  ],
+  "additionalProperties": false
+}

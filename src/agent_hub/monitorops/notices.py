@@ -297,7 +297,7 @@ def listed(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     owners = connection.execute(_ON_DEVICE, (device,)).fetchall()
     found: list[dict[str, Any]] = []
     for (owner,) in owners:
-        session = _serving(connection, owner)
+        session = serving_owner(connection, owner)
         if session is None or session[1] != device:
             continue
         rows = connection.execute(_NEWEST_PER_TASK, (owner, LIST_MAX)).fetchall()
@@ -316,13 +316,13 @@ def serving_of(connection: Connection, notice: UUID) -> tuple[UUID, UUID] | None
     (None while the owner's orchestrator is not live, or for an unknown ID)."""
     found = connection.execute("SELECT owner_id FROM hub.monitor_notice WHERE id = %s", (notice,)).fetchone()
     owner = found[0] if found is not None else messages.orchestrator_owner(connection, notice)
-    return None if owner is None else _serving(connection, owner)
+    return None if owner is None else serving_owner(connection, owner)
 
 
 def owner_devices(connection: Connection, owner: UUID) -> list[UUID]:
     """The device that is to hand the owner's notices and dead-man messages now (none while the owner's orchestrator
     is not live)."""
-    serving = _serving(connection, owner)
+    serving = serving_owner(connection, owner)
     return [] if serving is None else [serving[1]]
 
 
@@ -332,7 +332,7 @@ def devices_of(connection: Connection, notice: UUID) -> list[UUID]:
     return [] if serving is None else [serving[1]]
 
 
-def _serving(connection: Connection, owner: UUID) -> tuple[UUID, UUID] | None:
+def serving_owner(connection: Connection, owner: UUID) -> tuple[UUID, UUID] | None:
     """The owner's hosted orchestrator's newest main session and its device while it is live."""
     newest = hosted.newest_main(connection, owner)
     if newest is None or newest[1] is None:

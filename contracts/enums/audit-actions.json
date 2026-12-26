@@ -1910,6 +1910,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.orchestration_passes",
+      "group": "read"
+    },
+    {
       "action": "read.me.step_confirmations",
       "group": "read"
     },
@@ -2535,6 +2539,10 @@
     },
     {
       "action": "orchestration.lead",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.pass",
       "group": "orchestration"
     },
     {

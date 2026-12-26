@@ -762,6 +762,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
         "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),
         "orchestrator_lead": (Kept(_user(), ("user_id", "target")),),
+        # the passes of the hosted orchestrator (20261226180220_orchestrator_passes)
+        "orchestrator_passes": (Kept(_user(), ("user_id",)),),
         "orchestrator_watch": (Kept(_user(), ("user_id", "task_id")),),
         # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
         # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read

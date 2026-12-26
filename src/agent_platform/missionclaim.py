@@ -1,4 +1,4 @@
-"""`mission claim`, `mission lead` and `mission watch`: several orchestrators of one user, one mission.
+"""`mission claim`, `lead`, `watch` and `passes`: several orchestrators of one user, one mission.
 
 A user may run several orchestrators at once: local sessions of this tool and the hosted orchestrator. They share the
 hub's claim on the passes (one holder, with an expiry), its leads per task and per pull request, and its list of watched
@@ -11,6 +11,8 @@ tasks (`agent_hub.orchestration`), so none does the work of another or acts agai
   a lead cannot be taken (`lead_name_missing`).
 - **Handing over.** `--to <name>` names a session of this computer's agent, with `--to-agent <agent_id>` one of another
   computer (`agents list`), and `--to hosted` the hosted orchestrator.
+- **The passes.** The platform starts the passes of the hosted orchestrator by itself; `mission passes` shows their state,
+  the last and the next one and why they stand still, and pauses or resumes them.
 - **`--force`** ends, sets or hands over a lead another orchestrator holds: only on the user's word; the hub audits it.
 """
 
@@ -145,6 +147,17 @@ def _watched(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return {"watched": answer.get("watched"), "cut": answer.get("watched_cut")}
 
 
+def _passes(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return account.call("GET", f"{PATH}/passes")
+
+
+def _steer(action: str) -> Any:
+    def work(account: Account, args: Any, context: Context) -> dict[str, Any]:
+        return account.call("POST", f"{PATH}/passes", {"action": action})
+
+    return work
+
+
 def _to_options(sub: Any) -> None:
     sub.add_argument("--to", required=True, metavar="NAME", help="the orchestrator that takes over, or `hosted`")
     sub.add_argument("--to-agent", metavar="AGENT_ID", help="its agent on another computer (default: this agent)")
@@ -245,8 +258,22 @@ def _register_watch(tree: Tree, mission: Any) -> None:
     tree.command(group, "list", _watched, text, example="mission watch list", words=words, trim="first")
 
 
+def _register_passes(tree: Tree, mission: Any) -> None:
+    group = tree.group("passes", "The passes the platform starts for the hosted orchestrator.", parent=mission)
+    words = f"{WORDS} passes durchgänge hosted wake zeitplan pause pausieren fortsetzen"
+    text = "The state of the passes, why they stand still, the last and the next one."
+    tree.command(group, "show", _passes, text, example="mission passes show", words=words)
+    for name, line in (
+        ("pause", "Start no more passes until they are resumed; a pass that runs goes on."),
+        ("resume", "Start the passes again by their schedule."),
+    ):
+        example = f"mission passes {name}"
+        tree.command(group, name, _steer(name), line, example=example, words=words, then="mission passes show")
+
+
 def register(tree: Tree) -> None:
     mission = tree.group("mission", "The mission of the user's orchestrators.")
     _register_claim(tree, mission)
     _register_lead(tree, mission)
     _register_watch(tree, mission)
+    _register_passes(tree, mission)

@@ -1213,6 +1213,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: – (agent only: the tasks the passes of the user's orchestrators watch, ADR-2807)
   - Command: `mission watch add|remove|list`
   - State: done
+- Action: orchestrators-passes
+  - Screen: – (agent only: the passes the platform starts for the hosted orchestrator, ADR-2807)
+  - Command: `mission passes show|pause|resume`
+  - State: done
 - Action: hosted-orchestrator-open
   - Screen: screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763)
   - Command: `api GET /v1/me/orchestrator` (the same `status`)
@@ -2293,7 +2297,7 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
-- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch
+- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch, orchestrators-passes
   - Hosted orchestrator: allowed, under the name `hosted` the hub fixes; a local session names itself with `--as` or `AGENT_PLATFORM_LEAD`
   - Also: a claim or a lead holds both sides back alike, the hub refuses `led_by_other` on the same writes
   - Reason: ADR-2807: one mission, never the same work twice or against each other
