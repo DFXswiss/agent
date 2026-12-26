@@ -2953,7 +2953,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/workvm/records.py` `ready_image` (323); `manager.py` `WorkVms.image_check` (2033); `image.py` `freshness` (147), `own_tag` (154), `retire_superseded` (360), `Builder.build` (236); `service.py` `Bases` (440), `default_template` (538)
-  - Decides: clones from the newest `ready` image of the device's own registry, uses an outdated image "all the same" with only an alarm, takes the content from the device's own `images/` tree or `WORKVM_TEMPLATE`, and keeps the two newest.
+  - Decides: clones from the newest `ready` image of the device's own registry, uses an outdated image "all the same" with only an alarm, takes the content from the device's own `images/` tree or `WORKVM_TEMPLATE`, and keeps only the newest (since 2026-12-26; before that the two newest).
   - Package: WP-03
 - ID: WV-30
   - Risk: medium

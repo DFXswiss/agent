@@ -56,8 +56,8 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     # the hub places on the device (ML-20); model.admin_private (ADR-1907);
     # review.ended (the hub's flag of an ended review); wait.self_pull (ADR-1191);
     # github.release_review (ADR-1821 section 7); model.program_records (ADR-1882); mac.refusal (ADR-1106);
-    # start.confirmed and subagent.beside (ADR-2928)
-    assert len(announced) == 58
+    # loki.pending (ADR-1191); start.confirmed and subagent.beside (ADR-2928)
+    assert len(announced) == 59
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
@@ -80,30 +80,31 @@ FULL = (
     "central.builds",
     "central.builds.socket",
 )
-"""The largest valid announcement of a runner of this release, 58 tokens: the same input as
+"""The largest valid announcement of a runner of this release, 59 tokens: the same input as
 `test_every_token_of_a_fully_configured_runner_fits`, `ci.placed_check` (ML-20), `model.admin_private` (ADR-1907),
 `review.ended`, `wait.self_pull` (ADR-1191), `github.release_review` (ADR-1821 section 7), `model.program_records`
-(ADR-1882), `mac.refusal` (ADR-1106), `start.confirmed` and `subagent.beside` (ADR-2928) included."""
+(ADR-1882), `mac.refusal` (ADR-1106), `loki.pending` (ADR-1191), `start.confirmed` and `subagent.beside` (ADR-2928)
+included."""
 PREVIOUS_MAX = 48
 """`MAX_FEATURES` of the hub release before `run.placed` (ADR-1776)."""
 
 
 def test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     """Mixed versions: a hub still on the bound of 48 (released after or rolled back behind the runners) keeps the first
-    48 of the 58 sorted tokens of the largest announcement of this release - a fully configured central executor's,
+    48 of the 59 sorted tokens of the largest announcement of this release - a fully configured central executor's,
     since `run.placed` (ADR-1776), `ready.hub` (ADR-1939), `ci.placed_check` (ML-20), `model.admin_private`
     (ADR-1907), `review.ended`, `wait.self_pull` (ADR-1191), `github.release_review` (ADR-1821 section 7),
-    `model.program_records` (ADR-1882), `mac.refusal` (ADR-1106), `start.confirmed` and `subagent.beside` (ADR-2928)
-    each added one - and cuts exactly the last ten, `subscriptions` to `wait.self_pull`; every announcement of 48
-    tokens or fewer stays
-    whole."""
+    `model.program_records` (ADR-1882), `mac.refusal` (ADR-1106), `loki.pending` (ADR-1191), `start.confirmed` and
+    `subagent.beside` (ADR-2928) each added one - and cuts exactly the last eleven, `subagent.retry` to
+    `wait.self_pull`; every announcement of 48 tokens or fewer stays whole."""
     assert {features.RUN_PLACED, runner_ws.PLACED_CHECK, features.ADMIN_PRIVATE, features.REVIEW_ENDED} <= set(FULL)
     assert {features.SELF_PULL, features.RELEASE_REVIEW, features.PROGRAM_RECORDS, features.MAC_REFUSAL} <= set(FULL)
-    assert len(set(FULL)) == len(FULL) == PREVIOUS_MAX + 10 == 58
+    assert len(set(FULL)) == len(FULL) == PREVIOUS_MAX + 11 == 59
     monkeypatch.setattr(features, "MAX_FEATURES", PREVIOUS_MAX)
     kept = features.parse_features(",".join(FULL))
     assert kept == tuple(sorted(FULL))[:PREVIOUS_MAX]
     cut = [
+        "subagent.retry",
         "subscriptions",
         "subscriptions.parallel",
         "task.model",
@@ -123,35 +124,38 @@ BEFORE_PLACED_CHECK_MAX = 52
 """`MAX_FEATURES` of the hub release before `ci.placed_check` (ML-20)."""
 
 
-def test_a_hub_of_the_bound_before_ml20_cuts_six_tokens_of_the_largest_announcement(
+def test_a_hub_of_the_bound_before_ml20_cuts_seven_tokens_of_the_largest_announcement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Mixed versions of ML-20: a hub still on the bound of 52 keeps every token of the same largest announcement
-    (`FULL`, with `ci.placed_check`, `model.admin_private` and `review.ended`) but the last six sorted ones:
+    (`FULL`, with `ci.placed_check`, `model.admin_private` and `review.ended`) but the last seven sorted ones:
     `wait.self_pull` (ADR-1191), which such a hub never reads, `vnc` since `github.release_review` (ADR-1821 section 7),
-    `vm.cpus` since `model.program_records` (ADR-1882), `vm.choice` since `mac.refusal` (ADR-1106) and
-    `terminal.files` and `terminal` since `start.confirmed` and `subagent.beside` (ADR-2928): until it is updated it
-    offers no screen, no terminal and no choice or size of a VM on a fully configured central executor."""
-    assert len(set(FULL)) == len(FULL) == 58
-    last = ["terminal", "terminal.files", "vm.choice", features.VM_CPUS, "vnc", features.SELF_PULL]
-    assert sorted(FULL)[-6:] == last
+    `vm.cpus` since `model.program_records` (ADR-1882), `vm.choice` since `mac.refusal` (ADR-1106), `terminal.files`
+    since `loki.pending` (ADR-1191) and `terminal` and `telegram` since `start.confirmed` and `subagent.beside`
+    (ADR-2928): until it is updated it offers no screen, no terminal, no Telegram channel and no choice or size of a VM
+    on a fully configured central executor."""
+    assert len(set(FULL)) == len(FULL) == 59
+    last = ["telegram", "terminal", "terminal.files", "vm.choice", features.VM_CPUS, "vnc", features.SELF_PULL]
+    assert sorted(FULL)[-7:] == last
     monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_PLACED_CHECK_MAX)
-    assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:-6]
+    assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:-7]
 
 
 BEFORE_MAC_REFUSAL_MAX = 56
 """`MAX_FEATURES` of the hub release before `mac.refusal` (ADR-1106)."""
 
 
-def test_a_hub_of_the_bound_of_56_cuts_two_tokens_of_the_largest_announcement(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_hub_of_the_bound_of_56_cuts_three_tokens_of_the_largest_announcement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Mixed versions of ADR-2928: a hub still on the bound of 56 (released after or rolled back behind the runners)
-    keeps every token of a fully configured central executor but the last two sorted ones, `vnc` and `wait.self_pull`;
-    `start.confirmed` and `subagent.beside`, which it does not read, stay, and every announcement of 56 tokens or
-    fewer stays whole. The bound of this hub leaves room for two more."""
-    assert len(FULL) == BEFORE_MAC_REFUSAL_MAX + 2 == features.MAX_FEATURES - 2
+    keeps every token of a fully configured central executor but the last three sorted ones, `vm.cpus`, `vnc` and
+    `wait.self_pull`, since `loki.pending`, `start.confirmed` and `subagent.beside`; every announcement of 56 tokens or
+    fewer stays whole. The bound of this hub leaves room for one more."""
+    assert len(FULL) == BEFORE_MAC_REFUSAL_MAX + 3 == features.MAX_FEATURES - 1
     monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_MAC_REFUSAL_MAX)
-    assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:-2]
-    assert sorted(FULL)[-2:] == ["vnc", features.SELF_PULL]
+    assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:-3]
+    assert sorted(FULL)[-3:] == [features.VM_CPUS, "vnc", features.SELF_PULL]
     assert features.parse_features(",".join(FULL[:BEFORE_MAC_REFUSAL_MAX])) == tuple(
         sorted(FULL[:BEFORE_MAC_REFUSAL_MAX])
     )

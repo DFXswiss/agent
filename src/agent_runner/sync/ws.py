@@ -193,6 +193,7 @@ FEATURES = (
     "github.release_review",
     "wait.self_pull",
     "mac.refusal",
+    "loki.pending",
     "start.confirmed",
     "subagent.beside",
 )
@@ -276,6 +277,8 @@ the hub names which of its two refusals `workvm_unavailable` of a `mac.request` 
 session then reads the sentence of that refusal (`operations.failures.MAC_REFUSALS`). The booking of a Mac in its
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
+`loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
 `start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
 (`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
 first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
