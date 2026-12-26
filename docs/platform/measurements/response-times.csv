@@ -471,7 +471,7 @@ PUT /v1/device/model-credentials/{owner}/{kind},3.0,2026-12-26T09:30:36.091Z,
 
 GET /v1/device/moved-target-rule,1.0,2026-12-26T09:29:35.899Z,
 
-GET /v1/device/notices,8.4,2026-12-26T11:12:09.921Z,
+GET /v1/device/notices,10.3,2026-12-26T19:52:44.662Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
@@ -751,7 +751,7 @@ GET /v1/me/tasks/counts,12.2,2026-12-26T11:00:03.492Z,
 
 GET /v1/me/telegram,2.3,2026-12-26T09:30:20.393Z,
 
-POST /v1/me/telegram/test,21.0,2026-12-26T11:00:33.055Z,
+POST /v1/me/telegram/test,20.6,2026-12-26T19:53:41.713Z,
 
 GET /v1/me/vault-confirmations,1.9,2026-12-26T11:00:33.617Z,
 

@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T17:25:31Z,154.252,2,fail,2027-01-10T00:00:00Z
+hub/audit,2026-12-26T19:41:53Z,153.826,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-26T17:00:29Z,407.598,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-26T16:39:19Z,118.541,2,pass,
+hub/backup,2026-12-26T19:44:04Z,104.269,4,pass,
 
 hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
@@ -171,7 +171,7 @@ hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-26T15:08:25Z,345.695,2,pass,
 
-hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
+hub/orchestration,2026-12-26T19:34:31Z,201.704,4,pass,
 
 hub/organizations,2026-12-26T15:51:40Z,457.686,2,pass,
 
@@ -209,7 +209,7 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-26T17:23:33Z,201.947,2,fail,2027-01-25T00:00:00Z
+hub/storage,2026-12-26T19:47:38Z,219.419,4,fail,2027-01-25T00:00:00Z
 
 hub/stream,2026-12-26T15:51:46Z,240.324,2,fail,2027-01-10T00:00:00Z
 
@@ -357,7 +357,7 @@ runner/sync,2026-12-26T13:50:32Z,149.820,2,pass,
 
 runner/task wipe and vault,2026-12-26T12:29:04Z,127.253,4,pass,
 
-runner/telegram,2026-12-26T12:30:36Z,331.078,4,pass,
+runner/telegram,2026-12-26T19:49:44Z,245.099,4,pass,
 
 runner/terminal and vnc,2026-12-24T13:38:41Z,6.416,4,pass,
 

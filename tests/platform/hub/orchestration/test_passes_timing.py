@@ -81,6 +81,7 @@ def test_the_passes_stay_below_100_ms(
         for statement in SEED.split(";"):
             admin.execute(statement, values if "%(" in statement else None)
     quiet(migrated_db, *SEEDED)
+    assert ADDRESSES == (PASSES,)
     timer = Timer(crew.hub.app.middleware_stack)
     monkeypatch.setattr(crew.hub.app, "middleware_stack", timer)
     bench = Bench(crew.checkpoints, timer)
