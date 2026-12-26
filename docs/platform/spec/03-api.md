@@ -5713,6 +5713,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
     A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
+    While the switch is off the job `workplace.switched_off` ends every running placement, so that answer names `cancelled` with the reason `switched_off`.
     The switch stays off until the session's calls reach a placed VM between two devices (the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
@@ -6468,7 +6469,7 @@ The hub checks an end once, when it opens, against the attempt's recorded device
 One socket holds at most 4 ends; a further end gets `run.closed {reason: busy}`.
 The phase `calls` (ML-18, `agent_hub.workplace.stream`) carries the calls of a work VM the hub placed on another device with the same frames.
 Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`; the records inside (`call.open`, `call.data`, `call.out`, `call.close`) are sealed between the two devices and the hub sees fragments only.
-The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint; switching the switch off thus ends the calls of every running placed VM, whose placement is then ended by the existing cancel path (the VM's release or stop, the session's end, `source_gone`) or its lease.
+The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint; switching the switch off thus ends the calls of every running placed VM, whose placement the job `workplace.switched_off` then ends within a minute (`cancelled`, reason `switched_off`), unless the source's cancel, `source_gone` or its lease ended it before.
 A device acts on a record only after the peer device's signature and seal opened it.
 On (re)connect the runner first
 reconciles, then pushes its outbox, then pulls all cursors.

@@ -27,7 +27,9 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
   live placement of the target; the whole device state is printed beside it (violation V1 of the hub call inventory);
 - `calls stream end opened (admitted)` (`ADMITTED`): the check the device socket runs when the source's end of a running
   placement's calls stream opens (`agent_hub.workplace.stream.admitted`, one statement over the primary key), called
-  directly after `report started` of each unlocked sequence.
+  directly after `report started` of each unlocked sequence;
+- the job `workplace.switched_off` of a hub whose switch went off, over `RUNNING` running placements, in a test of its
+  own: every step (one transaction) below `BOUND`.
 
 The admission that places a work VM takes the placement lock and waits for it while another writer holds it: it is
 measured only without a held lock, and the wait stays open in V23 of the hub call inventory.
@@ -48,16 +50,17 @@ from __future__ import annotations
 import functools
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.audit import readwait
-from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.runplace.stream import CALLS
 from agent_hub.scheduler import occupancy
-from agent_hub.workplace import store
+from agent_hub.workplace import jobs, store
 from agent_hub.workplace import stream as workstream
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
@@ -67,6 +70,7 @@ from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 REPORT = "/v1/device/work-placements/report"
@@ -100,6 +104,20 @@ SELECT gen_random_uuid(), w.a[1 + i %% cardinality(w.a)], t.s[1 + i %% cardinali
   %(now)s - interval '2 days', %(now)s - interval '1 day'
 FROM t, d, w, generate_series(1, %(count)s) i
 """
+RUNNING = 600
+"""Running placements when the switch goes off (two per device of the estate)."""
+_RUNNING = """
+WITH t AS (SELECT array_agg(s.id) AS s, array_agg(s.task_id) AS t FROM hub.session s WHERE s.state = 'stopped'),
+  d AS (SELECT array_agg(id) AS a FROM hub.device),
+  w AS (SELECT array_agg(seq) AS a FROM hub.work_start WHERE closed_at IS NOT NULL AND kind = 'work')
+INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, state,
+  created_at, expires_at, accepted_at, started_at)
+SELECT gen_random_uuid(), w.a[i], t.s[1 + i %% cardinality(t.s)], t.t[1 + i %% cardinality(t.t)],
+  d.a[1 + i %% cardinality(d.a)], d.a[1 + (i * 7) %% cardinality(d.a)], 2, 4096, 30720, 'running',
+  %(now)s - interval '1 hour', %(now)s + interval '1 minute', %(now)s - interval '1 hour', %(now)s - interval '1 hour'
+FROM t, d, w, generate_series(1, %(count)s) i
+"""
+"""One running placement each on closed tickets of the estate."""
 LOCK_FREE = (
     "report accepted",
     "poll of a placed ticket",
@@ -262,6 +280,48 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
     assert set(answers[ADMITTED]) == {scene.other_device.id}
     assert all(max(found) < BOUND for found in figures.values()), figures
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+def test_the_job_of_a_switched_off_hub_ends_the_running_work_vms_in_short_steps_at_production_volume(
+    world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`workplace.switched_off` (`agent_hub.workplace.jobs`) with the switch off over `RUNNING` running and `PLACEMENTS`
+    ended placements of the estate: they are ended in steps of `jobs.STEP`, each step timed from its start to its end;
+    every step stays within 100 ms (a job is no call, ADR-1191 section 3, but it holds the rows it takes for its step),
+    and so does every statement (the statement budget)."""
+    desk = Desk(org_device_scene(world))
+    hub = desk.hub
+    _seeded(desk, migrated_db)
+    with seeding(hub.pool) as connection:
+        connection.execute(_HISTORY, {"now": hub.clock(), "count": PLACEMENTS})
+        connection.execute(_RUNNING, {"now": hub.clock(), "count": RUNNING})
+        connection.execute("ANALYZE hub.work_placement")
+    quiet(migrated_db, "hub.work_placement")
+    steps: list[float] = []
+    real_step = jobs.step
+
+    def timed(connection: Any, now: Any) -> tuple[int, int]:
+        started = time.perf_counter()
+        try:
+            return real_step(connection, now)
+        finally:
+            steps.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(jobs, "step", timed)
+    off = feature_switches.without(WORK_VM_ONE_CORE_ALL, WORK_VM_ANYWHERE)
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=off))
+    ended = jobs.switched_off(context)
+    print(f"ML-18 switched off job: {ended} ended; every step ms {[round(value * 1000, 1) for value in steps]}")
+    assert ended == RUNNING
+    assert len(steps) == RUNNING // jobs.STEP + 1  # the last one finds nothing left
+    with hub.pool.connection() as connection:
+        live = connection.execute(
+            "SELECT count(*) FROM hub.work_placement WHERE state IN ('placed', 'accepted', 'running')"
+        ).fetchone()
+    assert live == (0,)
+    assert max(steps) < BOUND, steps
 
 
 def _admitted(
