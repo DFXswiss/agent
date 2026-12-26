@@ -30,8 +30,9 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    the workgroup of the rule's fixed task (`agent_hub.scheduler.load.candidates`: active, online, not closed for new
    work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
    minimum runner version and has room for a VM of the rule's cores: its CPU, its RAM and its disk fit, by what the
-   device measured less what the hub promised since (`agent_hub.capacity.single.short`, ADR-2928). Without one
-   the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774 section 1.4: the
+   device measured less what the hub promised since (`agent_hub.capacity.single.short`, ADR-2928). A build already
+   there counts beside it from its placement until the device measured after its first sample of the build's VM
+   (`_sampled`). Without a device the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774 section 1.4: the
    device refused its VM before it existed) waits `placing` with the reason `refused` and that device in its row,
    and every placement of its head leaves out each device that refused it within the hold (`refusing`, `refusal_hold`:
    `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop): just that VM goes to another
@@ -181,6 +182,21 @@ primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
 CLASSES = "SELECT id, vm_class FROM hub.device WHERE id = ANY(%s::uuid[])"
 """The stored class of the candidates of a placement (`ranked_device`), by the primary key."""
+BUILD_CHECK = "build"
+"""The name under which a device samples the VM of a central build (`agent_runner.ci.area.BUILD_NAME`)."""
+SAMPLED = (
+    "SELECT t.device_id::text, s.task_id::text, t.cpus, t.first_seen_at, t.recorded_at FROM hub.test_vm t"
+    " JOIN hub.session s ON s.id = t.session_id"
+    " JOIN hub.workvm_assignment a ON a.vm_id = t.vm_id AND a.session_id = t.session_id"
+    " JOIN hub.metric_latest l ON l.entity_kind = 'workvm' AND l.entity_id = t.vm_id"
+    " WHERE t.recorded_at > %s AND t.purpose = 'ci' AND t.device_id = ANY(%s::uuid[]) AND s.task_id = ANY(%s::uuid[])"
+    " AND a.role = 'ci' AND a.check_name = %s AND a.head_sha IS NULL"
+    " AND l.device_id = t.device_id AND l.session_id = t.session_id AND l.state <> 'deleted'"
+    " ORDER BY t.recorded_at, t.vm_id"
+)
+"""The VMs of central builds the devices sampled and that still exist, recorded since a time (`_sampled`): the test VMs
+recorded since then (`test_vm_recorded`), each with one probe of the primary keys of its session, its assignment and its
+newest sample. A VM of a repository's own check names its head commit, that of a central build none."""
 REFUSAL_ROWS = 64
 """The newest rows of a rule `refusing` reads, so the statement reads a fixed number of rows however long the rule's
 history grows. A rule writes at most a few rows per pass of the loop (one placement and its refusal, a step or a retry),
@@ -277,7 +293,7 @@ def newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, loop.Bu
 
 def _newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, tuple[loop.Build, int, datetime]]:
     """`newest` with the `seq` of each row, which a pass checks before it changes the build (`Changes.claim`), and the
-    row's time, by which a placement tells whether the device's measurement holds the build's VM (`_place`)."""
+    row's time, after which the device must have sampled the VM of a build placed then (`_place`)."""
     wanted = sorted(set(rule_ids))
     if not wanted:
         return {}
@@ -441,14 +457,14 @@ def device_for(
     rule: RuleView,
     now: datetime,
     online_seconds: int,
-    placed: Mapping[str, Sequence[tuple[int, datetime]]] | None = None,
+    placed: Mapping[str, Sequence[single.Placed]] | None = None,
     *,
     refused: frozenset[str] = frozenset(),
 ) -> str | None:
     """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
-    rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds placed on each
-    device and not ended, each with its cores and the time of its newest row: those the device's measurement does not
-    hold yet take their CPU, RAM and disk beside the new one (`agent_hub.capacity.single`). `refused` are the
+    rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds each device
+    builds, each with its cores and when the device first sampled its VM (`_sampled`): those the device's measurement
+    does not hold yet take their CPU, RAM and disk beside the new one (`agent_hub.capacity.single`). `refused` are the
     devices that refused a VM of the build's head within the hold (`refusing`, `refusal_hold`): no candidates, whatever
     their report says."""
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
@@ -479,7 +495,7 @@ def ranked_device(
     *,
     now: datetime,
     online_seconds: int,
-    placed: Mapping[str, Sequence[tuple[int, datetime]]] | None = None,
+    placed: Mapping[str, Sequence[single.Placed]] | None = None,
     refused: frozenset[str] = frozenset(),
     sized: Mapping[str, Sequence[int]] | None = None,
     disks: dict[str, int] | None = None,
@@ -504,8 +520,9 @@ def ranked_device(
     builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them - judged against
     the same disk figures: a device any of whose stored disk figures (`diskroom.STAMPED`) changed between the two
     reads, a heartbeat in between, takes none in this call, `Reserved.measured` in `capacity.disk.judge`), and its
-    room is judged by its free CPU (`Candidate.cpu_short`) and the class table (`vm_size.memory_mib`, the RAM of each
-    held build and of the new one), instead of `placed`. `disks` takes the disk admitted on each device
+    room is judged by its free CPU (`Candidate.cpu_short`, beside the cores of the live image builds its report does not
+    show yet, this pass's own among them) and the class table (`vm_size.memory_mib`, the RAM of each held build and of
+    the new one), instead of `placed`. `disks` takes the disk admitted on each device
     that has room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`);
     `unmeasured` takes the devices that announced `feature` and would be judged but report no measured disk figure, so
     the placement can say why a build waits. `admits` (the images' placement, `agent_hub.images.store._booking`) keeps
@@ -619,7 +636,8 @@ class Changes:
     `read` is the `seq` of every build the pass read, by build ID; `claimed` the builds whose lock the pass holds;
     `busy` the builds it leaves to its next pass (`claim`). `first` is every rule's newest row as the pass read it, by
     rule ID; `kept` the rows the pass decided per rule and appends at its end (`put`, `commit`); `times` the time of
-    the newest row of every build the pass read, by build ID (`_place`)."""
+    the newest row of every build the pass read, by build ID: of a build `building` the time of its placement
+    (`_place`)."""
 
     rows: int = 0
     told: set[str] = field(default_factory=set)
@@ -834,17 +852,18 @@ def _place(
 ) -> None:
     """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The pass took the
     placement's lock, the audit lock, right before its claims (`_audit_lock`), so it is held only for the pass's end
-    (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
-    placed: dict[str, list[tuple[int, datetime]]] = {}
-    for rule_id, build in builds.items():
-        version = own.get(rule_id)
-        if build.state in loop.ON_DEVICE and build.device is not None and version is not None:
-            placed.setdefault(build.device, []).append((int(version.field("cpus")), changes.times[build.id]))
-    held = refusing(
-        connection,
-        [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy],
-        now,
-    )
+    (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`). A build counts on
+    its device while it builds; one that uploads has no VM any more (`agent_runner.ci.area.Area.build_head`)."""
+    placing = [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy]
+    if not placing:
+        return
+    working = [
+        Working(build.device, str(version.field("task")), int(version.field("cpus")), changes.times[build.id])
+        for rule_id, build in builds.items()
+        if build.state == loop.BUILDING and build.device is not None and (version := own.get(rule_id)) is not None
+    ]
+    placed = _sampled(connection, working)
+    held = refusing(connection, placing, now)
     for rule_id, build in sorted(builds.items()):
         if build.state != loop.PLACING or build.id in changes.busy:
             continue
@@ -857,7 +876,46 @@ def _place(
         started = loop.place(build, device)
         assert started is not None  # the build is placing
         if changes.place(connection, builds, rule_id, started, now):  # a report took the build: no placement
-            placed.setdefault(device, []).append((int(version.field("cpus")), now))
+            placed.setdefault(device, []).append((int(version.field("cpus")), None))  # no measurement holds it yet
+
+
+@dataclass(frozen=True)
+class Working:
+    """A build a device builds (`_sampled`): the device, the fixed task its VM belongs to, its cores and the time of its
+    placement."""
+
+    device: str
+    task: str
+    cpus: int
+    placed_at: datetime
+
+
+def _sampled(connection: Connection, working: list[Working]) -> dict[str, list[single.Placed]]:
+    """The builds `working` by device, each with its cores and when the device first sampled its VM, by the device's
+    clock (`SAMPLED`, one statement, none without a build); None while the hub has no such sample. A device reports a
+    build `started` before it fetches the head and starts the VM, so only the sample shows that the VM exists.
+
+    A sample names the task, the device and the cores of its VM, not the build. Builds that agree in all three take
+    the same room, so each existing VM recorded after a build's placement stands for one of them, the oldest first. A
+    VM that ended stands for none. A device whose runner names no purpose or assignment in its samples gives none, and
+    its builds count for as long as they build."""
+    placed: dict[str, list[single.Placed]] = {}
+    if not working:
+        return placed
+    since = min(build.placed_at for build in working)
+    devices, tasks = sorted({build.device for build in working}), sorted({build.task for build in working})
+    seen: dict[tuple[str, str, int | None], list[tuple[datetime, datetime]]] = {}
+    for device, task, cpus, first, recorded in connection.execute(
+        SAMPLED, (since, devices, tasks, BUILD_CHECK)
+    ).fetchall():
+        seen.setdefault((device, task, cpus), []).append((first, recorded))
+    for build in sorted(working, key=lambda item: item.placed_at):
+        samples = seen.get((build.device, build.task, build.cpus), [])
+        found = next((sample for sample in samples if sample[1] > build.placed_at), None)
+        if found is not None:
+            samples.remove(found)
+        placed.setdefault(build.device, []).append((build.cpus, None if found is None else found[0]))
+    return placed
 
 
 def refusal_hold() -> int:

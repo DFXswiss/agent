@@ -10,9 +10,9 @@ workgroup and a certified, online central executor that serves images; doubles o
 - Its admission: what the live builds hold counts in every pass, also without a new heartbeat; a device whose class
   offers no VM of the build's size, or whose RAM by the class table is short, takes none; a build's RAM counts for
   every admission of RAM until a heartbeat after its start, and a start granted since the last heartbeat keeps a build
-  off its device, both without a heartbeat between and with the build going to the other device; no device and no
-  executor
-  gets more than `store.DEVICE_BUILDS` live builds, and the executors are taken by their fewest live builds. A device
+  off its device, both without a heartbeat between and with the build going to the other device; a build's cores count
+  on its device's free CPU for the same time as its RAM; the number of a device's live builds decides nothing, no
+  executor gets more than `store.LISTED_BUILDS`, and the executors are taken by their fewest live builds. A device
   without measured disk figures (none, or only the legacy room) takes none, and the build shows the reason
   `unmeasured_disk` and is logged - written once, kept behind a refusal, cleared by a measured pass while the build
   waits -; the disk promised to a build counts whole until it started, also over several measured heartbeats, and then
@@ -555,6 +555,35 @@ def test_the_cpu_decides_a_build_and_a_number_of_vms_never(placing: Placing) -> 
     assert placing.row(build)[0] == "placed"
 
 
+def test_the_cores_of_a_placed_build_count_until_a_heartbeat_after_its_start(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both devices have exactly the free cores of one build. Of three builds one pass places one on each and the next
+    pass, with new heartbeats that still show the cores free, none: the VM does not run yet. Once a heartbeat came
+    after a build's start, the reported use holds its cores."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+
+    def report() -> None:
+        for device in placing.devices:
+            placing.desk.online(device, {**MEASURED, "cpus": 8}, load=(50, 10))  # four of eight cores free
+
+    report()
+    builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=3 - n)) for n in range(3)]
+    assert placing.place() == 2
+    assert {placing.row(build)[2] for build in builds[:2]} == {actor.id for actor in placing.devices}
+    placing.hub.clock.advance(1)
+    report()
+    assert placing.place() == 0
+    assert placing.row(builds[2])[0] == "waiting"
+    holder = placing.device_of(builds[0])
+    assert placing.report(holder, builds[0], "started").json() == {"state": "started"}
+    assert placing.place() == 0  # started, but no heartbeat since
+    placing.hub.clock.advance(1)
+    report()
+    assert placing.place() == 1
+    assert placing.row(builds[2])[2] == holder.id
+
+
 def test_a_device_whose_class_offers_no_such_vm_or_whose_ram_is_short_takes_none(placing: Placing) -> None:
     """The size of the build counts against the class table of each device (`vm_size`): the class sold offers no VM of
     16 cores, and a device whose free RAM is below the size's RAM takes no build of it."""
@@ -916,7 +945,7 @@ def test_the_second_build_of_a_pass_counts_the_disk_of_the_first_without_reading
 
 def test_a_placed_image_counts_only_on_a_device_already_read(placing: Placing, monkeypatch: pytest.MonkeyPatch) -> None:
     """`Reads.placed_image` while the hub counts the image builds: on a device the call read, the build's disk counts
-    in its work and image disk and its RAM in its image RAM; on a device the call has not read it changes nothing, and
+    in its work and image disk, its RAM in its image RAM and its cores in its image cores; on a device the call has not read it changes nothing, and
     that device's later read is the one of the database (`diskroom.reservations`), never a figure made up here."""
     monkeypatch.setitem(occupancy._bound, "central_images", True)
     first, second = (str(device.id) for device in placing.devices)
@@ -924,13 +953,14 @@ def test_a_placed_image_counts_only_on_a_device_already_read(placing: Placing, m
     with placing.hub.pool.connection() as connection, connection.transaction():
         reads = diskroom.Reads(connection, now)
         before = reads.of([first])[first]
-        reads.placed_image(second, 100, 200)
-        reads.placed_image(first, 100, 200)
+        reads.placed_image(second, 100, 200, 4)
+        reads.placed_image(first, 100, 200, 4)
         counted = dataclasses.replace(
             before, work_mib=before.work_mib + 100, image_mib=before.image_mib + 100, image_memory_mib=200
         )
-        assert before.image_memory_mib == 0
+        assert (before.image_memory_mib, before.image_cpus) == (0, 0)
         assert reads.of([first])[first] == counted
+        assert (reads.of([first])[first].image_memory_mib, reads.of([first])[first].image_cpus) == (200, 4)
         assert reads.of([second]) == diskroom.reservations(connection, [second], now)
 
 
@@ -944,8 +974,9 @@ def test_a_placed_image_counts_nothing_while_the_hub_counts_no_image_build(
     with placing.hub.pool.connection() as connection, connection.transaction():
         reads = diskroom.Reads(connection, placing.hub.clock())
         before = reads.of([first])[first]
-        reads.placed_image(first, 100, 200)
+        reads.placed_image(first, 100, 200, 4)
         assert reads.of([first])[first] == before
+        assert reads.of([first])[first].image_cpus == 0
 
 
 def test_a_ranking_sized_by_the_held_builds_needs_the_reads_of_its_lock(placing: Placing) -> None:
@@ -1318,25 +1349,22 @@ def test_the_build_is_judged_by_its_own_size_beside_its_workgroups_pending_sessi
     assert placing.row(build_id)[2] == holder.id
 
 
-def test_no_device_gets_more_than_its_visible_builds(placing: Placing) -> None:
-    """A device that carries out `DEVICE_BUILDS` live builds takes no further one, though its CPU and RAM would: the
-    build's only other device refused it, so it waits."""
+def test_the_number_of_live_builds_on_a_device_decides_nothing(placing: Placing) -> None:
+    """ADR-2928: a device with room takes a ninth and a tenth build beside eight live ones (the former bound), and its
+    read names all of them. The builds' only other device refused them, so they go there or wait."""
     first, second = placing.devices
     roomy = {**MEASURED, "vm_memory_used_mib": 0}
     for device in placing.devices:
         placing.desk.online(device, roomy)
     other = str(uuid.UUID(uuid7()))  # an executor that ended: its builds still hold the device
-    for _ in range(store.DEVICE_BUILDS - 1):
+    for _ in range(8):
         _row(placing, states.PLACED, cpus=1, device=first.id, executor=other)
-    build_id = _row(placing, store.WAITING, cpus=1)
-    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), build_id)
-    assert placing.place() == 1  # one below the bound: the device takes it
-    assert placing.row(build_id)[2] == first.id
-    later = _row(placing, store.WAITING, cpus=1)
-    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), later)
-    assert placing.place() == 0  # at the bound: no more
-    assert placing.row(later)[0] == "waiting"
-    assert len(placing.client(first).get(IMAGES).json()["builds"]) == store.DEVICE_BUILDS
+    for count in (9, 10):
+        build_id = _row(placing, store.WAITING, cpus=1)
+        placing.world.rows(REFUSAL, second.id, placing.hub.clock(), build_id)
+        assert placing.place() == 1
+        assert placing.row(build_id)[2] == first.id
+        assert len(placing.client(first).get(IMAGES).json()["builds"]) == count
 
 
 def test_no_executor_keeps_more_than_its_visible_builds_and_the_one_with_the_fewest_is_taken(placing: Placing) -> None:
@@ -1344,7 +1372,7 @@ def test_no_executor_keeps_more_than_its_visible_builds_and_the_one_with_the_few
     for device in placing.devices:
         placing.desk.online(device, roomy)
     gone = str(uuid.UUID(uuid7()))  # a device elsewhere: its builds count only for their executor
-    for _ in range(store.DEVICE_BUILDS):
+    for _ in range(store.LISTED_BUILDS):
         _row(placing, states.PLACED, cpus=1, device=gone, executor=placing.executor.id)
     build_id = _row(placing, store.WAITING, cpus=1)
     assert placing.place() == 0  # the only serving executor keeps its visible builds already
@@ -1353,7 +1381,7 @@ def test_no_executor_keeps_more_than_its_visible_builds_and_the_one_with_the_few
     assert placing.place() == 1
     assert placing.row(build_id)[3] == other.id
     assert len(placing.client(other).get(IMAGES).json()["stores"]) == 1
-    assert len(placing.client(placing.executor).get(IMAGES).json()["stores"]) == store.DEVICE_BUILDS
+    assert len(placing.client(placing.executor).get(IMAGES).json()["stores"]) == store.LISTED_BUILDS
 
 
 def test_builds_spread_over_the_serving_executors(placing: Placing) -> None:

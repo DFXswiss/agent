@@ -679,21 +679,137 @@ def test_a_build_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(  # 
 def test_a_placed_build_is_counted_until_the_device_s_measurement_holds_it(
     desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The RAM of a build placed after the device measured is taken beside the measured figures; one placed well before
-    is in them already and counts once."""
+    """The RAM of a build whose VM the device has not sampled, or sampled only after it measured, is taken beside the
+    measured figures; one it sampled before is in them already and counts once."""
     now = desk.hub.clock()
     capacity = Capacity.of({**FITTING, "disk_measured_s": int(now.timestamp())})
     _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=capacity)])
     with desk.hub.pool.connection() as connection:
         _fixed_task(connection)
 
-        def chosen(at: datetime) -> str | None:
-            placed = {runner.id: [(4, at)]}
+        def chosen(seen: datetime | None) -> str | None:
+            placed = {runner.id: [(4, seen)]}
             return store.device_for(connection, store.RuleView(item()), now, ONLINE_SECONDS, placed)
 
+        assert chosen(None) is None
         assert chosen(now) is None
-        assert chosen(now - timedelta(minutes=10)) == runner.id
+        assert chosen(now - timedelta(seconds=1)) == runner.id
         connection.rollback()
+
+
+def _sample(
+    connection: psycopg.Connection[Any],
+    vm: str,
+    device: str,
+    *,
+    first: datetime,
+    recorded: datetime,
+    session: str = SESSION_ID,
+    cpus: int = 4,
+    check: str = store.BUILD_CHECK,
+    head: str | None = None,
+    state: str = "active",
+) -> None:
+    """The records of a CI VM's samples, as the outbox writes them: `first` is the device's time, `recorded` the hub's."""
+    connection.execute(
+        "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)"
+        " VALUES (%s, %s, 'ci', %s, %s, %s, %s)",
+        (vm, session, device, cpus, first, recorded),
+    )
+    connection.execute(
+        "INSERT INTO hub.workvm_assignment"
+        " (vm_id, session_id, device_id, ts, role, executing, check_id, check_name, head_sha)"
+        " VALUES (%s, %s, %s, %s, 'ci', true, 'ck-0123456789ab', %s, %s)",
+        (vm, session, device, first, check, head),
+    )
+    connection.execute(
+        "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)"
+        " VALUES ('workvm', %s, %s, %s, %s, %s)",
+        (vm, first, device, session, state),
+    )
+
+
+def test_a_placed_build_takes_the_first_sample_of_its_own_vm(
+    desk: Desk, executor: Actor, runner: Actor, records: Any
+) -> None:
+    """`store._sampled`: only an existing VM of a central build of the same device, task and cores that was recorded
+    after the placement stands for the build, and each VM for one build, the oldest first."""
+    now = desk.hub.clock()
+    ahead = now + timedelta(minutes=2)  # the device's clock
+    second = timedelta(seconds=1)
+    other = _builder(desk)
+    with records(executor) as connection:
+        _fixed_task(connection)
+        build = store.Working(runner.id, TASK_ID, 4, now)
+
+        def seen(*working: store.Working) -> list[Any]:
+            return store._sampled(connection, list(working)).get(runner.id, [])
+
+        assert store._sampled(connection, []) == {}
+        assert seen(build) == [(4, None)]
+        after = now + second
+        _sample(connection, "wvm-00000001", runner.id, first=ahead, recorded=now)  # not after the placement
+        _sample(connection, "wvm-00000002", runner.id, first=ahead, recorded=after, state="deleted")
+        _sample(connection, "wvm-00000003", runner.id, first=ahead, recorded=after, head=HEAD)  # a repository's check
+        _sample(connection, "wvm-00000004", runner.id, first=ahead, recorded=after, check="light")
+        _sample(connection, "wvm-00000005", runner.id, first=ahead, recorded=after, cpus=2)
+        _sample(connection, "wvm-00000006", other.id, first=ahead, recorded=after)
+        assert seen(build) == [(4, None)]
+        _sample(connection, "wvm-00000007", runner.id, first=ahead, recorded=after)
+        assert seen(build) == [(4, ahead)]
+        later = store.Working(runner.id, TASK_ID, 4, now + second / 2)
+        assert seen(later, build) == [(4, ahead), (4, None)]  # one VM stands for one build
+        _sample(connection, "wvm-00000008", runner.id, first=ahead + second, recorded=after + second)
+        assert seen(later, build) == [(4, ahead), (4, ahead + second)]
+
+
+def test_a_placed_build_counts_through_a_late_start_on_a_device_whose_clock_runs_ahead(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The device has the RAM of one build and its clock runs two minutes ahead. The second build waits in the pass that
+    places the first, in later passes with fresh measurements while the first one's VM has not started, and with the
+    measurement of the VM's first sample; the next measurement holds the VM, and its own figures decide."""
+    other = "01a27e33-0000-7000-8000-0000000000e9"
+    wired.append({**item(rule_id=other, label="api-stg"), "rule": {**RULE, "image": "example-org/web"}})
+    ahead = timedelta(minutes=2)
+    found: list[Candidate] = []
+    _listing(monkeypatch, found)
+
+    def measure() -> datetime:
+        at = desk.hub.clock() + ahead
+        capacity = Capacity.of({**FITTING, "disk_measured_s": int(at.timestamp())})
+        found[:] = [Candidate(device_id=runner.id, online=True, capacity=capacity)]
+        return at
+
+    def states(connection: psycopg.Connection[Any]) -> list[str]:
+        _decide(desk, connection, {})
+        return sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
+
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD), other: store.Read(NEWER)})
+        now, me = desk.hub.clock(), UUID(executor.id)
+        for order in store.executor_orders(connection, me):
+            store.step_report(connection, me, order["build_id"], step="judge", outcome="build", reason=None, now=now)
+            store.step_report(connection, me, order["build_id"], step="fetch", outcome="fetched", reason=None, now=now)
+        measure()
+        assert states(connection) == [loop.BUILDING, loop.PLACING]
+        for _ in range(3):  # the VM has not started: every measurement still shows the room free
+            desk.hub.clock.advance(20)
+            measure()
+            assert states(connection) == [loop.BUILDING, loop.PLACING]
+        first = measure()
+        _sample(connection, "wvm-00000001", runner.id, first=first, recorded=desk.hub.clock())
+        assert states(connection) == [loop.BUILDING, loop.PLACING]
+        desk.hub.clock.advance(20)
+        measure()  # after the sample: the reported free RAM is what the running VM left
+        assert states(connection) == [loop.BUILDING, loop.BUILDING]
 
 
 def test_losses_and_the_removal_of_a_rule(

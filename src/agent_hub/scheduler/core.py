@@ -632,11 +632,14 @@ class Candidate:
 
     def cpu_short(self, cpus: int) -> str:
         """The CPU the device lacks for a VM of `cpus` cores, as `Fit.short` names it; empty when its cores times the
-        share its load measurement leaves free hold them (exact integer form). A device that does not report its cores
-        or whose CPU use is not known is not judged by it (`judge` asks for a fresh measurement of its own)."""
+        share its load measurement leaves free hold them (exact integer form) beside the cores of the image builds its
+        report does not show yet (`diskroom.Reserved.image_cpus`), which are part of the need it names. A device that
+        does not report its cores or whose CPU use is not known is not judged by it (`judge` asks for a fresh
+        measurement of its own)."""
         used = None if self.load is None else self.load.cpu_use_pct
         if self.cores <= 0 or used is None:
             return ""
+        cpus += self.reserved.image_cpus
         free_pct = self.cores * max(LOAD_FULL_PCT - used, 0)
         if cpus * LOAD_FULL_PCT <= free_pct:
             return ""

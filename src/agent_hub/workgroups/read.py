@@ -191,7 +191,8 @@ def candidates(
         window.limit,
     )
     loads = [stored_load(*row[-LOAD_WIDTH:]) for row in found]
-    # the free figure orders only while every online device has one, as in every placement (`core.free_ordered`)
+    # the free figure orders only while no online device lacks one; the list places nothing, so it does not ask the
+    # switch `placement_free_figure` of the placements (`core.free_ordered`)
     figures = [None if load is None or load.free is None else load.free.milli for load in loads]
     by_free = all(figure is not None for row, figure in zip(found, figures, strict=True) if row[4])
     items = []

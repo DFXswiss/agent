@@ -148,6 +148,10 @@ class Reserved:
     """The RAM of the live image builds placed on the device that its report does not show yet (`IMAGE_RESERVED_SQL`),
     which every admission of RAM counts beside its bookings (`agent_hub.capacity.room.has_room`); 0 while the hub
     counts no image build (the switch `central_images` off). Not part of the comparison of two reservations."""
+    image_cpus: int = field(default=0, compare=False)
+    """The cores of the same live image builds, which every judgement of CPU counts beside the measured use
+    (`agent_hub.scheduler.core.Candidate.cpu_short`); 0 while the hub counts no image build. Not part of the comparison
+    of two reservations."""
 
     def measured(self, figures: Mapping[str, Any]) -> bool:
         """Whether the reservation may be judged beside the disk figures `figures` (a stored capacity or a candidate's
@@ -285,17 +289,18 @@ _IMAGE_RAM_UNSEEN = (
     "(b.started_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.device_presence p"
     " WHERE p.device_id = b.device_id AND p.last_heartbeat_at > b.started_at))"
 )
-"""A live image build `b` whose RAM the device's report does not show yet: its VM has not started, or no heartbeat
-came after its start (`hub.device_presence.last_heartbeat_at`, the device's primary key) - the one predicate of
+"""A live image build `b` whose RAM and CPU the device's report does not show yet: its VM has not started, or no
+heartbeat came after its start (`hub.device_presence.last_heartbeat_at`, the device's primary key) - the one predicate of
 `IMAGE_RESERVED_SQL` and `IMAGE_MEMORY_SQL`."""
 IMAGE_RESERVED_SQL = (
     "SELECT d.id::text, (SELECT coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
     f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL"
     f" OR NOT coalesce(d.capacity ? '{MEASURED_AT}' AND {_COMPLETE_SQL}, false)"
-    f" OR b.started_at > {_SINCE})), d.capacity,"
-    " (SELECT coalesce(sum(b.memory_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
-    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN})"
-    " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
+    f" OR b.started_at > {_SINCE})), d.capacity, u.ram, u.cpus"
+    " FROM hub.device d CROSS JOIN LATERAL (SELECT coalesce(sum(b.memory_mib), 0) AS ram,"
+    " coalesce(sum(b.cpus), 0) AS cpus FROM hub.vm_image_build b WHERE b.device_id = d.id"
+    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN}) u"
+    " WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device the disk of the live builds of VM images placed on it (ADR-2020 D-2020-8, ML-05,
 `agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`), with the
@@ -313,22 +318,23 @@ them. A build VM lands on the work volume
 and in the container, as a placed work VM. Read only while the hub counts the image builds
 (`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`), as a statement of its own, so the
 statements of the switch off are those of before, byte for byte; one row per asked device, its live builds by the
-partial index `vm_image_build_device`, at most `DEVICE_BUILDS` of them per device. Its disk is kept apart as well
+partial index `vm_image_build_device`, as many as the device's CPU, RAM and disk took. Its disk is kept apart as well
 (`Reserved.image_mib`): while it is above 0, only measured disk figures admit what consumes the reservation. The last
-column is the RAM of the same live builds (`hub.vm_image_build.memory_mib`, `Reserved.image_memory_mib`) that the
-device's report does not show yet: a build whose VM has not started, and a started one until a heartbeat after its
-start (`hub.device_presence.last_heartbeat_at`, the device's primary key), as a child placed there counts
+two columns are the RAM (`hub.vm_image_build.memory_mib`, `Reserved.image_memory_mib`) and the cores
+(`hub.vm_image_build.cpus`, `Reserved.image_cpus`) of the same live builds that the device's report does not show yet: a
+build whose VM has not started, and a started one until a heartbeat after its start
+(`hub.device_presence.last_heartbeat_at`, the device's primary key), as a child placed there counts
 (`agent_hub.operations.placement.booked_mib`)."""
 IMAGE_MEMORY_SQL = (
     "SELECT b.device_id::text, coalesce(sum(b.memory_mib), 0) FROM hub.vm_image_build b"
     f" WHERE b.device_id = ANY(%(ids)s::uuid[]) AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN}"
     " GROUP BY b.device_id"
 )
-"""The last column of `IMAGE_RESERVED_SQL` alone: per device that has any, the RAM of its live image builds its report
+"""The RAM of `IMAGE_RESERVED_SQL` alone: per device that has any, the RAM of its live image builds its report
 does not show yet, read again under the placement lock by an admission whose candidates were judged before it
 (`image_memory`, the moves of `agent_hub.capacity.room.pick` and `agent_hub.capacity.balance.consider`). The live
-builds of the asked devices by the partial index `vm_image_build_device` (at most `DEVICE_BUILDS` per device), each
-with one probe of the primary key of `hub.device_presence`."""
+builds of the asked devices by the partial index `vm_image_build_device`, each with one probe of the primary key of
+`hub.device_presence`."""
 STAMPED = (CONTAINER_FREE, CONTAINER_SIZE, WORK_FREE, *KEYS, MEASURED_AT)
 """The figures of a stored capacity that decide a judgement of disk (`stamp`): the free space of the volumes, the
 container's size (its reserve), every other disk figure the judgement reads (`KEYS`: the clone base, the largest disk,
@@ -350,13 +356,14 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "pending": now - PENDING, "skew": SKEW.total_seconds()}
     rows = connection.execute(RESERVED_SQL, params).fetchall()
-    images: dict[str, tuple[int, tuple[tuple[str, int], ...], int]] = {}
-    if occupancy.counting_images():  # the live image builds' disk and RAM (`IMAGE_RESERVED_SQL`), only switched on
+    images: dict[str, tuple[int, tuple[tuple[str, int], ...], int, int]] = {}
+    none = (0, (), 0, 0)
+    if occupancy.counting_images():  # the live image builds' disk, RAM and CPU, only switched on
         found = connection.execute(IMAGE_RESERVED_SQL, params).fetchall()
-        images = {str(row[0]): (int(row[1]), stamp(row[2] or {}), int(row[3])) for row in found}
+        images = {str(row[0]): (int(row[1]), stamp(row[2] or {}), int(row[3]), int(row[4])) for row in found}
     return {
         str(row[0]): Reserved(
-            work_mib=int(row[1]) + images.get(str(row[0]), (0, (), 0))[0],
+            work_mib=int(row[1]) + images.get(str(row[0]), none)[0],
             session_mib=int(row[3]),
             pending=_pending(row[5], row[6], row[7]),
             booked_memory_mib=_booked(row[5], row[6], row[7]),
@@ -364,8 +371,9 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
             work_memory_mib=int(row[2]),
             session_memory_mib=int(row[4]),
             image_figures=images[str(row[0])][1] if str(row[0]) in images else None,
-            image_mib=images.get(str(row[0]), (0, (), 0))[0],
-            image_memory_mib=images.get(str(row[0]), (0, (), 0))[2],
+            image_mib=images.get(str(row[0]), none)[0],
+            image_memory_mib=images.get(str(row[0]), none)[2],
+            image_cpus=images.get(str(row[0]), none)[3],
         )
         for row in rows
     }
@@ -411,11 +419,11 @@ class Reads:
             self._read.update(missing)
         return {device: self._found[device] for device in wanted if device in self._found}
 
-    def placed_image(self, device: str, disk_mib: int, memory_mib: int) -> None:
-        """Count a live image build the caller placed on `device` in its own transaction after this read, with the disk
-        and the RAM its placement recorded (`agent_hub.images.store.place_pass`, which ranks up to `PLACE_LIMIT` builds
-        under one hold of the placement lock with one `Reads`): a read again would find the build not started and so
-        count both whole (`IMAGE_RESERVED_SQL`), so the device's reservation is the one a read again would give,
+    def placed_image(self, device: str, disk_mib: int, memory_mib: int, cpus: int) -> None:
+        """Count a live image build the caller placed on `device` in its own transaction after this read, with its cores
+        and the disk and the RAM its placement recorded (`agent_hub.images.store.place_pass`, which ranks up to
+        `PLACE_LIMIT` builds under one hold of the placement lock with one `Reads`): a read again would find the build
+        not started and so count all three whole (`IMAGE_RESERVED_SQL`), so the reservation is the one it would give,
         without the statement. Nothing while the hub counts no image build (`occupancy.counting_images`, as the read)
         or for a device not read."""
         found = self._found.get(device)
@@ -426,6 +434,7 @@ class Reads:
             work_mib=found.work_mib + disk_mib,
             image_mib=found.image_mib + disk_mib,
             image_memory_mib=found.image_memory_mib + memory_mib,
+            image_cpus=found.image_cpus + cpus,
         )
 
 
