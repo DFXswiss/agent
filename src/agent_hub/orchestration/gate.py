@@ -3,7 +3,7 @@
 The request pipeline calls `check` before a write runs (`agent_hub.http.pipeline`), so no handler can forget it. It
 concerns an orchestrator only (`holder.holder_of`: the hosted one, or a local agent whose session declares its name); a
 person, an agent without a name and an ordinary session are never held back. `GUARDED` names every write that acts on a
-task or a pull request the hub sees in the clear, `EXEMPT` every other write with such a path parameter and its reason;
+task or a pull request the hub sees in the clear, `EXEMPT` every other write that names one, with its reason;
 `tests/platform/hub/orchestration/test_gate.py` requires each route in one of them.
 
 A pull request's own lead decides; without one the lead of its task does. A write on a target another orchestrator leads
@@ -187,8 +187,22 @@ EXEMPT: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/sessions/{session}/orchestrator"): "a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS)",
     ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "a step of the person "
     "(agents.scope.ORCHESTRATOR_EXCEPTIONS)",
+    ("PUT", "/v1/vault/items/{id}/vm"): "the release of the user's vault item, not the task",
+    ("POST", "/v1/me/orchestration/leads"): "the lead itself, which `store` decides",
+    ("POST", "/v1/me/orchestration/watched"): "the list of the user's orchestrators, not the task",
+    ("POST", "/v1/orgs/{org}/milestones/{milestone}/tasks"): "the milestone's list, not the task",
+    (
+        "POST",
+        "/v1/orgs/{org}/pulls/ignores",
+    ): "the organization's list of what its pages leave out, not the pull request",
+    ("POST", "/v1/orgs/{org}/topics/{topic}/keys/start"): "the numbering of a topic, not the task",
+    ("POST", "/v1/workgroups/{wg}/pr-links/pulls"): "which pull request a link means, not an act on it",
+    ("POST", "/v1/workgroups/{wg}/mac-booking"): "the workgroup's Mac, not the task",
+    ("PUT", "/v1/workgroups/{wg}/mac-booking/holder"): "the workgroup's Mac, not the task",
+    ("POST", "/v1/workgroups/{wg}/pr-involvement"): "a record of what was done already, not an act",
 }
-"""The writes whose path names a task or a session and that no lead holds back, each with its reason."""
+"""The writes whose path or body names a task, a session or a pull request and that no lead holds back, each with its
+reason."""
 
 
 def check(

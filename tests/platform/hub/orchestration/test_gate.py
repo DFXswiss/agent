@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, get_args
 
 import pytest
+from pydantic import BaseModel
 
 from agent_hub.app import collect_routes, discovered_routers
 from agent_hub.crypto.ids import uuid7
@@ -18,24 +20,47 @@ from tests.platform.hub.orchestration.support import Caller, Crew, refusal
 TAG = "A" * 43
 NUMBER = 7
 TARGET_PARAMETER = re.compile(r"\{(task|session|number|tag|request)\}")
+TARGET_FIELDS = {"task_id", "task_ids", "session_id", "session_ids", "pull"}
 
 
-def served_writes() -> set[tuple[str, str]]:
-    """Every write a browser session or an agent may call."""
-    found = set()
+def body_models(annotation: Any, seen: frozenset[Any] = frozenset()) -> Iterator[type[BaseModel]]:
+    """The models of a body, with those of its fields."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel) and annotation not in seen:
+        yield annotation
+        for field in annotation.model_fields.values():
+            yield from body_models(field.annotation, seen | {annotation})
+    for part in get_args(annotation):
+        yield from body_models(part, seen)
+
+
+def names_target(route: Any) -> bool:
+    """Whether the path or a field of the body names a task, a session or a pull request."""
+    if TARGET_PARAMETER.search(str(route.path)):
+        return True
+    fields = [
+        set(model.model_fields)
+        for parameter in route.dependant.body_params
+        for model in body_models(parameter.field_info.annotation)
+    ]
+    return any(names & TARGET_FIELDS or {"repo", "number"} <= names for names in fields)
+
+
+def served_writes() -> dict[tuple[str, str], bool]:
+    """Every write a browser session or an agent may call, with whether it names a target."""
+    found = {}
     for route in collect_routes(discovered_routers()):
         spec = route_spec(route)
         if spec is not None and spec.auth in ("browser", "anon_or_browser"):
             methods = set(getattr(route, "methods", None) or ()) & set(WRITE_METHODS)
-            found |= {(method, str(getattr(route, "path", ""))) for method in methods}
+            found.update({(method, str(getattr(route, "path", ""))): names_target(route) for method in methods})
     return found
 
 
 def test_every_write_on_a_task_or_a_pull_request_is_guarded_or_names_its_reason() -> None:
     writes = served_writes()
-    named = {route for route in writes if TARGET_PARAMETER.search(route[1])}
+    named = {route for route, target in writes.items() if target}
     assert named <= set(GUARDED) | set(EXEMPT), named - set(GUARDED) - set(EXEMPT)
-    assert set(GUARDED) | set(EXEMPT) <= writes, (set(GUARDED) | set(EXEMPT)) - writes
+    assert set(GUARDED) | set(EXEMPT) <= set(writes), (set(GUARDED) | set(EXEMPT)) - set(writes)
     assert not set(GUARDED) & set(EXEMPT)
     assert all(EXEMPT.values())
 

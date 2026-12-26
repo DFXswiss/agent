@@ -23,6 +23,13 @@ from tests.platform.hub.orchestration.support import PATH, Crew, refusal
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 
+ADDRESSES = (
+    "/v1/me/orchestration",
+    "/v1/me/orchestration/claim",
+    "/v1/me/orchestration/leads",
+    "/v1/me/orchestration/watched",
+)
+"""The measured routes, by which `scripts/measure_response_time.py` finds this test."""
 VOLUME = f"""
 INSERT INTO hub.orchestrator_lead (user_id, target, repo, number, holder_name, since, until, way)
 SELECT {V7}, 'some/repo#' || n, 'some/repo', n, 'hosted', %(old)s, %(end)s, 'set' FROM generate_series(1, 200000) n;
@@ -48,6 +55,9 @@ def test_the_orchestrators_calls_stay_below_100_ms(
     for statement in VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
     quiet(migrated_db, "hub.orchestrator_lead", "hub.orchestrator_watch")
+    assert {
+        path.removesuffix(part) for path, part in zip(ADDRESSES, ("", "/claim", "/leads", "/watched"), strict=True)
+    } == {PATH}
     task, target = pull(crew.checkpoints, 7), {"repo": "DFXswiss/agent", "number": 7}
     assert crew.release.lead("set", {"task_id": task}, until=crew.later(days=1))[0] == 200
     timer = Timer(crew.hub.app.middleware_stack)
