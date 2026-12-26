@@ -319,7 +319,7 @@ def test_a_strained_device_is_judged_only_after_the_points_before() -> None:
     assert [(item.device_id, reason) for item, reason in judged.not_eligible] == [
         (STUDIO, "offline"),
         (ULTRA, "stale(31)"),
-        (FULL, "full"),
+        (FULL, "full(disk need_mib=20480 free_mib=0)"),
         (REFUSED, "refused"),
     ]
 

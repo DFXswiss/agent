@@ -25,20 +25,16 @@ a device of class M5 is moreover a candidate only for a workgroup of the organiz
 path that places work on a device - a session, a subagent, a move, a handed test run or CI check - takes its candidates
 here.
 
-Refusals for lack of capacity (KOR-14, ADR-049, ADR-819 section 5 point 7; a session the device ended `failed` with
-`capacity_exhausted`). Both rules hold until the device's next heartbeat after the refusal; then the device is judged
-from its report like every other device:
-
-- a device that refused any session at or after its last heartbeat counts with `vm_slots_free = 0` (and no ready pool
-  VM) until it reports
-  again (the stored capacity is older than the refusal; several starts in one heartbeat window, pool refill). A
-  (re)connect writes the heartbeat time without a capacity report, so until the first heartbeat after it a refusal
-  within the online window before the connect counts. A heartbeat measured before the refusal but received after it
-  still clears the rule (the refusal limit bounds that race); a heartbeat with unchanged capacity emits no capacity
-  signal, so a waiting attempt is then placed by the 15 s sweep;
-- `Candidate.refused`: such a refused session was one of the workgroup, so the device is no candidate for the
-  workgroup at all - its VMs of the workgroup were measured full. There is no last resort: when no other device is
-  eligible the session waits for the device's next report.
+Refusals for lack of capacity (KOR-14, ADR-049, ADR-819 section 5 point 7, ADR-2928; a session the device ended
+`failed` with `capacity_exhausted`): a device that refused a session of any workgroup at or after its last heartbeat is
+no candidate (`Candidate.refused`, and it counts with `vm_slots_free = 0` and no ready pool VM) until it reports again -
+the stored capacity is older than the refusal -, then it is judged from its report like every other device. The same for
+every workgroup, so a refusal never makes two devices differ by whose VM runs there (KONZEPT E-78). There is no last
+resort: when no other device is eligible the session waits for the device's next report. A (re)connect writes the
+heartbeat time without a capacity report, so until the first heartbeat after it a refusal within the online window
+before the connect counts. A heartbeat measured before the refusal but received after it still clears the rule (the
+refusal limit bounds that race); a heartbeat with unchanged capacity emits no capacity signal, so a waiting attempt is
+then placed by the 15 s sweep.
 
 Occupancy (ADR-1452, KONZEPT E-71 as changed on 2026-12-16): every candidate carries its active and reserved work
 units across every organization (`Candidate.occupancy`, `agent_hub.scheduler.occupancy.counts`, read after the
@@ -382,11 +378,8 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # (`placement_paused_at`, ADR-075 addenda 11 and 12)
         "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
         " AND d.placement_paused_at IS NULL,"
-        # a refusal for lack of capacity since the device's last report: of any workgroup, and of this one
+        # a refusal for lack of capacity since the device's last report, of any workgroup (ADR-2928)
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.state = 'failed'"
-        " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
-        " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %(secs)s) END),"
-        " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %(secs)s) END),"
         # the pending sessions: an index probe of `session_device_pending`, whose predicate these literals match
@@ -405,7 +398,7 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         " d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
         f" {runner_version.meets_sql('d')},"
-        # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
+        # the size and class of a new session VM there (its disk, `Candidate.new_disk_mib`)
         f" w.session_vm_cpus, {vm_size.class_sql('d')}"
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on
@@ -535,7 +528,7 @@ def candidates(
     by_free = free and not run
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
-    unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
+    unpaid = bool(found) and credit.exhausted(connection, found[0][8], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
     reserved = (
         _reservations(connection, [str(row[0]) for row in found], now, sessions=free, reads=reads)  # #1855
@@ -551,17 +544,18 @@ def candidates(
             online=bool(row[2]),
             capacity=_capacity(row[1], stale=bool(row[3])),
             vms=tuple(vms.get(str(row[0]), ())),
-            pending=int(row[5]),
-            refused=bool(row[4]),
-            keys=not row[6] or bool(row[7]),
-            org_only=bool(row[6]),
-            unpaid=unpaid and row[8] == "platform",
-            load=stored_load(row[10], row[11]),
+            pending=int(row[4]),
+            refused=bool(row[3]),
+            keys=not row[5] or bool(row[6]),
+            org_only=bool(row[5]),
+            unpaid=unpaid and row[7] == "platform",
+            load=stored_load(row[9], row[10]),
             start_failures=failed.get(str(row[0]), 0),
-            below_minimum=not row[12],
+            below_minimum=not row[11],
             cores=occupancy.cores(row[1]),
-            session_cpus=int(row[13] or 0),
-            session_disk_mib=_session_disk_mib(row[13], row[14]),
+            session_cpus=int(row[12] or 0),
+            session_disk_mib=_session_disk_mib(row[12], row[13]),
+            session_memory_mib=_session_memory_mib(row[12], row[13], row[1]),
             # its own workgroup's pending session VMs count in its placement itself (`pending_new`); a placed run is no
             # session placement, so it keeps them in its reservations (#1855: the disk is promised once)
             reserved=_reserved(reserved.get(str(row[0]), diskroom.NONE), wg_id, run=run),
@@ -572,7 +566,7 @@ def candidates(
     ]
     if not by_free:
         return placed
-    return [_with_free(item, row[15], row[14], on=True) for item, row in zip(placed, found, strict=True)]
+    return [_with_free(item, row[14], row[13], on=True) for item, row in zip(placed, found, strict=True)]
 
 
 def _with_free(item: Candidate, free_milli: Any, vm_class: Any, *, on: bool) -> Candidate:
@@ -608,6 +602,14 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
     if not cpus or vm_class not in vm_size.CLASSES:
         return 0
     return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
+
+
+def _session_memory_mib(cpus: Any, vm_class: Any, stored: Any) -> int:
+    """The RAM of a new session VM of `cpus` cores on a device of `vm_class` whose stored capacity is `stored`
+    (`vm_size.memory_mib` with its VM memory budget); 0 when either is unknown (`_session_disk_mib`)."""
+    if not cpus or vm_class not in vm_size.CLASSES:
+        return 0
+    return vm_size.memory_mib(int(cpus), str(vm_class), Capacity.of(stored).vm_memory_budget_mib or None)
 
 
 def _reservations(

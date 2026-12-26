@@ -1,4 +1,4 @@
-"""The session placement by the measured disk (#1855, contracts/changes/DISK-MEASURED.md; `Candidate.disk_fits`).
+"""The session placement by the measured disk (#1855, contracts/changes/DISK-MEASURED.md; `Candidate.new_disk_mib`).
 
 The review of #1855 at 89f8827: the placement gated every new VM with a fixed 20 GiB of free disk (`NEW_VM_DISK_MIB`)
 - too much for the last 15 GiB of a device, too little for a VM of 4 cores (60 GiB), and also for a session that takes a
@@ -105,23 +105,21 @@ def test_the_disk_strain_comes_from_the_measured_room(figures: dict[str, int], s
 
 def test_a_session_beside_a_live_vm_needs_the_disk_of_the_vm_it_may_cause() -> None:
     """#1855: the runner measures its VM's room and clones another when it is full, and the hub reserves that possible
-    VM for the placed session (`diskroom.RESERVED_SQL`). So a session beside the workgroup's running, stopped or pending
-    VM is placed only where that VM fits - also when another workgroup's pending VM was promised the room first (the
-    reverse order of review 1 at 0be2b9d: the container's last 15 GiB reserved for workgroup B, then workgroup A's
-    session beside its full running VM)."""
+    VM for the placed session (`diskroom.RESERVED_SQL`). So a session is placed only where that VM fits, whatever of
+    the workgroup is there - running, stopped, pending or nothing (ADR-2928) - and also when another workgroup's pending
+    VM was promised the room first."""
     from agent_hub.scheduler.core import RUNNING, STOPPED, Vm  # noqa: PLC0415 - only this test
 
     taken_by_b = Reserved(pending=(("b", 15 * GIB),))
-    for vms, pending in (((Vm("vm-a", RUNNING, 3),), 0), ((Vm("vm-a", STOPPED, 0),), 0), ((), 1)):
+    beside: tuple[tuple[tuple[Vm, ...], int], ...] = (
+        ((), 0),
+        ((), 1),
+        ((Vm("vm-a", RUNNING, 3),), 0),
+        ((Vm("vm-a", STOPPED, 0),), 0),
+    )
+    for vms, pending in beside:
         assert candidate(measured(15), vms=vms, pending=pending, reserved=taken_by_b).fit().level == 0
         assert candidate(measured(30), vms=vms, pending=pending, reserved=taken_by_b).fit().level > 0
-    # an older runner names the room of its VMs itself: a VM with room takes the session without new disk
-    one = {"sessions_per_vm": 2}
-    assert candidate(measured(15, **one), vms=(Vm("vm-a", RUNNING, 1),), reserved=taken_by_b).fit().level == 1
-    # a session pinned to its own VM (a resume) never causes a new VM
-    assert (
-        candidate(measured(15), vms=(Vm("vm-a", RUNNING, 3),), pinned_vm="vm-a", reserved=taken_by_b).fit().level == 1
-    )
 
 
 POOL_ONE = {"pool_ready": 1, "vm_pool_cpus": 1}
@@ -186,25 +184,12 @@ def test_a_work_start_s_yield_and_a_session_never_share_the_pool_vm() -> None:
     assert disk.judge(Capacity.of(measured(30, 15, **pool)), 15 * GIB, reserved=taken) != disk.LATER
 
 
-def test_the_restart_of_a_stopped_vm_is_promised_once() -> None:
-    """Review 2 of #1855 at bbb33c6: a stopped session VM is out of the measured growth, and its restart grows it again.
-    A session placed onto it or resumed on it (pinned) needs that VM's disk - never from the pool - unless an occupying
-    session's restart of it is reserved already (`Reserved.restarts`), and a work start judged meanwhile sees the
-    reserved restart: the stopped VM's disk is promised once."""
-    from agent_hub.scheduler.core import STOPPED, Vm  # noqa: PLC0415 - only this test
-
-    stopped = (Vm("vm-a", STOPPED, 0, 15 * GIB),)
-    for pinned in (None, "vm-a"):
-        assert candidate(measured(14), vms=stopped, pinned_vm=pinned).fit().level == 0
-        assert candidate(measured(14, **POOL_ONE), vms=stopped, pinned_vm=pinned).fit().level == 0  # never the pool
-        assert candidate(measured(15), vms=stopped, pinned_vm=pinned).fit().level == 2
-    # a VM of an older, larger disk restarts with its own disk
-    assert candidate(measured(15), vms=(Vm("vm-a", STOPPED, 0, 50 * GIB),), pinned_vm="vm-a").fit().level == 0
-    # its restart reserved for an occupying session already: a second session on it needs nothing more ...
+def test_the_restart_of_a_stopped_vm_is_reserved_for_every_other_placement() -> None:
+    """Review 2 of #1855 at bbb33c6: a stopped session VM is out of the measured growth, and its restart grows it again:
+    while an occupying session names it (`Reserved.restarts`), no other placement or work start is promised that disk."""
     held = Reserved(restarts=(("vm-a", 15 * GIB),))
-    assert candidate(measured(15), vms=stopped, pinned_vm="vm-a", reserved=held).fit().level == 2
-    # ... and no other placement or work start is promised that disk meanwhile
     assert candidate(measured(15), reserved=held).fit().level == 0
+    assert candidate(measured(30), reserved=held).fit().level > 0
     assert disk.judge(Capacity.of(measured(15)), 15 * GIB, reserved=held) == disk.LATER
 
 

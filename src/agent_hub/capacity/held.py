@@ -58,7 +58,7 @@ def disk_free_mib(capacity: Capacity, reserved: disk.Reserved) -> int | None:
         if any(key in figures for key in disk.MEASURED) or disk.ROOM not in figures:
             return None
         room = figures[disk.ROOM]
-    return max(room + figures.get(disk.RECLAIM, 0), 0)
+    return max(room + disk.reclaim_mib(figures), 0)
 
 
 def _gib(mib: int | None) -> str:
@@ -79,7 +79,7 @@ def held_back(
     measurement. `short` names the resources whose figure is below the need: the disk also whenever the hub's reason
     is `disk` (incomplete figures wait for the disk as well, `disk.judge_measured`). A `disk` wait whose free figure
     holds the need says that the figures are being measured again (`AGAIN`)."""
-    disk_need = disk.clone_mib(capacity, disk_mib)
+    disk_need = disk.start_mib(capacity.optional, disk.clone_mib(capacity, disk_mib))  # as `disk.judge` weighs it
     disk_free = disk_free_mib(capacity, reserved)
     memory_free = capacity.host_free_mib if "memory_free_mib" in capacity.optional else None
     cores = capacity.optional.get("cpus")

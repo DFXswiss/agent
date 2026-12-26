@@ -548,7 +548,8 @@ def ranked_device(
         need_disk = disk.clone_mib(candidate.capacity, disk.need_mib(cpus, vm_class))
         # its disk less every promise not yet measured holds no clone of this size now, or a heartbeat came between the
         # reads of its figures and of its reservations (`Reserved.measured`: judged by the next pass)
-        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS:
+        # the build of an image fills its disk: its whole size, never what an ordinary start is charged
+        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved, whole=True) != disk.FITS:
             return False
         budget = candidate.capacity.vm_memory_budget_mib
         used = sum(vm_size.memory_mib(held_cpus, vm_class, budget) for held_cpus in held)

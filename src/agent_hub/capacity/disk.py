@@ -50,7 +50,10 @@ from agent_hub.scheduler.diskroom import (
     binding_room_mib,
     complete,
     incomplete,
+    pool_mib,
+    reclaim_mib,
     reservations,
+    start_mib,
     volume_rooms,
 )
 from agent_hub.vm_size import disk_gib
@@ -83,7 +86,9 @@ __all__ = [
     "judge",
     "judge_measured",
     "need_mib",
+    "reclaim_mib",
     "reservations",
+    "start_mib",
     "volume_rooms",
 ]
 
@@ -103,6 +108,7 @@ def judge_measured(
     work: bool,
     reserved_container_mib: int = 0,
     reserved_work_mib: int = 0,
+    whole: bool = False,
 ) -> Fit | None:
     """`FITS` when the need (MiB, at least the clone base) fits every volume it lands on now - a work start with what
     it takes back by itself (`RECLAIM`: the ready pool entries and the stopped work VMs, which the runner drops first,
@@ -111,7 +117,10 @@ def judge_measured(
     hub's order of a `grant_yield`): they lie in the container, never on a legacy work volume, so that volume must hold
     the need without them - a tie of both rooms below the need (10 and 10 GiB, a pool of 15, a need of 15) waits; else
     `LATER`. `LATER` as well for incomplete figures (`incomplete`: a missing growth is never read as 0). None for a
-    device that reports none of the measured figures (`judge` then decides as before). Never `NEVER` from these figures
+    device that reports none of the measured figures (`judge` then decides as before). On a device judged by the
+    expected use of its disks (`diskroom.by_expected`, ADR-2928) the need is what a start is charged (`start_mib`), not
+    the size it could reach - `whole`: that size all the same, for a VM that fills its disk (the build of an image) -,
+    and nothing is counted as given back before it is. Never `NEVER` from these figures
     alone: what ends on a device frees its disk, so only `MAX` can say that a size never fits."""
     if any(key in figures for key in MEASURED) and not complete(figures):
         return LATER
@@ -123,13 +132,15 @@ def judge_measured(
     if (
         work
     ):  # what the start takes back by itself - a ready pool entry, a stopped work VM - lies on every volume it uses
-        reclaim = figures.get(RECLAIM, 0)
+        reclaim = reclaim_mib(figures)
         rooms = {volume: room + reclaim for volume, room in rooms.items()}
     if work:  # the work image's clone base never binds a session VM
         need = max(need, figures.get(BASE, 0))
+    if not whole:
+        need = start_mib(figures, need)
     if all(need <= room for room in rooms.values()):
         return FITS
-    after_yield = {**rooms, "container": rooms["container"] + figures.get(POOL, 0)}
+    after_yield = {**rooms, "container": rooms["container"] + pool_mib(figures)}
     if all(need <= room for room in after_yield.values()):
         return YIELD
     return LATER
@@ -148,14 +159,15 @@ def clone_mib(capacity: Capacity, need: int) -> int:
     return max(need, capacity.optional.get(BASE, 0))
 
 
-def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
+def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE, whole: bool = False) -> Fit:
     """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
     reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub
     granted on it since they were measured (`reservations`; a session VM's disk in the container alone). `LATER` while
     `reserved` was judged against other figures than `capacity` (`Reserved.measured`: a heartbeat between the reads of
     the figures and of the reservations, with the switch `central_images`), and while `reserved` holds an image build's
     promise (`Reserved.image_mib`) beside a capacity without measured disk figures, so neither the legacy room nor its
-    absence admits without that promise: the next judgement reads both again."""
+    absence admits without that promise: the next judgement reads both again. `whole` as for `judge_measured`; whether
+    a size could ever fit (`NEVER`) is always asked for the whole size."""
     figures = capacity.optional
     if not reserved.measured(figures):
         return LATER
@@ -168,6 +180,7 @@ def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
         work=True,
         reserved_container_mib=reserved.container_mib,
         reserved_work_mib=reserved.work_mib,
+        whole=whole,
     )
     if measured is not None:
         return measured

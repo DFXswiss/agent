@@ -378,7 +378,7 @@ def test_the_refusing_device_has_no_free_slot_until_its_next_heartbeat(desk: Des
     waits = decide(desk)
     assert waits == NoPlacement("capacity_exhausted")
     assert isinstance(waits, NoPlacement)
-    assert waits.detail == f"not_eligible={device.id}:full,{desk.scene.other_device.id}:offline"
+    assert waits.detail == f"not_eligible={device.id}:full(slots),{desk.scene.other_device.id}:offline"
     other_wg = desk.scene.draft.default_wg
     desk.execute(
         "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT %s, device_id, assigned_seq"
