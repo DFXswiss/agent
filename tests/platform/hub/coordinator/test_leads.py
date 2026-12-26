@@ -24,6 +24,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _another,
     _checks,
     _driver,
+    _helper,
     _jobs,
     _now,
     _off,
@@ -207,26 +208,69 @@ def test_a_test_run_of_the_quick_checks_still_holds_review_1(ops: Ops) -> None:
     assert (older["order"]["kind"], older["wait_reason"]) == ("quick_checks", "quick_running")
 
 
+@pytest.mark.parametrize("profile", ["development", "review"])
+def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: Ops, profile: str) -> None:
+    """DFXswiss/agent#2666 and #2757 on 2026-12-26: a development subagent for a change of its own held every pull
+    request of the task (`work_running`, then `review_running`), and so did its test run. It holds none before its first
+    push and then only the pull request it wrote; a review whose pull request the hub cannot tell holds each one."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    helper = _helper(ops, session, now - timedelta(minutes=1), profile=profile)
+    ops.desk.execute(
+        "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+        *(session, helper),
+    )
+    _test_run(ops, helper, now)
+    _sweep(ops, now)
+    newest = _driver(ops, task)
+    if profile == "review":
+        assert (newest["order"], newest["wait_reason"]) == (None, "work_running")
+        return
+    assert (newest["number"], newest["order"]["kind"]) == (NUMBER + 1, "quick_checks")
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=1))
+    assert _driver(ops, task)["order"]["kind"] == "review_1"  # red on the old state: `review_running`
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), now + timedelta(minutes=1))
+        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work()
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), now + timedelta(minutes=3))
+    assert store.work_on(found, store.key_of(REPO, NUMBER)).busy_since is not None
+    assert store.work_on(found, store.key_of(REPO, NUMBER + 1)).busy_since is None
+
+
 def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
     now = datetime(2026, 12, 26, 12, tzinfo=UTC)
-    main, helper, reviewer = UUID(int=1), UUID(int=2), UUID(int=3)
+    main, writer, reviewer, fresh = UUID(int=1), UUID(int=2), UUID(int=3), UUID(int=4)
 
     def at(minute: int) -> datetime:
         return now + timedelta(minutes=minute)
 
-    written = [
+    subagents = {
+        writer: store.Subagent(at(1), runs=True, reviews=False),
+        reviewer: store.Subagent(at(8), runs=True, reviews=True),
+        fresh: store.Subagent(at(8), runs=True, reviews=False),
+    }
+    touches = [
         store.Touch(main, "o/r#1", at(1)),
-        store.Touch(helper, "o/r#2", at(2)),
+        store.Touch(writer, "o/r#2", at(2)),
         store.Touch(main, "o/r#3", at(5)),
     ]
-    assert store.worked_on(written, main, at(4)) == "o/r#1"
-    assert store.worked_on(written, main, at(6)) == "o/r#3"
-    assert store.worked_on(written, helper, None) == "o/r#2"
-    assert store.worked_on(written, main, at(0)) is None
-    assert store.worked_on(written, reviewer, None) is None  # it wrote nothing: the hub cannot tell
-    given = [*written, store.Touch(main, "o/r#1", at(7), job=True)]
-    assert store.worked_on(given, main, at(8)) == "o/r#1"
-    assert store.worked_on(given, reviewer, None) == "o/r#1"  # the subagent of the task's newest job
+    written = store.Touches(touches, subagents)
+    assert written.on(main, at(4)) == "o/r#1"
+    assert written.on(main, at(6)) == "o/r#3"
+    assert written.on(writer, None) == "o/r#2"
+    assert written.on(main, at(0)) is None
+    assert written.on(reviewer, None) is None  # it wrote nothing: the hub cannot tell
+    assert written.on(fresh, None) == store.ELSEWHERE  # no review and no push: no head of the task
+    jobs = [store.Touch(main, "o/r#1", at(7), job=True), store.Touch(main, "o/r#3", at(9), job=True)]
+    given = store.Touches([*touches, *jobs], subagents)
+    assert given.on(main, at(8)) == "o/r#1"
+    assert given.on(reviewer, None) == "o/r#1"  # the job it was started for, not a later one
 
 
 def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> None:

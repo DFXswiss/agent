@@ -694,7 +694,8 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     def worked() -> None:
         """Every operation of the task ended just now, and each one is tied to the pull request pushed last."""
         with transaction(pool) as connection:
-            work = store.work_of(connection, task_id, store.key_of(REPO, 1000 + OPERATIONS), datetime.now(UTC))
+            working = store.working_of(connection, task_id, datetime.now(UTC))
+        work = store.work_on(working, store.key_of(REPO, 1000 + OPERATIONS))
         assert work.operated_at is not None
 
     def pulls() -> None:
@@ -709,7 +710,7 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
             ("leading", leading, unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),
-            ("work_of", worked, unchanged),
+            ("working_of and work_on", worked, unchanged),
             ("the task's pull request (_PULL, one task alone)", pulls, unchanged),
         )
     )

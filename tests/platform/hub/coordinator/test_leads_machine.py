@@ -72,9 +72,9 @@ def test_the_first_job_of_a_head_waits_for_the_task_s_own_work() -> None:
 
 
 def test_a_subagent_of_another_pull_request_holds_no_job() -> None:
-    """The owner's order of 2026-12-26 (`store.work_of`): neither the first job nor the first review waits for it, and a
-    review run that ended without a result is ordered again while it runs."""
-    elsewhere = led(helpers_read=True, helper_busy_since=NOW + MINUTE, helper_elsewhere=True)
+    """The owner's order of 2026-12-26 (`store.work_on` names no such subagent): neither the first job nor the first
+    review waits, and a review run that ended without a result is ordered again."""
+    elsewhere = led(helpers_read=True, helper_busy_since=None)
     quick = step(elsewhere, State())
     assert order_of(quick).kind == "quick_checks"
     review = step(elsewhere, delivered(quick), 2 * MINUTE)

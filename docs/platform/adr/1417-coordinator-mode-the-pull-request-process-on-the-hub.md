@@ -560,10 +560,12 @@ When that session stopped before its first push, no job came, and the early-stop
 The owner's order of 2026-12-26: only work that can still change a head holds back its review, work for another pull request of the task never does.
 On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 waited `work_running` behind test runs of two other pull requests of their task, because the store asked for any operation of the task.
 
-- While the hub leads, an operation and a running subagent count for one pull request alone (`store.work_of`): for the first job, for the end of the quick checks, for a review beside a running one and for a review run that ended without a result.
+- While the hub leads, an operation and a running subagent count for one pull request alone (`store.work_on`): for the first job, for the end of the quick checks, for a review beside a running one and for a review run that ended without a result.
 - The parameters of an operation are sealed for the hub and a `test.run` names neither repository, branch nor commit in the clear.
-  So it belongs to the pull request its session worked on last when it started: the one whose head the session wrote (`created`, `adopted`, `pushed`, `rebased` or `resolved_conflicts` of `hub.core_pull_task`), or whose job the hub delivered to it, whichever is newer (`store.worked_on`).
-  A subagent that did neither works on the job the hub gave the task, when that job is the task's newest turn to a pull request.
+  So it belongs to the pull request its session worked on last when it started: the one whose head the session wrote (`created`, `adopted`, `pushed`, `rebased` or `resolved_conflicts` of `hub.core_pull_task`), or whose job the hub delivered to it, whichever is newer (`store.Touches`).
+  A subagent with the profile `review` that did neither works on the job that was the task's newest turn to a pull request when it was created.
+- Any other subagent that did neither holds no pull request, and neither do its operations but a push that runs: only its first push makes a head, and from then on it holds that one.
+  On that day a development subagent for the follow-up of a merged pull request kept DFXswiss/agent#2666 and #2757 on `review_running`, although no review of them ran.
 - Work the hub can tie to no pull request holds each one of the task as before, at most `FIX_WAIT`.
 - One case stays: a session that pushed one pull request and then tests uncommitted work of another one holds the first until it pushes the other, gets a job of it or `FIX_WAIT` passed.
 
