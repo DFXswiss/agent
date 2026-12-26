@@ -125,7 +125,9 @@ SUMMARY: LiteralString = (
     " c.open - coalesce(x.open, 0), c.draft - coalesce(x.draft, 0), c.conflict - coalesce(x.conflict, 0),"
     " c.red - coalesce(x.red, 0), c.merge_ready - coalesce(x.merge_ready, 0), c.superseded - coalesce(x.superseded, 0),"
     " c.release - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0)"
-    " FROM listed r LEFT JOIN x ON x.repo_id = r.id CROSS JOIN LATERAL (SELECT " + COUNT_COLUMNS + " FROM hub.core_pull p"
+    " FROM listed r LEFT JOIN x ON x.repo_id = r.id CROSS JOIN LATERAL (SELECT "
+    + COUNT_COLUMNS
+    + " FROM hub.core_pull p"
     " WHERE p.repo_id = r.id AND p.state = 'open') c"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
