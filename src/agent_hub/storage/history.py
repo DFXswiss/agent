@@ -1144,6 +1144,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the same per device and token file; the samples are in operator_sample and row_history"
             " (subscriptions.steps, 20261224091001_subscription_step)",
         ),
+        "subscription_newest": (
+            "3c",
+            "the figures of an owner's newest sample of a record from its time on, replaced only by a sample that is"
+            " not older; the samples are in subscription_sample and row_history (subscriptions.steps,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "3c",
+            "the same per device, token file and whether the sample read it; the samples are in operator_sample and"
+            " row_history (subscriptions.steps, 20261224221700_subscription_newest)",
+        ),
         "runner_usage_entity": (
             "3c",
             "a session's or work VM's first and last measured 5-minute bucket and its person, widened only by the"
@@ -1331,6 +1342,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
             " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait)",
+        ),
+        "audit_piece_window": (
+            "additive",
+            "an accepted piece only adds its position; ended_at and written_at are set once, with the audit row that"
+            " names every position; the trigger audit_piece_window_kept refuses every other change and every delete"
+            " (ADR-063 section 1, amendment of 2026-12-25, agent_hub.audit.pieces)",
         ),
         "review_claim": (
             "kept",

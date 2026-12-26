@@ -90,6 +90,8 @@ places and their reasons are listed there.
     How many rows wait and since when, `GET /v1/orgs/{org}/audit/verify` answers in `reads_waiting`.
 - Topic: Write audit
   - Rule: Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1).
+    The accepted pieces of an object (`.../chunks/{index}`) are one `request.write` per window that names the object, how many pieces, which positions and which came again; the commit writes it, else a sweep after 300 s, and until then the positions are committed in `audit_piece_window`.
+    A refused piece is a row of its own with the object and its position (`piece`; ADR-063 §1, amendment of 2026-12-25).
 - Topic: Rate limits
   - Rule: Anonymous endpoints: 30/min per source (an IPv4 address or an IPv6 /64 network; also the key of the failed-signature limit and of the recovery limit); recovery as in `04-crypto.md` §5.5;
     password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17);
@@ -929,7 +931,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 
 - Endpoint: `POST /v1/tasks`
   - Right: wg:write
-  - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`;
+  - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`, the session waiting (`requested`, `device_id` and `estimate_ms` null) until the scheduler's worker places it right after the answer (§4.6.1, ADR-2431 decision 9 as amended);
     `model_id` (KONZEPT E-65, ADR-641 §1): the task's model, stored as `task.model_id` (also for a captured task, for its first start), a model the catalog allows for some access kind (`400 params_invalid` at `/model_id`; null is no model ID: `400 request_invalid`;
     a device without the feature `task.model` refuses nothing: the task's sessions go only to a device that announced it, else it waits `device_outdated`, §4.6.2, ADR-641 §2 as amended 2026-12-12), and a repetition names the same (`409 id_conflict`);
     without it the owner's default applies - else, while the feature `task_handling` is on, the organization's role model of the task's handling (§4.15a, ADR-1012 §4), and a repetition without `model_id` matches that stored role model; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7; `409 no_device` is no longer answered).
@@ -1052,7 +1054,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{ct}` (one sealed chunk of a file attached to a prompt, 29 B – 1 MiB + 28 B, `04-crypto.md` §4.14; index 0–31; the body may use the 4 MiB batch limit) → `{replayed}` (ADR-109 §3): the first chunk creates the object (`uploading`) for the workgroup and the caller, another workgroup or user under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
     Quota (`413 quota_exceeded`, `detail.quota {scope:"org",limit,used}`): `AGENT_HUB_ATTACHMENT_ORG_BYTES` for every attachment of the organisation (serialised per organisation); the index bound and the chunk size keep one object within the sealed size of a 32 MiB file.
-    Audit: the generic `request.write` (ADR-063 §1)
+    Audit: one `request.write` that names every accepted position of the upload, a `request.refused` with its position per refused chunk (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/workgroups/{wg}/attachments/{object}/commit` **(new, ATT-01)**
   - Right: task:write
   - Request → Response: `{chunks,size,digest}` → `{completed_at,replayed}`: the caller's upload of the workgroup (`404 not_found` for another workgroup or none, `403 forbidden` for another uploader) becomes `complete` when `chunks` is the number of stored chunks with the indexes `0..chunks-1`,
@@ -1531,9 +1533,13 @@ records carry a ref (`operation` or `session`; none for `needs_decision/merge`, 
    own `CK` for the device in one `POST /v1/orgs/{org}/log` batch (admins only – in a private org the single member is the admin – and only if the org has platform access, ADR-026).
    If no candidate exists or the user is no admin, the task is created anyway and waits (`no_device` / `platform_access_required`, §4.6.2) with the follow-up in the task view.
 2. Browser: `POST /v1/tasks` with `task.meta` (title derived per `06-web.md` §4.2) and `prompt` events.
-3. Hub (one transaction): checks, stores events, creates `task(scheduling)` and `session(requested)`, runs the
-   scheduler, sets `session.device_id`, `estimate_ms`, task `starting`, writes audit; after commit: NOTIFY,
-   WebSocket hint `session.start` to the device, SSE frames to browsers.
+3. Hub, request (one transaction): checks, stores events, creates `task(scheduling)` and `session(requested)`
+   waiting without a device (`scheduler.core.AFTER_ANSWER`), records `sessions.waiting {wg_id}`, writes audit and
+   answers the session as waiting (`device_id` and `estimate_ms` null); after commit: NOTIFY, SSE frames to browsers.
+   Hub, scheduler worker right after the answer (ADR-2431 decision 9 as amended): places the waiting session in a
+   transaction of its own, sets `session.device_id`, `estimate_ms`, task `starting` (or the reason it waits, §4.6.2),
+   writes audit; after commit: WebSocket hint `session.start` to the device, SSE frames to browsers.
+   When the hub process ends before the worker ran, the job `scheduler.reschedule` places it within 15 s.
 4. Runner: reconciles (`GET /v1/device/state`), starts the session (`05-runner.md` §6), pushes transitions.
 5. Acceptance metric: `first_working_at − task.created_at` (both hub clock; `first_working_at` = hub receive
    time of the `working` transition) **< 10 s** (`07-testing.md` §5.3).
@@ -1917,7 +1923,9 @@ The prompt is routed to the main session.
 Main session `idle` → device delivers it; `suspended` → device
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
-main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
+main session (depth 0, same task) waiting, and the scheduler's worker places it right after the answer (ADR-2431
+decision 9 as amended; only a follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its
+placement on the move's target in the request, ADR-631 §4), **on any device of the workgroup** - except while a move
 releases the session: its mark is open, or it is `stopping` with
 `device_short` and no person asked to stop it (`session.control` `stop`).
 Then the prompt is
@@ -3344,7 +3352,8 @@ Each row of `shared` also carries `address` (ADR-1892 §6c, `subscription_addres
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage |
 | `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead][&cursor]][&variant=general\|fable]` → `{at,general,fable,history_page?}`,
 with `variant` the other one null (SUB-VARIANT),
-with a course `history_page:{next,counted,total,restarted}`: where the step tables hold the span the course comes in pages of subscriptions summed by the hub, `history` the course of the `counted` subscriptions of the pages so far, `next` the `cursor` of the next page (null: complete; SUB-COURSE-PAGED, ADR-2469),
+with a course `history_page:{next,counted,total,restarted,prepared}`: the course comes in pages of subscriptions summed by the hub, `history` the course of the `counted` subscriptions of the pages so far, `next` the `cursor` of the next page (null: complete; SUB-COURSE-PAGED, ADR-2469),
+`prepared` false while the hub still prepares the course of older measurements (SUB-COURSE-PREPARED, ADR-2721: the hub reads prepared rows only, in steps of 300, 1800, 7200 and 21600 seconds; a span they do not hold as asked is answered on the nearest one they hold, which `history` names),
 each
 `{subscriptions:[{key,source,category,provider,verdict,measured_at,by_file,unreadable,state,release,figure:{free_percent,usable,at}\|null,factors:[{window,used_percent,resets_at,free,reset,binds}],uncounted:[{window,used_percent,resets_at}],entry?,program?:{need}}],orders:{least_free:[{key,rank}],usable_again:[{key,rank}]},sections:[{category,…totals,groups:[{provider,…totals}]}],preview:{from,to,x,lines:[{category,provider,values,milestones:[{mark,at}]\|null,held:[{reason,count}]}]},ahead:{…as
 preview}\|null,history:{since,until,step,x,lines:[{category,provider,values}]}\|null}`, totals `{headline:{free_percent,accounts,measured_at}\|null,unreadable,counted,view_only,unverifiable,usable,next_release,subscriptions:[{key,free_percent,left}]}`: the figures of "My subscriptions", computed by the hub once (SUB-SUMMARY, ADR-091 §3b–3d as of 2026-12-04);
@@ -3367,7 +3376,8 @@ totals per category and per category and provider: the headline is the mean of t
 the rank of every subscription in the orders of "Sort by" of the full list `/subscriptions/all` (until ADR-796 "Sorted by" of "My subscriptions") that follow a figure (`orders`, 2026-12-04, `[{key,rank}]` in the order of the ranks, equal values one rank, which the client orders by name: `least_free` by the figure ascending, none last;
 `usable_again` usable now first, then by the time it is usable again, an unknown time after them, none last; "alphabetical" is the client's, the names are sealed);
 the preview of the next 7 days without further use with the times of 50, 75 and 100 % and per line the subscriptions that do not recover without an action (`held`, per reason `blocked` or `unknown_release`: they count at now and leave the line just after it; ADR-091 §3d as of 2026-12-12);
-with `since` (required for it), `until` (default now, at most 92 days) and `step` (at least 300 seconds, at most 400 steps) the course per line and step (ADR-091 §3c, from the samples of `subscription_sample` and `operator_sample`, 90 days: each step at its end, now for the step that holds now;
+with `since` (required for it), `until` (default now, at most 92 days) and `step` (at least 300 seconds, at most 400 steps) the course per line and step
+(ADR-091 §3c, 90 days, from the rows the hub prepares with each sample, never from a sample in the request - `subscription_step` and `operator_step`, after the newest sample `subscription_newest` and `operator_newest`, ADR-2721: each step at its end, now for the step that holds now;
 a step without a measurement of the line in it or at most 30 minutes before its end is null, and so is a step that starts after the hub's now), and with the course `ahead` (seconds, at most 92 days) `ahead`: the preview again, as long as the chart's range (the page reads the range and one step more with `ahead=R`, ADR-091 §3d; null without `ahead`).
 Each item of `held` also names its subscriptions in `subscriptions`, their keys as `subscriptions[].key` names them, in the order of the list, and `count` is their number; an older hub sends no `subscriptions`.
 Beside `at` the answer carries `owner_requests {count, subscriptions}`, once for both variants: the keys of the subscriptions that ask the caller to act, as `subscriptions[].key` names them, in the order of the rows, and their number (`summary.owner_keys`).
@@ -3948,7 +3958,7 @@ row a reader does not see.
   - Also in the response since ADR-063 §6: `proof` and `anchor` (see the notes below).
   - Also in the response since the ADR-063 §3 amendment of 2026-12-18: `reads_waiting {waiting, more, oldest_at}`, the first rows of reads that are committed in `hub.audit_read_wait` but not yet in the chain (`agent_hub.audit.readwait.status`); they are no part of `head`, `unverified` or `state` until appended.
     Since the amendment of 2026-12-19 the count includes the read log's `audit.repeat` rows that wait there.
-    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`), the one write route whose rows wait there.
+    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`), and since the ADR-063 amendment of 2026-12-25 those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`); no other write route's rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
@@ -5392,6 +5402,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `review2_task_models:{<task_id>:{<preferred>:<model>}}` (ADR-1882 second amendment of 2026-12-23) – per task of the device's sessions none of whose accesses can start a preferred Review 2 model in effect, the base's `review2_model` the hub decided for the task's pull requests; `github.get_pull_request` of a session of the task names it as `review2_model`.
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
+    A booking a member cancelled while it waited for its box is no longer listed: the runner books no box for it, and a box it already handed to the holder before the cancel reached it stays until its minimum period passed and is charged at the Mac hour as a Mac of no booking (`12-billing.md` §4).
     `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
@@ -5600,7 +5611,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -5613,7 +5625,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12; a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -6319,7 +6332,11 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{wrap}`
   - Effect: as `POST /v1/device/wraps`
 - `item_kind`: `runtime`
-  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?,booking_id?}` (`booking_id`: only on an item of a dedicated Mac held for a workgroup's booking, from `billing.api` 4, ADR-1106)
+  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?,names_booking?,booking_id?}`
+    - `names_booking` (from `billing.api` 4, ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md): only `true` and only with `vm_kind` `mac`; it marks every Mac item the runner metered under `billing.api` 4, so the item names its booking or belongs to none.
+    - `booking_id` (from `billing.api` 4): only with `vm_kind` `mac` and `names_booking`; the workgroup's booking whose Mac the item measures.
+    - Both are absent from an older runner and from an item metered before the runner read `billing.api` 4, and never null; either on an item of another kind, and a `booking_id` without `names_booking`, is refused `request_invalid`.
+    - A marked item is covered only by the booking it names, an unmarked one is matched by workgroup and device (`12-billing.md` §4).
   - Effect: runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7);
     at most one hour per item: `to - from` ≤ 1 h (the runner sends a longer gap in pieces), a longer interval is refused `request_invalid` (ADR-1010 §4: it bounds the hour rows of `hub.cost_hour` one item writes)
 - `item_kind`: `operator_quota`

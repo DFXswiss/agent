@@ -1,0 +1,108 @@
+# ADR-2721: Read the course of the subscriptions from prepared rows only
+
+Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 (option A for the two open points of V11), reversible by the owner.
+Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 and 4 and [ADR-091](091-subscriptions-at-a-glance.md) §3c; builds on the step tables of #2448 and their backfill of #2458.
+
+- [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
+- Deviates from DESIGN.md: no
+- Summary: Every value of the course of `GET /v1/me/subscriptions/summary` comes from a row written with the sample, never from a sample read in the request: the step rows, and after the newest sample of a subscription the stretches of its figure in `hub.subscription_newest` and `hub.operator_newest`.
+  A span the kept steps do not hold is answered on the one they hold, and `history` names it.
+  At its start the hub reads once what the summary reads, before it lends a connection.
+  After a restart of the database under a running hub one thread finds the broken connections and opens new ones, one at a time and without the warm-up; a single request then stays within 100 ms, some of six at once do not.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner's rule (ADR-1191): every request of the Agent API and every statement within 100 ms, each single one; a raised limit, a timeout or an error response never excuses an overrun.
+After #2469 two points of the summary stayed open ([V11](../hub-call-inventory/V11.md)).
+
+The first: some requests still read samples and computed figures from them.
+These were the step that holds now, every step after a subscription's newest sample, the steps before a change of the record's owner, a span off the kept grid or older than its length keeps, and every span while the backfill was not done.
+So a value of the course had two sources, and a span of 90 days before the backfill read every sample of it.
+
+The second: after a restart of the database with a cold disk cache single requests took up to 203 ms.
+Statements outside the course waited as well: a read of `hub.org` of four pages took 130.0 and 166.9 ms.
+Neither the page size nor autovacuum caused it; the first reads of a server that just started wait for its disk.
+
+## Decision
+
+1. **One source per value.**
+   The figure of a subscription at a time is that of its newest sample before it.
+   A step that ends no later than the newest sample has its step row (`hub.subscription_step`, `hub.operator_step`).
+   Every later step, the one that holds now included, takes the figure of the newest sample's row at the step's time.
+   No request reads a sample for the course, and no other code computes a value of it.
+2. **The newest sample's row.**
+   A figure changes after its sample only at times the sample itself names: the resets of its windows and the releases of its states.
+   So the write path stores it once as the stretches between them (`steps.stretches`): `starts`, `general` and `fable`, per record and owner in `hub.subscription_newest`, and per device, token file and whether the sample read it in `hub.operator_newest`.
+   The figures are those of `summary.sample_free`, the function the step rows use.
+3. **A late sample.**
+   It writes the steps it is the newest sample before, and the newest row only when no later one is stored.
+   A row takes only a sample that is not older than the one it holds, so the order of arrival changes nothing.
+   A sample never read that replaced a read one of its bucket takes the file's newest read row back to the read sample before it.
+4. **A former owner.**
+   Step rows and newest rows are kept per owner.
+   An own record counts the caller's samples alone: a step before the first of them is null.
+   Before, the newest sample before the span counted whoever owned the record then, so the same step had a value or none depending on the span asked for.
+5. **A shared subscription.**
+   It counts the samples of every owner, per step the newest one.
+   From the former owner's newest sample on its figure counts until the new owner's first sample, so a change of owner leaves no gap.
+6. **The span.**
+   The hub answers on the kept step lengths of 300, 1800, 7200 and 21600 s: the longest one no longer than the step asked for that still keeps the start, else the shortest that keeps it, with the ends rounded outwards.
+   `history` names the `since`, `until` and `step` it holds.
+   Every span of the web and the agent tool lies on that grid and is answered as asked.
+   A step cut by the end of the span is answered whole.
+   No span is refused that was answered before.
+7. **The backfill.**
+   The job `subscriptions.fill_steps` writes the newest rows of the samples kept before, after the steps: one sample per transaction, found by one probe of an index, backwards through the pairs of record and owner and then of device and token file, with a cursor moved in the same transaction.
+   A transaction locks the row of one pair alone, so it never waits in a circle with a write that stores several samples.
+   Its commit does not wait for the disk (`synchronous_commit` off for that transaction only), and neither does one of `subscriptions.fill_usage_hours`, whose commits took up to 103.8 ms: a crash of the database forgets such a step as a whole, and the job does it again.
+   It begins right after the hub's start.
+   Until it is done a value may be missing, and the answer says so: `history_page.prepared` is false, the web and the agent tool name the course incomplete, and the card "Model availability" draws no past.
+   The request never falls back to the samples.
+8. **The hub's start.**
+   While the served pool opens its lanes it runs the summary's reads once, on the first connection it opens, for both lanes together and before any connection is lent (`pool.Rehearsed`, `subscriptions.rehearsal`).
+   It reads for at most 100 persons with a live browser session, and 10 sessions of each, what a request without a course reads, then the prepared rows of every subscription and token file in the four lengths, in small statements of their own.
+   It ends after 10 seconds at the latest.
+   An error of it is logged and never keeps the hub from opening.
+9. **A restart of the database under a running hub.**
+   One thread opens every connection of both lanes (`agent_hub.db.opener`), at the hub's start and as long as it serves.
+   It watches the sockets: when the server closes one, the pool checks its idle connections at once, before a borrower meets a broken one.
+   While the database does not answer it tries one connection every 20 ms; then it opens the others one after the other, 30 ms apart, or without a pause while a borrower waits.
+   A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up and without a rehearsal.
+   One that replaces a connection of the pool's highest age (an hour) is warmed as at the start.
+   The number of connections stays at 10 per lane: the pool still decides how many there are and asks for each.
+   The thread uses the public interface of psycopg_pool alone (`connection_class`, `kwargs`, `num_workers`, `check`, `get_stats`); the two private names the hub's pool needs stay in `HubPool`.
+   psycopg_pool is pinned to 3.3.4 in the extras `hub` and `platform-test`, and `tests/platform/hub/db/test_opener.py` fails when the installed version is another one.
+   The pool checks a connection itself before it lends it and gives a broken one back at once (`HubPool.getconn`).
+   psycopg_pool's own check pauses the borrower one second after the first broken connection and twice as long after each further one, so the first borrower after a restart got no connection within 10 seconds, also before this change.
+
+Rejected:
+
+- Writing the steps after the newest sample by a job: a row per subscription and step for every subscription nobody measures any more, and a value that is late by the job's interval.
+- A table of the samples' figures at now, renewed by a job: a second source for the value of the current step.
+- `pg_prewarm`: it reads whole tables of any size, needs an extension on every database and does not cover the catalog pages the statements need.
+- Refusing a span off the grid: clients asked for such spans and got an answer.
+- The rehearsal after every restart of the database with the borrowers waiting for it: the first request took 330 to 366 ms instead of 148 to 199 ms, 12 of 360 requests went over 100 ms instead of 11, and the wait may last up to 10 seconds.
+- The rehearsal beside the requests after such a restart: as many requests over 100 ms as without it (11 of 360) and a slower first one (244 to 322 ms instead of 148 to 199 ms) on one core.
+  Both were measured before the thread of decision 9.
+- The warm-up of every connection before it is lent after such a restart: 87 to 158 ms of the first request on one core; with the thread of decision 9 and the warm-up 10 of 640 requests went over 100 ms, without it none.
+- psycopg_pool's own opening: it pauses 1, 2, 4 seconds and so on after an attempt that failed, so the first request after 8 seconds of downtime took 5.4 to 6.7 seconds.
+- Always a pause between two openings, also while a borrower waits: with six requests at once after a cold restart 19 of 72 went over 100 ms on four cores instead of 11; on one core the slowest was lower (193 ms instead of 289 ms), and more went over (31 of 48 instead of 27).
+
+## Consequences
+
+- An own record with a former owner has no value before the caller's first sample, where a value of the former owner stood for some spans.
+- A subscription keeps one row more per owner, a token file at most two per device.
+- After a restart of the database under a running hub a single request took at most 65 ms on one core and 58 ms on four ([F-PR2721](../hub-call-inventory/F-PR2721.md)).
+- Of six requests at once right after such a restart with an empty disk cache some still go over 100 ms: 11 of 72 on four cores, at most 138 ms.
+  Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
+  That is a remaining violation of ADR-1191; this decision does not excuse it.
+- A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
+  The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.
+  That too is a remaining violation of ADR-1191 and keeps V11 open; the disk is repaired in a task of its own, and until 2027-01-24 the red run `hub/models: subscriptions` is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)), by the owner's decision of 2026-12-26.
+- A request that comes while the database is down waits for it.
+- A database host that vanishes without closing its connections shows no sign on the sockets: a request on such a connection waits for the network, and an attempt to connect up to 10 seconds, as before.
+- An update of psycopg_pool is a change of its own: both pins, and the tests that name what the hub relies on.
+- What the rehearsal does not reach within its 10 seconds, and the rows of a person without a live session, the first request reads from the disk.
+- The course needs no switch: the prepared rows are the only way it is read.
