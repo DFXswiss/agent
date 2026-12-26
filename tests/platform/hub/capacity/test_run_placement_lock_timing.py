@@ -112,9 +112,7 @@ def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_
             f"PLACED RUN under a held audit lock, first write log row, {name}: slowest {max(found) * 1000:.1f} ms at"
             f" the hub, every call ms {[round(value * 1000, 1) for value in found]}"
         )
-    for name, found in figures.items():
-        assert len(found) == TRIES, name
-        assert max(found) < BOUND, (name, found)
+    assert all(len(found) == TRIES and max(found) < BOUND for found in figures.values()), figures
     assert waited == TRIES * len(figures)  # every one of them stored its row instead of waiting for the lock
     readwait.chain_all(hub.pool)
     with hub.pool.connection() as connection:
