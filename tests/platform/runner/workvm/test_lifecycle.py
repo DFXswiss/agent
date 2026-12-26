@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.store.pool import open_pool
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import records
@@ -27,7 +28,7 @@ from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import POOL_PROBE_ID, RUN_OUTPUT_LIMIT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
-from .kit import CHILD, ORG, SESSION, TASK, TASK_B, FakeLima, World, session
+from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, FakeLima, World, session
 
 
 @pytest.fixture
@@ -349,6 +350,12 @@ def test_a_base_is_not_deleted_between_its_creation_and_the_clone(world: World) 
     assert "wp-t-wbase-0000" in world.instances
 
 
+async def register_the_next_image(db: Any) -> None:
+    """What a build writes to the store: the next image is ready, the one before is retired."""
+    await records.set_image(db, "wp-t-wimg-next", "ready", START + timedelta(minutes=1))
+    await records.set_image(db, "wp-t-wimg-1", "retired", START)
+
+
 def test_a_start_whose_image_was_retired_meanwhile_is_made_from_the_new_one(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -362,14 +369,11 @@ def test_a_start_whose_image_was_retired_meanwhile_is_made_from_the_new_one(
                 raise WorkVmError("workvm_image_missing", image)
             return await base_for(slot, image)
 
-        async def ready(_db: Any) -> str | None:
-            return "wp-t-wimg-next"
-
         availability = vms._availability
 
         async def before() -> tuple[str | None, str | None]:
             found = await availability()
-            monkeypatch.setattr(records, "ready_image", ready)  # the next image is registered right after the read
+            await register_the_next_image(vms.deps.db)  # right after the read
             return found
 
         monkeypatch.setattr(vms, "_availability", before)
@@ -418,20 +422,25 @@ def test_a_cancelled_start_keeps_the_bases_of_its_slot_until_its_clone_ended(
     assert world.run(body) == (True, True)
 
 
-def replace_the_image(monkeypatch: pytest.MonkeyPatch, *, always: bool = False) -> list[str]:
-    """The next image is registered while the first clone runs, which fails half done (every clone with `always`);
-    the sources of the clones."""
+def replace_the_image(world: World, monkeypatch: pytest.MonkeyPatch, *, always: bool = False) -> list[str]:
+    """The next image is registered in the store while the first clone runs, over a connection of its own as the build
+    does, and that clone fails half done (every clone with `always`); the sources of the clones."""
     sources: list[str] = []
     clone = FakeLima.clone
 
-    async def ready(_db: Any) -> str | None:
-        return "wp-t-wimg-next"
+    async def register() -> None:
+        db = await open_pool(world.dsn)
+        try:
+            await register_the_next_image(db)
+        finally:
+            await db.close()
 
     def overtaken(self: FakeLima, source: str, name: str, *, sets: Sequence[str] = ()) -> None:
         sources.append(source)
         clone(self, source, name, sets=sets)
+        if len(sources) == 1:
+            asyncio.run(register())  # in the thread of the `limactl` call, while the start waits for it
         if always or len(sources) == 1:
-            monkeypatch.setattr(records, "ready_image", ready)
             raise LimaError("lima_failed", "clone", returncode=1)
 
     monkeypatch.setattr(FakeLima, "clone", overtaken)
@@ -441,7 +450,7 @@ def replace_the_image(monkeypatch: pytest.MonkeyPatch, *, always: bool = False) 
 def test_a_start_whose_image_is_replaced_during_its_clone_is_made_from_the_new_one(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sources = replace_the_image(monkeypatch)
+    sources = replace_the_image(world, monkeypatch)
     world.bases["wp-t-wimg-1"] = 100  # larger than the VM's booked disk; the new image's base is not
 
     async def body(vms: WorkVms) -> WorkVm | None:
@@ -470,7 +479,7 @@ def test_a_failed_clone_is_made_again_only_once_and_only_from_a_new_image(
         sources = list[str]()
         world.fail.add("clone")
     else:
-        sources = replace_the_image(monkeypatch, always=True)
+        sources = replace_the_image(world, monkeypatch, always=True)
     if case == "cannot be deleted":
         world.fail.add("delete")
 
@@ -491,7 +500,7 @@ def test_a_pool_entry_whose_image_is_replaced_is_left_to_the_next_refill(
         created = await vms.request(session(), {"cpus": 4})
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None
-        sources = replace_the_image(monkeypatch)
+        sources = replace_the_image(world, monkeypatch)
         with pytest.raises(LimaError):
             await vms._clone_and_start(dataclasses.replace(vm, id=POOL_PROBE_ID, lima_name="wp-t-wvm-pool"))
         return sources
