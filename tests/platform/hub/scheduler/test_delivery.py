@@ -1,0 +1,281 @@
+"""U-HUB-scheduler (delivery): the hub measures how long prompts wait for their delivery on each device; a device whose
+runner is delayed takes no new work while another device can, and the hub's textfile names the wait for the alarm
+(`agent_hub.scheduler.delivery`, `agent_hub.scheduler.core.judge` reason `delayed(<n>)`)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import timedelta
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from agent_hub.capacity import room, starts
+from agent_hub.scheduler import delivery, health, jobs, load
+from agent_hub.scheduler.core import Candidate, Placement, choose
+from agent_hub.scheduler.reschedule import reschedule
+from agent_hub.storage import textfile
+from agent_hub.workplace import store as workplace
+from tests.platform.hub.device.support import org_device_scene
+from tests.platform.hub.failover.test_watchdog import child_of, placed_on, waiting_with_a_prompt
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
+from tests.platform.hub.tasks.support import Desk
+
+LATE = delivery.DELAYED_THRESHOLD
+READY = ("vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
+
+
+def late(device_id: str, waiting: int = LATE, *, load: int = 10, start_failures: int = 0) -> Candidate:
+    """An idle-looking device (a low score) on which `waiting` prompts wait too long."""
+    return replace(dev(device_id, load=load, start_failures=start_failures), prompts_waiting=waiting)
+
+
+@pytest.fixture(autouse=True)
+def forget() -> Iterator[None]:
+    """The measurement lives in the hub process: no test sees another one's."""
+    delivery.STATE.keep(None)
+    yield
+    delivery.STATE.keep(None)
+
+
+# --- the decision (pure) ---
+
+
+def test_a_delayed_device_takes_no_new_session_while_another_can() -> None:
+    """2026-12-26: the device with the saturated runner looks free (its machine is), so the score would choose it."""
+    found = choose([late(A), dev(B, load=60)], now=NOW)
+    assert isinstance(found, Placement)
+    assert found.device_id == B
+    assert f"{A}:delayed({LATE})" in found.detail
+
+
+def test_a_device_with_fewer_late_prompts_still_takes_work() -> None:
+    """One or two sessions whose agent hangs are no delay of the runner."""
+    found = choose([late(A, LATE - 1), dev(B, load=60)], now=NOW)
+    assert isinstance(found, Placement)
+    assert found.device_id == A
+    assert "delayed" not in found.detail
+
+
+def test_a_delayed_device_is_still_used_when_every_other_one_is_delayed_or_full() -> None:
+    every = choose([late(A), late(B, LATE + 5, load=60)], now=NOW)
+    assert isinstance(every, Placement)
+    assert every.device_id == A
+    only = choose([late(A), dev(B, host_free=0)], now=NOW)
+    assert isinstance(only, Placement)
+    assert only.device_id == A
+
+
+def test_a_failing_device_never_makes_a_delayed_one_the_better_choice_and_the_other_way_round() -> None:
+    """Point 8 comes before point 9: of a failing and a delayed device the delayed one takes the work, and a third one
+    that is neither takes it from both, each named with its reason."""
+    failing = dev(B, load=5, start_failures=health.FAILING_THRESHOLD)
+    two = choose([late(A), failing], now=NOW)
+    assert isinstance(two, Placement)
+    assert two.device_id == A
+    three = choose([late(A), failing, dev(C, load=90)], now=NOW)
+    assert isinstance(three, Placement)
+    assert three.device_id == C
+    assert f"{A}:delayed({LATE})" in three.detail
+    assert f"{B}:failing({health.FAILING_THRESHOLD})" in three.detail
+
+
+def test_moves_children_test_runs_and_work_vms_skip_a_delayed_device_too() -> None:
+    found = [late(A), dev(B, load=60)]
+    assert [item.device_id for item, _fit in room.eligible(found, NOW)] == [B]
+    assert [item.device_id for item in starts._run_ranked(found, NOW)] == [B]
+    assert [item.device_id for item in workplace.ranked(found, NOW)] == [B]
+
+
+# --- the measurement in the process ---
+
+
+def test_a_measurement_counts_for_three_intervals_and_then_says_nothing() -> None:
+    delivery.STATE.keep(delivery.Measured(NOW, {A: delivery.Waits(4, 278.0)}))
+    assert delivery.STATE.counts(NOW + timedelta(seconds=delivery.FRESH_SECONDS)) == {A: 4}
+    assert delivery.STATE.counts(NOW + timedelta(seconds=delivery.FRESH_SECONDS + 1)) == {}
+    delivery.STATE.keep(None)
+    assert delivery.STATE.counts(NOW) == {}
+
+
+def test_the_textfile_names_the_late_prompts_per_device() -> None:
+    found = delivery.lines({B: delivery.Waits(4, 278.5), A: delivery.Waits(1, 12.0)})
+    assert [line for line in found if not line.startswith("#")] == [
+        f'agent_hub_device_prompts_waiting{{device="{A}"}} 1',
+        f'agent_hub_device_prompts_waiting{{device="{B}"}} 4',
+        f'agent_hub_device_prompt_wait_seconds{{device="{A}"}} 12.0',
+        f'agent_hub_device_prompt_wait_seconds{{device="{B}"}} 278.5',
+    ]
+    assert not [line for line in delivery.lines({}) if not line.startswith("#")]
+
+
+# --- the measurement from the rows (hub database) ---
+
+
+@pytest.fixture
+def two(world: World) -> Desk:
+    desk = Desk(org_device_scene(world))
+    online(desk)
+    return desk
+
+
+def online(desk: Desk) -> None:
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+
+
+def measured(desk: Desk) -> dict[str, delivery.Waits]:
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        return delivery.measure(connection, now, load.online_after(now, 30))
+
+
+def pass_time(desk: Desk, seconds: float) -> None:
+    desk.hub.clock.advance(seconds)
+    online(desk)
+
+
+def ready(desk: Desk) -> tuple[str, str, Actor]:
+    """A new task whose main session is ready and waits for its first prompt; its task, session and device."""
+    task, session = desk.started()
+    device: Actor = placed_on(desk, session)
+    desk.walk(session, *READY, device=device)
+    return task, session, device
+
+
+def test_a_ready_session_without_its_first_prompt_waits(two: Desk) -> None:
+    """The case of 2026-12-26: ready, and the first prompt came after 4 minutes 38 seconds."""
+    _task, session, device = ready(two)
+    pass_time(two, delivery.SLOW_SECONDS)
+    assert measured(two) == {}
+    pass_time(two, 268)
+    assert measured(two) == {device.id: delivery.Waits(1, 278.0)}
+    two.transition(session, "working", device=device)
+    assert measured(two) == {}
+
+
+def test_a_follow_up_to_an_idle_session_waits_from_its_arrival(two: Desk) -> None:
+    _task, session, _prompt = waiting_with_a_prompt(two, "idle")
+    device = placed_on(two, session)
+    pass_time(two, 60)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    two.transition(session, "working", device=device)
+    two.transition(session, "idle", device=device)
+    pass_time(two, 60)
+    assert measured(two) == {}  # delivered: the idle session has nothing to wait for
+
+
+def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
+    """A prompt during a turn waits for its end, one of a suspended session for its VM, one of a session without credit
+    for the credit, and one of a session held back for a move for the move."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", device=device)
+    pass_time(two, 1)
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 60)
+    assert measured(two) == {}
+    two.transition(session, "idle", "credit_exhausted", device=device)
+    pass_time(two, 60)
+    assert measured(two) == {}
+    two.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", session)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}  # from the end of the turn, not from the arrival
+    two.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = 4096 WHERE id = %s",
+        two.hub.clock(),
+        device.id,
+        session,
+    )
+    assert measured(two) == {}
+    two.execute(
+        "UPDATE hub.session SET release_requested_at = NULL, release_target = NULL, release_cut = NULL,"
+        " release_need_mib = NULL WHERE id = %s",
+        session,
+    )
+    two.transition(session, "suspended", device=device)
+    pass_time(two, 60)
+    assert measured(two) == {}
+
+
+def test_a_session_started_without_a_prompt_waits_at_its_terminal_for_the_person(two: Desk) -> None:
+    writer = two.scene.writer
+    task = new_id()
+    meta = two.scene.wg_event(writer, "task.meta", task=task, scope_id=two.wg, wg=two.wg)
+    body = {"task_id": task, "wg_id": two.wg, "events": [meta], "start": True}
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    session = response.json()["session"]["session_id"]
+    device = placed_on(two, session)
+    two.walk(session, *READY, device=device)
+    pass_time(two, 600)
+    assert measured(two) == {}
+    assert two.prompt(writer, task).json()["session_id"] == session
+    pass_time(two, 30)
+    assert measured(two) == {device.id: delivery.Waits(1, 30.0)}
+
+
+def test_a_child_waits_for_its_first_instruction_but_not_while_it_rests(two: Desk) -> None:
+    _task, main = two.started()
+    device = placed_on(two, main)
+    two.walk(main, *READY, "working", device=device)
+    child = child_of(two, main)
+    two.execute("UPDATE hub.session SET state = 'agent_starting' WHERE id = %s", child)
+    two.transition(child, "prompt_delivering", device=device)
+    pass_time(two, 45)
+    assert measured(two) == {device.id: delivery.Waits(1, 45.0)}
+    two.walk(child, "working", "idle", device=device)
+    pass_time(two, 45)
+    assert measured(two) == {}
+
+
+def test_only_connected_devices_and_live_starts_count(two: Desk) -> None:
+    """The prompt of a session on a disconnected device waits for the device, an interrupted one for its failover."""
+    _task, session, device = ready(two)
+    pass_time(two, 60)
+    assert set(measured(two)) == {device.id}
+    two.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", two.hub.clock(), session)
+    assert measured(two) == {}
+    two.execute("UPDATE hub.session SET interrupted_at = NULL WHERE id = %s", session)
+    two.offline(device)
+    assert measured(two) == {}
+
+
+def test_the_job_measures_and_the_placement_and_the_textfile_read_it(
+    two: Desk, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`LATE` sessions of one device wait for their first prompt: the pass of the job finds them, a new session goes to
+    the other device although this one holds less work, and the written textfile names both figures. Once the prompts
+    are delivered the next pass gives the device work again."""
+    context = two.hub.app.state.hub
+    waiting = [ready(two) for _ in range(LATE)]
+    device = waiting[0][2]
+    other = two.scene.other_device if device.id == two.scene.device.id else two.scene.device
+    two.execute("UPDATE hub.session SET device_id = %s", device.id)
+    pass_time(two, 60)
+    assert jobs.measure_delivery(context) == 1
+    with two.hub.pool.connection() as connection:
+        found = {item.device_id: item for item in load.candidates(connection, two.wg, two.hub.clock(), 30)}
+        written = textfile.write(connection, tmp_path, two.hub.clock().timestamp()).read_text(encoding="utf-8")
+    assert (found[device.id].prompts_waiting, found[other.id].prompts_waiting) == (LATE, 0)
+    assert f'agent_hub_device_prompts_waiting{{device="{device.id}"}} {LATE}' in written.splitlines()
+    assert f'agent_hub_device_prompt_wait_seconds{{device="{device.id}"}} 60.0' in written.splitlines()
+    caplog.set_level(logging.INFO)
+    _task, session = two.started()
+    reschedule(context, [UUID(two.wg)])
+    assert two.session(session)["device_id"] == other.id
+    assert f"{device.id}:delayed({LATE})" in caplog.text
+    for _waiting, ended, _device in waiting:
+        two.transition(ended, "working", device=device)
+    assert jobs.measure_delivery(context) == 0
+    assert delivery.STATE.counts(two.hub.clock()) == {}
+
+
+def test_the_job_is_registered() -> None:
+    [found] = [job for job in jobs.JOBS if job.name == "scheduler.delivery"]
+    assert found.interval_seconds == delivery.INTERVAL_SECONDS
+    assert delivery.FRESH_SECONDS == 3 * delivery.INTERVAL_SECONDS
