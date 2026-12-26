@@ -141,6 +141,8 @@ DETAIL_KEYS = frozenset(
         "generations_fit",
         "confirmation_id",
         "expires_at",
+        "run_id",
+        "request",
     }
 )
 INTERNAL_ERROR = "unavailable"

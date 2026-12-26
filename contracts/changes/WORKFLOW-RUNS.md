@@ -8,6 +8,7 @@ There is no switch.
 An older client never names a new route.
 An older hub answers `404 not_found` on them, and the agent tool passes that on.
 Every refusal uses an existing code; a `409 conflict` names its `detail.reason`, and with `run_active` also `run_id` or `request`, what holds the slot of the branch.
+`common.json#/$defs/error` gains these two keys of `detail` and the new values of `detail.reason`, each described there; `403 forbidden` names the missing right as `org_admin` or `wg_write`.
 
 ## Endpoints (`api/INDEX.json`, owner `WORKFLOW-RUNS`)
 

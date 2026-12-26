@@ -98,7 +98,8 @@ def test_a_writer_of_a_task_of_the_pull_request_starts_on_its_branch(estate: Est
 
 def test_an_admin_of_the_organization_needs_no_workgroup_of_the_pull_request(estate: Estate) -> None:
     estate.pull(7)
-    estate.desk.execute("UPDATE hub.core_pull_task SET number = 8")
+    for table in ("core_pull", "gh_pull"):  # the link stays at 7, so no task is linked to 8
+        estate.desk.execute(f"UPDATE hub.{table} SET number = 8")
     assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 403
     assert estate.start(estate.scene.admin, "visual-update.yml", "feature", repo=APP)[0] == 200
 

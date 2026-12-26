@@ -87,7 +87,7 @@ def test_a_target_that_changed_since_the_request_is_not_sent(estate: Estate) -> 
     estate.rerun(admin, run)
     estate.start(admin, branch="main")
     estate.run(file="test.yml", status="queued")  # a person started a suite on develop meanwhile
-    estate.run(ident=run, attempt=2)  # and re-ran the run, which failed again
+    estate.run(ident=run, attempt=2, branch="staging")  # and re-ran the run, which failed again
     assert estate.sweep(sender(estate, provider)) == {"refused": 2, "sent": 1}
     assert estate.stored() == [("refused", "run_active"), ("refused", "run_changed"), ("sent", None)]
     estate.pull(7)
