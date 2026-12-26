@@ -242,6 +242,24 @@ def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
     world.run(body)
 
 
+def test_a_deletion_the_workspace_did_not_take_is_not_saved(world: World) -> None:
+    """The session brought a change back, so its file differs from the mirror: the merge keeps it when the VM deletes it
+    afterwards, and the deletion is in no workspace."""
+
+    async def body(vms: WorkVms) -> None:
+        world.workspace = FILES | {"out/a.txt": b"pushed", "out/b.txt": b"b"}
+        vm = await worked(world, vms)
+        for pack in ({"a.txt": b"changed", "b.txt": b"b"}, {"b.txt": b"b"}):
+            world.helper.pack = pack_tar(pack, executable=[])
+            world.workspace = {"a.txt": b"changed", "b.txt": b"b"}
+            await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
+        assert vms.baselines[vm.id].gone == set()
+        _pack(FILES | {"out/b.txt": b"b"})(world)
+        assert await vms._unsaved(vm) == "deleted_files"
+
+    world.run(body)
+
+
 def test_a_deletion_brought_back_is_saved_and_the_same_file_written_again_is_not(world: World) -> None:
     out = {"keep.txt": b"k", "old.txt": b"o"}
 
@@ -624,7 +642,8 @@ def _write(root: Path, path: str) -> Path:
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     """A work VM's file system right after its task volume was opened, with what installs and services write later."""
-    for start in (unsaved.CGROUPS, "/run/systemd/transient", "/usr/lib/systemd/system", "/usr/local/lib", "/var/spool"):
+    starts = ("/run/systemd/transient", "/run/user", "/usr/lib/systemd/system", "/usr/local/lib", "/var/spool")
+    for start in (unsaved.CGROUPS, *starts):
         (tmp_path / start[1:]).mkdir(parents=True)
     _write(tmp_path, "etc/systemd/system/image.service")
     _write(tmp_path, "etc/cron.daily/image")
@@ -637,6 +656,9 @@ def tree(tmp_path: Path) -> Path:
         *("root/.cache/repo/.git/config", "root/.cargo/registry/x", "root/.bashrc", "root/.bash_history"),
         *("root/.config/tool/settings", "root/.local/bin/tool", "home/lima/.npm/x", "tmp/node-compile-cache/x"),
         *("var/lib/docker/overlay2/a/.git/config", "var/lib/docker/volumes/metadata.db", "var/log/syslog"),
+        *("run/systemd/transient/session-5.scope", "run/user/606/systemd/units/x", "root/.pub-cache/hosted/x/.git/x"),
+        *("run/systemd/system/netplan-ovs-cleanup.service", "root/go/pkg/mod/x/x.go", "root/go/pkg/sumdb/x"),
+        "run/systemd/system/systemd-networkd-wait-online.service.d/10-netplan.conf",
     ):
         _write(tmp_path, left_out)
     return tmp_path
@@ -682,10 +704,18 @@ def test_the_first_look_finds_what_may_still_write_and_what_no_pack_names(tree: 
     for unit in (
         *("etc/systemd/system/mine.service", "usr/lib/systemd/system/postgresql.service", "etc/cron.d/mine"),
         *("etc/crontab", "etc/init.d/mine", "var/spool/cron/crontabs/root", "etc/systemd/user/mine.timer"),
+        *("run/systemd/system/mine.service", "run/systemd/transient/run-r1.scope"),
+        *("run/systemd/transient/run-r1.timer", "run/systemd/transient/session-c1.scope"),
+        "run/user/0/systemd/transient/run-r1.service",
     ):
         written = _write(tree, unit)
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", unit
         written.unlink()
+    for linked in ("etc/systemd/system/multi-user.target.wants/cron.service", "etc/cron.d/linked"):
+        (tree / linked).parent.mkdir(parents=True, exist_ok=True)
+        (tree / linked).symlink_to("/usr/bin/tool")
+        assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", linked
+        (tree / linked).unlink()
     for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope"):
         cgroup = tree / unsaved.CGROUPS[1:] / running
         cgroup.mkdir(parents=True)
@@ -722,7 +752,8 @@ def test_the_looks_start_only_where_every_image_has_a_directory() -> None:
     argv = unsaved.first_argv()
     assert argv[:5] == ["sudo", "-n", "env", "LC_ALL=C", "find"]
     assert argv[5 : argv.index("-ignore_readdir_race")] == [
-        *("/sys/fs/cgroup", "/run/systemd", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool", "/workspace"),
+        *("/sys/fs/cgroup", "/run/systemd", "/run/user", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool"),
+        "/workspace",
     ]
     assert unsaved.outside_argv()[5:7] == ["/", "-ignore_readdir_race"]
     assert unsaved.cause_of(b"") is None

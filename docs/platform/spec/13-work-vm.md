@@ -1063,7 +1063,8 @@ machine-id at first boot (cloud-init new instance-id).
     Exempt are dependencies and caches a tool makes anew (`REMADE`, for example `node_modules`) and mirrored files that
     still have their content; only the execute bit of such a file is not compared.
 
-  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, also one started through `su -` or
+  `systemd-run`, a container, a service or cron table
   the task made or installed (whether it runs or not), or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the last mirror, a last mirror of only a part of the workspace, a missing
   or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
   file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).

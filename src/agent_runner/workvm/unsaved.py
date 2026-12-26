@@ -4,10 +4,11 @@ as a stopped VM until `decisions.idle.workvm_keep_stopped_s` passed.
 
 The looks run while the VM still runs, right before it is stopped (`WorkVms._unsaved`), together at most `LOOK_SECONDS`:
 
-- what still runs or could write after the looks, also while the VM shuts down, and what `workvm_sync` cannot bring
-  back (`first_argv`): a job, a process a job left in the background, a container, a service or cron table the task made
-  or installed; a `.git` below `/workspace` - also in a git-ignored directory -, whose commits may be nowhere else; a
-  name there the helper does not take and would leave out without a word.
+- what still runs or could write after the looks, also while the VM shuts down, and what `workvm_sync` cannot bring back
+  (`first_argv`): a job, a process a job left in the background or moved out of its own unit (`su -`, `systemd-run`), a
+  container, a service or cron table the task made or installed; a `.git` below `/workspace` - also in a git-ignored
+  directory -, whose commits may be nowhere else; a name there the helper does not take and would leave out without a
+  word.
 - outside `/workspace` (`outside_argv`): any file written since the task volume was first opened - a clone in `/root`, a
   report in `/tmp`, a volume or a stopped container of Docker - and any `.git`. Left out is only what is named here: the
   trees of the system and of its package managers (`INSTALLED`), the state of its services (`SYSTEM_TREES`) and the
@@ -64,7 +65,9 @@ HOME = "/(root|home/[^/]+)"
 HOME_CACHES = (
     HOME
     + r"/\.(bun|cache|cargo|deno|docker|dotnet|gem|gnupg|gradle|java|m2|mypy_cache|npm|nvm|oh-my-zsh|pki|pnpm-store"
-    r"|pyenv|rbenv|rustup|sdkman|ssh|yarn)"
+    r"|pub-cache|pyenv|rbenv|rustup|sdkman|ssh|yarn)|"
+    + HOME
+    + r"/go/pkg/(mod|sumdb)"
 )
 """Not entered: what tools fetch or build there again, with the repositories some of them install themselves from."""
 HOME_FILES = (
@@ -80,7 +83,9 @@ REMADE = (
 """Names of what a tool makes anew from the workspace: dependencies and caches. Not here: names people also give their
 results, such as `build`, `dist` and `coverage`."""
 CGROUPS = "/sys/fs/cgroup"
-OWN_UNITS = ("lima-*", "sshd-vsock*", "workvm-*")
+OWN_UNITS = ("lima-*", "sshd-vsock*", "workvm-*", "netplan-*", "*-netplan.conf")
+SSH_SESSIONS = "session-[0-9]*.scope"
+"""The scopes of the runner's own SSH connections. A session `su -` opens in a job is `session-c<n>.scope`."""
 ODD_NAME = "*[^] -[^-~]*"
 """In the C locale: a name with any byte but printable ASCII, or with a backslash. The names the helper refuses are
 among them; `find` knows no test for exactly those."""
@@ -154,19 +159,22 @@ def _any(test: str, patterns: Sequence[str]) -> list[str]:
 def first_argv() -> list[str]:
     """Prints the first sign of something that may still write, the first `.git` or the first odd name below
     `/workspace` (`cause_of`); nothing without one. systemd removes the cgroup of a job with its last process, so it
-    also shows what a job left in the background (`KillMode=process` of its unit). A service or cron table counts when
-    the task made or installed it (`MARK`), whether it runs or not: it may write while the VM shuts down. The units
-    Lima and the image write at a start (`OWN_UNITS`) do not. `find` takes an option only after the paths, and fails
-    for a path that does not exist: these are in every image."""
+    also shows what a job left in the background (`KillMode=process` of its unit). What runs outside that unit -
+    after `su -`, `systemd-run`, also as a scope, a timer or a unit of a user - is a transient unit of systemd, which
+    ends with its last process too. A service or cron table, also a link to one, counts when the task made or
+    installed it (`MARK`), whether it runs or not: it may write while the VM shuts down. The units Lima, netplan and
+    the image write at a start (`OWN_UNITS`) do not. `find` takes an option only after the paths, and fails for a
+    path that does not exist: these are in every image."""
     running = (f"{CGROUPS}/*/workvm-job-*.service", f"{CGROUPS}/*/docker-*.scope", f"{CGROUPS}/*/libpod-*.scope")
     made = (
         *("/etc/cron*", "/etc/init.d/*", "/etc/rc.*", "/etc/systemd/*", "/usr/lib/systemd/*"),
-        *("/usr/local/lib/systemd/*", "/var/spool/cron/*"),
+        *("/usr/local/lib/systemd/*", "/var/spool/cron/*", "/run/systemd/system/*"),
     )
     return [
-        *(*_FIND, CGROUPS, "/run/systemd", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool", "/workspace"),
-        *("-ignore_readdir_race", "(", *_any("-path", (*running, "/run/systemd/transient/*.service"))),
-        *("-o", *_any("-path", made), "-type", "f", "-cnewer", MARK, "!", *_any("-name", OWN_UNITS)),
+        *(*_FIND, CGROUPS, "/run/systemd", "/run/user", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool"),
+        *("/workspace", "-ignore_readdir_race", "(", *_any("-path", (*running, "/run/user/*/systemd/transient/*"))),
+        *("-o", "-path", "/run/systemd/transient/*", "!", "-name", SSH_SESSIONS),
+        *("-o", *_any("-path", made), *_any("-type", ("f", "l")), "-cnewer", MARK, "!", *_any("-name", OWN_UNITS)),
         *("-o", "-path", "/workspace/*", "-name", ".git"),
         *("-o", "-path", "/workspace/*", "!", "-path", "*/node_modules/*", "-name", ODD_NAME, ")", "-print", "-quit"),
     ]
