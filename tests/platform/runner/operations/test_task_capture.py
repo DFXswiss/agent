@@ -105,6 +105,7 @@ def test_the_text_and_the_entry_fit_the_description(rig: Rig, entry: dict[str, A
         meta = kit_.hub.requests[-1]["task_capture"]["new"]["meta_event"]
         key = scope_key("wg", WG, meta["header"]["epoch"])
         opened = parse_json(open_event(key, meta, b64u_decode(device_keys().sig_public)))
+        assert isinstance(opened, dict)
         assert opened["description"] == "x" * room + rules.entry_line(entry)
         assert len(opened["description"]) == min(4096, 4000 + len(rules.entry_line(entry)))
         kit_.hub.decider = None

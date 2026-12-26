@@ -254,7 +254,7 @@ def test_a_target_the_owner_may_not_read_is_answered_without_its_id(ops: Ops, re
 def test_a_target_of_another_workgroup_the_owner_reads_is_named(ops: Ops, repo: str) -> None:
     """The answer and its repetition name the task; a member who does not read its workgroup gets no ID."""
     _asking, session = ops.session()
-    theirs = ops.scene.new_task(wg=_second_wg(ops, ops.scene.writer))
+    theirs = ops.scene.new_task(wg=_second_wg(ops.desk, ops.scene.writer))
     _assigned(ops, repo, RUN, theirs)
     body, _new, answer = _capture(ops, session)
     assert answer == _accepted(_task(theirs), existing=True)

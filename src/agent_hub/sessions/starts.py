@@ -23,7 +23,8 @@ and the pins of a person (a pinned task is listed first).
   them from the sessions it took; only a cut read asks the database for them (one statement more).
 - The creator of a task: a task a session captured with `person.request` or `task.capture`
   (`task.request_operation_id`, `agent_hub.tasks.requests`) was created by that session for the person it acts for,
-  the task's owner - `kind` `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
+  the task's owner - `kind` `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as
+  `session`. Every other task's
   creator is the author of its first `task.meta` a user or an agent wrote in the task's workgroup (by the hub's
   receipt order of that scope, `scope_seq`; `author_kind` `user` or `agent`, a device's is skipped - the rule of the
   clients' task owner): a person (`kind` `user`) or an agent account of a person (`kind` `agent`, a row of
