@@ -4627,8 +4627,11 @@ German addresses the person as "du" and says "Session".
   - "Move to the organization" moves it without the password being typed again (`moveKasToOrg`).
     The browser opens it with the user's `CK` and seals the same body again under the organization's newest key epoch, with the same record ID and the version + 1 (`POST /v1/orgs/{org}/kas/move`).
   - The targets are the organizations the user is an active admin of (`kasMoveTargets`).
-    The only team organization is preselected and no choice is shown.
-    Among several team organizations the choice "Organization" - one radio per organization in the shared searchable `Picker` (`ui/lists/Picker.tsx`, at most `PICKER_LIMIT` rows, a search field beyond that, "Search organizations") - starts with none chosen, and "Move to the organization" waits for the choice.
+    Only a team organization the user joined by its own act is preselected (not by `admit`, ADR-060, and not waiting for the person's confirmation, ADR-082 section 9.1; the agent tool's rule).
+    None is preselected while the log of any organization of the user, a private one too, is missing or blocked: that log may hold the revocation of the agent that joined the target.
+    When it is the only target no choice is shown.
+    Any other organization stays an explicit choice.
+    Among several team organizations the user joined itself the choice "Organization" - one radio per organization in the shared searchable `Picker` (`ui/lists/Picker.tsx`, at most `PICKER_LIMIT` rows, a search field beyond that, "Search organizations") - starts with none chosen, and "Move to the organization" waits for the choice.
     The names of every target are read (the profiles of all of them, as the task dashboard names all organizations, `useDirectories`), not only of the rows shown, so the search reaches each target.
     A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
     A chosen organization that stops being a target before "Move to the organization" (a refreshed membership) is no fallback to the preselected one: the choice is shown again with none chosen, and the move waits for a new choice.
