@@ -281,7 +281,8 @@ that ended are asked again for up to
 `ENDING_KEEP_S`. A report that fails changes no check and no status. Every status of a check - `agent/<name>` and the
 aggregate `agent/ci`, in each setting of `statuses` - links to that page (`target`); once the runner answered that it
 takes no reports (`unknown_op`), to the task, since the page would stay empty. The status of an invalid definition
-(step 3, no checks) links to the task.
+(step 3, no checks) links to the task. These links carry the organization's current unique name (ADR-2813), which the
+runner hands over with the schedule of every tick (`org_name`, `CiConfig.link`); a link already posted stays valid.
 
 **The runner's link** (`_call`): every call of the runner is answered within `RUNNER_ANSWER_S` (5 s), `capacity`,
 `check` and `pull` within `RUNNER_SLOW_ANSWER_S` (30 s, `SLOW_OPS`); a call without an answer by then counts as a
@@ -366,7 +367,7 @@ from agent_runner.ci.definition import (
 from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused, LinkTimeout
 from agent_runner.ci.migrations import MigrationGate
-from agent_runner.ci.repos import CiConfig, Repository
+from agent_runner.ci.repos import CiConfig, OrgName, Repository, org_name_of
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import quota
@@ -1435,6 +1436,11 @@ class Controller:
     schedule_known: bool = False
     """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
     (no device state since its start) or is away: the retry decision of an `error` end then waits (`Run.awaiting`)."""
+    org_name: OrgName | None = None
+    """The organization behind the address of `task_url` with its current unique name, as the runner's last answer of
+    `retry` named it (`_ask_retry`), kept while the runner does not answer; None: the links stay as configured."""
+    org_asked: bool = False
+    """The runner answered for `org_name` since this start; until then a poll asks before its first links (`poll`)."""
     answer_s: float = RUNNER_ANSWER_S
     """How long one call of the runner may take (`_call`, `RUNNER_ANSWER_S`)."""
     slow_answer_s: float = RUNNER_SLOW_ANSWER_S
@@ -1556,6 +1562,8 @@ class Controller:
         self._load_ledger()
         if self.advanced_at is None:
             self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
+        if self.config.org_segment is not None and not self.org_asked:
+            await self._ask_retry()  # the first poll posts links before the first tick: with the current name as well
         complete = True
         listed: list[tuple[Repository, list[Pull]]] = []
         starts = await self._read_starts()
@@ -2944,13 +2952,17 @@ class Controller:
         """The hub's retry schedule of checks, read from the runner on every tick (`retry`, `area.schedule_of`), and
         whether it is known: `(True, None)` when the runner hands none (an older hub, or an older runner that answers
         `unknown_op`) - then no check is repeated; `(False, None)` while the runner has no device state yet
-        (`not_ready`, after its start) or is away - then the retry decision of an `error` end waits (`Run.awaiting`)."""
+        (`not_ready`, after its start) or is away - then the retry decision of an `error` end waits (`Run.awaiting`).
+        The same call names the organization of `task_url` and takes its current name (`org_name`); an older runner
+        reads past it and answers none."""
+        segment = self.config.org_segment
         try:
-            answer = await self._call("retry")
+            answer = await (self._call("retry") if segment is None else self._call("retry", org=segment))
         except LinkDown:
             return False, None
         except LinkRefused as refused:
             return refused.code != NOT_READY, None
+        self.org_name, self.org_asked = org_name_of(answer.get("org")), True
         found = answer.get("retry")
         return True, found if isinstance(found, Mapping) else None
 
@@ -3422,7 +3434,7 @@ class Controller:
         statuses of the checks - `agent/<name>` and the aggregate - link to the head's page (`target`); a status of a
         head without checks (an invalid definition) links to the task."""
         await self._report(head)
-        link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
+        link = self.link_of(head)
         for context, state, description in list(head.extra):
             if await self._status(head, context, state, description, link):
                 head.extra.remove((context, state, description))
@@ -3477,18 +3489,27 @@ class Controller:
 
     # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
 
+    def link_of(self, head: Head) -> str | None:
+        """The link to the head's task (`CiConfig.link`) with the organization's current name; None without an owner or
+        without `task_url`."""
+        if head.attribution is None:
+            return None
+        owner = head.attribution.owner
+        return self.config.link(owner.task_id, owner.org_id, self.org_name)
+
     def page_of(self, head: Head) -> str | None:
         """The page of the head's checks on agent.dfx.swiss (`CiConfig.page`), the target URL of the statuses of the
         head's checks (`target`); None without an owner or without `task_url`."""
-        return None if head.attribution is None else self.config.page(head.attribution.owner.task_id, head.run)
+        if head.attribution is None:
+            return None
+        owner = head.attribution.owner
+        return self.config.page(owner.task_id, head.run, owner.org_id, self.org_name)
 
     def target(self, head: Head) -> str | None:
         """The target URL of the statuses of the head's checks, per check and aggregate: the head's page (`page_of`)
         while the runner takes reports; the task's link once it answered that it does not (`reports`, an older runner
         whose page would stay empty); None without an owner or without `task_url`."""
-        if head.attribution is None:
-            return None
-        return self.page_of(head) if self.reports else self.config.link(head.attribution.owner.task_id)
+        return self.page_of(head) if self.reports else self.link_of(head)
 
     @staticmethod
     def shown(head: Head, run: Run) -> str:

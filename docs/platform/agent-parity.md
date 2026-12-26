@@ -780,6 +780,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/workgroups ("Rename organization" for admins: a new `org.profile`; the default workgroup follows while it still has the old org name or "Default"; an admin's opening renames a default workgroup still called "Default" once, and a private org still called "Private" – or after a new own name – "Privat <own name>")
   - Command: `org rename --org --name`, `org show --org`
   - State: done
+- Action: org-unique-name
+  - Screen: screens/workgroups (the unique name the organization's links carry instead of its ID, `/o/<name>`: a member reads it, an admin sets or removes it; it is part of addresses and readable by the platform, unlike the encrypted display name; ADR-2813)
+  - Command: `org unique-name --org`, `org unique-name --org --set|--clear`
+  - State: done
 - Action: workgroups-grant
   - Screen: screens/workgroups
   - Command: `wg grant`
@@ -1579,7 +1583,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `POST /v1/invites/lookup`
   - Actions: register, org-join
 - Route: `GET /v1/me`
-  - Actions: me-view, passkey-list, notifications-list, credential-rotate
+  - Actions: me-view, passkey-list, notifications-list, credential-rotate, org-unique-name
 - Route: `GET /v1/me/agents`
   - Actions: agents-list
 - Route: `GET /v1/me/orchestrator`
@@ -2002,6 +2006,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: org-task-handling
 - Route: `PUT /v1/orgs/{org}/task-handling`
   - Actions: org-task-handling
+- Route: `PUT /v1/orgs/{org}/unique-name`
+  - Actions: org-unique-name
 - Route: `GET /v1/orgs/{org}`
   - Actions: key-rotation
 - Route: `GET /v1/orgs/{org}/catch-up`

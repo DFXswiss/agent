@@ -900,6 +900,9 @@
   "src/agent_hub/orgs/routes.py": {
    "LOG_PAGE_MAX": "time"
   },
+  "src/agent_hub/orgs/unique_name.py": {
+   "MAX_NAMES": "open"
+  },
   "src/agent_hub/outbox/bodies.py": {
    "MAX_INT4": "integer",
    "MAX_ITEMS": "page",
@@ -3629,6 +3632,8 @@
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/new/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer",
    "/oneOf/1/properties/orchestrators/maxItems": "answer",
+   "/oneOf/1/properties/org_names/items/properties/former_names/maxItems": "answer",
+   "/oneOf/1/properties/org_names/maxItems": "answer",
    "/oneOf/1/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/pending_prompts/maxItems": "answer",
    "/oneOf/1/properties/pings/maxItems": "answer",
@@ -3858,6 +3863,7 @@
   },
   "contracts/api/me.response.json": {
    "/properties/cred_holders/properties/devices/maxItems": "answer",
+   "/properties/orgs/items/properties/former_names/maxItems": "answer",
    "/properties/orgs/maxItems": "answer",
    "/properties/passkeys/maxItems": "answer",
    "/properties/platform_roles/maxItems": "answer"
@@ -5846,6 +5852,9 @@
   },
   "contracts/api/workgroup-merge-orders.response.json": {
    "/properties/orders/maxItems": "page"
+  },
+  "contracts/api/org-unique-name.response.json": {
+   "/properties/former_names/maxItems": "answer"
   },
   "contracts/api/org-pull-overview-put.request.json": {
    "/properties/repos/maxItems": "setting"

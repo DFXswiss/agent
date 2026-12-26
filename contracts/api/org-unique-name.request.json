@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-unique-name.request.json",
+  "title": "PUT /v1/orgs/{org}/unique-name request",
+  "description": "Set the organization's unique name (ADR-2813; org:admin), or remove the current one with null. The hub lowers the ASCII letters and repairs nothing else; a name of another form is 400 params_invalid at /unique_name, a name that belongs or belonged to another organization 409 conflict (name_taken), a new name of an organization that had 20 names 409 conflict (names_limit). The same value again changes nothing.",
+  "type": "object",
+  "properties": {
+    "unique_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "unique_name"
+  ],
+  "additionalProperties": false
+}

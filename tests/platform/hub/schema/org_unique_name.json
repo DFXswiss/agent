@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["name", "text"],
+    ["org_id", "uuid"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["name"],
+  "unique": [
+    "name, org_id"
+  ],
+  "indexes": [
+    "(org_id, set_at DESC, name)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "name": "dfx",
+    "org_id": {"uuid": "new"},
+    "set_by": {"uuid": "new"},
+    "set_at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "every unique name an organization ever had (ADR-2813, migration 20261226183829_org_unique_name)"
+    ],
+    "primary_key": [
+      "a name belongs to one organization for ever"
+    ],
+    "unique": [
+      "what `hub.org_current_name` refers to: a name together with its organization"
+    ]
+  }
+}

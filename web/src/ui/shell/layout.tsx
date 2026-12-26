@@ -14,14 +14,19 @@
 // client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
 // default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
-// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`). The public
-// landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
-import { lazy, useEffect } from 'react';
-import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+// state instead of the screen. An address with the unique name of an org that reached the router untranslated (it was
+// opened before `GET /v1/me` was answered, or the name is newer than the profile, which is then read once more) becomes
+// the one with the ID here, before any screen mounts, and an org the user does not belong to is "not found", whether the
+// address names it by its ID or by a name (ADR-2813). A signed-in browser with the push worker starts push
+// (`usePushStart`). The public landing page at `/` is rendered without the shell: it has its own header and footer
+// (section 2.4a).
+import { lazy, useEffect, useState } from 'react';
+import { type Location, matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { HOSTED_PATH, type HostedState, hostedTask, shownOf } from '../../core/agents/hosted-task';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
+import { inward, resolveOrg } from '../../core/org/unique-name';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
@@ -30,10 +35,13 @@ import { useI18n } from '../i18n';
 import { usePushStart } from '../push/start';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { Deferred } from '../lazy/Deferred';
+import { ScreenLoading } from '../lazy/screen';
+import { NotFound } from '../screens/notfound/NotFound';
 import { BlockedOrg } from './BlockedOrg';
 import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
 import { Header } from './Header';
+import { NamedLinks } from './NamedLinks';
 import { RenewalNotice } from './RenewalNotice';
 
 // The parts of the shell shown only while signed in – the sidebar, the bottom bar, the sub-navigation of the category
@@ -47,12 +55,20 @@ const RemoteAgentBanner = lazy(() =>
   import('./RemoteAgentBanner').then((module) => ({ default: module.RemoteAgentBanner })),
 );
 
-export function Layout() {
+/** An organization's ID; a unique name never has this form. */
+const ORG_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function Shell() {
   const { app } = useAppEnv();
   const location = useLocation();
   const keyboard = useKeyboardInset();
   const phase = useStore((state) => state.session.phase, app.store);
-  const org = matchPath('/o/:org/*', location.pathname)?.params.org ?? null;
+  const profile = useStore((state) => state.me.profile, app.store);
+  // the org of the address by its ID, as every page of it reads it; null for an org the user does not belong to. While
+  // the profile is not known, an ID is taken as it is and its page loads, and a name waits for the profile
+  const segment = matchPath('/o/:org/*', location.pathname)?.params.org ?? null;
+  const unread = profile === null && segment !== null && ORG_ID.test(segment);
+  const org = segment === null || unread ? segment : resolveOrg(profile, segment);
   const block = useStore((state) => (org === null ? null : orgEntry(state.orgs, org).blocked), app.store);
   const unlocked = phase === 'unlocked';
   // an old link to the hosted orchestrator's task below the user's private org: it opens the orchestrator's own address
@@ -70,7 +86,6 @@ export function Layout() {
       org !== null && state.me.userId !== null && orgEntry(state.orgs, org).log?.state.member(state.me.userId) != null,
     app.store,
   );
-  const profile = useStore((state) => state.me.profile, app.store);
   const navigate = useNavigate();
   const { locale } = useI18n();
   // push of this browser, once signed in: only a browser with the push worker loads the push code (`ui/push/start.ts`)
@@ -109,6 +124,35 @@ export function Layout() {
       .catch(() => null);
     void import('../../core/org/orgname').then((names) => names.ensureNamesOnce(app.tasks, org)).catch(() => null);
   }, [app, org, unlocked, member]);
+  // a name no org of the profile has may be new: this tab hears the frame `org` of the org it shows alone, so a push
+  // message can carry a name another org took since. The profile is read once more for each navigation to such a name,
+  // before the shell says "not found". `answered` is the navigation whose name was judged on a fresh profile: the page
+  // the app starts with and the one the sign-in leads to come right after the first read, so they ask for nothing
+  // (state derived during render; null: the next page is that first one)
+  const [answered, setAnswered] = useState<Location | null>(null);
+  const first = !unlocked || profile === null || location.pathname === '/login';
+  if (first !== (answered === null)) setAnswered(first ? null : location);
+  const renamed = !first && segment !== null && org === null && !ORG_ID.test(segment) && answered !== location;
+  useEffect(() => {
+    if (!renamed) return;
+    let live = true;
+    // a profile that cannot be read leaves the name unknown
+    void app
+      .loadMe()
+      .catch(() => null)
+      .then(() => {
+        if (live) setAnswered(location);
+      });
+    return () => {
+      live = false;
+    };
+  }, [app, renamed, location]);
+  // an org joined in another browser since this page was loaded: its ID is looked for once in the user's own profile,
+  // with "not found" shown meanwhile. Neither read tells whether such an org exists
+  const joined = unlocked && segment !== null && org === null && ORG_ID.test(segment) ? segment : null;
+  useEffect(() => {
+    if (joined !== null) void app.loadMe().catch(() => null);
+  }, [app, joined]);
   useEffect(() => watchSessionExpiry(app.store), [app]);
   useEffect(() => {
     const update = () => setOnline(app.store, navigator.onLine);
@@ -127,9 +171,15 @@ export function Layout() {
     const state: HostedState = { shown: org! };
     return <Navigate to={`${HOSTED_PATH}${location.search}${location.hash}`} state={state} replace />;
   }
+  if (unlocked && org !== null && segment !== org) {
+    const to = `${inward(profile, location.pathname)}${location.search}${location.hash}`;
+    return <Navigate to={to} state={location.state} replace />;
+  }
   // the public landing page (06-web.md section 2.4a) brings its own header and footer, in the look of dfx.swiss
   if (location.pathname === '/') return <Outlet />;
   const docked = unlocked && keyboard === 0;
+  const foreign = segment !== null && org === null;
+  const absent = profile === null ? null : renamed ? <ScreenLoading /> : <NotFound />;
   return (
     <div
       className={`grid min-h-screen grid-cols-[minmax(0,1fr)] grid-rows-[4rem_auto_minmax(0,1fr)] bg-gray-50 md:[&:has([data-fill])]:h-[100dvh] ${
@@ -166,12 +216,12 @@ export function Layout() {
           tabIndex={-1}
           className="min-w-0 flex-1 focus:outline-none [&:has(>[data-fill])]:flex [&:has(>[data-fill])]:min-h-0 [&:has(>[data-fill])]:flex-col"
         >
-          {unlocked && block === null && (
+          {unlocked && block === null && !foreign && (
             <Deferred>
               <CategoryNav />
             </Deferred>
           )}
-          {block === null ? <Outlet /> : <BlockedOrg block={block} />}
+          {foreign ? absent : block === null ? <Outlet /> : <BlockedOrg block={block} />}
         </div>
       </div>
       {docked && (
@@ -180,5 +230,13 @@ export function Layout() {
         </Deferred>
       )}
     </div>
+  );
+}
+
+export function Layout() {
+  return (
+    <NamedLinks>
+      <Shell />
+    </NamedLinks>
   );
 }

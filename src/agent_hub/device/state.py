@@ -109,6 +109,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "ci_place": lambda: OMIT,  # ML-20: with `ci_placements`, true only while `ci_check_anywhere` is on (`ciplace`)
     "guest_links": lambda: OMIT,  # ML-06: true to a platform device while `guest_hub_link` is on (`guestlink`)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
+    "org_names": lambda: OMIT,  # ADR-2813: `agent_hub.orgs`, while an organization the device reads has or had a name
 }
 """The fields sections provide, with the value of a field no area provides."""
 

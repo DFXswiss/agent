@@ -198,7 +198,7 @@ Assertions and applicators:
 - `oneOf`
 - `anyOf`
 - `not` (one schema object; ADR-1259: the hard deny and the ref rules of `workflow-dispatch.json`, which no other
-  part of a schema can lift)
+  part of a schema can lift; ADR-2813: `org_unique_name`, never the form of a UUID)
 
 Annotations:
 

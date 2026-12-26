@@ -1,6 +1,6 @@
 // The live side of the signed-in browser (06-web.md sections 5.4b and 5.5): the channel of the active org watches no
-// terminal (KONZEPT E-46), the mounted views read their newest page after `resync`, and the Browser tab's context reads
-// pulled events with the event reader without storing them.
+// terminal (KONZEPT E-46), the mounted views read their newest page after `resync`, the frame `org` reads the profile
+// again, and the Browser tab's context reads pulled events with the event reader without storing them.
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../../src/core/account/genesis';
@@ -9,11 +9,12 @@ import { Prefs, type PrefStorage } from '../../../src/core/account/prefs';
 import { register } from '../../../src/core/account/register';
 import { AppSession } from '../../../src/core/account/session';
 import type { LiveConnection, LiveWiring } from '../../../src/core/net/live';
+import { namingKey } from '../../../src/core/org/unique-name';
 import { Persist } from '../../../src/core/persist';
 import { createStore } from '../../../src/core/store';
 import { show } from '../../../src/core/store/focus';
 import { FakeAuthenticator } from './authenticator';
-import { CONFIG, ORIGIN, SimHub, T0 } from './hub';
+import { CONFIG, HubFailure, ORIGIN, SimHub, T0 } from './hub';
 
 class MemoryStorage implements PrefStorage {
   readonly items = new Map<string, string>();
@@ -86,6 +87,61 @@ describe('live wiring of the app session', () => {
     wirings[0]!.onFrame!('resync', { reason: 'buffer_overflow' });
     expect(refresh).toHaveBeenCalledTimes(1);
     release();
+  });
+
+  it('reads the profile again when the row of the org changed (its unique name, ADR-2813)', async () => {
+    const { app, hub, store, wirings, org } = await setup();
+    app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
+    hub.orgNames.set(org, { unique_name: 'dfx', former_names: [] });
+    wirings[0]!.onFrame!('org', { org_id: org });
+    await vi.waitFor(() => expect(namingKey(store.getState().me.profile)).toBe(`${org}=dfx`));
+    // a profile that cannot be read leaves the names as they are
+    hub.override.set('GET /v1/me', new HubFailure(503, 'unavailable'));
+    const asked = () => hub.log.filter((entry) => entry.target === '/v1/me').length;
+    const before = asked();
+    wirings[0]!.onFrame!('org', { org_id: org });
+    await vi.waitFor(() => expect(asked()).toBe(before + 1));
+    expect(namingKey(store.getState().me.profile)).toBe(`${org}=dfx`);
+  });
+
+  it.each([
+    ['keeps the newer name when the answers of two frames arrive in reversed order', true, 'new'],
+    ['takes the earlier answer when the later read fails', false, 'old'],
+  ])('%s', async (_, answered, shown) => {
+    const { app, hub, store, wirings, org } = await setup();
+    app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
+    const user = hub.users.get(app.userId!)!;
+    const answers: { name: (name: string) => void; fail: () => void }[] = [];
+    hub.override.set('GET /v1/me', () => {
+      return new Promise((resolve, reject) => {
+        answers.push({
+          name: (name) => {
+            hub.orgNames.set(org, { unique_name: name, former_names: [] });
+            resolve(hub.me(user));
+          },
+          fail: () => reject(new HubFailure(503, 'unavailable')),
+        });
+      });
+    });
+    const reads = vi.spyOn(app, 'loadMe');
+    const read = (index: number) => reads.mock.results[index]!.value as Promise<unknown>;
+    wirings[0]!.onFrame!('org', { org_id: org });
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    wirings[0]!.onFrame!('org', { org_id: org });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    if (answered) {
+      answers[1]!.name('new');
+      await read(1);
+      expect(namingKey(store.getState().me.profile)).toBe(`${org}=new`);
+    } else {
+      answers[1]!.fail();
+      await expect(read(1)).rejects.toMatchObject({ code: 'unavailable' });
+    }
+    answers[0]!.name('old');
+    await read(0);
+    expect(namingKey(store.getState().me.profile)).toBe(`${org}=${shown}`);
   });
 
   it('reads pulled events with the reader and stores nothing', async () => {

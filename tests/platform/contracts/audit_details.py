@@ -21,7 +21,7 @@ from typing import Any
 from tests.platform.contracts.harness import CONTRACTS, REPO_ROOT
 
 MODULE = REPO_ROOT / "src" / "agent_hub" / "audit" / "detail_schemas.py"
-LEAF_KEYWORDS = frozenset({"type", "enum", "pattern", "minLength", "maxLength", "minimum", "maximum"})
+LEAF_KEYWORDS = frozenset({"type", "enum", "pattern", "minLength", "maxLength", "minimum", "maximum", "not"})
 LEAF_TYPES = frozenset({"string", "integer", "boolean", "null"})
 ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "$comment"})
 
@@ -43,11 +43,17 @@ def _deref(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def _leaf(schema: dict[str, Any], where: str) -> dict[str, Any]:
+    """One alternative of a property. A string may exclude the strings of one pattern (`not` with exactly `type`
+    `string` and `pattern`); any other `not` is refused, as the hub's checker reads no other."""
     leaf = {key: value for key, value in _deref(schema).items() if key not in ANNOTATIONS}
     if not set(leaf) <= LEAF_KEYWORDS or leaf.get("type") not in LEAF_TYPES:
         raise ValueError(f"unsupported keyword or type at {where}")
     if "$" in leaf.get("pattern", "").replace("\\$", "")[:-1]:
         raise ValueError(f"a pattern may end with $ only (ECMA-262 anchoring) at {where}")
+    if "not" in leaf:
+        leaf["not"] = _leaf(leaf["not"], f"{where}/not")
+        if leaf["type"] != "string" or leaf["not"]["type"] != "string" or set(leaf["not"]) != {"type", "pattern"}:
+            raise ValueError(f"not excludes the strings of one pattern only at {where}")
     return leaf
 
 

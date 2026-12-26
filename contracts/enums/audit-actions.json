@@ -2146,6 +2146,10 @@
       "group": "org"
     },
     {
+      "action": "org.unique_name",
+      "group": "org"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },

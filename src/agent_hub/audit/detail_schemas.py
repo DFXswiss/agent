@@ -2669,6 +2669,33 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": [],
     },
+    "org.unique_name": {
+        "properties": {
+            "before": [
+                {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$",
+                    "not": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    },
+                },
+                {"type": "null"},
+            ],
+            "after": [
+                {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$",
+                    "not": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    },
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["before", "after"],
+    },
     "outbox.rejected": {
         "properties": {
             "origin_seq": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],

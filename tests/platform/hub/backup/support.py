@@ -1221,6 +1221,16 @@ class Estate:
                 " 'claude-opus-5-5', 'orchestrator', %s, %s)",
                 (org, writer.id, now),
             ),
+            # the organization's unique name and a former one (ADR-2813)
+            (
+                "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES (%s, %s, %s, %s),"
+                " (%s, %s, %s, %s)",
+                ("example-before", org, writer.id, now, "example", org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.org_current_name (org_id, unique_name, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org, "example", writer.id, now),
+            ),
             (
                 # the organization's list of the open pull request overview (ADR-1516 section 1)
                 "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",

@@ -2,11 +2,15 @@
 // exports `routes: RouteObject[]`, ADR-027 section 4). The optional app shell `src/ui/shell/layout.tsx` (export
 // `Layout`, renders an `<Outlet />`) wraps every screen. A route of a feature the hub has switched off is left out
 // (`servedRoutes`, ADR-906 section 11).
+import { type AgnosticRouteObject, createRouter, type RouterInit } from '@remix-run/router';
 import type { ComponentType } from 'react';
-import { createBrowserRouter, Outlet, type RouteObject } from 'react-router-dom';
+import { UNSAFE_mapRouteProperties as mapRouteProperties } from 'react-router';
+import { Outlet, type RouteObject } from 'react-router-dom';
+import type { Profile } from '../core/org/unique-name';
 import { collect, hasShape, isRecord, type ModuleMap } from '../core/registry';
 import { type FeatureCheck, routeFeature } from '../core/work/features';
 import { RouteError } from './app/RouteError';
+import { createNamedHistory } from './history';
 
 const screenModules: ModuleMap = import.meta.glob('./screens/*/routes.tsx', { eager: true });
 const layoutModules: ModuleMap = import.meta.glob('./shell/layout.tsx', { eager: true });
@@ -72,6 +76,20 @@ export function appRoutes(
   return [{ element: <Layout />, errorElement: <RouteError />, children: screenRoutes(screens, enabled) }];
 }
 
-export function createAppRouter(routes: RouteObject[] = appRoutes()) {
-  return createBrowserRouter(routes, { future: ROUTER_FUTURE });
+const noProfile = (): Profile => null;
+
+/**
+ * The router of the app: `createBrowserRouter` of React Router in its parts, because only so it takes a history of
+ * ours, the one that shows the unique name of an organization in the address (`history.ts`, ADR-2813). `profile` is
+ * the body of `GET /v1/me` as the store holds it.
+ */
+export function createAppRouter(routes: RouteObject[] = appRoutes(), profile: () => Profile = noProfile) {
+  return createRouter({
+    // both conversions: React Router's route is the router's own with the optional fields written as `| undefined`,
+    // and `createBrowserRouter` hands over the same routes and the same function
+    routes: routes as AgnosticRouteObject[],
+    history: createNamedHistory(profile),
+    mapRouteProperties: mapRouteProperties as NonNullable<RouterInit['mapRouteProperties']>,
+    future: { ...ROUTER_FUTURE, v7_prependBasename: true },
+  }).initialize();
 }

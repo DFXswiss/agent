@@ -580,7 +580,10 @@ Other writes name nothing beyond the `request_id` every device
 request names when it may exist (`devicereq.submit`): a repeated `task prompt` after such a
 failure may post the prompt twice, so the caller reads `task show` first.
 
-Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<unique name or org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+The link carries the organization's unique name where one is set (ADR-2813) and its ID otherwise; both lead to the page.
+The name comes from `GET /v1/me` (`Account.unique_name`), read at most once per command, never per row or per poll.
+When the names cannot be read (a refusal, the rate limit, a hub from before the names), the link carries the ID and the command goes on.
 These are the answers of every `task` command about one task, also its queue, operations, links, modes, history, watchers, work logs, pins, handling, identity, model, profile, verdicts, charges and usage, and every task row of `task list`, `task overview`, `task search`, `task children`, `task view apply` and `task import`.
 So are the answers of `monitor`, `whiteboard` on a task, `session starts`, `browser`, `test`, the work VM and Mac answers of a session, `window new|open|log`, `agents list|show|rename` and `pr list|show|link|unlink|who|responsible|auto-merge`.
 So are `task transitions|move`, `milestone show|link-task|unlink-task`, every row of a task in `notifications list` and `audit`, the task of a pull request of `repo overview` and every session of a task the user reads in `subscriptions usage`; `optimize adopt` names its analysis task's link as `analysis_url`.
@@ -775,6 +778,11 @@ commands and options as `agent-platform <group> --help` lists them):
     `rename` (admins) writes a new `org.profile` and, in the same request, a `wg.profile` naming the default workgroup alike while its name still follows the organization's (the old org name, "Default" or "Standard"; a name chosen on purpose stays);
     `org show` by an admin writes the names of the default workgroup and the private organization once (a default workgroup still called "Default"/"Standard" is named like the organization;
     for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`; the view never fails on it)
+- Command: `org unique-name --org [--set NAME | --clear]` (ADR-2813)
+  - Effect: the organization's unique name in its links (`agent_platform.orguniquename`): without an option its entry of `GET /v1/me` as `unique_name`, `former_names` and `address`; `--set` and `--clear` (admins) send `PUT /v1/orgs/{org}/unique-name` and answer the state after it.
+    The hub decides the form and who may hold a name: `params_invalid` at `/unique_name` is `invalid_argument` `unique_name_invalid`, `409 conflict` is `hub_refused` with `reason` `name_taken` or `names_limit`, `403` is `not_admin`; a hub from before the names is `hub_outdated` with nothing sent.
+    The help says that the unique name is part of addresses and readable by the platform, unlike the encrypted display name; `org list`, `org show` and `status` show `unique_name` and `former_names` too.
+    `--org` takes the ID alone, in this command as in every other.
 - Command: `member list|role|remove --org`
   - Effect: the members with their role and access (explicit, or `inherited` as an admin, ADR-058); role changes and removal with the key rotation that follows
 - Command: `wg list|create|rename|grant|ungrant|archive|settings`, `wg placement [--auto] [--vm-per-task on|off]`, `task create [--device <id> [--vm <id>]|--auto]`, `wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`, `repos list|allow|disallow --wg`

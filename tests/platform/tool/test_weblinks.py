@@ -1,6 +1,7 @@
 """The link of a task's page in the web client (`agent_platform.weblinks`): the one helper every result that names a
-task uses, the hub's origin with `/o/<org>/t/<task>`; no link for an organization or task that is not known as text;
-the next step of the commands that create or start a task tells the agent to give it."""
+task uses, the hub's origin with `/o/<unique name or org_id>/t/<task>` (ADR-2813; how the name is read:
+`test_org_unique_name.py`); no link for an organization or task that is not known as text; the next step of the
+commands that create or start a task tells the agent to give it."""
 
 from __future__ import annotations
 
@@ -18,13 +19,25 @@ ORG = "0190f000-0000-7000-8000-000000000001"
 TASK = "0190f000-0000-7000-8000-000000000002"
 
 
-def account(origin: str) -> Account:
-    return cast(Account, SimpleNamespace(origin=origin))
+def account(origin: str, **names: str) -> Account:
+    """An account at `origin`; `names` holds the unique names by organization."""
+    return cast(Account, SimpleNamespace(origin=origin, unique_name=names.get))
 
 
 @pytest.mark.parametrize("origin", ["https://hub.example", "https://hub.example/"])
 def test_the_link_is_the_task_page_at_the_hub_origin(origin: str) -> None:
     assert weblinks.task_url(account(origin), ORG, TASK) == f"https://hub.example/o/{ORG}/t/{TASK}"
+    assert weblinks.org_url(account(origin), ORG) == f"https://hub.example/o/{ORG}"
+
+
+def test_the_link_carries_the_unique_name_of_its_organization_alone() -> None:
+    hub = account("https://hub.example", o1="acme", o2="a b/c")
+    assert weblinks.task_url(hub, "o1", TASK) == f"https://hub.example/o/acme/t/{TASK}"
+    assert weblinks.linked(hub, "o1", {"task_id": TASK}) == {"url": f"https://hub.example/o/acme/t/{TASK}"}
+    assert weblinks.org_url(hub, "o1") == "https://hub.example/o/acme"
+    # quoted like every part, also a name the hub should never hand out
+    assert weblinks.task_url(hub, "o2", TASK) == f"https://hub.example/o/a%20b%2Fc/t/{TASK}"
+    assert weblinks.task_url(hub, ORG, TASK) == f"https://hub.example/o/{ORG}/t/{TASK}"
 
 
 def test_a_part_that_is_no_text_is_quoted_or_gives_no_link() -> None:
@@ -50,6 +63,9 @@ class Hub:
     def __init__(self, answer: object) -> None:
         self.answer = answer
         self.calls: list[tuple[str, str]] = []
+
+    def unique_name(self, _org: str) -> None:
+        """No unique name: the links carry the organization's ID."""
 
     def call(self, method: str, path: str, body: object = None) -> Any:
         self.calls.append((method, path))

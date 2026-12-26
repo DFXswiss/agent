@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_task_handling": (Kept(ORG, ("org_id",)),),
         # the org's list of the open pull request overview, overwritten by an admin's change (ADR-1516 section 1)
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
+        # the org's current unique name, overwritten by an admin's change (ADR-2813)
+        "org_current_name": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),

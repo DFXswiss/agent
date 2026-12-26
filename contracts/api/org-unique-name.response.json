@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-unique-name.response.json",
+  "title": "PUT /v1/orgs/{org}/unique-name response",
+  "description": "The organization's unique name as the hub stored it and every other name it ever had, newest first (ADR-2813); the same two fields as an entry of orgs of GET /v1/me.",
+  "type": "object",
+  "properties": {
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "unique_name": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/org_unique_name"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "former_names": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/org_unique_name"
+      },
+      "maxItems": 20,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "org_id",
+    "unique_name",
+    "former_names"
+  ],
+  "additionalProperties": false
+}

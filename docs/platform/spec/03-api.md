@@ -316,7 +316,9 @@ The hub is operated as exactly one process
     Rule E-40, [ADR-102](../adr/102-stay-signed-in.md)
 - Endpoint: `GET /v1/me`
   - Right: user
-  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash}}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash},unique_name,former_names}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - `orgs[].unique_name`: the name links carry in place of the organization's ID, null without one; `orgs[].former_names`: every other name it ever had, the one first used last first ([ADR-2813](../adr/2813-unique-name-of-an-organization.md)); both are always there.
+    This is the only answer that resolves a name, and only for the caller's own organizations: a client looks the first segment after `/o/` up here, and a name it does not find is an unknown organization, whether another one has it or nobody.
   - `cred_holders`: the devices holding a wrap of the user's current `CK` epoch (KOR-04).
   - `cred_holders` names IDs only.
   - `access_decisions`: the model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes and has not made yet, the time of the oldest one's change and how many failed and wait for their next try (ADR-1191 section 4, `agent_hub.models.pending`)
@@ -564,6 +566,15 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Privacy: the times of a credential or a session tell when a person was active anywhere on the platform, so they are given only for the reader's own account; for every other member they are null and `restricted` names `times`.
     `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`.
     No credential, key, session or pairing ID, no address and no token is in the answer; the items are numbered per member in the order they were set up.
+- Endpoint: `PUT /v1/orgs/{org}/unique-name` **([ADR-2813](../adr/2813-unique-name-of-an-organization.md))**
+  - Right: org:admin, checked in the transaction of the change, and again once the name's row is locked; an agent of an admin like the admin
+    A right that ended while the request waited for another change of the name is `403 forbidden`, and nothing of the request is kept.
+  - Request → Response: `{unique_name}` (a text, or null to remove the current name) → `{org_id,unique_name,former_names}` as in `GET /v1/me`; `{org}` is always the ID
+  - Form: `A` to `Z` are lowered, then the name is 2 to 40 characters of `a` to `z`, `0` to `9` and `-`, neither first nor last a `-`, and never the form of a UUID; anything else is `400 params_invalid` at `/unique_name`, never repaired (no trimming).
+  - `409 conflict` with `{"reason":"name_taken"}`: another organization has or had the name; a name is never given to a second organization.
+  - `409 conflict` with `{"reason":"names_limit"}`: a new name beyond 20 different ones over time, decided before any name of another organization is looked at; one of its own former names an organization may always take again.
+  - The current name again writes nothing; every change writes the audit row `org.unique_name` (`before`, `after`) in the same transaction and sends the frame `org` (section 5) after the commit.
+  - The change waits neither for an append to the organization's log, which holds the row of `hub.org`, nor for any holder of the global audit lock, only for another change of a name that is being committed: its audit row and the write log's first row of a key of this route take the way of `PUT /v1/orgs/{org}/pull-overview` (`hub.audit_read_wait`, ADR-1191 V51).
 - Endpoint: `POST /v1/orgs/{org}/log`
   - Right: per entry type (`04-crypto.md` §4.7)
   - Request → Response: `{expected_seq,entries[],wraps[],events[],session_vm_cpus?}` (`expected_seq` = the `seq` of the first entry in the batch = current head + 1) → `{head}`; atomic;
@@ -3988,6 +3999,7 @@ row a reader does not see.
     Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`).
     Since the ADR-063 amendment of 2026-12-25 it also includes those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`).
     Since ADR-1191 V23 and V66 it also includes those of the write log for a work start and for a placed test run's report and cancel (`readwait.WORK_START_ROUTES`).
+    Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
     `readwait.ROUTES` names every write route whose rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
@@ -5297,6 +5309,8 @@ A refused client waits the
   - Data: operation row after a change
 - Frame: `log`
   - Data: `{org_id,head}`
+- Frame: `org`
+  - Data: `{org_id}`: the unique name of the organization changed (ADR-2813), to its browsers after the commit; content-free, the client reads `GET /v1/me` again
 - Frame: `wraps`
   - Data: `{}` (new wraps for me; pull `GET /v1/wraps`)
 - Frame: `notification`
@@ -5438,6 +5452,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `review2_models:{<base>:<model>}` (ADR-1882) – the hub's decision of the Review 2 model of each base of the approval policy that names a preferred one; the device's gates take it, and without it for such a base they refuse with `decision_missing review2_models`.
     `review2_fallbacks:{<task_id>:{reason,model,preferred,at}}` (ADR-1882 amendment of 2026-12-23) – per task of the device's sessions whose Review 2 fell back to the base's `review2_model`, the newest reason (`logs_read`, `credential`, `quota`, `start_failed`, `no_device`), the model the reviewer ran on, the preferred model and the time; visible only, no gate of the device reads it.
     `review2_task_models:{<task_id>:{<preferred>:<model>}}` (ADR-1882 second amendment of 2026-12-23) – per task of the device's sessions none of whose accesses can start a preferred Review 2 model in effect, the base's `review2_model` the hub decided for the task's pull requests; `github.get_pull_request` of a session of the task names it as `review2_model`.
+    `org_names?:[{org_id,unique_name,former_names}]` ([ADR-2813](../adr/2813-unique-name-of-an-organization.md)) – the names of the organizations whose content the device reads (`device:org`) and that have or had one, as in `GET /v1/me`; left out while there is none.
+    The runner's CI controller puts the current name, or the ID after a removal, in place of the organization its configured task link names (`16-ci-runners.md` §18); without the field the link stays as configured.
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     A booking a member cancelled while it waited for its box is no longer listed: the runner books no box for it, and a box it already handed to the holder before the cancel reached it stays until its minimum period passed and is charged at the Mac hour as a Mac of no booking (`12-billing.md` §4).

@@ -151,6 +151,9 @@ export class AppSession {
   #keeping: unknown = null;
   /** A renewal check is running (one at a time per tab). */
   #renewing: Promise<void> | null = null;
+  /** The number of the newest read of the profile, and of the read whose answer the store holds (`loadMe`). */
+  #profileReads = 0;
+  #profileShown = 0;
   /** `setInterval`/`clearInterval` are called as functions (a browser refuses them as methods of another object). */
   readonly #timer: NonNullable<AppSessionDeps['timer']>;
   /** Open monitoring views per org (06-web.md section 9.1: `metrics` frames only while one is open). */
@@ -292,13 +295,20 @@ export class AppSession {
     setPrfMissing(this.store, !unlocked && signIn.prf === null);
   }
 
-  /** `GET /v1/me` into the store (profile, locale, orgs); returns the body. */
+  /**
+   * `GET /v1/me` into the store (profile, locale, orgs); returns the body. Reads may overlap (two `org` frames): an
+   * answer that arrives after the one of a later read writes nothing, so the profile never goes back to an older state
+   * of the hub; a later read that failed leaves the place to the earlier one.
+   */
   async loadMe(): Promise<Readonly<Record<string, unknown>>> {
     const generation = this.store.generation;
+    this.#profileReads += 1;
+    const read = this.#profileReads;
     const me = await this.client.request('GET', '/v1/me');
     if (!isRecord(me) || me.user_id !== this.userId) fail('header_invalid');
     // an answer after a sign-out writes nothing into the next person's store
-    if (this.store.generation !== generation) return me;
+    if (this.store.generation !== generation || read < this.#profileShown) return me;
+    this.#profileShown = read;
     setProfile(this.store, me);
     setLocale(this.store, settingsLocale(me));
     setTheme(this.store, settingsTheme(me));
@@ -567,6 +577,8 @@ export class AppSession {
       onFrame: (type, data) => {
         if (this.#browsers?.dispatch(type, data) === true) return;
         applyFrame(this.store, type, data, this.#now());
+        // the unique name of the org was set, changed or removed (ADR-2813): only `GET /v1/me` names it
+        if (type === 'org') void this.loadMe().catch(() => null);
         // the bulk events of the open views were not pulled after `resync`: they read their newest page
         if (type === 'resync') refreshShown(this.store);
       },
@@ -685,7 +697,8 @@ export class AppSession {
     const saved = await this.client.request('PUT', '/v1/me/settings', { body });
     // an answer after a sign-out writes nothing into the next person's store
     if (this.store.generation !== generation) return;
-    setProfile(this.store, { ...profile, settings: isRecord(saved) ? saved : body });
+    // the settings alone change: a profile read meanwhile (a new unique name, ADR-2813) stays
+    setProfile(this.store, { ...this.store.getState().me.profile, settings: isRecord(saved) ? saved : body });
     setLocale(this.store, locale);
   }
 
@@ -706,7 +719,8 @@ export class AppSession {
     if (!isRecord(saved) || saved.theme !== theme) throw new HubError('unavailable', 200);
     // an answer after a sign-out writes nothing into the next person's store
     if (this.store.generation !== generation) return;
-    setProfile(this.store, { ...profile, settings: saved });
+    // the settings alone change, as in `saveLocale`
+    setProfile(this.store, { ...this.store.getState().me.profile, settings: saved });
     setLocale(this.store, locale);
     setTheme(this.store, theme);
   }

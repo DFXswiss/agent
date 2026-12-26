@@ -154,6 +154,8 @@ def test_me_lists_orgs_roles_notifications_and_passkeys(
     assert body["orgs"][1]["role"] == "admin"
     assert body["orgs"][1]["private"] is True
     assert body["orgs"][1]["log_head"]["seq"] == 3
+    # no name is chosen for an organization: links carry its ID (ADR-2813)
+    assert [(org["unique_name"], org["former_names"]) for org in body["orgs"]] == [(None, []), (None, [])]
     assert body["platform_roles"] == ["inviter"]
     assert body["unread_notifications"] == 2
     assert [key["credential_id"] for key in body["passkeys"]] == [

@@ -43,6 +43,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { HOSTED_PATH, ownTaskTarget, shownOf } from '../../../core/agents/hosted-task';
+import { inward } from '../../../core/org/unique-name';
 import { useStore } from '../../hooks/useStore';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
@@ -312,7 +313,8 @@ export function OrchestratorScreen() {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = (event.target as Element).closest('a[href]');
       if (anchor === null || anchor.hasAttribute('target')) return;
-      const href = anchor.getAttribute('href')!;
+      // the link shows the org's unique name where it has one; the app's own addresses carry the ID
+      const href = inward(app.store.getState().me.profile, anchor.getAttribute('href')!);
       // the task page's own tab bar links to this address itself; its first tab drops `tab`
       const to = ownTaskTarget(href, orgId, taskId) ?? (tabbed && isHostedPath(href) ? href : null);
       if (to === null) return;
