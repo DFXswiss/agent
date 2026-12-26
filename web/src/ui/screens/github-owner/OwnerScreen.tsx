@@ -3,7 +3,7 @@
 //
 // - The head names the owner with "On GitHub", then the seven figures of its maintained repositories, each a link to
 //   the rows it counts, a dash where the hub has no data, and one line how many repositories are not up to date.
-// - The ignored test runs and endpoints, the soonest expiry first, at most ten with "Show all" to their sub-page; an
+// - The ignored test runs and endpoints, the soonest expiry first, at most eight with "Show all" to their sub-page; an
 //   entry nobody repairs is marked.
 // - One card per repository: its pull requests by state, the CI of its branches, its open release pull requests with
 //   what holds them in plain words (`holds.tsx`), its test runs and endpoints of `develop` with what expires soon, and
@@ -179,6 +179,10 @@ function Summary({ page }: { readonly page: OwnerPage }) {
   );
 }
 
+/** How many of the ignored entries the hub sends (ten) the page shows: with one repository's card below them, more rows
+ *  make it taller than criterion C2 allows a landing page (06-web.md section 12.3c). */
+const IGNORED_SHOWN = 8;
+
 /** The ignored entries, the soonest expiry first as the hub orders them. */
 function Ignored({ page, now }: { readonly page: OwnerPage; readonly now: number }) {
   const { t } = useI18n();
@@ -228,7 +232,7 @@ function Ignored({ page, now }: { readonly page: OwnerPage; readonly now: number
         <ResponsiveTable<Entry>
           label={t('github-owner.ignored.title')}
           columns={columns}
-          rows={page.ignored}
+          rows={page.ignored.slice(0, IGNORED_SHOWN)}
           getKey={(entry) => `${entry.repo} ${entry.list} ${entry.entry}`}
           empty={t(total === null ? 'github-owner.ignored.unknown' : 'github-owner.ignored.empty')}
           testId="github-owner.ignored.table"
@@ -237,7 +241,7 @@ function Ignored({ page, now }: { readonly page: OwnerPage; readonly now: number
       <div className="px-4">
         <Overview
           total={total ?? 0}
-          limit={page.ignored.length}
+          limit={IGNORED_SHOWN}
           allTo={entriesPath(page.owner, { page: 'ignored', org: page.org })}
           testId="github-owner.ignored.all"
         />

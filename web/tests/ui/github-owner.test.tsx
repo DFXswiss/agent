@@ -118,6 +118,23 @@ describe('the overview', () => {
     expect(within(card).getByRole('link', { name: /12/ })).toHaveAttribute('href', `${PATH}/ignored?org=${t.org}`);
   });
 
+  it('shows eight ignored entries, and "Show all" as soon as there are more', async () => {
+    const some = (count: number) =>
+      page({
+        ignored: Array.from({ length: count }, (_, at) => entry({ entry: `run ${at}`, state: 'ignored' })),
+        totals: { repos: 1, pulls: 0, ignored: count, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 },
+      });
+    mount(await world(some(9)), SCREEN, PATH);
+    const names = (await screen.findAllByTestId('github-owner.ignored.table.row')).map((row) => row.textContent);
+    expect(names).toHaveLength(8);
+    for (const [at, name] of names.entries()) expect(name).toContain(`run ${at}`);
+    expect(screen.getByTestId('github-owner.ignored.all.show-all')).toHaveAttribute('data-total', '9');
+    cleanup();
+    mount(await world(some(8)), SCREEN, PATH);
+    expect(await screen.findAllByTestId('github-owner.ignored.table.row')).toHaveLength(8);
+    expect(screen.queryByTestId('github-owner.ignored.all.show-all')).toBeNull();
+  });
+
   it('writes the date an ignored entry expires beside the time left, in German and English', async () => {
     const ignored = [entry({ state: 'ignored', ignored_until: '2027-01-10T12:00:00.000Z', result: 'fail' })];
     for (const [locale, date, left] of [
