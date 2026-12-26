@@ -5195,7 +5195,8 @@ A record whose person no longer reads the workgroup is neither listed nor counte
 
 - Endpoint: `GET /v1/orgs/{org}/deploy-attention?before&limit`
   - Auth, right: browser, `org:member` (read resource `org.deploy_attention`)
-  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
+  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before, total}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
+  - `total` is the number of these records, the same on every page and counted by the hub in the statement of the page; it is counted up to 10001, so 10001 means more than 10000
 
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
 Not built yet (ADR-849 step 7): the agent tool's `deploy pending` and `deploy sign`.

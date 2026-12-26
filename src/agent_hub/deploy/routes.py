@@ -235,15 +235,19 @@ async def list_deploy_attention(
     count = _count(limit, ATTENTION_DEFAULT, 1, ATTENTION_MAX)
     cursor = None if before is None else decode_cursor(before)
 
-    def work(connection: Any) -> tuple[list[dict[str, Any]], Any]:
+    def work(connection: Any) -> tuple[list[dict[str, Any]], Any, int]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
         wgs = readable_workgroups(connection, org_id, user)
         return attention.list_mine(
             connection, org=org_id, user=user, wgs=wgs, now=context.clock(), before=cursor, limit=count
         )
 
-    items, following = await _in_transaction(context, work)
-    return {"items": items, "next_before": None if following is None else encode_cursor(*following)}
+    items, following, total = await _in_transaction(context, work)
+    return {
+        "items": items,
+        "next_before": None if following is None else encode_cursor(*following),
+        "total": total,
+    }
 
 
 # --- the mailbox (ADR-849 sections 3.5 and 3.6) ---

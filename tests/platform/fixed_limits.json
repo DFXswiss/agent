@@ -2823,6 +2823,9 @@
   "src/agent_runner/runplace/stream.py": {
    "RECORD_MAX": "size"
   },
+  "src/agent_hub/deploy/attention.py": {
+   "MINE_TOTAL_MAX": "page"
+  },
   "src/agent_hub/deploy/entries.py": {
    "MAX_SKEW_SECONDS": "time",
    "PAGE_MAX": "page"
@@ -5844,7 +5847,8 @@
    "/properties/entries/maxItems": "page"
   },
   "contracts/api/orgs-deploy-attention.response.json": {
-   "/properties/items/maxItems": "page"
+   "/properties/items/maxItems": "page",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/deploy-target-ask.request.json": {
    "/properties/ask/maxItems": "open"
