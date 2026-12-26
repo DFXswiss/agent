@@ -353,7 +353,25 @@ _LINK_COUNTS = (
 )
 """`_PR_COUNTS` from the link rows, by the rule of `hub.milestone_pr_state`, and the rows whose kept state differs: one
 lookup of each primary key per pull request (`LIMIT 1`), whatever the planner expects."""
-_MARKED = "SELECT DISTINCT milestone_id FROM hub.milestone_pr_check WHERE milestone_id = ANY(%s)"
+_ENDED_COUNTS = (
+    "SELECT milestone_id, state, count(*) FROM ("
+    "SELECT m.milestone_id, CASE WHEN c.link_id IS NULL THEN m.state ELSE COALESCE(("
+    "SELECT CASE WHEN l.outcome = 'merged' THEN 'merged' ELSE COALESCE((SELECT w.state FROM hub.pr_link_watch w"
+    " WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag AND w.state IN ('merged', 'closed')),"
+    " l.outcome, 'open') END FROM hub.pr_link l"
+    " WHERE l.wg_id = m.wg_id AND l.epoch = m.epoch AND l.tag = m.tag), 'missing') END AS state"
+    " FROM hub.milestone_pr m LEFT JOIN (SELECT DISTINCT link_id FROM hub.milestone_pr_check"
+    " WHERE milestone_id = ANY(%(ids)s)) AS c ON c.link_id = m.id"
+    " WHERE m.milestone_id = ANY(%(ids)s) AND m.ended_at IS NULL) AS linked GROUP BY milestone_id, state"
+)
+"""`_PR_COUNTS` with the state of a marked row read from its link rows, by the rule of `hub.milestone_pr_state`: at most
+one lookup of each primary key per marked row. One statement, so one snapshot: a mark it does not see was removed in the
+transaction that corrected the kept state, or later."""
+_PLAIN = "SET LOCAL jit = off; SET LOCAL max_parallel_workers_per_gather = 0"
+"""Run before `_ENDED_COUNTS`, in the read's transaction (`SET LOCAL` ends with it): with a page of marked rows the
+planner's estimate passes `jit_above_cost` and asks for a parallel worker. On one core the first six ended lists of a
+connection, planned anew each time, took 75 ms in the median with both and 39 ms without, as every later one (ADR-1191;
+as `agent_hub.pulls.read.NO_JIT` found for its reads)."""
 _ITEM_COUNTS = (
     "SELECT milestone_id, count(*), count(done_at) FROM hub.milestone_item WHERE milestone_id = ANY(%s)"
     " AND ended_at IS NULL GROUP BY milestone_id"
@@ -389,12 +407,13 @@ def link_counts(connection: Connection, ids: list[UUID]) -> tuple[PrCounts, list
 
 
 def ended_counts(connection: Connection, ids: list[UUID]) -> PrCounts:
-    """The pull requests of ended milestones: by the kept state, and from the link rows for a milestone with a mark in
-    `hub.milestone_pr_check`, whose kept state can be wrong (the migration's head). The marks are read first, so a mark
-    removed meanwhile finds the state it stood for corrected."""
-    marked = [milestone for (milestone,) in connection.execute(_MARKED, (ids,)).fetchall()]
-    prs = kept_counts(connection, ids)
-    return {**prs, **link_counts(connection, marked)[0]} if marked else prs
+    """The pull requests of ended milestones: by the kept state, and from its link rows for one with a mark in
+    `hub.milestone_pr_check`, whose kept state can be wrong (the migration's head)."""
+    prs: PrCounts = {milestone: {} for milestone in ids}
+    connection.execute(_PLAIN)
+    for milestone, state, count in connection.execute(_ENDED_COUNTS, {"ids": ids}).fetchall():
+        prs[milestone][state] = count
+    return prs
 
 
 def counted(connection: Connection, rows: Sequence[Row], now: datetime, prs: PrCounts) -> dict[UUID, rule.State]:
@@ -618,6 +637,18 @@ def profiles(connection: Connection, rows: Sequence[Row]) -> dict[str, Any]:
 # --- reads ---------------------------------------------------------------------------------------------------------
 
 
+CURSOR_MAX = 256
+"""The longest cursor text that is decoded, more than twice the longest one the hub makes (a time in microseconds or a
+position, a group and an ID): a deeply nested or huge text never reaches the JSON parser."""
+
+
+def _cursor_data(text: str) -> Any:
+    """The JSON value of a cursor's text, its length bounded first (`CURSOR_MAX`)."""
+    if len(text) > CURSOR_MAX:
+        raise _invalid("/cursor")
+    return json.loads(b64u_decode(text))
+
+
 def _cursor(at: datetime, milestone_id: UUID) -> str:
     return b64u_encode(canonical({"at": (at - _EPOCH) // timedelta(microseconds=1), "id": str(milestone_id)}))
 
@@ -625,7 +656,7 @@ def _cursor(at: datetime, milestone_id: UUID) -> str:
 def decode_cursor(text: str) -> tuple[datetime, UUID]:
     """`(time, id)` of a cursor `_cursor` made; anything else is `400 request_invalid` at `/cursor`."""
     try:
-        data = json.loads(b64u_decode(text))
+        data = _cursor_data(text)
         at, milestone = _EPOCH + timedelta(microseconds=data["at"]), UUID(data["id"])
         if _cursor(at, milestone) == text:
             return at, milestone
@@ -686,7 +717,8 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
     those), `ended` (reached or cancelled, up to `ENDED_TOTAL_MAX` + 1) and `all`; the numbers a page shows in "Show
     all {n}", so no client counts. The open ones are read once, at most `OPEN_MAX`: their states make the counts, the
     filter `status` and the page (`counted`: from counted rows, not from the pull requests themselves). The ended ones
-    of a page, at most `PAGE_MAX`, are counted the same way, a marked one from its link rows (`ended_counts`)."""
+    of a page, at most `PAGE_MAX`, are counted the same way, a marked pull request from its link rows
+    (`ended_counts`)."""
     where, params = _scope_filter(connection, user, org_id, query)
     after = None if query.cursor is None else decode_cursor(query.cursor)
     open_rows = [
@@ -765,7 +797,7 @@ def _place_cursor(place: Place) -> str:
 def decode_place(text: str) -> Place:
     """The place of a cursor `_place_cursor` made; anything else is `400 request_invalid` at `/cursor`."""
     try:
-        data = json.loads(b64u_decode(text))
+        data = _cursor_data(text)
         place = data["group"], data["at"], data["id"]
         if [type(value) for value in place] == [int, int, str] and _place_cursor(place) == text:
             return place

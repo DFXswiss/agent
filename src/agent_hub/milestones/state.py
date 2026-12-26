@@ -1,9 +1,12 @@
 """The state of a milestone, computed in one place (ADR-1049 section 3).
 
-`evaluate(m, prs, items, now)` is the only code that computes the state of a milestone: every route, the job and the
-session operations call it with rows read in the same transaction, and no client computes a state. `due_at` computes
-the due time of a target when it is written. `pr_state` names what became of a linked pull request from what the
-platform keeps for its link row (the reads of `pr list`).
+`decide(m, figures, now)` is the one rule that computes the state of a milestone and its reasons, from its figures
+alone. `evaluate(m, prs, items, now)` counts the figures from the rows and adds what is missing: the milestone itself,
+every write and the session operations call it with rows read in the same transaction. The milestone list and the job
+`milestones.evaluate` give `decide` the figures the database counted (`agent_hub.milestones.service.counted`), and the
+job evaluates a milestone whose state changed from its rows before it records the transition. No client computes a
+state. `due_at` computes the due time of a target when it is written. `pr_state` names what became of a linked pull
+request from what the platform keeps for its link row (the reads of `pr list`).
 
 The rule, with `RISK = 72 hours`, in this order; the first that holds decides:
 

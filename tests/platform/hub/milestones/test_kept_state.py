@@ -221,8 +221,8 @@ def test_a_held_row_is_skipped_by_the_trigger_and_by_the_job(board: Board) -> No
 
 @pytest.mark.parametrize("marked", [True, False])
 def test_an_ended_milestone_is_listed_as_it_shows(board: Board, marked: bool) -> None:
-    """With a mark the list reads the link rows, whatever is kept; without one the kept state, which every later end
-    still reaches."""
+    """The list reads a marked pull request from its link rows, whatever is kept; without a mark the kept state, which
+    every later end still reaches."""
     admin = board.scene.admin
     milestone, empty = board.created(), board.created()
     links = [board.link(number=number) for number in range(1, 7)]
@@ -245,6 +245,22 @@ def test_an_ended_milestone_is_listed_as_it_shows(board: Board, marked: bool) ->
     assert _marks(board) == (6 if marked else 0)
     figures = _ended_as_shown(board, milestone, empty)[milestone]["figures"]
     assert figures["prs"] == {"total": 6, "merged": 3, "open": 1, "closed": 1, "missing": 1}
+
+
+def test_only_the_marked_rows_of_an_ended_milestone_are_read_from_their_links(board: Board) -> None:
+    """Two marks of one row count it once, and a row without a mark keeps what the database holds."""
+    milestone, links = board.created(), [board.link(number=number) for number in (1, 2, 3)]
+    ids = [_linked(board, milestone, link) for link in links]
+    assert board.cancel(board.scene.admin, milestone).status_code == 200
+    board.execute("DELETE FROM hub.milestone_pr_check WHERE link_id <> %s", ids[0])
+    board.execute(
+        "INSERT INTO hub.milestone_pr_check (milestone_id, link_id) SELECT milestone_id, link_id"
+        " FROM hub.milestone_pr_check"
+    )
+    assert _marks(board) == 2
+    board.execute("UPDATE hub.milestone_pr SET state = 'closed'")
+    (listed,) = board.listed(board.scene.admin, state="ended").json()["items"]
+    assert listed["figures"]["prs"] == {"total": 3, "merged": 0, "open": 1, "closed": 2, "missing": 0}
 
 
 def test_a_held_row_of_an_ended_milestone_is_marked_and_corrected(board: Board) -> None:

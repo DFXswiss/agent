@@ -643,7 +643,7 @@ Size limits from `04-crypto.md` E8.
     `state` is the state of ADR-1049 §3, kept by triggers on this table, `pr_link` and `pr_link_watch` in the transaction of every write of its inputs, so the list of the open milestones counts it without reading the link rows; an ended row keeps its last one.
     A trigger leaves a row another transaction holds as it is, marks it in `milestone_pr_check` and never waits for it.
     The job `milestones.evaluate` corrects a live row of a milestone neither reached nor cancelled whose link rows say otherwise, 60 seconds and the length of a pass later at most;
-    a row of a reached or cancelled milestone can differ only while it has a mark, and the list then reads the link rows of that milestone.
+    a row of a reached or cancelled milestone can differ only while it has a mark, and the list then reads the link rows of that pull request.
 - Table: `milestone_pr_check` (hub migration `20261226105659_milestone_pr_state`)
   - Columns: `id` bigint identity PK, `milestone_id`, `link_id` (the row of `milestone_pr`, no FK, whose check could wait for that row), `marked_at`; index (`milestone_id`)
   - Notes: the rows of `milestone_pr` whose kept `state` can be wrong: one a trigger found held, and one just linked, which a writer that began before does not see.

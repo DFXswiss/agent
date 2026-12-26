@@ -4,12 +4,16 @@ links, ending instead of deleting, the bounds, `milestone_ended`, what a reader 
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_encode
 from agent_hub.milestones import service
+from agent_hub.milestones import state as rule
 from tests.platform.hub.kept import history
 from tests.platform.hub.milestones.support import Board, Link, tag
 from tests.platform.hub.orgs.support import new_id
@@ -342,6 +346,33 @@ def test_a_part_is_read_by_pages(board: Board, part: str) -> None:
         f"{board.base()}/{milestone}/{part}", params={"limit": "51"}, extensions={"contract": False}
     )
     assert _error(refused) == (400, "request_invalid")
+
+
+@pytest.mark.parametrize("part", ["", "?limit", "/prs", "/tasks", "/items"])
+def test_a_huge_limit_and_cursor_are_refused_before_they_are_read(board: Board, part: str) -> None:
+    """More digits than Python converts and more brackets than its JSON parser nests are a wrong request (400), never an
+    error of the hub: the list (``), the milestone (`?limit`) and each part."""
+    path = board.base() if not part else f"{board.base()}/{board.created()}{part.removeprefix('?limit')}"
+    nested = b64u_encode(b"[" * 48_000)
+    queries: list[tuple[dict[str, str], list[str] | None]] = [({"limit": "9" * 4_400}, None), ({"limit": "010"}, None)]
+    if part != "?limit":
+        longest = b64u_encode(b"[" * 192)
+        assert (len(longest), len(nested)) == (service.CURSOR_MAX, 64_000)
+        queries += [({"cursor": text}, ["/cursor"]) for text in (nested, longest, longest + "A")]
+    for query, pointers in queries:
+        response = board.scene.admin.browser.get(path, params=query, extensions={"contract": False})
+        assert _error(response) == (400, "request_invalid")
+        assert (response.json().get("detail") or {}).get("pointers") == pointers
+
+
+def test_every_cursor_the_hub_makes_is_far_shorter_than_the_bound() -> None:
+    """With the largest time and the longest ID a cursor can hold (the year 2255, the last exact integer)."""
+    last = UUID(int=2**128 - 1)
+    latest = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=MAX_SAFE_INTEGER)
+    place = (len(rule.PR_RANK), MAX_SAFE_INTEGER, str(last))
+    listed, part = service._cursor(latest, last), service._place_cursor(place)
+    assert max(len(listed), len(part)) * 2 < service.CURSOR_MAX
+    assert (service.decode_cursor(listed), service.decode_place(part)) == ((latest, last), place)
 
 
 # --- edit and cancel -------------------------------------------------------------------------------------------------

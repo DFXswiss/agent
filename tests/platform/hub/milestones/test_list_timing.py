@@ -6,8 +6,11 @@ narrow the full volume and not an empty list; `preview` is the call of a page's 
 
 The milestones are created and cancelled through the routes, so each has its sealed profile, its audit rows and its
 transition; their pull requests (each with its own link row and watch), items and tasks are inserted through the
-owner's connection with the triggers on, so the kept state is the database's own. Every measured call goes through the
-auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
+owner's connection with the triggers on, so the kept state is the database's own and every pull request has the mark of
+one just linked (`hub.milestone_pr_check`). The ended list is measured in both states: `MARKED` with these marks, so the
+state of all 5,000 pull requests of its page comes from their link rows, and `QUERIES` after the marks are gone, as the
+job leaves them 10 minutes later. Every measured call goes through the auto-fix timing test's timer around the hub app's
+whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
 
 from __future__ import annotations
 
@@ -55,6 +58,7 @@ SELECT gen_random_uuid(), m.id, t.id, %(now)s, %(user)s FROM {MILESTONES} CROSS 
 SEEDED = (
     "hub.milestone",
     "hub.milestone_pr",
+    "hub.milestone_pr_check",
     "hub.milestone_item",
     "hub.milestone_task",
     "hub.pr_link",
@@ -71,6 +75,8 @@ QUERIES: dict[str, dict[str, str]] = {
     "workgroup": {"wg": "wg", "limit": "50"},
     "ended": {"state": "ended", "limit": "50"},
 }
+MARKED = {"ended, every pull request marked": QUERIES["ended"]}
+MARKS = "SELECT count(*) FROM hub.milestone_pr_check"
 
 
 def seed(board: Board, owner: psycopg.Connection[Any]) -> None:
@@ -107,34 +113,44 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
     quiet(migrated_db, *SEEDED)
     timer = Timer(board.hub.app.middleware_stack)
     monkeypatch.setattr(board.hub.app, "middleware_stack", timer)
+    over: dict[str, list[float]] = {}
 
-    def call(name: str) -> dict[str, Any]:
+    def call(given: dict[str, str]) -> dict[str, Any]:
         board.hub.clock.advance(1)
-        query = {key: board.wg if value == "wg" else value for key, value in QUERIES[name].items()}
+        query = {key: board.wg if value == "wg" else value for key, value in given.items()}
         response = board.listed(board.scene.admin, **query)
         assert response.status_code == 200, response.text
         return dict(response.json())
 
-    first = call("first page")
+    def measure(queries: dict[str, dict[str, str]]) -> None:
+        for name, given in queries.items():
+            for _ in range(WARM):
+                call(given)
+            gc.collect()
+            timer.seen.clear()
+            for _ in range(CALLS):
+                call(given)
+            assert len(timer.seen) == CALLS
+            print("ms max/p99/median", name, [round(value, 1) for value in figures(timer.seen)])
+            over[name] = [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS]
+
+    first = call(QUERIES["first page"])
     each = {state: len(range(place, service.OPEN_MAX, len(DAYS))) for place, state in enumerate(DAYS)}
     live = service.OPEN_MAX
     assert first["counts"] == {**each, "live": live, "ended": ENDED, "all": live + ENDED}
-    preview = call("preview")
+    preview = call(QUERIES["preview"])
     assert [item["state"] for item in preview["items"]] == ["at_risk"] * 10
     assert preview["counts"] == first["counts"]  # the filtered list's total is `counts.at_risk`
     shown = first["items"][0]["figures"]
     half = service.PRS_MAX // 2
     assert shown["prs"] == {"total": 2 * half, "merged": half, "closed": 0, "missing": 0, "open": half}
     assert (shown["items"], shown["tasks"]) == ({"total": ITEMS, "done": 0}, {"total": TASKS})
-    over = {}
-    for name in QUERIES:
-        for _ in range(WARM):
-            call(name)
-        gc.collect()
-        timer.seen.clear()
-        for _ in range(CALLS):
-            call(name)
-        assert len(timer.seen) == CALLS
-        print("ms max/p99/median", name, [round(value, 1) for value in figures(timer.seen)])
-        over[name] = [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS]
+    assert owner.execute(MARKS).fetchone() == ((live + ENDED) * service.PRS_MAX,)
+    marked = call(QUERIES["ended"])
+    assert [item["figures"] for item in marked["items"]] == [shown] * ENDED
+    measure(MARKED)
+    owner.execute("DELETE FROM hub.milestone_pr_check")
+    quiet(migrated_db, "hub.milestone_pr_check")
+    assert call(QUERIES["ended"])["items"] == marked["items"]
+    measure(QUERIES)
     assert not any(over.values()), over

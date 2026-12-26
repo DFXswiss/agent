@@ -23,9 +23,9 @@
 -- trigger found held, and a row just linked, since a writer that began before does not see it and ends the pull request
 -- without it. A mark is only inserted, never unique, so no writer waits for another one's mark. The job
 -- `milestones.evaluate` corrects the marked rows in every pass and removes a mark after 10 minutes, longer than any
--- transaction of the hub lives (`agent_hub.milestones.service.recheck`). The list counts an ended milestone with a mark
--- from its link rows; the open ones it counts from this column, and the job compares them with their link rows in every
--- pass (`evaluate_open`). A milestone itself and its parts read the link rows. A backup carries no marks: a restore
+-- transaction of the hub lives (`agent_hub.milestones.service.recheck`). The list counts the marked rows of an ended
+-- milestone from their link rows; the open ones it counts from this column, and the job compares them with their link
+-- rows in every pass (`evaluate_open`). A milestone itself and its parts read the link rows. A backup carries no marks: a restore
 -- (`agent_hub.restoring`) runs alone, so its triggers give every live row the right value and mark none.
 --
 -- The existing rows get their value last: creating the triggers waits for every open write of `pr_link` and

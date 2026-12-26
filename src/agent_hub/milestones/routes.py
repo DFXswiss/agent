@@ -137,6 +137,14 @@ def _query_id(value: str | None, pointer: str) -> UUID | None:
         raise HubError("request_invalid", detail={"pointers": [pointer]}) from None
 
 
+def _limit(text: str | None) -> int:
+    """The page size of a query, its length bounded first (a text of thousands of digits is refused before any
+    conversion)."""
+    if text is not None and len(text) > len(str(service.PAGE_MAX)):
+        raise HubError("request_invalid")
+    return parse_count(text, service.PAGE_DEFAULT, 1, service.PAGE_MAX)
+
+
 @router.get(_BASE, auth="browser", right="org:member", read_resource="milestones", feature=MILESTONES)
 async def list_milestones(
     context: Context,
@@ -159,7 +167,7 @@ async def list_milestones(
         status=status,
         wg_id=_query_id(wg, "/wg"),
         task_id=_query_id(task, "/task"),
-        limit=parse_count(limit, service.PAGE_DEFAULT, 1, service.PAGE_MAX),
+        limit=_limit(limit),
         cursor=cursor,
     )
     user, org_id, now = _user(principal), path_id(org), context.clock()
@@ -171,12 +179,12 @@ async def get_milestone(
     context: Context, principal: CurrentPrincipal, org: str, milestone: str, *, limit: str | None = None
 ) -> dict[str, Any]:
     user, org_id, milestone_id, now = _user(principal), path_id(org), path_id(milestone), context.clock()
-    rows = None if limit is None else parse_count(limit, service.PAGE_DEFAULT, 1, service.PAGE_MAX)
+    rows = None if limit is None else _limit(limit)
     return await asyncio.to_thread(_read, context, lambda c: service.show(c, user, org_id, milestone_id, now, rows))
 
 
 def _part_query(limit: str | None, cursor: str | None) -> service.PartQuery:
-    return service.PartQuery(parse_count(limit, service.PAGE_DEFAULT, 1, service.PAGE_MAX), cursor)
+    return service.PartQuery(_limit(limit), cursor)
 
 
 @router.get(_ONE + "/prs", auth="browser", right="org:member", read_resource="milestone.prs", feature=MILESTONES)

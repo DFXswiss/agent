@@ -784,6 +784,7 @@
    "LIST_MAX": "page"
   },
   "src/agent_hub/milestones/service.py": {
+   "CURSOR_MAX": "size",
    "ENDED_TOTAL_MAX": "page",
    "ITEMS_MAX": "open",
    "OPEN_MAX": "open",

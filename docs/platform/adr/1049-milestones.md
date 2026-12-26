@@ -263,7 +263,7 @@ A writer of a link row never waits for a row of `hub.milestone_pr`, which would 
 Such a row, and one just linked, which a writer that began before does not see, can differ from its link row; the triggers mark both in `hub.milestone_pr_check`.
 The job corrects it in its next pass, so the list of the open milestones is behind for 60 seconds and the length of a pass at most, unless the row is held again at that moment.
 The job corrects the marked rows of every milestone in each pass and removes a mark after 10 minutes, longer than any transaction of the hub lives.
-The list counts a reached or cancelled milestone with a mark from its link rows, so these are never behind; the milestone's own page and its parts always read the link rows.
+For a reached or cancelled milestone the list reads the state of a marked pull request from its link rows, in the statement that counts, so these are never behind; the milestone's own page and its parts always read the link rows.
 
 **Inputs.**
 
@@ -472,7 +472,7 @@ the contract index knows bodies only for `POST` and `PUT`.
     `counts` over the readable milestones within the filters (`wg`, `task`), the same for `state=open` and `state=ended` and for every page:
     `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their state now, `live` all of them (the length of the open list), `ended` the reached and cancelled ones (the length of the ended list), `all` both - the numbers of "Show all {n}", so no client counts; `ended` is counted up to 1,001, which means more than 1,000.
     The list counts the pull requests of its open milestones by the state the database keeps in `hub.milestone_pr.state` (migration `20261226105659_milestone_pr_state`), so 500 open milestones of 100 pull requests answer within 100 ms (ADR-1191);
-    the ended milestones of a page are counted the same way, one with a mark in `hub.milestone_pr_check` from its link rows (section 3)
+    the ended milestones of a page are counted the same way, a pull request with a mark in `hub.milestone_pr_check` from its link rows (section 3)
 - Route: `GET /v1/orgs/{org}/milestones/{milestone}`
   - Request: `limit?` 1–50: only the first rows of each part and of each list of `missing`, with `totals {prs, tasks, items, missing_prs, missing_items}` and `missing_items` (the rows of `missing.items`)
   - Answer: `{milestone, prs: [pr], tasks: [task], items: [item], hidden {prs, tasks}, missing {prs, items}, profiles, item_texts {<item>: <newest milestone.item event>}}`; `missing`: the IDs of the visible pull requests that are not merged and of the items not done, in list order (section 3)
