@@ -393,11 +393,16 @@ _CANDIDATES = (
 )
 PAGE = 50
 """The users one statement looks at, so it stays far below 100 ms however many there are and however much they watch."""
+NO_JIT = "SET LOCAL jit = off"
+"""The look runs without JIT compilation: the planner expects every watched task to be read, close to the server's JIT
+threshold, and once its estimate passes it, compiling takes longer than the 10 ms of the look (`agent_hub.pulls.read`
+and `agent_hub.models.access` found the same for theirs)."""
 
 
 def candidates(connection: Connection, now: datetime, after: UUID) -> tuple[list[UUID], UUID | None]:
     """Those of the next `PAGE` users after `after` with an open pass or one that may be due, by their IDs, and the last
-    user looked at, None once there is no further page."""
+    user looked at, None once there is no further page. The caller holds a transaction (`NO_JIT`)."""
+    connection.execute(NO_JIT)
     params = {"now": now, "quiet": now - QUIET, "busy": now - BUSY, "after": after, "limit": PAGE}
     rows = connection.execute(_CANDIDATES, params).fetchall()
     return [cast(UUID, user) for user, due in rows if due], cast(UUID, rows[-1][0]) if len(rows) == PAGE else None

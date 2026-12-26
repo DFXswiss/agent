@@ -469,3 +469,10 @@ def test_a_sweep_reads_the_users_page_by_page_and_goes_on_where_it_stopped(
     jobs.sweep(context)
     assert looked == sorted(users)
     assert jobs._after[0] == jobs.FIRST
+
+
+def test_the_look_at_the_users_runs_without_jit(hosted: Hosted) -> None:
+    """Its estimate lies close to the server's threshold, and compiling takes longer than the look (`passes.NO_JIT`)."""
+    with transaction(hosted.hub.pool) as connection:
+        passes.candidates(connection, hosted.hub.clock(), jobs.FIRST)
+        assert connection.execute("SHOW jit").fetchone() == ("off",)
