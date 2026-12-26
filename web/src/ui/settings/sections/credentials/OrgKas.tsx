@@ -449,6 +449,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           {t('credentials.orgkas.title')} – {orgLabel}
         </h3>
       </InfoRow>
+      {/* who can read the login stays in the open (C15) */}
+      <p data-testid="orgkas.readers">{t('credentials.orgkas.readers')}</p>
       {load.kind === 'loading' && <p data-testid="orgkas.loading">{t('credentials.orgkas.loading')}</p>}
       {/* a failed read of the hub (also of the key wraps after the record was read, `loadOrgKas`): its reason and
           "Reload", as the shared read state (06-web.md section 9), never "replace or delete it" */}

@@ -4565,7 +4565,7 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
-- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login}" and that it must move (`KasMove` of `OrgKas.tsx`).
   - The organization's KAS login is on exactly while both `org_kas` and `org_subscriptions` are on (`orgKasOn`, the one rule of hub, agent tool and web); with either off the row is the one of before, without a notice or a move.
   - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
   - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
@@ -4601,7 +4601,7 @@ The full list is a route only then: `/subscriptions/access/kas` is a route of `o
 so with either switch off its address is the not-found page and its chunk is never loaded.
 The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
 The organization is named from its verified log, a private organization marked as the user's private one.
-The card's explanation stands behind the (i) beside its heading (ADR-796 C6).
+The card says that every active admin can store, show and delete the login; its explanation stands behind the (i) beside its heading (ADR-796 C6).
 - Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
   - "Loading the KAS login…";
   - "No KAS login is stored.";

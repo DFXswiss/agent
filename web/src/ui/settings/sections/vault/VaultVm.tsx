@@ -140,11 +140,13 @@ export function VaultVm({ item, onSaved, onClose }: PanelProps) {
       failure={failure}
     >
       <VmSummary vm={item.meta.vm} />
+      {/* what the release and the confirmation let a task or a session do is a consent: it stays in the open (C15) */}
+      <p>{t('vault-view.vm.intro')}</p>
       {item.meta.vm !== null && <p className="text-sm text-gray-700">{t('vault-view.vm.replaces')}</p>}
       <InfoField
         info={
           <Info topic={t('vault-view.action.vm')} testId="vault.vm.info">
-            {t('vault-view.vm.intro')}
+            {t('vault-view.vm.task.info')}
           </Info>
         }
       >
@@ -211,10 +213,11 @@ export function VaultConfirm({ item, onSaved, onClose }: PanelProps) {
       onClose={onClose}
       failure={failure}
     >
+      <p>{t('vault-view.confirm.intro')}</p>
       <InfoField
         info={
           <Info topic={t('vault-view.action.confirm')} testId="vault.confirm.info">
-            {t('vault-view.confirm.intro')}
+            {t('vault-view.confirm.session.info')}
           </Info>
         }
       >

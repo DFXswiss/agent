@@ -1105,9 +1105,10 @@ describe('the calm rules of the card and the move (ADR-796)', () => {
     await seedOrgKas(w);
     show(w);
     expect(await screen.findByTestId('orgkas.info')).toHaveAccessibleName(/KAS login/);
-    expect(screen.queryByText(/Every active admin can store, show and delete it/)).toBeNull();
+    expect(screen.getByTestId('orgkas.readers')).toHaveTextContent('Every active admin can store, show and delete');
+    expect(screen.queryByText(/of the mail provider belongs to the organization/)).toBeNull();
     fireEvent.click(screen.getByTestId('orgkas.info'));
-    expect(screen.getByTestId('orgkas.info.text')).toHaveTextContent('Every active admin can store, show and delete it');
+    expect(screen.getByTestId('orgkas.info.text')).toHaveTextContent('belongs to the organization');
     fireEvent.click(screen.getByTestId('orgkas.info.close'));
     fireEvent.click(await screen.findByTestId('orgkas.reveal'));
     expect(await screen.findByTestId('orgkas.revealed')).toHaveTextContent('hidden again after 30 seconds');

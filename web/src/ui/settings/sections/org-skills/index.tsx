@@ -208,7 +208,7 @@ export function OrgSkillsSection() {
       <InfoRow
         info={
           <Info topic={t('settings.skills.title')} testId="skills.info">
-            {t('orgskills.intro')}
+            {t('orgskills.source.info')}
           </Info>
         }
       >

@@ -1,5 +1,5 @@
 {
-  "intro": "Every session of the organization gets the skills of this GitHub repository, read-only and pinned to one commit at its start. If the source cannot be read, the session stops and the admins are notified. Without a source no session gets skills.",
+  "source.info": "Every session of the organization gets the skills of this GitHub repository, read-only and pinned to one commit at its start. If the source cannot be read, the session stops and the admins are notified. Without a source no session gets skills.",
   "loading": "Loading the organization…",
   "org": "Organization",
   "none": "No source",

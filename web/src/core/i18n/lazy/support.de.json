@@ -1,6 +1,6 @@
 {
   "section.title": "DFX-Support",
-  "section.intro": "Gib diese Workgroup dem DFX-Support frei, damit er dir helfen kann. Ohne Freigabe hat der Support keinen Zugriff.",
+  "section.title.info": "Gib diese Workgroup dem DFX-Support frei, damit er dir helfen kann. Ohne Freigabe hat der Support keinen Zugriff.",
   "section.none": "Nicht für den Support freigegeben.",
   "section.read": "Für den Support freigegeben: Lesen (seit {since}).",
   "section.write": "Für den Support freigegeben: Lesen und Schreiben (seit {since}).",

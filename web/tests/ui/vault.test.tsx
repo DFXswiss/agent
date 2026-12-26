@@ -113,8 +113,8 @@ describe('VaultSection', () => {
     const { hub } = await page();
     expect(screen.getByTestId('vault.items-loading')).toBeVisible();
     expect(await screen.findByTestId('vault.empty')).toBeVisible();
-    // what the personal collection is stands behind the (i) of the card's title, not as a sentence of the card
-    expect(screen.queryByTestId('vault.collection.about')).toBeNull();
+    // who can use the items stays on the card; the rest stands behind the (i) of its title
+    expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('Only your own tasks can use these items.');
     fireEvent.click(screen.getByTestId('vault.collection.info'));
     expect(screen.getByTestId('vault.collection.info.text')).toHaveTextContent('sealed under your own key');
     fireEvent.click(screen.getByTestId('vault.collection.info.close'));
@@ -401,6 +401,10 @@ describe('VaultSection', () => {
     choose(ITEM, 'vm');
     const vm = screen.getByTestId('vault.vm');
     expect(within(vm).queryByTestId('vault.vm.end')).toBeNull();
+    expect(vm).toHaveTextContent('The item reaches the work and test VMs of this task.');
+    fireEvent.click(within(vm).getByTestId('vault.vm.info'));
+    expect(screen.getByTestId('vault.vm.info.text')).toHaveTextContent('as a masked variable, a file or an SSH agent');
+    fireEvent.click(screen.getByTestId('vault.vm.info.close'));
     const save = within(vm).getByTestId('vault.vm.save');
     expect(save).toBeDisabled();
     fireEvent.change(within(vm).getByTestId('vault.vm.task'), { target: { value: TASK } });
@@ -431,6 +435,10 @@ describe('VaultSection', () => {
     choose(ITEM, 'confirm');
     const confirm = screen.getByTestId('vault.confirm');
     expect(within(confirm).getByTestId('vault.confirm.save')).toBeDisabled();
+    expect(confirm).toHaveTextContent('Once confirmed, the session uses SSH forwarding.');
+    fireEvent.click(within(confirm).getByTestId('vault.confirm.info'));
+    expect(screen.getByTestId('vault.confirm.info.text')).toHaveTextContent('must belong to the released task');
+    fireEvent.click(screen.getByTestId('vault.confirm.info.close'));
     fireEvent.change(within(confirm).getByTestId('vault.confirm.session'), { target: { value: SESSION } });
     fireEvent.click(within(confirm).getByTestId('vault.confirm.save'));
     await waitFor(() => expect(hub.rows.get(ITEM)!.vm!.sessions).toEqual([SESSION]));

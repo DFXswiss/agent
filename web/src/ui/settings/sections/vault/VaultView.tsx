@@ -228,7 +228,7 @@ export function VaultSection() {
             {t('vault.title')}
           </h2>
           <Info topic={t('vault.title')} testId="vault.collection.info">
-            {t(current.scope === 'cred' ? 'vault-view.about.personal' : 'vault-view.about.policy')}
+            {t(current.scope === 'cred' ? 'vault-view.about.personal.info' : 'vault-view.about.policy')}
           </Info>
           {/* the hub's figures of the collection (`counts` of the list answer): the client counts nothing */}
           {counts !== null && (
@@ -261,12 +261,12 @@ export function VaultSection() {
           </div>
         </div>
         <div className={CARD_BODY}>
-          {/* who can open the items of a shared collection, or why it offers no change, stays in the open */}
-          {current.scope !== 'cred' && (
-            <p className="text-xs text-gray-500" data-testid="vault.collection.about">
-              {t(current.writable ? 'vault-view.about.shared' : 'vault-view.about.read-only')}
-            </p>
-          )}
+          {/* who can use or open the items, or why the collection offers no change, stays in the open (C15) */}
+          <p className="text-xs text-gray-500" data-testid="vault.collection.about">
+            {current.scope === 'cred'
+              ? t('vault-view.about.personal')
+              : t(current.writable ? 'vault-view.about.shared' : 'vault-view.about.read-only')}
+          </p>
           <LoadState state={state} reload={reload} />
           {state.kind === 'ready' && rows.length === 0 && (
             <p className="text-sm text-gray-600" data-testid="vault.empty">

@@ -1,5 +1,5 @@
 {
-  "intro": "Jede Session der Organisation erhält die Skills aus diesem GitHub-Repository, schreibgeschützt und beim Start auf einen Commit festgelegt. Lässt sich die Quelle nicht lesen, hält die Session an und die Admins erhalten eine Nachricht. Ohne Quelle erhält keine Session Skills.",
+  "source.info": "Jede Session der Organisation erhält die Skills aus diesem GitHub-Repository, schreibgeschützt und beim Start auf einen Commit festgelegt. Lässt sich die Quelle nicht lesen, hält die Session an und die Admins erhalten eine Nachricht. Ohne Quelle erhält keine Session Skills.",
   "loading": "Organisation wird geladen…",
   "org": "Organisation",
   "none": "Keine Quelle",

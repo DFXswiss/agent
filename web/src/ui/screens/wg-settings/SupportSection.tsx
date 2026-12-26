@@ -114,7 +114,7 @@ export function SupportSection({
       <InfoRow
         info={
           <Info topic={t('support.section.title')} testId="support.section.info">
-            {t('support.section.intro')}
+            {t('support.section.title.info')}
           </Info>
         }
       >

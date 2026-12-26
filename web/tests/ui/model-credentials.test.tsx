@@ -120,6 +120,7 @@ describe('model access of the family google', () => {
     page();
     expect(screen.getByTestId('model.loading')).toBeInTheDocument();
     await screen.findByTestId('model');
+    expect(screen.getByTestId('model.intro')).toHaveTextContent('Only the central executor of the platform can read');
     expect(screen.getByTestId('model.google_subscription.stored')).toHaveAttribute('data-usable', 'false');
     expect(screen.getByTestId('model.google_api_key.none')).toBeInTheDocument();
     // the second program's family has no part here: its records are under `CK` in the credentials section

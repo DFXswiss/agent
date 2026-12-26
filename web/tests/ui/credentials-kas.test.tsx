@@ -20,9 +20,7 @@ describe('credentials list', () => {
     });
     await seed(t, 'kas', BODY);
     mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
-    expect(await screen.findByTestId('credentials.item.kas.detail')).toHaveTextContent(
-      'Login w0000000 (the agent tool takes subscription mailboxes over with it)',
-    );
+    expect(await screen.findByTestId('credentials.item.kas.detail')).toHaveTextContent(/^Login w0000000$/);
     expect(screen.getByTestId('credentials.item.kas')).toHaveTextContent('KAS login of the mail provider');
     expect(screen.getByTestId('credentials.item.kas.delete')).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain('kas-password-secret-ui');

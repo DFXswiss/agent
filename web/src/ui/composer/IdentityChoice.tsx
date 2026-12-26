@@ -70,17 +70,15 @@ export function IdentityChoice({
   // no longer use) stays visible as the current value until a writer picks another one
   const stored = value !== AUTOMATIC && !usable.some((item) => item.id === value);
   const known = stored ? state.identities.find((item) => item.id === value) : undefined;
-  const meaning = [
-    ...(log !== null && log.private ? [t('identities.task.private')] : []),
-    ...(company ? [t('identities.task.company')] : []),
-  ];
+  const isPrivate = log !== null && log.private;
   return (
     <div className="flex flex-col gap-1">
       <InfoRow
         info={
-          meaning.length > 0 && (
+          (isPrivate || company) && (
             <Info topic={t('identities.task.label')} testId={`${testId}.info`}>
-              {meaning}
+              {isPrivate && t('identities.task.private')}
+              {company && t('identities.task.company')}
             </Info>
           )
         }

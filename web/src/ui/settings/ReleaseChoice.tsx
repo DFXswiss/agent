@@ -4,12 +4,11 @@
 // a release the user can no longer give can still be switched off); `save` stores the chosen ones, nothing checked =
 // released nowhere. Each caller brings its own texts (the mailbox texts load lazily with the mailbox screens, the
 // GitHub texts with the settings section) and its test-ID prefix.
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { releasableWorkgroups } from '../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../core/requests/client';
 import { orgEntry } from '../../core/store/slices/orgs';
-import { Info } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -64,7 +63,7 @@ export function WorkgroupLabel({
 
 export interface ReleaseTexts {
   readonly label: string;
-  /** What the release means, behind the (i) beside the label. */
+  /** How far the release reaches: a consent, so it stays in the open (C15). */
   readonly intro?: string;
   readonly none: string;
   readonly save: string;
@@ -79,12 +78,15 @@ export function ReleaseChoice({
   onSaved,
   testId,
   texts,
+  info,
 }: {
   readonly wgs: readonly string[];
   readonly save: (chosen: readonly string[]) => Promise<void>;
   readonly onSaved?: () => void;
   readonly testId: string;
   readonly texts: ReleaseTexts;
+  /** The (i) of the label. */
+  readonly info?: ReactNode;
 }) {
   const reason = useReason();
   const releasable = useReleasable();
@@ -117,12 +119,9 @@ export function ReleaseChoice({
       {/* the (i) stands beside the label's text, so the legend may wrap and the button keeps its place */}
       <legend className="flex items-center gap-x-1">
         <span>{texts.label}</span>
-        {texts.intro !== undefined && (
-          <Info topic={texts.label} testId={`${testId}.info`}>
-            {texts.intro}
-          </Info>
-        )}
+        {info}
       </legend>
+      {texts.intro !== undefined && <p className="text-sm text-gray-700">{texts.intro}</p>}
       {shown.length === 0 && <p data-testid={`${testId}.none`}>{texts.none}</p>}
       {shown.map((wg) => (
         <label key={wg} className="flex min-h-11 items-center gap-2">

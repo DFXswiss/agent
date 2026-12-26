@@ -169,6 +169,11 @@ describe('GitHub section', () => {
     });
     page(t);
     const own = await screen.findByTestId(`github.release.wg.${t.wg}`);
+    // how far the release reaches stays on the page; who acts elsewhere stands behind the (i)
+    expect(screen.getByTestId('github.release')).toHaveTextContent('This applies to all your GitHub accounts');
+    fireEvent.click(screen.getByTestId('github.release.info'));
+    expect(screen.getByTestId('github.release.info.text')).toHaveTextContent('In the other workgroups only company');
+    fireEvent.click(screen.getByTestId('github.release.info.close'));
     // a workgroup outside the person's organizations stays switchable, named by the start of its ID
     expect(screen.getByTestId(`github.release.wg.${gone}`)).toBeChecked();
     expect(screen.getByTestId('github.release')).toHaveTextContent(gone.slice(0, 8));
