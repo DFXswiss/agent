@@ -377,14 +377,17 @@ def test_a_credit_stop_of_an_idle_session_needs_a_decision(situation: Situation)
 def test_scheduling_without_a_reachable_or_assigned_device(situation: Situation) -> None:
     situation.desk.offline(situation.scene.device)
     task = situation.desk.create(situation.scene.writer).json()["task"]["task_id"]
-    assert situation.kind(task) == ("blocked", "device_unreachable")
+    record = situation.record(task)
+    assert record is not None
+    # the answer left the task queued (`working`); the scheduler placed after it and found no device (ADR-2431)
+    assert (record.kind, record.seq) == (("blocked", "device_unreachable"), 2)
     situation.desk.execute(
         "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s", situation.desk.wg
     )
     assert situation.refresh(task) is True
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.ref_kind, record.seq) == (("needs_decision", "device_missing"), None, 2)
+    assert (record.kind, record.ref_kind, record.seq) == (("needs_decision", "device_missing"), None, 3)
 
 
 def test_closing_and_reopening(situation: Situation, published: MemoryPublisher) -> None:
