@@ -786,6 +786,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_run": (Kept(ORG, ("id",)),),
         "measuring_job": (Kept(ORG, ("id",)),),
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
+        "measuring_setting": (Kept(ORG, ("org_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

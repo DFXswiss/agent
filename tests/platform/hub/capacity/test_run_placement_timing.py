@@ -170,7 +170,7 @@ def estate(world: World, fleet: Fleet, migrated_db: HubDatabase) -> tuple[Desk, 
             booked = connection.execute(_BOOKED_SESSIONS, values).fetchall()
     BOOKED[:] = [(str(row[0]), str(row[1])) for row in booked]
     RELAY[:] = _relay_history(desk, fleet, mains[6 * TRIES : 7 * TRIES])
-    quiet(migrated_db, "hub.run_relay_ask", "hub.run_relay_key", "hub.run_relay_grant")
+    quiet(migrated_db, *RELAY_SEEDED)
     return desk, mains, operations
 
 
@@ -765,6 +765,16 @@ _RELAY_HISTORY = (
 )
 """The model access of every attempt of the estate (ADR-2970): an ask, a key and a grant each - but for the running
 attempts `open`, which wait for theirs - and the access of the sessions concerned."""
+RELAY_SEEDED = (
+    "hub.run_relay_ask",
+    "hub.run_relay_key",
+    "hub.run_relay_grant",
+    "hub.run_placement",
+    "hub.session_access",
+    "hub.session",
+)
+"""The tables `_RELAY_HISTORY` works on: the ones it fills, and the ones whose rows its foreign keys lock or it updates.
+Without the latter the server works those locks off next to the measured calls (`tests/platform/hub/quiet.py`)."""
 OPEN = 200
 """The running attempts of the estate without a grant: two calls of the 100 grants one call may carry."""
 MODEL = "claude-haiku-4-5"

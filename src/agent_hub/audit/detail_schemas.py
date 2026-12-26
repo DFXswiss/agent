@@ -1496,6 +1496,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "measuring_run.start": {"properties": {}, "required": []},
     "measuring_run.stop": {"properties": {}, "required": []},
+    "measuring_setting.set": {
+        "properties": {"free_percent": [{"type": "integer", "minimum": 0, "maximum": 90}]},
+        "required": ["free_percent"],
+    },
     "milestone.cancel": {
         "properties": {"state_before": [{"type": "string", "enum": ["open", "at_risk", "overdue"]}]},
         "required": ["state_before"],
