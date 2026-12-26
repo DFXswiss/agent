@@ -84,7 +84,8 @@ export function Picker<T>({
   const chosenText = useChosenText();
   const shown = matches.slice(0, limit);
   const note = useMatchNote()(shown.length, matches.length);
-  const searched = items.length > limit;
+  // a list that got shorter while it is searched keeps the field, so no text filters unseen
+  const searched = items.length > limit || query !== '';
   const names = searched ? items.map(chosen).filter((name) => name !== null) : [];
   const noteLine = (
     <p className="text-sm text-gray-700" data-testid={`${testId}.${note.id}`}>

@@ -272,6 +272,24 @@ describe('PickerSelect', () => {
     await waitFor(() => expect(shown()).toEqual([]));
   });
 
+  it('closes by Tab after a press beside it whose release never came', () => {
+    mount(make(12));
+    // the press left the focus in the field
+    fireEvent.click(field());
+    fireEvent.mouseDown(document.body);
+    key('Tab');
+    expect(shown()).toHaveLength(10);
+    fireEvent.blur(field());
+    expect(shown()).toEqual([]);
+    // the press took the focus from the field
+    fireEvent.click(field());
+    fireEvent.mouseDown(document.body);
+    fireEvent.blur(field());
+    expect(shown()).toHaveLength(10);
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    expect(shown()).toEqual([]);
+  });
+
   it('names the group of an option: around it in the native select, before it in the searched field', () => {
     const grouped = (count: number): PickerOption[] => [
       { value: '', label: 'Personal' },

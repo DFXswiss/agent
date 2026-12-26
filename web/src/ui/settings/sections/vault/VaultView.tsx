@@ -247,8 +247,8 @@ export function VaultSection() {
             </span>
           )}
           <div className={TOOLS}>
-            {/* the select keeps its content width (basis auto, at most the row) and only then grows, so it never shrinks
-                below the chosen collection: where the width ends it wraps below its name (#1727) */}
+            {/* the field keeps its content width (basis auto, at most the row) and only then grows: where the width
+                ends it wraps below its name (#1727); searched, it is sized for at most 40 characters of a name */}
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <label htmlFor="vault-collection" className="text-xs text-gray-500">
                 {t('vault-view.collection')}

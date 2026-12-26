@@ -3623,7 +3623,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; calm pages WP-6:
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
   `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
-  `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
+  `pulls.link.close`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
   `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
   (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
   `pulls.person.saved`, `pulls.person.error`; PR-STALE-BY-PERSON: `pulls.stale.people`

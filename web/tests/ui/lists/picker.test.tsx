@@ -92,6 +92,32 @@ describe('Picker', () => {
     expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
   });
 
+  it('keeps the search while a text is set, also when the list got short enough to need none', () => {
+    const element = (count: number) => (
+      <I18nProvider value={createI18n('en')}>
+        <Picker
+          items={make(count)}
+          getKey={(item) => item.id}
+          text={(item) => item.name}
+          Row={Row}
+          testId="pick"
+          label="Search names"
+          chosen={noneChosen}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(element(11));
+    fireEvent.change(screen.getByTestId('pick.search'), { target: { value: 'name 1' } });
+    expect(shown()).toEqual(['Name 1', 'Name 10']);
+    rerender(element(10));
+    expect(screen.getByTestId('pick.search')).toHaveValue('name 1');
+    expect(shown()).toEqual(['Name 1']);
+    expect(screen.getByTestId('pick.count')).toHaveTextContent('Matches: 1');
+    fireEvent.change(screen.getByTestId('pick.search'), { target: { value: '' } });
+    expect(screen.queryByTestId('pick.search')).toBeNull();
+    expect(shown()).toHaveLength(10);
+  });
+
   it('offers no control for further rows', () => {
     mount(make(50));
     expect(screen.queryAllByRole('button')).toEqual([]);

@@ -156,7 +156,7 @@ function SearchedSelect({
     if (open && marked >= 0) list.current!.children[marked]!.scrollIntoView?.({ block: 'nearest' });
   }, [open, marked]);
   // a press beside the open choices closes them once it is over: closed at once, what follows them would move up under
-  // the pointer and the click would miss it
+  // the pointer and the click would miss it; a key ends a press whose release never came (outside the window, a drag)
   useEffect(() => {
     if (!open) return;
     const press = (event: MouseEvent) => {
@@ -166,11 +166,17 @@ function SearchedSelect({
       if (pressed.current) setTimeout(() => setOpen(false));
       pressed.current = false;
     };
+    const keyed = (event: globalThis.KeyboardEvent) => {
+      if (pressed.current && !box.current!.contains(event.target as Node)) setOpen(false);
+      pressed.current = false;
+    };
     document.addEventListener('mousedown', press, true);
     document.addEventListener('mouseup', release, true);
+    document.addEventListener('keydown', keyed, true);
     return () => {
       document.removeEventListener('mousedown', press, true);
       document.removeEventListener('mouseup', release, true);
+      document.removeEventListener('keydown', keyed, true);
       pressed.current = false;
     };
   }, [open]);
