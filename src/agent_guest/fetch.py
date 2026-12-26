@@ -6,8 +6,8 @@ following the redirect and hands the control process only that short-lived link 
 its own grant for that one archive. No credential of the runner enters the VM, and the repository's bytes no longer
 pass through the runner's event loop (``agent_runner.github.checkout``).
 
-* ``link_ok(url)``: ``https``, exactly the host ``CODELOAD`` (no port, no user info), at most ``URL_MAX`` characters;
-  anything else is ``request_invalid`` with the cause ``link_refused`` before anything is fetched.
+* ``link_ok(url)``: ``https``, exactly the host ``CODELOAD`` (no port, no user info), printable ASCII without a
+  backslash, at most ``URL_MAX`` characters; anything else is ``request_invalid`` with the cause ``link_refused`` before anything is fetched.
 * ``download(url, out)``: one ``GET`` with ``http.client``, which reads no proxy of the environment and follows no
   redirect: an answer other than ``200`` is ``unavailable`` with the cause ``fetch_refused``; a failed connection, TLS
   handshake or read, or the end of ``DEADLINE_S``, is ``unavailable`` with the cause ``fetch_failed``. At most
@@ -78,7 +78,7 @@ def link_ok(url: object) -> bool:
         and parts.username is None
         and parts.password is None
         and port is None
-        and not any(ord(char) < 0x21 or char in "\x7f\\" for char in url)
+        and all("!" <= char <= "~" and char != "\\" for char in url)  # printable ASCII, as the contract's pattern
     )
 
 

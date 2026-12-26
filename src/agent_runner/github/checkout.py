@@ -263,8 +263,9 @@ async def _through_runner(ctx: OperationContext, github: GitHubClient, repo: str
 
 def guest_link(url: str) -> bool:
     """A tarball link the guest downloads (module docstring): `https://codeload.github.com/...`, no user info, no port,
-    at most `LINK_MAX` characters - what the guest checks once more (`agent_guest.fetch.link_ok`)."""
-    if len(url) > LINK_MAX:
+    printable ASCII without a backslash, at most `LINK_MAX` characters - what the guest checks once more
+    (`agent_guest.fetch.link_ok`)."""
+    if len(url) > LINK_MAX or not all("!" <= char <= "~" and char != "\\" for char in url):
         return False
     try:
         parts = urlsplit(url)

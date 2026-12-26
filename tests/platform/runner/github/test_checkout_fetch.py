@@ -311,6 +311,10 @@ def test_the_answer_of_the_guest_is_checked() -> None:
         (f"https://{checkout.CODELOAD}.example/o/r", False),
         (f"https://{checkout.CODELOAD}/" + "x" * checkout.LINK_MAX, False),
         ("https://[::1/x", False),
+        (f"https://{checkout.CODELOAD}/o r", False),
+        (f"https://{checkout.CODELOAD}/o\\r", False),
+        (f"https://{checkout.CODELOAD}/\u00e4", False),
+        (f"https://{checkout.CODELOAD}/o\x7f", False),
     ],
 )
 def test_the_runner_hands_over_only_a_link_the_guest_accepts(url: str, ok: bool) -> None:
