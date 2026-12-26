@@ -281,12 +281,13 @@ _WRITE = (
 )
 """The rows of one batch; an unchanged row is not written, one that came back loses its `gone_at`."""
 _GONE = (
-    "UPDATE hub.core_list_row r SET gone_at = %s FROM (SELECT %s::uuid AS repo_id, %s::text AS branch, %s::text AS list,"
-    " unnest(%s::text[]) AS entry) n WHERE r.repo_id = n.repo_id AND r.branch = n.branch AND r.list = n.list"
-    " AND r.entry = n.entry"
+    "UPDATE hub.core_list_row SET gone_at = %s WHERE ctid = ANY(ARRAY(SELECT (SELECT r.ctid FROM hub.core_list_row r"
+    " WHERE r.repo_id = %s AND r.branch = %s AND r.list = %s AND r.entry = n.entry)"
+    " FROM unnest(%s::text[]) AS n (entry)))"
 )
-"""The rows of one batch, each by its key. With `entry = ANY(...)` the plan PostgreSQL keeps for a repeated statement
-read every row the list ever had, also those long gone, and compared each name with the batch: 20,000 rows for 250."""
+"""The rows of one batch, each looked up by its key. With `entry = ANY(...)`, or a join with the names, the plan
+PostgreSQL keeps for a repeated statement may read every row the list ever had, also those long gone, and compare each
+with the batch (20,000 rows read to mark 250); one lookup per name leaves the planner no such choice (ADR-1191)."""
 
 
 def _batches(entries: Sequence[str]) -> Iterator[slice]:

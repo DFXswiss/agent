@@ -478,7 +478,7 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene) -> 
     """The mark of a batch reads its own rows, not every row the list ever had: with the plan PostgreSQL keeps for a
     repeated statement as well (ADR-1191)."""
     repo, spec = held.repo(), Spec("develop", TESTS, TEST_PATH)
-    turns = [[Row(f"{turn} {index}", NEVER) for index in range(500)] for turn in "abc"]
+    turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(500)] for turn in "abc"]
     read: list[int] = []
 
     class Counted:
