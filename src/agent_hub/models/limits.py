@@ -338,10 +338,14 @@ _ACTIVE = (
     " CASE WHEN l.kind = 'runner_refused' AND l.reason = '" + MODEL_NOT_SERVED + "' THEN l.session_id END"
     " FROM hub.access_limit l"
     " LEFT JOIN hub.credential c ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
-    " WHERE l.access_key = ANY(%(keys)s) AND l.ended_at IS NULL AND l.at <= %(now)s"
+    " WHERE l.access_key = ANY(%(keys)b) AND l.ended_at IS NULL AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)"
     " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text) ORDER BY l.access_key, l.at, l.id"
 )
+"""The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
+the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `access.PLACED`,
+`access.PLACED_SINCE`, `access.NEEDS_LOGIN`): its text format quotes every element with a regular expression in Python
+(ADR-1191, as `agent_hub.audit.chain` found for its insert)."""
 
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
@@ -368,7 +372,12 @@ def state(found: Sequence[Limit]) -> Limit | None:
 
 def states(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, Limit]:
     """`state` of each of `keys` that has one."""
-    found = {key: state(limits) for key, limits in active(connection, keys, now).items()}
+    return states_in(active(connection, keys, now))
+
+
+def states_in(held: dict[str, list[Limit]]) -> dict[str, Limit]:
+    """`states` over the limits that hold, as `active` reads them (one read serves the states and the marks)."""
+    found = {key: state(limits) for key, limits in held.items()}
     return {key: limit for key, limit in found.items() if limit is not None}
 
 
@@ -442,7 +451,7 @@ deferral, a counted one and one the limit of the untrusted guest ignored for eve
 `GRACE` (the request may have carried the access before) or one that is no fact about the record of now (`none`)."""
 _RATE_LIMITED = (
     "SELECT access_key, max(at) FROM hub.access_observation WHERE session_id = %(session)s AND at > %(since)s"
-    " AND access_key = ANY(%(keys)s) AND status = '429' AND effect = ANY(%(effects)s) GROUP BY access_key"
+    " AND access_key = ANY(%(keys)b) AND status = '429' AND effect = ANY(%(effects)s) GROUP BY access_key"
 )
 """The session's own judged `429` of `keys` within `DEFER` (index `access_observation_session`)."""
 
@@ -934,7 +943,7 @@ _IN_EFFECT = (
 _PROBATION = (
     "SELECT l.access_key, max(l.ended_at) FROM hub.access_limit l JOIN hub.credential c"
     " ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
-    " WHERE l.access_key = ANY(%(keys)s) AND l.kind = 'blocked' AND l.ended_by IS NOT NULL"
+    " WHERE l.access_key = ANY(%(keys)b) AND l.kind = 'blocked' AND l.ended_by IS NOT NULL"
     " AND l.identity = c.version::text AND l.ended_at > %(now)s - %(within)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.access_observation o WHERE o.access_key = l.access_key"
     " AND o.status = 'success' AND o.at > l.ended_at) GROUP BY l.access_key"

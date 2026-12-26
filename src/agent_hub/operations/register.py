@@ -2270,5 +2270,7 @@ def register(
         origin=origin,
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
-    attention.refresh(connection, task.id, now, outcome.effects)
+    if child is None:
+        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
+        attention.refresh(connection, task.id, now, outcome.effects)
     return outcome

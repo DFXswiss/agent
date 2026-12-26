@@ -118,6 +118,9 @@ def test_a_decision_reads_the_limits_and_readings_of_the_subscriptions_once(
     start = FURTHER_READINGS.split(" FROM ", 1)[0]
     readings = [text for text in texts if text.startswith(start)]
     assert len(readings) == 1, texts
+    # the limits that hold for the same subscriptions (`limits.active`) serve their states and the session's marks
+    held = [text for text in texts if text.startswith("SELECT l.access_key, l.kind, l.at")]
+    assert len(held) == 1, texts
 
 
 def _program_login(keys: Keys, owner: str) -> UUID:
