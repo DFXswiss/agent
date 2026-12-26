@@ -120,6 +120,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.own.off'],
   ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.platform.off'],
   ['src/ui/screens/task/UrgencyHoldLine.tsx', 'task.urgency-hold.info', 'model.urgency.hold.rule'],
+  ['src/ui/screens/task/glance/GlancePullsScreen.tsx', 'glance.pulls.page.info', 'glance.pulls.all.note'],
   ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.private'],
   ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.company'],
   ['src/ui/screens/offers/Offers.tsx', 'offers.calc.info', 'offers.calc.lead'],

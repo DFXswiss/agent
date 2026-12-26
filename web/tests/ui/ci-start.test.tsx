@@ -14,7 +14,7 @@ import { CiStartsAllScreen } from '../../src/ui/cistart/CiStartsAll';
 import { CiStartSections } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 const HEAD = 'a'.repeat(40);
 const NEW_HEAD = 'b'.repeat(40);
@@ -85,8 +85,8 @@ describe('the section "Heavy checks"', () => {
     expect(await screen.findByTestId('ci.start.none')).toBeVisible();
     const form = await screen.findByTestId('ci.start.form');
     expect(within(form).getByTestId('ci.start.head')).toHaveAttribute('data-sha', HEAD);
-    expect(infoText('ci.start.info')).toContain('for exactly the head shown here');
-    expect(infoText('ci.start.names.info')).toContain('Empty: every heavy check.');
+    expect(explained('ci.start.info')).toContain('for exactly the head shown here');
+    expect(explained('ci.start.names.info')).toContain('Empty: every heavy check.');
     // a name the comment command would not read is refused before anything is sent
     fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'Bad Name' } });
     expect(screen.getByTestId('ci.start.ask')).toBeDisabled();

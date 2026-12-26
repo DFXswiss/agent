@@ -33,7 +33,7 @@ import {
 } from '../core/records/fixtures';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 const TODOS = `GET /v1/tasks/${TASK}/todos`;
 
@@ -337,7 +337,7 @@ describe('the actions of a person', () => {
     fireEvent.click(screen.getByTestId('todos.done'));
     const dialog = screen.getByTestId('todos.done.dialog');
     expect(within(dialog).getByTestId('todos.done.text')).toHaveTextContent('Text b1');
-    expect(infoText('todos.done.info')).toBe('The hub records the pull request with the head it keeps for it.');
+    expect(explained('todos.done.info')).toBe('The hub records the pull request with the head it keeps for it.');
     // no address yet: nothing to confirm
     expect(screen.getByTestId('todos.done.dialog.confirm')).toBeDisabled();
     fireEvent.change(screen.getByTestId('todos.done.pull'), { target: { value: `${REPO}#${NUMBER}` } });

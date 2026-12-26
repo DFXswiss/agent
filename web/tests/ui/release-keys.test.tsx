@@ -18,7 +18,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { HubFailure, ORIGIN } from '../core/account/hub';
 import { makeApp } from './harness';
 import { withoutLazyScreens } from './lazy-screens';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 // the key steps and the card are rendered directly: no route, so no lazy screen
 withoutLazyScreens();
@@ -58,7 +58,7 @@ describe('the key steps', () => {
     // one key: no step is counted; what the key is stands behind the (i) of the button
     expect(screen.queryByTestId('release.keys.step')).toBeNull();
     expect(screen.getByTestId('release.keys.create')).toHaveTextContent('Create approval key');
-    expect(infoText('release.keys.info')).toBe('A passkey only for approving releases. It never signs you in.');
+    expect(explained('release.keys.info')).toBe('A passkey only for approving releases. It never signs you in.');
     fireEvent.click(screen.getByTestId('release.keys.create'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     expect(screen.getByTestId('release.keys.ready')).toHaveTextContent(
@@ -83,7 +83,7 @@ describe('the key steps', () => {
     expect(keys()).toHaveAttribute('data-step', 'further');
     expect(screen.queryByTestId('release.keys.step')).toBeNull();
     expect(screen.getByTestId('release.keys.create')).toHaveTextContent('Create further approval key');
-    expect(infoText('release.keys.info')).toContain('It must be on another passkey provider');
+    expect(explained('release.keys.info')).toContain('It must be on another passkey provider');
     fireEvent.click(screen.getByTestId('release.keys.create.other'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your further approval key is registered');
@@ -102,7 +102,7 @@ describe('the key steps', () => {
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'second'));
     expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your first approval key is registered');
     expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Step 2 of 2');
-    expect(infoText('release.keys.info')).toContain('It must be a key of its own');
+    expect(explained('release.keys.info')).toContain('It must be a key of its own');
     // the second key on a security key or another device
     fireEvent.click(screen.getByTestId('release.keys.create.other'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
@@ -230,7 +230,7 @@ describe('the card of the release flow', () => {
     on(made);
     inApp(made, <ReleaseCard wg={WG} />);
     expect(await screen.findByTestId('release.card')).toHaveTextContent('Production release');
-    expect(infoText('release.info')).toContain('Set up your approval key once.');
+    expect(explained('release.info')).toContain('Set up your approval key once.');
     fireEvent.click(screen.getByTestId('release.keys.open'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
     fireEvent.click(screen.getByTestId('release.keys.close'));

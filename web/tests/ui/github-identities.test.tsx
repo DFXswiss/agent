@@ -27,7 +27,7 @@ import { actor, type Actor, TS } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
 import type { CredWorld } from '../core/credentials/world';
 import { BODY, company, COMPANY, type IdentityHub, own, OWN, SECOND, sealed, world } from '../core/github/identity-hub';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 import { MAIN, mount, TASK } from './chat-world';
 import { labelDevice } from './device-labels';
 
@@ -899,7 +899,7 @@ describe('the identity of a task', () => {
     expect(screen.queryByTestId('task.identity.info')).toBeNull();
     fireEvent.click(screen.getByTestId('task.identity.cancel'));
     expect(screen.getByTestId('task.identity')).not.toHaveTextContent('co-author');
-    expect(infoText('task.identity.info')).toContain('co-author');
+    expect(explained('task.identity.info')).toContain('co-author');
   });
 
   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
@@ -918,7 +918,7 @@ describe('the identity of a task', () => {
     const { t } = await taskPage({ github_identity: COMPANY }, { member: true });
     await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('a company account of the organization');
-    expect(infoText('task.identity.info')).toContain('The company account commits');
+    expect(explained('task.identity.info')).toContain('The company account commits');
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, github_identity: SECOND }]));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('another account');
   });
@@ -940,7 +940,7 @@ describe('the identity of a task', () => {
   it('says in a private organization that the own account always acts', async () => {
     await taskPage({ github_identity: null }, { private: true });
     await screen.findByTestId('task.identity.info');
-    expect(infoText('task.identity.info')).toContain("always use the task owner's own GitHub account");
+    expect(explained('task.identity.info')).toContain("always use the task owner's own GitHub account");
     expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'true');
     expect(screen.getByTestId('task.identity.own')).toBeVisible();
   });

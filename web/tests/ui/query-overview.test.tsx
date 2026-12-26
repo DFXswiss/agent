@@ -23,7 +23,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
 const B = '0190f000-0000-7000-8000-00000000000b';
@@ -443,7 +443,7 @@ describe('the query field of the task overview (WM-11)', () => {
     mount(t);
     await waitFor(() => expect(screen.getByTestId('query.filters.none')).toBeInTheDocument());
     expect(screen.getByTestId('query.input')).toBeInTheDocument();
-    expect(infoText('query.info')).toContain('your browser the sealed fields');
+    expect(explained('query.info')).toContain('your browser the sealed fields');
   });
 
   it('applies an empty saved filter as no query, and says when no filter is saved', async () => {

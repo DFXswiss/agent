@@ -10,7 +10,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { taskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
-import { infoText } from '../calm/info-text';
+import { explained } from '../explained';
 
 afterEach(cleanup);
 
@@ -53,8 +53,8 @@ describe('the choice of the handling', () => {
     render(wrap(<HandlingChoice value="todo" label="Handling" onChange={() => undefined} testId="h" />));
     expect(screen.getByRole('group', { name: 'Handling' })).toBe(screen.getByTestId('h'));
     expect(screen.getByTestId('h.info')).toHaveAccessibleName('About “Handling”');
-    expect(infoText('h.info')).toBe(
-      'To-do only: nothing starts until someone starts it. One session: one session works on the task directly. ' +
+    expect(explained('h.info')).toBe(
+      'To-do only: nothing starts until someone starts it.One session: one session works on the task directly.' +
         'Orchestrator session: a session coordinates subagents, reviews and merges, and writes no code itself.',
     );
   });

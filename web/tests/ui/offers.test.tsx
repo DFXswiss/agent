@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { formatMoney } from '../../src/core/i18n/format';
 import { HubFailure, ORIGIN } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -115,7 +115,7 @@ async function openCalculator(): Promise<HTMLElement> {
   const calc = await screen.findByTestId('offers.calc');
   const toggle = within(calc).getByTestId('offers.calc.disclosure.toggle');
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(infoText('offers.calc.info')).toMatch(/packages and the cost|Pakete und die Kosten/);
+  expect(explained('offers.calc.info')).toMatch(/packages and the cost|Pakete und die Kosten/);
   expect(within(calc).queryByTestId('offers.calc.agents')).toBeNull();
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'true');

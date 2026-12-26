@@ -34,7 +34,7 @@ import {
 import { T0 } from '../core/log/world';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 const RP = 'agent.dfx.swiss';
 const ORIGIN = 'https://agent.dfx.swiss';
@@ -336,8 +336,8 @@ describe('the approval page', () => {
     await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(12));
     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
     expect(screen.getByTestId('deploy.count')).toHaveAttribute('data-count', '1');
-    expect(infoText('deploy.count.info')).toContain('The device counts only the keys on its own list');
-    expect(infoText('deploy.count.info')).toContain('You can give both signatures yourself');
+    expect(explained('deploy.count.info')).toContain('The device counts only the keys on its own list');
+    expect(explained('deploy.count.info')).toContain('You can give both signatures yourself');
     // no key signs a text that is not shown above it: the warning and every line of the request precede each button
     expect(screen.getByTestId('deploy.warning')).toBeVisible();
     const what = screen.getByTestId('deploy.lines.what');

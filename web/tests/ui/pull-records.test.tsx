@@ -47,7 +47,7 @@ import todosEmpty from '../core/records/contract/todos-empty.json';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { held } from './task-page/kit';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 const PULL: PullRef = { repo: REPO, number: NUMBER };
 
@@ -370,7 +370,7 @@ describe('the stored decision', () => {
     expect(list.querySelector('details, button')).toBeNull();
     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
-    expect(infoText('records.decision.info')).toContain('The hub judges them once more right before the merge.');
+    expect(explained('records.decision.info')).toContain('The hub judges them once more right before the merge.');
     expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
   });
 

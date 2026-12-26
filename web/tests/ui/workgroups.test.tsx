@@ -17,7 +17,7 @@ import { idOf } from '../core/log/world';
 import { orgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
 import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 afterEach(() => vi.useRealTimers());
 
@@ -232,7 +232,7 @@ describe('workgroup screen', () => {
     const select = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
     expect(select.value).toBe('4');
     // the package and what the size applies to, behind the (i) of the label
-    expect(infoText('workgroups.placement.session-vm-cpus.info')).toMatch(/^Package: 1 CPU core.*replaced\.$/);
+    expect(explained('workgroups.placement.session-vm-cpus.info')).toMatch(/^Package: 1 CPU core.*replaced\.$/);
     // chosen and chosen back: the size the hub has, so nothing of it is sent
     fireEvent.change(select, { target: { value: '8' } });
     fireEvent.change(select, { target: { value: '4' } });

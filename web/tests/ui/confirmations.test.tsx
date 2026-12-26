@@ -13,7 +13,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { ConfirmationsSection, section } from '../../src/ui/settings/sections/confirmations';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { appStandIn } from './app-stand-in';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 const fresh = vi.hoisted(() => ({ assertion: vi.fn() }));
 vi.mock('../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
@@ -98,7 +98,7 @@ describe('the confirmations section', () => {
     expect(screen.queryByTestId('confirmations.item')).toBeNull();
     // the section draws its own head: the title with the explanation behind its (i)
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(EN.t('confirmations.title'));
-    expect(infoText('confirmations.info')).toBe(EN.t('confirmations.explain'));
+    expect(explained('confirmations.info')).toBe(EN.t('confirmations.explain'));
     expect(calls.every(([, target]) => target.startsWith('/v1/'))).toBe(true);
   });
 

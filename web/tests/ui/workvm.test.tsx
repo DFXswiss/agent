@@ -16,7 +16,7 @@ import { useWorkvmTimes } from '../../src/ui/screens/session/WorkvmRuntime';
 import { formatRuntime } from '../../src/core/chat/workvm';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 afterEach(() => vi.useRealTimers());
 
@@ -382,7 +382,7 @@ describe('work VM panel of the session', () => {
     expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Runtime 11 s');
     act(() => vi.advanceTimersByTime(2_000));
     expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Runtime 13 s');
-    expect(infoText('workvm.panel.info')).toContain('releases it when it is done');
+    expect(explained('workvm.panel.info')).toContain('releases it when it is done');
   });
 
   it('shows the deleted VM with its reason; the runs are the chat items of the session only (ADR-642)', async () => {

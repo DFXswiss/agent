@@ -38,7 +38,7 @@ import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-h
 import { actor } from '../core/log/world';
 import { SHOWN, TASK_USAGE } from '../core/consumption/world';
 import { mount } from './chat-world';
-import { infoText } from './calm/info-text';
+import { explained } from './explained';
 
 afterEach(() => vi.useRealTimers());
 
@@ -893,7 +893,7 @@ describe('model access', () => {
     expect(screen.getByTestId('model.access.auto')).toBeChecked();
     expect(screen.getByTestId('model.model.none')).toBeVisible();
     // what each access means stands behind the (i) of the question, one paragraph each
-    expect(infoText('model.access.info')).toMatch(/^Automatic: Your subscription, /);
+    expect(explained('model.access.info')).toMatch(/^Automatic: Your subscription, /);
     // when the platform's access is not there is a state and stays on the page
     expect(screen.getByTestId('model.platform-note')).toHaveTextContent('only on DFX execution devices');
     fireEvent.click(screen.getByTestId('model.access.api_key'));
