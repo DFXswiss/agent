@@ -1008,5 +1008,6 @@ The owner ordered on 2026-12-26 that the pull requests of `21gifts/app` and `21g
   Two things change before that, with the deployment of this policy: `github.get_pull_request` names the model of Review 2 (`review2_model`) for their pull requests, and a pull request of a task of the platform that was merged there without its reviews can get the instruction to make them up ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)).
 - Order: the App is installed only once two rules are live: a repository that names no light check is held ([ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md), pull request #2933), and only pull requests of the admins merge by themselves (pull request #2786).
 - Light checks: those the repository's own trusted `.github/pr-guard.json` names.
-  A head on which one of them did not run is missing it, and nothing merges on it.
+  A head on which a required one of them did not run is missing it, and nothing merges on it; a workflow the file only lists for the approval of held runs (`workflow_approval.workflows`) is not missing when it did not run.
+  A repository whose file is missing or names no light check would pass this rule; pull request #2933 holds these two repositories in that case ([ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)).
 - Rollback: take the two names out of the three lists.
