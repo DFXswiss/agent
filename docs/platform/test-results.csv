@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-25T06:03:04Z,276.078,4,fail,
 
 hub/basics,2026-12-25T14:29:39Z,199.760,2,pass,
 
-hub/billing and costs,2026-12-25T18:23:59Z,159.153,2,pass,
+hub/billing and costs,2026-12-26T10:01:54Z,122.467,2,pass,
 
 hub/boards,2026-12-25T00:20:46Z,80.802,4,fail,
 
@@ -117,7 +117,7 @@ hub/github mirror,2026-12-25T04:27:07Z,176.139,4,pass,
 
 hub/guest link and host bridge,2026-12-25T02:43:10Z,98.637,4,pass,
 
-hub/launcher and mac booking,2026-12-25T11:50:03Z,122.635,4,pass,
+hub/launcher and mac booking,2026-12-26T09:59:33Z,107.209,2,pass,
 
 hub/logs,2026-12-25T10:50:18Z,156.445,2,pass,
 
@@ -159,7 +159,7 @@ hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-25T15:12:32Z,172.655,2,pass,
+hub/operations,2026-12-26T09:56:12Z,187.317,2,pass,
 
 hub/operations: central,2026-12-25T03:13:39Z,52.318,4,fail,
 
@@ -325,13 +325,13 @@ runner/login,2026-12-25T02:58:33Z,215.116,2,pass,
 
 runner/logs and mail,2026-12-24T13:34:30Z,87.100,4,pass,
 
-runner/mac,2026-12-25T12:10:54Z,60.706,4,pass,
+runner/mac,2026-12-26T09:53:21Z,18.849,2,pass,
 
 runner/model,2026-12-24T21:11:46Z,191.826,1,pass,
 
 runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
 
-runner/operations,2026-12-25T14:22:47Z,71.385,2,pass,
+runner/operations,2026-12-26T09:54:44Z,44.633,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
