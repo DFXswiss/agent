@@ -8,7 +8,8 @@ workgroups, the other only one small workgroup, so the filters leave from none t
 
 Measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2): `CALLS` calls of the first and the second
 page of 10 and of 200 tasks per filter, every single one below 100 ms; the suite's statement guard holds every statement
-to the same bound. The worst trees of the query language on this route are in `test_query_cost.py`.
+to the same bound. The slowest tree of the query language found on this route is one of the filters; all the worst trees
+are in `test_query_cost.py`.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_hub.http import limits
-from agent_hub.tasks import read
+from agent_hub.tasks import query, read
 from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor
@@ -105,6 +106,7 @@ def seed(database: HubDatabase, values: dict[str, Any]) -> None:
 def _filters(wg: str) -> dict[str, dict[str, Any]]:
     """The filters the start page and the tasks page set, alone and together; `wg` is a workgroup the caller reads."""
     still_open = json.dumps({"where": {"field": "status", "op": "in", "values": ["todo", "inProgress"]}})
+    slowest = json.dumps({"where": {"and": [{"field": "situation", "op": "empty"}] * query.MAX_LEAVES}})
     return {
         "all": {},
         "mine": {"mine": "1"},
@@ -124,6 +126,7 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "a topic": {"topic": "0193c004-0000-7000-8000-000000000003"},
         "no match": {"topic": "0193c004-0000-7000-8000-00000000ffff"},
         "one workgroup": {"wg": [wg]},
+        "the slowest tree": {"query": slowest},
     }
 
 
