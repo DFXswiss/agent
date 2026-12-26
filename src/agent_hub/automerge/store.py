@@ -282,8 +282,9 @@ PROTECTED_PATHS = (
 """The built-in protected paths of ADR-695 section 4: the gate itself always stays with a person - the guard and its
 trusted configuration (with everything else below `.github/`), the hub's decision and the device's facts and merge with
 what they read (the watch, the keys, the approval policy, the merge's checks, the merge criteria), the hub's merge
-assessment of ADR-1658 (`agent_hub.mergepolicy`), their records, contracts, documents and the agent's command. Globs as the device matches
-them (`agent_runner.github.automerge.matches`; at most 64, the contract's `protected_paths`)."""
+assessment of ADR-1658 (`agent_hub.mergepolicy`), their records, contracts, documents and the agent's command.
+Globs as the device matches them (`agent_runner.github.automerge.matches`; at most 64, the contract's
+`protected_paths`)."""
 DISPATCH_WORKFLOW = "ci-after-review-1.yml"
 """The CI gate of ADR-902 the device starts for a head without light checks (`dispatch`): it checks the Review 1
 comment of the current head itself and dispatches the light workflows for exactly that head."""
