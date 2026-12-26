@@ -24,7 +24,8 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   ADR-695 section 10 point 6), then the others by key order. `group_by=action`: the counts per action and result of
   the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`).
 - **Operations**: the operation rows of every task of the workgroup newest first (`created_at DESC, id DESC`),
-  filtered by period, type and state; `group_by=type`: the counts per type, state and error code instead.
+  filtered by period, type and state (`operations_statement`); `group_by=type`: the counts per type, state and error
+  code instead, from the kept counts per hour and day (`agent_hub.analysis.counts`, V54).
 - **Metrics**: the series of `agent_hub.monitoring.read.series` for a session, workgroup VM or work VM of the workgroup
   (any other entity `404 not_found`), at most `MAX_POINTS` points.
 """
@@ -40,6 +41,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import compat
+from agent_hub.analysis import counts
 from agent_hub.audit import period as audit_period
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
@@ -280,6 +282,28 @@ def audit(
     return {"rows": rows, "next_before": audit_query.encode_before(rows[-1]["seq"]) if len(found) > limit else None}
 
 
+_OPERATION_COLUMNS = ("id", "task_id", "session_id", "type", "state", "error_code", "created_at", "finished_at")
+
+
+def operations_statement(*, op_type: str | None, state: str | None, cursor: str) -> str:
+    """The statement of one page of operations. Each form reads its rows in the page's order from one index and stops at
+    the page, so a type or state that is rare in the period, or does not occur, reads no other operation (V54): without
+    a filter `operation_wg`, with a state alone `operation_wg_state`, with a type `operation_wg_type`, once per state of
+    `OPERATION_STATES` (or the one given), since that index orders the operations of a type within each state."""
+    order = "ORDER BY created_at DESC, id DESC LIMIT %(limit)s"
+    period = f"created_at >= %(since)s AND created_at < %(until)s{cursor}"
+    columns = ", ".join(_OPERATION_COLUMNS)
+    if op_type is None:
+        only = "" if state is None else " AND state = %(state)s"
+        return f"SELECT {columns} FROM hub.operation WHERE wg_id = %(wg)s{only} AND {period} {order}"
+    page = ", ".join(f"page.{name}" for name in _OPERATION_COLUMNS)
+    return (
+        f"SELECT {page} FROM unnest(%(states)s::text[]) AS known (name) CROSS JOIN LATERAL (SELECT {columns}"
+        f" FROM hub.operation WHERE wg_id = %(wg)s AND type = %(type)s AND state = known.name AND {period} {order})"
+        " AS page ORDER BY page.created_at DESC, page.id DESC LIMIT %(limit)s"
+    )
+
+
 def operations(
     connection: Connection,
     view: DeviceView,
@@ -296,24 +320,21 @@ def operations(
     error code instead."""
     # `runner_outdated` in the form the reading device knows (`agent_hub.compat`), read with the workgroup's check
     knows = _workgroup_and_code(connection, view, wg)
-    clauses = ["wg_id = %s", "created_at >= %s", "created_at < %s"]
-    params = list[Any]([wg, when.since, when.until])
-    for column, value in (("type", op_type), ("state", state)):
-        if value is not None:
-            clauses.append(f"{column} = %s")
-            params.append(value)
     if grouped:
-        found_groups = _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
-        return {**found_groups, "groups": device_groups(found_groups["groups"], knows=knows)}
+        counted = counts.grouped(
+            connection, wg, when.since, when.until, op_type=op_type, state=state, limit=LIST_MAX + 1
+        )
+        names = ("type", "state", "error_code", "count")
+        groups = [dict(zip(names, item, strict=True)) for item in counted[:LIST_MAX]]
+        return {"groups": device_groups(groups, knows=knows), "truncated": len(counted) > LIST_MAX}
+    params: dict[str, Any] = {"wg": wg, "since": when.since, "until": when.until, "limit": limit + 1}
+    cursor = ""
     if before is not None:
-        at, op_id = decode_cursor(before)
-        clauses.append("(created_at, id) < (%s, %s)")
-        params.extend([at, op_id])
-    found = connection.execute(
-        "SELECT id, task_id, session_id, type, state, error_code, created_at, finished_at FROM hub.operation"
-        f" WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, id DESC LIMIT %s",
-        (*params, limit + 1),
-    ).fetchall()
+        params["at"], params["id"] = decode_cursor(before)
+        cursor = " AND (created_at, id) < (%(at)s, %(id)s)"
+    params.update(type=op_type, state=state)
+    params["states"] = sorted(OPERATION_STATES) if state is None else [state]
+    found = connection.execute(operations_statement(op_type=op_type, state=state, cursor=cursor), params).fetchall()
     rows = [
         {
             "operation_id": str(item[0]),

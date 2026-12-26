@@ -253,6 +253,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
             ("nonce_owner",),
+            # V54, migration 20261226102800_operation_counts: the operations' delta rows and their fold
+            ("operation_count_delta",),
+            ("operation_count_fold",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
             # migration 20261222193551_pr_link_auto_merge_pull)

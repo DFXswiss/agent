@@ -66,6 +66,22 @@ OPEN_NUMBERS = (
     " ORDER BY 1, 2"
 )
 
+RECOUNTED_OPERATIONS = ("operation_count", "operation_count_delta")
+"""The numbers of the operations per workgroup, hour, type, state and error code, counted again from the restored
+operations as delta rows (migration `20261226102800_operation_counts`); compared as the sum of both tables."""
+OPERATION_NUMBERS = (
+    "SELECT wg_id::text, start, type, state, error_code, sum(operations)::integer FROM (SELECT wg_id, start, type,"
+    " state, error_code, operations FROM hub.operation_count WHERE hours = 1 UNION ALL SELECT wg_id, hour, type, state,"
+    " error_code, operations FROM hub.operation_count_delta) x GROUP BY 1, 2, 3, 4, 5 HAVING sum(operations) <> 0"
+    " ORDER BY 1, 2, 3, 4, 5"
+)
+
+
+def operation_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The operations per workgroup, hour, type, state and error code of `database` (`OPERATION_NUMBERS`)."""
+    with database.admin() as connection:
+        return connection.execute(OPERATION_NUMBERS).fetchall()
+
 
 def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
     """The open sessions per workgroup and VM of `database` (`OPEN_NUMBERS`)."""
@@ -75,9 +91,14 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
 
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
-    the estate has open sessions, one of them on a VM), the source's rows for a refilled table (non-empty: the estate
+    the estate has open sessions, one of them on a VM), the source's numbers of the operations for their tables
+    (non-empty: the estate has operations), the source's rows for a refilled table (non-empty: the estate
     has a stored subscription address and a row of token use), else the seeded rows."""
-    if table in RECOUNTED_EXCLUDED:
+    if table in RECOUNTED_OPERATIONS:
+        kept = operation_numbers(source)
+        assert kept != [], table
+        assert operation_numbers(target) == kept, table
+    elif table in RECOUNTED_EXCLUDED:
         expected = open_numbers(source)
         assert any(row[1] != "" for row in expected), table
         assert open_numbers(target) == expected, table

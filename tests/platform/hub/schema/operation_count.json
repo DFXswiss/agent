@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["hours", "smallint"],
+    ["start", "timestamp with time zone"],
+    ["type", "text"],
+    ["state", "text"],
+    ["error_code", "text"],
+    ["operations", "bigint"]
+  ],
+  "primary_key": ["wg_id", "hours", "start", "type", "state", "error_code"],
+  "indexes": [
+    "(wg_id) WHERE (operations = 0)"
+  ],
+  "plaintext_allowed": ["error_code"],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "columns": [
+      "the number of operations per workgroup, UTC hour and day, type, state and error code: the folded numbers",
+      "and the delta rows the triggers insert (V54, migration 20261226102800_operation_counts)"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes: the numbers of the operations only through the owner's trigger function",
+      "`hub.operation_count_delta` and fold `hub.operation_count_fold`, migration 20261226102800_operation_counts: the",
+      "writer may read them, nothing else."
+    ]
+  }
+}
