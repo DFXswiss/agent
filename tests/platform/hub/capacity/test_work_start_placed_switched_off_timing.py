@@ -3,7 +3,7 @@ docs/platform/runner-host-inventory.md, `agent_hub.workplace.jobs`) of a hub who
 at a volume like production's.
 
 The estate is the one of `test_work_start_timing.py` (`_seeded`) plus the `PLACEMENTS` ended placements of
-`test_work_start_placed_timing.py` and `RUNNING` running ones, each on a closed ticket of its own.
+`test_work_start_placed_timing.py` and `RUNNING` running ones, each on one of the newest closed tickets.
 
 Measured in one pass, each printed and asserted below `BOUND`:
 
@@ -40,7 +40,8 @@ RUNNING = 600
 _RUNNING = """
 WITH t AS (SELECT array_agg(s.id) AS s, array_agg(s.task_id) AS t FROM hub.session s WHERE s.state = 'stopped'),
   d AS (SELECT array_agg(id) AS a FROM hub.device),
-  w AS (SELECT array_agg(seq) AS a FROM hub.work_start WHERE closed_at IS NOT NULL AND kind = 'work')
+  w AS (SELECT array_agg(seq) AS a FROM (SELECT seq FROM hub.work_start WHERE closed_at IS NOT NULL AND kind = 'work'
+    ORDER BY seq DESC LIMIT %(count)s) newest)
 INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, state,
   created_at, expires_at, accepted_at, started_at)
 SELECT gen_random_uuid(), w.a[i], t.s[1 + i %% cardinality(t.s)], t.t[1 + i %% cardinality(t.t)],
@@ -48,7 +49,8 @@ SELECT gen_random_uuid(), w.a[i], t.s[1 + i %% cardinality(t.s)], t.t[1 + i %% c
   %(now)s - interval '1 hour', %(now)s + interval '1 minute', %(now)s - interval '1 hour', %(now)s - interval '1 hour'
 FROM t, d, w, generate_series(1, %(count)s) i
 """
-"""One running placement each on closed tickets of the estate."""
+"""One running placement each on the newest closed tickets of the estate (the highest `seq`), as in operation: the whole
+history of the tickets lies before them."""
 NAMES = {jobs.TICKETS: "tickets", jobs.END_PLACEMENTS: "end placements", jobs.GIVE_BACK: "give back"}
 
 
