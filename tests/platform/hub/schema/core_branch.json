@@ -10,6 +10,8 @@
     ["ci", "text"],
     ["ci_counts", "jsonb"],
     ["read_at", "timestamp with time zone"],
+    ["pushed_sha", "text"],
+    ["linear_since", "timestamp with time zone"],
     ["lists_sha", "text"]
   ],
   "plaintext_allowed": [

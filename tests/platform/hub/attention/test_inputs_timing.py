@@ -26,7 +26,7 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.attention import store
+from agent_hub.attention import pulls, store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -133,6 +133,10 @@ def _rows(
     return connection.execute(query, {"tasks": tasks, "now": now}, prepare=prepare).fetchall()
 
 
+def _lacks(connection: psycopg.Connection[Any], tasks: list[UUID]) -> dict[UUID, str]:
+    return pulls.lacks_sent(connection, tasks, datetime.now(UTC))()
+
+
 @pytest.mark.timing
 def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
     hub_pool: Pool, seeded: tuple[UUID, UUID]
@@ -153,8 +157,9 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
         assert "operation_task_running" in plan, plan
         # what the derivation finds: the other task's open link and running operation, none for the measured task
         reads = store.read_inputs_all(connection, [measured, other], now)
-        assert (reads[measured].inputs.pulls_open, reads[measured].inputs.operation_running) == (False, False)
-        assert (reads[other].inputs.pulls_open, reads[other].inputs.operation_running) == (True, True)
+        # (no link of the other task is named, so nothing is known of its pull requests)
+        assert (reads[measured].inputs.pull, reads[measured].inputs.operation_running) == (None, False)
+        assert (reads[other].inputs.pull, reads[other].inputs.operation_running) == ("pull_unread", True)
         for name, tasks in (("measured", [measured]), ("other", [other]), ("both", [measured, other])):
             figures[f"read_inputs_all ({name})"] = _slowest(partial(store.read_inputs_all, connection, tasks, now))
             figures[f"_INPUTS_ALL ({name})"] = _slowest(partial(_rows, connection, query, tasks, now, prepare=False))
@@ -165,6 +170,8 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
                 figures[f"_INPUTS_ALL generic ({name})"] = _slowest(
                     partial(_rows, connection, query, tasks, now, prepare=True)
                 )
+            # the statement of the pull requests (`agent_hub.attention.pulls`), prepared by its repetition
+            figures["lacks_sent generic (both)"] = _slowest(partial(_lacks, connection, [measured, other]))
         finally:
             connection.execute("RESET plan_cache_mode")
     print("\n".join(f"ADR-1191 {name}: {seconds * 1000:.2f} ms" for name, seconds in figures.items()))

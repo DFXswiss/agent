@@ -3,7 +3,7 @@
 // the tiles of the start page. The state is the hub's (`work_state` of the task's attention record, `selectWorkState`):
 // the client derives none, and shows nothing while the hub names none.
 import { useMemo } from 'react';
-import { selectWorkState, type WorkState } from '../../../core/tasks/workStates';
+import { selectWorkState, type WorkState, workStateKey } from '../../../core/tasks/workStates';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
 import { useStore } from '../../hooks/useStore';
@@ -19,12 +19,21 @@ export const WORK_RING: Readonly<Record<WorkState, RingKind>> = {
   done: 'done',
 };
 
-/** The state's word and ring; `state` as the hub names it. */
-export function WorkStateWord({ state, testId }: { readonly state: WorkState; readonly testId?: string }) {
+/** The state's word and ring; `state` as the hub names it, `reason` the reason of the same record: a task whose pull
+ *  request lacks something says what (`workStateKey`). */
+export function WorkStateWord({
+  state,
+  reason,
+  testId,
+}: {
+  readonly state: WorkState;
+  readonly reason?: string | undefined;
+  readonly testId?: string;
+}) {
   const { t } = useI18n();
   return (
     <StateLabel
-      label={t(`task.work-state.${state}`)}
+      label={t(workStateKey(state, reason))}
       ring={WORK_RING[state]}
       code={state}
       {...(testId !== undefined && { testId })}
@@ -37,6 +46,7 @@ export function WorkStateLabel({ task, testId }: { readonly task: string; readon
   const { app } = useAppEnv();
   const select = useMemo(() => selectWorkState(task), [task]);
   const state = useStore(select, app.store);
+  const reason = useStore((store) => store.attention.rows[task]?.reason, app.store);
   if (state === null) return null;
-  return <WorkStateWord state={state} {...(testId !== undefined && { testId })} />;
+  return <WorkStateWord state={state} reason={reason} {...(testId !== undefined && { testId })} />;
 }

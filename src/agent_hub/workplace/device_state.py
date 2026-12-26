@@ -9,8 +9,9 @@ its lease. The device obtains the VM of each (sized by its own class table), rep
 workspace or a credential: those come sealed from the source. Absent for any other device.
 
 The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), never this section: a
-placement made while it was on lives on after it went off until its VM ends or its source gives it up, and its target
-must keep seeing it, so the switch never strands a running VM. One statement (`store.orders`): the device's feature by
+placement made while it was on lives on after it went off until its VM ends, its source gives it up or the job
+`workplace.switched_off` ends it (`agent_hub.workplace.jobs`), and its target must keep seeing it, so the switch never
+strands a running VM. One statement (`store.orders`): the device's feature by
 its primary key and its live placements over the partial index of the live placements of a target - the device state,
 violation V1 of the hub call inventory, must not grow slower by the section (ADR-1191).
 """
