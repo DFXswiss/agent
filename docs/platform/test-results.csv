@@ -145,7 +145,7 @@ hub/models: replay and refusals,2026-12-25T05:00:24Z,89.362,4,fail,2027-01-24T00
 
 hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,2027-01-24T00:00:00Z
 
-hub/models: subscriptions,2026-12-25T12:44:17Z,366.510,4,fail,
+hub/models: subscriptions,2026-12-25T12:44:17Z,366.510,4,fail,2027-01-24T00:00:00Z
 
 hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 

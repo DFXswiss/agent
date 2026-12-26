@@ -98,6 +98,9 @@ Rejected:
 - Of six requests at once right after such a restart with an empty disk cache some still go over 100 ms: 11 of 72 on four cores, at most 138 ms.
   Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
   That is a remaining violation of ADR-1191; this decision does not excuse it.
+- A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
+  The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.
+  That too is a remaining violation of ADR-1191 and keeps V11 open; the disk is repaired in a task of its own, and until 2027-01-24 the red run `hub/models: subscriptions` is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)), by the owner's decision of 2026-12-26.
 - A request that comes while the database is down waits for it.
 - A database host that vanishes without closing its connections shows no sign on the sockets: a request on such a connection waits for the network, and an attempt to connect up to 10 seconds, as before.
 - An update of psycopg_pool is a change of its own: both pins, and the tests that name what the hub relies on.
