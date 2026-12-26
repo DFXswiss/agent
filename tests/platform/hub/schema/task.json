@@ -63,7 +63,7 @@
     "(org_id, topic_id, status_id, status, rank) INCLUDE (wg_id) WHERE (topic_id IS NOT NULL)",
     "(org_id, topic_id, rank) WHERE (topic_id IS NOT NULL)",
     "(owner_id, state_at, id) WHERE ((state = 'failed'::text) AND (state_reason = 'model_access_unavailable'::text))",
-    "(org_id, closed_at) WHERE (closed_at IS NOT NULL)",
+    "(wg_id, closed_at) WHERE (closed_at IS NOT NULL)",
     "(wg_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"
   ],
   "checks": [
@@ -139,7 +139,7 @@
       "(ADR-906 section 1, 20261224022723_topic_per_org_indexes)",
       "(owner_id, state_at, id): an owner's tasks that failed for want of model access, oldest failure first (ADR-2431,",
       "20261224160513_task_model_access_failed)",
-      "ADR-1191, #2892, migration 20261226121500_task_org_closed: an organization's closed tasks by their close, for the start tree",
+      "ADR-1191, #2892, migration 20261226121500_task_wg_closed: a workgroup's closed tasks by their close, for the start tree",
       "ADR-1191, #2892, migration 20261226190000_task_wg_open: a workgroup's open tasks, newest activity first, for the same list"
     ],
     "checks": [

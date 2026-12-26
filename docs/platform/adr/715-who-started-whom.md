@@ -30,7 +30,7 @@ None of them shows the start relation across tasks, nor who created a task.
    `GET /v1/orgs/{org}/session-starts` (`org:member`) answers the tasks of the workgroups the caller reads
    (the rule of the situation view, `readable_workgroups`) that have a session – open, closed within the situation
    view's `DONE_WINDOW` (24 hours), or pinned by the caller – pinned first, then the newest activity (the list rule), at
-   most 200 (`more` counts the rest), and their sessions oldest first with ID, task, parent, model and start time only,
+   most 200 (`more` counts the rest, up to 1,001, which means that many or more; #2892), and their sessions oldest first with ID, task, parent, model and start time only,
    at most 5000, taken task by task in the list's order so that a cut (`sessions_cut`) drops the last tasks' sessions.
    With `task` it answers that one task whatever its age (the agent tool's view of one task).
    The answer carries no

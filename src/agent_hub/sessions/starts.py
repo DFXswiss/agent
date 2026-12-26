@@ -125,11 +125,14 @@ _PINS = (
 """The caller's pinned tasks, of every state."""
 _FREE = f"t.id <> ALL(ARRAY(SELECT id FROM pins)) AND {_STARTED}"
 _RECENT = (
-    "SELECT t.id, NULL::timestamptz AS pinned_at, t.last_activity_at FROM hub.task t"
-    f" WHERE {_READ} AND t.closed_at >= %(since)s AND {{after}} AND {_FREE}"
+    "SELECT o.id, NULL::timestamptz AS pinned_at, o.last_activity_at FROM unnest(%(wgs)s::uuid[]) w(id)"
+    " CROSS JOIN LATERAL (SELECT t.id, t.last_activity_at FROM hub.task t"
+    f" WHERE t.wg_id = w.id AND t.closed_at >= %(since)s AND {{after}} AND {_FREE} OFFSET 0) o"
 )
-"""The tasks closed within the window without a pin, by the index `task_org_closed`. An open task has no `closed_at` (a
-check of `hub.task`), so no task is in two of the three parts (`_PINS`, `_RECENT`, `_OPEN`)."""
+"""The tasks closed within the window without a pin, workgroup by workgroup by the index `task_wg_closed`, so the read
+examines the closes of the window and not the whole history of a workgroup (`OFFSET 0` keeps the read of a workgroup a
+read of its own). An open task has no `closed_at` (a check of `hub.task`), so no task is in two of the three parts
+(`_PINS`, `_RECENT`, `_OPEN`)."""
 _OPEN = (
     "SELECT o.id, NULL::timestamptz AS pinned_at, o.last_activity_at FROM unnest(%(wgs)s::uuid[]) w(id)"
     " CROSS JOIN LATERAL (SELECT t.id, t.last_activity_at FROM hub.task t"

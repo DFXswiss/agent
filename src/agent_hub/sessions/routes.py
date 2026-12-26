@@ -83,7 +83,7 @@ def _limit(text: str | None, default: int, maximum: int) -> int:
 
 
 def _of_task(
-    context: HubContext, user: UUID, task: UUID, parent: UUID | None, before: str | None, limit: int
+    context: HubContext, user: UUID, task: UUID, *, parent: UUID | None, before: str | None, limit: int
 ) -> dict[str, Any]:
     # one snapshot for the page and its total
     with context.pool.connection() as connection, connection.transaction():
@@ -108,11 +108,13 @@ async def list_task_sessions(
         raise HubError("request_invalid", detail={"pointers": ["/parent"]}) from None
     count = _limit(limit, of_task.LIST_DEFAULT, of_task.LIST_MAX)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_of_task, context, user, path_id(task), started_by, before, count)
+    return await asyncio.to_thread(
+        _of_task, context, user, path_id(task), parent=started_by, before=before, limit=count
+    )
 
 
 def _starts(
-    context: HubContext, user: UUID, org: UUID, task: UUID | None, before: str | None, limit: int
+    context: HubContext, user: UUID, org: UUID, *, task: UUID | None, before: str | None, limit: int
 ) -> dict[str, Any]:
     # one snapshot for every statement of the read: the list, its count (`more`), the creators and the sessions see
     # the same commits, so a task that leaves meanwhile never makes `more` negative
@@ -138,7 +140,7 @@ async def get_session_starts(
         raise HubError("request_invalid", detail={"pointers": ["/task"]}) from None
     count = _limit(limit, starts.TASKS_MAX, starts.TASKS_MAX)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_starts, context, user, path_id(org), focus, before, count)
+    return await asyncio.to_thread(_starts, context, user, path_id(org), task=focus, before=before, limit=count)
 
 
 @router.put("/v1/tasks/{task}/pin", auth="browser", right="task:read")

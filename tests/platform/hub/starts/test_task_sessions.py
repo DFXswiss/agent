@@ -24,7 +24,7 @@ def _get(actor: Actor, task_id: str, *, extensions: dict[str, Any] | None = None
 
 
 def _page(actor: Actor, task_id: str, **params: str) -> dict[str, Any]:
-    response = _get(actor, task_id, **params)
+    response = _get(actor, task_id, extensions=None, **params)
     assert response.status_code == 200, response.text
     return dict(response.json())
 

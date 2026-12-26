@@ -10,7 +10,7 @@
 -- `task_open_owner` today.
 --
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of `hub.task` and cannot run in a transaction block: see
--- `20261226121500_task_org_closed` for its two scans, its waits and a rerun after an interruption. The drop at the
+-- `20261226121500_task_wg_closed` for its two scans, its waits and a rerun after an interruption. The drop at the
 -- start removes only an invalid or complete `task_wg_open`; an index holds no data of its own (KONZEPT E-66).
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.task_wg_open;

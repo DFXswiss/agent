@@ -524,7 +524,8 @@ def task_session_page(
     Two statements: the places of the page from the index `session_task`, then their rows by key. In one statement the
     planner expects the rows of the whole task and answers what `SESSION_COLUMNS` asks about `failover_of` with a scan
     of every session of the hub: 109 ms for a page of 10 of a task with 20,000 sessions (ADR-1191)."""
-    clauses, values = ["task_id = %s"], cast(list[Any], [task_id])
+    clauses = ["task_id = %s"]
+    values: list[Any] = [task_id]
     if parent is not None:
         clauses.append("parent_session_id = %s")
         values.append(parent)
