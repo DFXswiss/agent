@@ -1790,8 +1790,10 @@ user (below): all tasks, the three ticket statuses and the urgent tasks; a figur
 filter set (`?status=`, `?urgency=`, the full list's own parameters of these filters).
 One quiet control, "Situation"
 (`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
-With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, whose
-"Load more" reads the hub's next page, without first ten entries and without "Show all".
+With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, without
+first ten entries and without "Show all".
+Present state: its "Load more" reads the hub's next page.
+Target (§12.3c C4): the next page comes by itself while scrolling.
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
