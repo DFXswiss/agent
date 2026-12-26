@@ -20,7 +20,9 @@ Every event is checked before anything acts on it, in this order:
    never sends a watched kind to devices and deletes events it no longer keeps); the header names the same scope and
    org and is well-formed (E1/E2);
    an event ID handled before by this daemon under another `scope_seq` is a replay (`event_conflict`), and one it
-   handled at this very place (a fetch that ran ahead, see below) is passed without a second check or hand-over;
+   handled at this very place (a fetch that ran ahead, see below) is passed without a second check or hand-over.
+   Both are judged again right before the hand-over, one at a time per event (`_commit`): a pull and a fetch may
+   have checked the same event side by side;
 2. L10: an `lh` beyond the verified head refreshes the platform log and that org's log; if the hub's own head reaches
    `lh` but its entries did not verify, the event is refused (`log_chain`); if the hub withholds them it is a
    `log_fork` (the org is stopped, alerted and audited like in reconcile step 2);
@@ -123,6 +125,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -345,11 +348,13 @@ class Inbox:
         self.seen: dict[str, str] = {}
         """The IDs of the events this daemon handled, each with its place (`scope_id:scope_seq`)."""
         self.fetching = asyncio.Semaphore(FETCHES)
+        self.settling: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        """The locks of the events handed over or refused right now (`_commit`); each goes with its last user."""
         self.asking = asyncio.Lock()
         """Held while a missing key is asked for and noted (`_ask_key`): a pull and the fetches beside it share
         `missing`."""
         self.refused: set[str] = set()
-        """The positions (`scope_id:scope_seq`) of events a fetch refused and audited (`_take`, bounded like `seen`)."""
+        """The positions (`scope_id:scope_seq`) of refused and audited events (`_commit`, bounded like `seen`)."""
         self.started = 0
         """The number of pulls begun (`pull_all`)."""
         self.repeats = Repeats(self.line, time.monotonic)
@@ -662,14 +667,7 @@ class Inbox:
                 await save(conn, item.scope_id, item.scope_seq)
             return 0
         result = await self._verify(run, conn, item, org=org, scope=scope, refreshed=refreshed)
-        await self._commit(run, conn, org, item, result, save=save)
-        if isinstance(result, _Rejected):
-            # refused and audited once: a later fetch of the same position never audits it again (the cursor that
-            # stands for this in the pull stays where it is)
-            if len(self.refused) >= MAX_SEEN:
-                self.refused.clear()
-            self.refused.add(where)
-        return 1
+        return int(await self._commit(run, conn, org, item, result, save=save))
 
     def _handled(self, item: _Item) -> bool:
         """This daemon handled or refused the event at exactly this place."""
@@ -807,7 +805,45 @@ class Inbox:
         result: VerifiedEvent | _Rejected | None,
         *,
         save: Save | None = save_cursor,
+    ) -> bool:
+        """Hand a checked event to its consumers, or audit its refusal, and keep the position; False for one that was
+        settled at this place meanwhile, whose position alone is kept. A pull and the fetches beside it check side by
+        side, so what is judged here and what is remembered are one step per event ID (per place for a refusal, whose
+        ID nobody signed): an event is handed over once, and the same one at another place is a replay. The lock is
+        held for one event's hand-over, never while the hub is asked."""
+        where = f"{item.scope_id}:{item.scope_seq}"
+        refused = isinstance(result, _Rejected)
+        key = where if refused else str(cast(dict[str, Any], item.event)["header"]["id"])
+        lock = self.settling.setdefault(key, asyncio.Lock())  # kept as long as somebody holds or awaits it
+        async with lock:
+            at = (where if where in self.refused else None) if refused else self.seen.get(key)
+            if at is None:
+                await self._hand_over(run, conn, org, item, result, save=save)
+                if refused:  # audited once: whoever meets this place again passes it
+                    if len(self.refused) >= MAX_SEEN:
+                        self.refused.clear()
+                    self.refused.add(where)
+                else:
+                    self.remember(key, where)
+                return True
+            if at == where:
+                if save is not None:
+                    async with conn.transaction():
+                        await save(conn, item.scope_id, item.scope_seq)
+                return False
+        return await self._commit(run, conn, org, item, _Rejected("event_conflict"), save=save)
+
+    async def _hand_over(
+        self,
+        run: Run,
+        conn: AsyncConnection[Any],
+        org: str,
+        item: _Item,
+        result: VerifiedEvent | _Rejected | None,
+        *,
+        save: Save | None,
     ) -> None:
+        """The one transaction of an event: its consumers or the audit of its refusal, and its position."""
         task_id = taskseal.task_of(cast(dict[str, Any], item.event).get("header"))
         if isinstance(result, VerifiedEvent) and task_id is not None:
             # a consumer keeps a task's event sealed with the task's key (`taskseal`): read or made before the
@@ -833,8 +869,6 @@ class Inbox:
                         await handle(self.context, conn, result)
             if save is not None:
                 await save(conn, item.scope_id, item.scope_seq)
-        if not isinstance(result, _Rejected):
-            self.remember(cast(dict[str, Any], item.event)["header"]["id"], f"{item.scope_id}:{item.scope_seq}")
 
     def remember(self, event_id: str, where: str) -> None:
         """Keep the ID of a handled event with its place (bounded): the same signed event under another `scope_seq` is a

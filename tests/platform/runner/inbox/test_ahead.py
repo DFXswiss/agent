@@ -8,6 +8,7 @@ while a pull runs."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 import pytest
@@ -336,6 +337,111 @@ def test_an_event_at_another_place_than_the_fetched_one_is_a_replay(rig: Rig) ->
             assert len(recorder.seen) == handled
             refused = [(f"{wg}:{head + 3}", "signature_invalid"), (f"{wg}:{head + 2}", "event_conflict")]
             assert await rejections(env) == refused
+
+    asyncio.run(body())
+
+
+class Gated(Recorder):
+    """A recorder whose hand-over waits while the gate is shut."""
+
+    def __init__(self) -> None:
+        super().__init__(KINDS)
+        self.gate = asyncio.Event()
+        self.gate.set()
+        self.entered = 0
+
+    async def handle(self, context: Any, conn: Any, event: Any) -> None:
+        self.entered += 1
+        await self.gate.wait()
+        await super().handle(context, conn, event)
+
+
+async def until(true: Callable[[], bool]) -> None:
+    async with asyncio.timeout(30):
+        while not true():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("first", ["pull", "fetch"])
+@pytest.mark.parametrize("replayed", [False, True])
+def test_a_pull_and_a_fetch_that_check_one_event_side_by_side_hand_it_over_once(
+    rig: Rig, first: str, replayed: bool
+) -> None:
+    """Both passed every check before either handed the event over. At the same place the second one passes it; the same
+    signed event at another place is a replay, refused and audited once, whoever comes second. Another event is handed
+    over meanwhile."""
+
+    async def body() -> None:
+        world, spec, head = history(3)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            recorder = Gated()
+            inbox = await ready(env, recorder)
+            await inbox.pull_all()
+            sealed = mine(spec, "one")
+            at = head + 2 if replayed else head + 1  # the fetch's place; the pull starts at head + 1
+            for seq in range(head + 1, at + 1):
+                world.add_event(wg, seq, sealed)
+            original, checked = inbox._verify, 0
+
+            async def verify(*args: Any, **kwargs: Any) -> Any:
+                nonlocal checked
+                result = await original(*args, **kwargs)
+                checked += 1
+                return result
+
+            inbox._verify = verify  # type: ignore[method-assign]
+            ways: dict[str, Callable[[], Coroutine[Any, Any, int]]] = {
+                "pull": inbox.pull_all,
+                "fetch": lambda: inbox.fetch(wg, ("prompt",), task=TASK, after=at - 1, upto=at, ahead=True),
+            }
+            second = "fetch" if first == "pull" else "pull"
+            handled, entered = len(recorder.seen), recorder.entered
+            recorder.gate.clear()
+            one = asyncio.ensure_future(ways[first]())
+            await until(lambda: recorder.entered == entered + 1)
+            two = asyncio.ensure_future(ways[second]())
+            await until(lambda: checked == 2)
+            await asyncio.sleep(0.1)
+            assert recorder.entered == entered + 1  # the second one waits for the first
+            recorder.gate.set()
+            await asyncio.wait_for(asyncio.gather(one, two), 30)
+            await inbox.pull_all()
+            place = head + 1 if first == "pull" else at
+            assert [e.scope_seq for e in recorder.seen[handled:]] == [place]
+            other = head + 1 + at - place
+            assert await rejections(env) == ([(f"{wg}:{other}", "event_conflict")] if replayed else [])
+            assert (await cursors(env))[wg] == at
+            assert not inbox.settling  # no lock is kept behind
+
+    asyncio.run(body())
+
+
+def test_a_hand_over_holds_back_no_other_event(rig: Rig) -> None:
+    """While the pull hands one event over, a fetch brings another one."""
+
+    async def body() -> None:
+        world, spec, head = history(3)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            recorder = Gated()
+            inbox = await ready(env, recorder)
+            await inbox.pull_all()
+            world.add_event(wg, head + 1, prompt(spec, label="held"))
+            world.add_event(wg, head + 2, mine(spec, "wanted"))
+            recorder.gate.clear()
+            entered = recorder.entered
+            pulling = asyncio.ensure_future(inbox.pull_all())
+            await until(lambda: recorder.entered == entered + 1)
+            gate, recorder.gate = recorder.gate, asyncio.Event()
+            recorder.gate.set()  # the next hand-over is not held; the pull's still waits for its own gate
+            fetch = inbox.fetch(wg, ("prompt",), task=TASK, after=head + 1, upto=head + 2, ahead=True)
+            assert await asyncio.wait_for(fetch, 30) == 1
+            assert recorder.seen[-1].scope_seq == head + 2
+            assert not pulling.done()
+            gate.set()
+            assert await asyncio.wait_for(pulling, 30) == 2
+            assert [e.scope_seq for e in recorder.seen[-2:]] == [head + 2, head + 1]
 
     asyncio.run(body())
 

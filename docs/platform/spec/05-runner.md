@@ -669,9 +669,10 @@ Steps (each idempotent):
   One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
   cannot read fails the organization's starts loudly instead of being missing.
-  The hub records which scopes a pull in this form drained
-  (`device_presence.inbox_drained`); the record is kept, but the scheduler no longer reads it: a device that is still
-  catching up on the workgroup is no longer passed over (ADR-819 §4, 03-api.md §4.6.2).
+  The hub records which scopes a pull without `kinds` drained (`device_presence.inbox_drained`).
+  The runner's pull names its kinds since 2026-12-26, so only an older runner's pull is recorded.
+  The scheduler does not read the record: a device that is still catching up on the workgroup is not passed over
+  (ADR-819 §4, 03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable.
   Order on reconnect: reconcile → push outbox → pull.

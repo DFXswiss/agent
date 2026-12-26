@@ -1757,7 +1757,7 @@ without its VM, and the log names it (`preferred=<device>:<reason>`).
 When the device is no longer assigned the choice
 is ignored (automatic).
 A device whose
-inbox is still catching up (`device_presence.inbox_drained`, written by the pull of §6.1) and a device whose work
+inbox is still catching up (`device_presence.inbox_drained`, written by a pull of §6.1 without `kinds`) and a device whose work
 starts wait in its VM start queue (VM-QUEUE, `08-monitoring.md` §4.2) are no longer passed over: their score is the
 only signal (both were ranks of the order that ADR-819 ended).
 Reasons
