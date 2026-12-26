@@ -1,7 +1,7 @@
-"""U-HUB-capacity (timing, ADR-1191 sections 2 and 6): the two lists of the job `capacity.rebalance` that leave a session
-alone after its device answered `busy` - the idle sessions the balancing step judges (`balance.idle`, `IDLE_SQL`) and the
-sessions of a short device (`rebalance.candidates`) - answer within 100 ms at a volume like production's, each single
-call.
+"""U-HUB-capacity (timing, ADR-1191 sections 2 and 6): the two lists of the job `capacity.rebalance` that leave a
+session alone after its device answered `busy` - the idle sessions the balancing step judges (`balance.idle`,
+`IDLE_SQL`) and the sessions of a short device (`rebalance.candidates`) - answer within 100 ms at a volume like
+production's, each single call.
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
 sessions of it stand on one device, several times what the largest device holds, each with `STEPS` transitions, and the

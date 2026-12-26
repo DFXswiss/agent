@@ -2119,7 +2119,7 @@ def test_the_releaser_is_built_once_per_daemon_and_the_step_skips_a_state_withou
         assert release.releaser_for(r.env.context) is built
         assert (built.deliverer, built.turns, built.workvms, built.calls) == (r.pk.deliverer, None, r.vms, r.calls)
         # what a move would lose is asked of the checkpoints, before and under the locks
-        asked = []
+        asked: list[tuple[Any, ...]] = []
 
         async def holds(context: Any, session: Any, *, fresh: bool) -> str:
             asked.append((context, session, fresh))
