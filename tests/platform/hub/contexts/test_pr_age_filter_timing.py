@@ -43,8 +43,8 @@ ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 BODY = "I" * 378 + "Q"
 
 
-def involve(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
-    """`INVOLVED` involvement rows per link of the workgroup, and for every second link a core pull request its newest
+def involve(owner: psycopg.Connection[Any], checkpoints: Checkpoints, rows: int = INVOLVED) -> None:
+    """`rows` involvement rows per link of the workgroup, and for every second link a core pull request its newest
     row names in the clear (module docstring)."""
     scene, now = checkpoints.scene, checkpoints.outbox.hub.clock()
     owner.execute(
@@ -63,7 +63,7 @@ def involve(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
         " l.created_at + make_interval(mins => k), l.created_at + make_interval(mins => k)"
         # the tags of the seed are no HMACs; an involvement row takes only a tag of the contract's form
         " FROM involved_link l, generate_series(1, %s) k WHERE l.tag ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$'",
-        (BODY, INVOLVED),
+        (BODY, rows),
     )
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"

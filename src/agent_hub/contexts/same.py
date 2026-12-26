@@ -132,7 +132,9 @@ def watched(link: str) -> str:
 
 def _worked(link: str) -> str:
     """The part of `watched` after `not_ended`, for a link known not to have ended: its task is open, or an open task
-    adopted it."""
+    adopted it. `OFFSET 0` keeps the second look a probe of `pr_involvement_pull` per link: without it the planner may
+    hash the involvement rows of every open task of every workgroup for the few links of closed tasks (ADR-1191:
+    132,400 rows, about 75 ms in each of two statements of a workgroup's open list)."""
     from agent_hub.automerge.store import OUTCOME_PENDING  # noqa: PLC0415 - the contexts area imports this module
     from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports the readers of this area
 
@@ -143,7 +145,7 @@ def _worked(link: str) -> str:
         + OUTCOME_PENDING.format(link=link)
         + " AND EXISTS (SELECT 1 FROM hub.pr_involvement same_i JOIN hub.task same_it ON same_it.id = same_i.task_id"
         f" WHERE same_i.wg_id = {link}.wg_id AND same_i.epoch = {link}.epoch AND same_i.tag = {link}.tag"
-        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles}))))"
+        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles}) OFFSET 0)))"
     )
 
 

@@ -4,9 +4,13 @@
 person and with an age -, the total of every link a workgroup ever had, and the preview of the open obligations.
 
 The volume is the one of `test_pr_age_filter_timing` (620 open links over 1000 tasks of several persons and agents,
-beside 6000 links that ended, with involvement rows), here with a kept state for three of four open links and a stored
-auto-merge state for every third, and `MORE` further ended links, so the count of every link meets its end
-(`agent_hub.contexts.store.LINKS_TOTAL_MAX`); the obligations are the volume of `test_merge_obligations_timing`.
+beside 6000 links that ended, with involvement rows), here with `INVOLVED` involvement rows for every link and every
+second task closed (docs/platform/hub-call-inventory/V36.md: only for a link of a closed task the hub looks for an open
+task that works on it, and on this volume the planner hashed every involvement row for that look), a kept state for
+three of four open links and a stored auto-merge state for every third. `MORE` further ended links come after the open
+lists are measured, so the count of every link meets its end (`agent_hub.contexts.store.LINKS_TOTAL_MAX`): with them in
+the table the planner no longer chose that plan, and the open lists would not be held to it. The obligations are the
+volume of `test_merge_obligations_timing`.
 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
 the bound - no percentile and no second round (ADR-1191 section 2); one read of the preview before is checked and not
@@ -40,6 +44,10 @@ RUNS = 20
 """Measured reads of each preview."""
 LIMIT = 50
 """Rows per page of a list page."""
+INVOLVED = 20
+"""Involvement rows per link (132,400 rows)."""
+TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
+"""The tag of the `i`-th link, of the contract's form: only such a link has involvement rows (`involve`)."""
 MORE = 6000
 """Links that ended beside those of `seed`: more than `LINKS_TOTAL_MAX` in all."""
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
@@ -48,7 +56,7 @@ Read = Callable[[dict[str, str]], tuple[dict[str, Any], float]]
 
 
 def facts(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
-    """The kept and the auto-merge states of the open links, and `MORE` links that ended (module docstring)."""
+    """The kept and the auto-merge states of the open links (module docstring)."""
     scene = checkpoints.scene
     owner.execute(
         "CREATE TEMP TABLE open_link AS SELECT row_number() OVER (ORDER BY l.tag) AS n, l.epoch, l.tag"
@@ -69,6 +77,12 @@ def facts(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
         " FROM open_link WHERE n %% 3 = 0",
         (scene.wg,),
     )
+    owner.execute("ANALYZE hub.pr_link_watch, hub.auto_merge_state")
+
+
+def ended(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
+    """`MORE` further links that ended (module docstring)."""
+    scene = checkpoints.scene
     owner.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at, outcome,"
         " outcome_at, outcome_seen_at) SELECT l.wg_id, l.epoch, substr(md5('more' || l.tag) || md5(l.tag), 1, 43),"
@@ -76,7 +90,7 @@ def facts(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
         " FROM hub.pr_link l WHERE l.wg_id = %s ORDER BY l.created_at, l.tag LIMIT %s",
         (scene.wg, MORE),
     )
-    owner.execute("ANALYZE hub.pr_link, hub.pr_link_watch, hub.auto_merge_state")
+    owner.execute("ANALYZE hub.pr_link")
 
 
 def reader(checkpoints: Checkpoints) -> Read:
@@ -133,8 +147,14 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     # the seed writes as the owner of the tables, outside the hub's pool: its bulk statements are no hub statements
     with monkeypatch.context() as seeding:
         seeding.setattr(checkpoints.outbox.desk, "execute", lambda query, *params: owner.execute(query, params))
-        seed(checkpoints)
-    involve(owner, checkpoints)
+        seed(checkpoints, TAG)
+    owner.execute(
+        "UPDATE hub.task t SET state = 'closed', closed_at = now() FROM"
+        " (SELECT id, row_number() OVER (ORDER BY id) AS n FROM hub.task WHERE wg_id = %s) c"
+        " WHERE c.id = t.id AND c.n %% 2 = 0",
+        (checkpoints.scene.wg,),
+    )
+    involve(owner, checkpoints, INVOLVED)
     facts(owner, checkpoints)
     tables = ("hub.pr_involvement", "hub.core_pull", "hub.core_pull_task", "hub.core_repo", "hub.auto_merge_state")
     quiet(migrated_db, *SEEDED, *tables)  # the seed's checkpoints and autovacuum before the first timed call
@@ -161,6 +181,8 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
         measured["pages"] += took
     assert max(sizes) < OPEN
     assert sum(size > 0 for size in sizes) == len(sizes) - 1, sizes  # no link is `merging`
+    ended(owner, checkpoints)
+    quiet(migrated_db, "hub.pr_link")
     for _ in range(RUNS):
         answer, ms = read({"limit": "10", "total": "true"})
         assert answer["total"] == store.LINKS_TOTAL_MAX + 1
