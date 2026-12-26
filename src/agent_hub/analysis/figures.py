@@ -1,4 +1,5 @@
-"""The kept figures of each session (V54, ADR-1191; migration `20261226123000_session_figures`).
+"""The kept figures of each session (V54, ADR-1191; migrations `20261226123000_session_figures` and
+`20261226190500_session_figure_identity`).
 
 `hub.session_figure` holds one row per session with its usage counters, its charged amount, its runtime once it ended
 and its operation counts; `hub.session_figure_delta` the changes the triggers of `hub.session`, `hub.usage_counter`,

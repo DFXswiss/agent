@@ -242,6 +242,9 @@
    "MAX_STEP": "time",
    "limit": "page"
   },
+  "src/agent_hub/loki/pending.py": {
+   "MAX_KEPT": "rate"
+  },
   "src/agent_hub/loki/routes.py": {
    "MAX_MESSAGE": "size"
   },
@@ -2822,6 +2825,10 @@
   "src/agent_hub/prflow/live.py": {
    "DESCRIPTION_MAX": "external",
    "LIVE_LIMIT": "page"
+  },
+  "src/agent_hub/prflow/plan.py": {
+   "STATUS_LIMIT": "external",
+   "UNSENT_WAIT_MAX": "time"
   },
   "src/agent_hub/prflow/ready.py": {
    "CLOCK_SKEW_LIMIT": "time",

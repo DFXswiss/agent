@@ -1,0 +1,34 @@
+{
+  "id": "health-counts-own-subscriptions",
+  "title": "The health route counts only the organization's own subscriptions",
+  "role": "main",
+  "kind": "bug_fix",
+  "source": {
+    "pull": 2282,
+    "commits": [
+      "31ad74d7b01e503b7c0a172c1843d6de902ce106"
+    ],
+    "changed_for_the_case": "The instruction is the original one, shortened: names, the monitoring host, the merge steps and the timing rule are left out. The hub's database reads are plain Python records."
+  },
+  "repo": "example-org/hub-health",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "hub/health.py",
+      "docs/api.md"
+    ],
+    "unchanged": [],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

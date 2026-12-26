@@ -7,8 +7,8 @@ itself (`ci_dispatch` on the Review 1 record, `jobs.plan_record`, and its one re
 `plan.RECORDS` and recorded in the mode `live` (`plan.hub_starts`, `store.record_new`). This job carries exactly
 those intents out; nothing else of the orchestration follows the switch: the status, Ready, the draft hold, the re-run,
 the cancel and the approval stay behind `hub_pr_live` (`prflow.live`), and Ready keeps its own job (`prflow.ready`).
-The job never touches `live.WRITER`, whose registration of an organization would make Ready the hub's write
-(`readying.writes_for`) and give `prflow.live` every write.
+The job never touches `live.WRITER`: it has the operation of the dispatch alone, whether or not a writer is registered
+there, and `prflow.live` never takes a marked start (`live._PENDING`).
 
 Every `INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `records_decide` are on, one pass reads the
 marked intents recorded within `store.LIVE_WINDOW` without any row in `hub.core_pull_intent_run`, oldest first, in pages
@@ -127,7 +127,7 @@ _TRUSTED = (
 kept it with the facts of the pull request (`mergepolicy.inputs.config_subset`), by the primary keys of `hub.core_repo`
 and `hub.core_pull_facts`. The trusted file is the default branch's, never the head's, so facts of an earlier head name
 it as well."""
-NO_LIGHT = "no_light_workflows"
+NO_LIGHT = live.NO_LIGHT
 """Why a start is held while neither `light.LIGHT` nor the pull request's kept facts name light workflows (`_one`)."""
 PLATFORM = live.PLATFORM_CI
 """Why a start is held, and its write refused (`live.GitHubWriter.write`), for a repository whose light checks the
@@ -212,7 +212,7 @@ class Dispatcher:
             except DfxAppError as error:
                 if error.code == RATE_LIMITED and error.status is not None:
                     return int(error.status), None
-                raise live.WriteRefused(_code(error.code)) from None
+                raise live.WriteRefused(_code(error.code), limited=error.code == "throttled") from None
             return int(answer.status), answer.data
 
         return call
@@ -251,14 +251,17 @@ def names_of(found: object) -> tuple[str, ...]:
     return tuple(names) if len(names) == len(found) else ()
 
 
+def trusted_in(connection: Any, repo_id: UUID, number: int) -> tuple[str, tuple[str, ...]]:
+    """`trusted_of` on the caller's connection, for the pull request `number` of the repository row `repo_id`."""
+    found = connection.execute(_TRUSTED, (inputs.KEY, inputs.LIGHT_WORKFLOWS, number, repo_id)).fetchone()
+    return ("", ()) if found is None else (str(found[0]), names_of(found[1]))
+
+
 def trusted_of(pool: Any, row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
     """The name of the intent's repository and the light workflows its trusted file names, as kept with the facts of
     the pull request (`_TRUSTED`); none without facts."""
     with transaction(pool) as connection:
-        found = connection.execute(_TRUSTED, (inputs.KEY, inputs.LIGHT_WORKFLOWS, row[2], row[1])).fetchone()
-    if found is None:
-        return "", ()
-    return str(found[0]), names_of(found[1])
+        return trusted_in(connection, cast(UUID, row[1]), int(row[2]))
 
 
 def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor: Assessor) -> str:

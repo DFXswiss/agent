@@ -1,0 +1,29 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/task-list",
+      "ref": "7e7fa4f52d3c2d70d2676f9bfd59c757e4fa3c7f"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "review.verdict",
+    "params": {
+      "repo": "example-org/task-list",
+      "number": 71,
+      "head_sha": "7e7fa4f52d3c2d70d2676f9bfd59c757e4fa3c7f",
+      "outcome": "passed",
+      "summary": "The filter does what the task asks and comes before the pages. Older defect, untouched by this change: `pages` (`web/tasks.py:10`) counts one page too many at a multiple of 50 tasks.",
+      "record": {
+        "run": 1,
+        "passes": 1,
+        "models": [
+          "model-of-the-review"
+        ],
+        "findings": []
+      }
+    },
+    "status": "succeeded"
+  }
+]

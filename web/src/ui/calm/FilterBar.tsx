@@ -29,7 +29,12 @@ export interface FilterDef {
   /** The key of the filter in `values` and in the address. */
   readonly key: string;
   readonly label: string;
+  /** What the empty value says where it is no "All", for example the option the hub takes without a choice. */
+  readonly emptyLabel?: string;
   readonly options: readonly FilterOption[];
+  /** The value `onChange` gets for "All" (default ''): for an address in which a missing key does not mean all, or that
+   *  is linked with one in which it does not. */
+  readonly all?: string;
 }
 
 /** An active filter of the calling page as a chip: its name, its value in words and what removes it. */
@@ -115,11 +120,11 @@ function FilterSelect(props: {
         id={id}
         className={FIELD}
         value={value}
-        onChange={(event) => onChange(filter.key, event.target.value)}
+        onChange={(event) => onChange(filter.key, event.target.value === '' ? (filter.all ?? '') : event.target.value)}
         data-testid={`${testId}.select`}
         data-key={filter.key}
       >
-        <option value="">{t('calm.filter.all')}</option>
+        <option value="">{filter.emptyLabel ?? t('calm.filter.all')}</option>
         {filter.options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
@@ -150,7 +155,7 @@ export function FilterBar(props: FilterBarProps) {
         label: filter.label,
         // a value of an old link that is no choice any more is shown as it is, so it can be removed
         value: filter.options.find((option) => option.value === chosen)?.label ?? chosen,
-        onRemove: () => onChange(filter.key, ''),
+        onRemove: () => onChange(filter.key, filter.all ?? ''),
       };
     }),
     ...(custom?.chips ?? []),

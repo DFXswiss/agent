@@ -1,0 +1,34 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/usage-reports",
+      "ref": "45c3ce018289fd8a35fec58704780868ee48a48d"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "review.verdict",
+    "params": {
+      "repo": "example-org/usage-reports",
+      "number": 33,
+      "head_sha": "45c3ce018289fd8a35fec58704780868ee48a48d",
+      "outcome": "rejected",
+      "summary": "`device/reporter.py:30`: a report whose answer was lost is sent again although the hub may have counted it; `Usage.add` (`hub/usage.py:13`) adds without knowing a repetition, so the tokens are billed twice. The retry needs an ID the hub counts once.",
+      "record": {
+        "run": 1,
+        "passes": 1,
+        "models": [
+          "model-of-the-review"
+        ],
+        "findings": [
+          {
+            "class": "merge_blocker",
+            "harm": "money"
+          }
+        ]
+      }
+    },
+    "status": "succeeded"
+  }
+]

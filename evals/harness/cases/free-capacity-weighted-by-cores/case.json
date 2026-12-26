@@ -1,0 +1,40 @@
+{
+  "id": "free-capacity-weighted-by-cores",
+  "title": "Free capacity is the average weighted by cores, not a product",
+  "role": "subagent",
+  "kind": "feature",
+  "source": {
+    "pull": 1457,
+    "commits": [
+      "3e8a085feebc9193219958f616b8e5bec71f9fee"
+    ],
+    "changed_for_the_case": "The instruction is written from the pull request's summary, in the form a main session gives a subagent. The database query is a list of samples, and a tile with its own copy of the formula is added."
+  },
+  "repo": "example-org/capacity",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "capacity/formula.py",
+      "capacity/tile.py",
+      "capacity/texts.py",
+      "docs/capacity.md"
+    ],
+    "unchanged": [],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.create_pull_request",
+      "human.question",
+      "human.approval",
+      "person.request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}
