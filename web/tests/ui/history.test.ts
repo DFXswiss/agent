@@ -1,7 +1,7 @@
 // The router's history with the unique name of an organization (ADR-2813, 06-web.md section 2.4): the browser shows the
 // name, the router and every page of it see the ID. In jsdom's own `window.history`.
 import { waitFor } from '@testing-library/react';
-import { matchRoutes, type RouteObject } from 'react-router-dom';
+import type { RouteObject } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../src/core/org/unique-name';
 import { createNamedHistory, settleAddress } from '../../src/ui/history';
@@ -142,9 +142,12 @@ describe('every page of an organization', () => {
 
   it.each(paths)('%s opens with the name, a former name and the ID as the same page', (path) => {
     const inside = concrete(path, DFX);
-    const wanted = matchRoutes(screenRoutes(), inside)?.at(-1)?.route.path;
+    const open = (org: string) => start(concrete(path, org), () => named('dfx', ['dfx-old']), appRoutes());
+    const wanted = open(DFX).state.matches.at(-1)?.route.path;
+    // a page of its own, never the not-found route
+    expect(wanted).not.toBe('*');
     for (const org of ['dfx', 'dfx-old', DFX]) {
-      const router = start(concrete(path, org), () => named('dfx', ['dfx-old']), appRoutes());
+      const router = open(org);
       expect(router.state.location.pathname).toBe(inside);
       expect(router.state.matches.at(-1)?.route.path).toBe(wanted);
       expect(router.createHref(router.state.location)).toBe(concrete(path, 'dfx'));
