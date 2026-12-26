@@ -541,6 +541,7 @@ def test_the_read_sees_one_snapshot(situation: Situation, monkeypatch: pytest.Mo
 def test_the_limits_of_the_contract() -> None:
     assert read.TASKS_MAX == 200
     assert read.SESSIONS_MAX == 5000
+    assert read.COUNT_MAX == 1001
     assert timedelta(hours=24) == DONE_WINDOW  # the window of the situation view, reused
 
 
@@ -577,6 +578,53 @@ def test_the_pages_of_the_tree_are_the_one_read(situation: Situation) -> None:
     second = tree(situation, reader, limit="4", before=first["next_before"])
     assert _ids(first) + _ids(second) == order
     assert second["next_before"] is None
+
+
+def test_the_counts_end_at_their_bound(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`total` and `more` end at `COUNT_MAX`, which means that many or more; below it they are exact, the list itself is
+    the same, and only a page that holds the whole list counts per creator."""
+    reader = situation.scene.reader
+    now = situation.hub.clock()
+    made = [task(situation, at=now - timedelta(minutes=n)) for n in range(5)]
+    for created in made:
+        session(situation, created)
+    monkeypatch.setattr(read, "COUNT_MAX", 3)
+    seen: list[str] = []
+    before: dict[str, str] = {}
+    for more in (3, 3, 2, 1, 0):  # 4, 3, 2, 1 and no task after the page
+        page = tree(situation, reader, limit="1", **before)
+        assert (page["more"], page["total"], page["creators"]) == (more, 3, None)
+        assert (page["next_before"] is None) == (more == 0)
+        seen += _ids(page)
+        before = {"before": page["next_before"]}
+    assert seen == made
+    whole = tree(situation, reader)
+    assert (_ids(whole), whole["more"], whole["total"]) == (made, 0, 3)
+    assert sum(entry["tasks"] for entry in whole["creators"]) == 5
+
+
+def test_the_pages_merge_the_workgroups_of_the_caller(situation: Situation) -> None:
+    """The open tasks of all workgroups in one order, however they are spread over them: one workgroup holds most of the
+    newest tasks, tasks of both share a time (the ID decides), and a page of every size walks the same list."""
+    writer, hidden = situation.scene.writer, hidden_workgroup(situation)
+    now = situation.hub.clock()
+    placed: list[tuple[int, str]] = []
+    for minutes, wg in ((0, None), (1, None), (2, None), (3, hidden), (3, None), (4, None), (5, hidden), (6, None)):
+        created = task(situation, wg=wg, at=now - timedelta(minutes=minutes))
+        session(situation, created, wg=wg)
+        placed.append((minutes, created))
+    placed.sort(key=lambda item: (-item[0], item[1]), reverse=True)
+    order = [created for _, created in placed]
+    assert _ids(tree(situation, writer)) == order
+    for size in range(1, len(order) + 1):
+        seen: list[str] = []
+        before: dict[str, str] = {}
+        while len(seen) < len(order):
+            page = tree(situation, writer, limit=str(size), **before)
+            seen += _ids(page)
+            assert (page["more"], page["total"]) == (len(order) - len(seen), len(order))
+            before = {"before": page["next_before"]}
+        assert seen == order
 
 
 def test_a_page_after_the_last_task_is_empty_and_keeps_the_total(

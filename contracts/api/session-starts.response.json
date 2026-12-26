@@ -19,7 +19,8 @@
     "more": {
       "type": "integer",
       "minimum": 0,
-      "description": "the tasks of the list after this page"
+      "maximum": 1001,
+      "description": "the tasks of the list after this page, counted up to 1001, which means that many or more; a hub before #2892 counted all of them"
     },
     "sessions": {
       "type": "array",
@@ -96,7 +97,8 @@
     "total": {
       "type": "integer",
       "minimum": 0,
-      "description": "the tasks of the whole list, the same on every page; absent from a hub before #2892"
+      "maximum": 1001,
+      "description": "the tasks of the whole list, the same on every page, counted up to 1001, which means that many or more; absent from a hub before #2892"
     }
   },
   "required": [

@@ -960,6 +960,7 @@
    "TOTAL_MAX": "page"
   },
   "src/agent_hub/sessions/starts.py": {
+   "COUNT_MAX": "page",
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
   },
@@ -4192,8 +4193,10 @@
   },
   "contracts/api/session-starts.response.json": {
    "/properties/creators/anyOf/0/maxItems": "page",
+   "/properties/more/maximum": "page",
    "/properties/sessions/maxItems": "page",
-   "/properties/tasks/maxItems": "page"
+   "/properties/tasks/maxItems": "page",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/subscription-put.request.json": {
    "/properties/use/properties/orgs/maxItems": "open"

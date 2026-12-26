@@ -160,7 +160,7 @@ def _time_tree(clock: Clock, get: Get, busy: Busy, pins: str) -> None:
     """One run over the pages of the start tree; `pins` is the cursor of the last pinned task."""
     whole = clock(f"{STARTS} without parameters", get())
     assert len(whole["tasks"]) == read.TASKS_MAX
-    assert whole["total"] > OPEN + PINS
+    assert (whole["more"], whole["total"]) == (read.COUNT_MAX, read.COUNT_MAX)
     first = clock(f"{STARTS} ten", get(limit="10"))
     second = clock(f"{STARTS} next ten", get(limit="10", before=first["next_before"]))
     listed = [row["task"]["task_id"] for row in whole["tasks"]]

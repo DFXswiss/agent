@@ -19,8 +19,9 @@ and the pins of a person (a pinned task is listed first).
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
   `limit` lists fewer tasks (1 to `TASKS_MAX`, the default) and `before`, the `next_before` of the page before, the
   tasks after them in the same order; `next_before` is null on the last page and `total` the number of tasks of the
-  whole list, the same on every page. A page is a cut read: `more` counts the tasks after it, and `creators` is null on
-  every page but one that holds the whole list. `before` has no meaning beside `task` (`400 request_invalid`).
+  whole list, the same on every page. `total` and `more`, the tasks after the page, are counted up to `COUNT_MAX`,
+  which means that many or more. A page is a cut read: `creators` is null on every page but one that holds the whole
+  list. `before` has no meaning beside `task` (`400 request_invalid`).
   `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the hub over every
   session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the number of
   sessions and per model (`model` null: none known) its number, most used first, then by model. An uncut read counts
@@ -75,6 +76,9 @@ TASKS_MAX = 200
 """The most tasks one answer lists (`contracts/api/session-starts.response.json`)."""
 SESSIONS_MAX = 5000
 """The most sessions one answer lists (`contracts/api/session-starts.response.json`)."""
+COUNT_MAX = 1001
+"""The highest figure of `total` and of `more`, which means that many or more: the counts end there, so a read costs the
+same however many tasks the organization has open."""
 USER, AGENT = "user", "agent"
 GROUPS = ("waiting", "running", "noagent", "finished")
 """The groups of a creator's tasks on the page (06-web.md section 5.3a), in their order."""
@@ -106,32 +110,46 @@ _SESSIONS = (
 )
 """The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks'); the IDs
 as text, as the answer carries them (the text of a UUID sorts like the UUID)."""
-_BRANCH = (
-    "SELECT t.id, p.pinned_at, t.last_activity_at FROM hub.task t {pin} WHERE t.org_id = %(org)s"
-    " AND t.wg_id = ANY(%(wgs)s) AND {scope} AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
+_STARTED = "EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
+_READ = "t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s)"
+_PIN = "hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s AND p.unpinned_at IS NULL"
+_ONE = (
+    f"WITH page AS (SELECT t.id, p.pinned_at, t.last_activity_at FROM hub.task t LEFT JOIN {_PIN}"
+    f" WHERE {_READ} AND t.id = %(task)s AND {_STARTED}), n AS (SELECT count(*) AS rest, count(*) AS total FROM page)"
 )
-_PIN = "LEFT JOIN hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s AND p.unpinned_at IS NULL"
-_PINNED = "JOIN hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s AND p.unpinned_at IS NULL"
-_OVERVIEW = " UNION ALL ".join(
-    (
-        _BRANCH.format(pin=_PIN, scope="t.state <> 'closed'"),
-        _BRANCH.format(pin=_PIN, scope="t.closed_at >= %(since)s"),
-        _BRANCH.format(pin=_PINNED, scope="t.closed_at < %(since)s"),
-    )
+"""The view of one task: that task, whatever its state and age, and its count."""
+_PINS = (
+    f"WITH pins AS MATERIALIZED (SELECT t.id, p.pinned_at, t.last_activity_at FROM hub.task t JOIN {_PIN}"
+    f" WHERE {_READ} AND {_STARTED})"
 )
-"""The tasks of the list with the caller's pin and their last activity: the open ones, those closed within the window
-and the pinned ones closed before it. A closed task and no other has a `closed_at` (a check of `hub.task`), so no task
-is in two parts. Three parts rather than one condition with `OR`, which no index answers: each reads its own rows by an
-index (`task_open_owner`, `task_org_closed`, the caller's open pins), so the tasks closed long ago cost nothing."""
-_ONE = _BRANCH.format(pin=_PIN, scope="t.id = %(task)s")
+"""The caller's pinned tasks, of every state."""
+_FREE = f"t.id <> ALL(ARRAY(SELECT id FROM pins)) AND {_STARTED}"
+_RECENT = (
+    "SELECT t.id, NULL::timestamptz AS pinned_at, t.last_activity_at FROM hub.task t"
+    f" WHERE {_READ} AND t.closed_at >= %(since)s AND {{after}} AND {_FREE}"
+)
+"""The tasks closed within the window without a pin, by the index `task_org_closed`. An open task has no `closed_at` (a
+check of `hub.task`), so no task is in two of the three parts (`_PINS`, `_RECENT`, `_OPEN`)."""
+_OPEN = (
+    "SELECT o.id, NULL::timestamptz AS pinned_at, o.last_activity_at FROM unnest(%(wgs)s::uuid[]) w(id)"
+    " CROSS JOIN LATERAL (SELECT t.id, t.last_activity_at FROM hub.task t"
+    f" WHERE t.wg_id = w.id AND t.state <> 'closed' AND {{after}} AND {_FREE}"
+    " ORDER BY t.last_activity_at DESC, t.id DESC LIMIT {most}) o"
+)
+"""The open tasks without a pin, workgroup by workgroup, at most `most` of each. The index `task_wg_open` holds them in
+this order, so the read of a workgroup ends with the last task it needs, and no task of a workgroup the caller does not
+read is touched. `wgs` are workgroups of the organization, so the task's own `org_id` decides nothing."""
 Place = tuple[datetime | None, datetime, UUID]
 """The place of a task in the list: the caller's pin (None without one), its last activity and its ID."""
-_AFTER_PINNED = (
-    "(u.pinned_at IS NULL OR (u.pinned_at, u.last_activity_at, u.id) < (%(at_pin)s, %(at_activity)s, %(at_id)s))"
-)
-_AFTER = "(u.pinned_at IS NULL AND (u.last_activity_at, u.id) < (%(at_activity)s, %(at_id)s))"
+_AFTER_PIN = "(pinned_at, last_activity_at, id) < (%(at_pin)s, %(at_activity)s, %(at_id)s)"
+_AFTER = "(t.last_activity_at, t.id) < (%(at_activity)s, %(at_id)s)"
 """The tasks after a place of the list: after a pinned one the older pins and every task without a pin, after one
-without a pin the older ones without a pin."""
+without a pin the older ones without a pin (`_overview`)."""
+_ABOVE = (
+    "(t.last_activity_at, t.id) >= (coalesce((SELECT last_activity_at FROM floor), '-infinity'),"
+    " coalesce((SELECT id FROM floor), '00000000-0000-0000-0000-000000000000'))"
+)
+"""The tasks down to the floor of the page, all of them without one (`_overview`)."""
 _TASK = 6
 """Where the raw task row begins in a row of the list, after its pin, creator (three) and the two figures."""
 _ACTIVITY = rows.TASK_FIELDS.index("last_activity_at")
@@ -216,6 +234,40 @@ def _creators(connection: Connection, user: UUID, creators: set[Creator]) -> dic
     }
 
 
+def _overview(place: Place | None) -> str:
+    """The page of the overview after `place` as `page`, and as `n` its two counts: `rest`, the tasks from the page on,
+    counted up to `COUNT_MAX` beyond a full page, and `total`, the tasks of the whole list, up to `COUNT_MAX`. A count
+    needs no order and stops at its bound.
+
+    The page takes the open tasks of every workgroup in one order without reading a full page of each: `looked` takes
+    the first few of each (`share`), and the last place of a full page among them is the `floor` of the page. At least
+    that many tasks come before the floor, so none after it belongs to the page, and the read of each workgroup ends
+    there. Without a floor the workgroups looked at hold less than a full page, and each is read up to one."""
+    pins, after = "true", "true"
+    if place is not None:
+        pins, after = ("false", _AFTER) if place[0] is None else (_AFTER_PIN, "true")
+    pinned = f"SELECT id, pinned_at, last_activity_at FROM pins WHERE {pins}"
+    recent = _RECENT.format(after=after)
+    looked = _OPEN.format(after=after, most="%(share)s")
+    opened = _OPEN.format(after=f"{after} AND {_ABOVE}", most="%(limit)s")
+    rest = f"{pinned} UNION ALL {recent} UNION ALL {_OPEN.format(after=after, most='%(rest)s')}"
+    whole = (
+        "SELECT id, pinned_at, last_activity_at FROM pins"
+        f" UNION ALL {_RECENT.format(after='true')} UNION ALL {_OPEN.format(after='true', most='%(total)s')}"
+    )
+    # the first page begins with the first task, so its rest is the whole list
+    total = "NULL::bigint" if place is None else f"(SELECT count(*) FROM ({whole} LIMIT %(total)s) w)"
+    parts = f"{pinned} UNION ALL {recent} UNION ALL {opened}"
+    return (
+        f"{_PINS}, looked AS ({looked}),"
+        " floor AS MATERIALIZED (SELECT last_activity_at, id FROM looked"
+        " ORDER BY last_activity_at DESC, id DESC OFFSET %(limit)s - 1 LIMIT 1),"
+        f" page AS (SELECT u.id, u.pinned_at, u.last_activity_at FROM ({parts}) u"
+        " ORDER BY u.pinned_at DESC NULLS LAST, u.last_activity_at DESC, u.id DESC LIMIT %(limit)s),"
+        f" n AS (SELECT (SELECT count(*) FROM ({rest} LIMIT %(rest)s) r) AS rest, {total} AS total)"
+    )
+
+
 def starts(
     connection: Connection,
     org: UUID,
@@ -231,33 +283,29 @@ def starts(
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
     size = TASKS_MAX if limit is None else limit
     place = None if before is None else decode_place(before)
+    wgs = readable_workgroups(connection, org, user)
+    share = 1 + 2 * size // max(1, len(wgs))  # about two pages over all workgroups (`_overview`)
     values: dict[str, Any] = {
         "org": org,
         "user": user,
-        "wgs": readable_workgroups(connection, org, user),
+        "wgs": wgs,
         "since": now - DONE_WINDOW,
         "task": task,
     }
-    listing = _OVERVIEW if task is None else _ONE
-    after = "true"
     if place is not None:
-        after = _AFTER if place[0] is None else _AFTER_PINNED
         values.update({"at_pin": place[0], "at_activity": place[1], "at_id": place[2]})
     # the listed tasks first (pin, activity, limit), then their rows and creators: nothing is looked up for a task the
-    # limit leaves out. The tasks of the whole list are read once and counted in the same statement: `total`, and `left`
-    # from this page on; an empty page is one row with these figures and no task
-    counted = f"WITH u AS MATERIALIZED ({listing}), n AS (SELECT count(*) AS total, count(*) FILTER (WHERE {after})"
+    # limit leaves out. The same statement counts them; an empty page is one row with the counts and no task
     answered = connection.execute(
-        f"{counted} AS rest FROM u)"
+        f"{_overview(place) if task is None else _ONE}"
         " SELECT l.pinned_at, CASE WHEN o.id IS NULL THEN c.author_id ELSE t.owner_id END,"
         " CASE WHEN o.id IS NULL THEN c.author_kind ELSE 'user' END, o.session_id,"
-        f" n.total, n.rest, {rows.TASK_COLUMNS} FROM n LEFT JOIN (SELECT u.id, u.pinned_at, u.last_activity_at FROM u"
-        f" WHERE {after} ORDER BY u.pinned_at DESC NULLS LAST, u.last_activity_at DESC, u.id DESC LIMIT %(limit)s) l"
-        f" ON true LEFT JOIN hub.task t ON t.id = l.id {_REQUEST} {_CREATOR}"
+        f" n.rest, coalesce(n.total, n.rest), {rows.TASK_COLUMNS} FROM n LEFT JOIN page l ON true"
+        f" LEFT JOIN hub.task t ON t.id = l.id {_REQUEST} {_CREATOR}"
         " ORDER BY l.pinned_at DESC NULLS LAST, l.last_activity_at DESC, l.id DESC",
-        {**values, "limit": size},
+        {**values, "limit": size, "share": share, "rest": size + COUNT_MAX, "total": COUNT_MAX},
     ).fetchall()
-    total, left = int(answered[0][4]), int(answered[0][5])
+    left, total = int(answered[0][4]), min(int(answered[0][5]), COUNT_MAX)
     found = [row for row in answered if row[_TASK] is not None]
     if task is not None and not found:
         raise HubError("not_found")
