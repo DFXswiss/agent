@@ -2524,16 +2524,16 @@ def test_a_request_the_pool_cannot_make_fit_leaves_the_pool(world: World) -> Non
 
 
 def test_the_measured_free_disk_holds_requests_and_the_pool(world: World) -> None:
-    """The device's last check (#1855): a start or a pool entry fits while the measured free disk holds its disk beside
-    what every disk that is not deleted may still take (here every disk counts in full, `World.disk_free_gib`)."""
+    """The device's last check (#1855, ADR-2928): a start fits while the measured free disk holds its 16 GiB beside the
+    reserve of 20 GiB, a pool entry while two further starts fit beside it (here every VM wrote 40 GiB)."""
     world.settings = manager_module.Settings(
         **{**world.settings.__dict__, "slots": 3, "pool_size": 1, "queue_seconds": 2}
     )
-    world.disk_free_gib = 120
+    world.disk_free_gib, world.disk_written_gib = 20 + 3 * 16, 40
 
     async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:
-        pool = await vms.pool_pass()  # two standard disks (100 GiB) fit 120 GiB free: one entry starts
-        first = await request(vms, {"cpus": 8})  # 100 GiB: the pool entry gives its disk back
+        pool = await vms.pool_pass()  # three starts fit beside the reserve: one entry starts
+        first = await request(vms, {"cpus": 8})  # 28 GiB are free: the pool entry gives its disk back
         return pool, first
 
     pool, first = world.run(body)
@@ -2541,11 +2541,11 @@ def test_the_measured_free_disk_holds_requests_and_the_pool(world: World) -> Non
     assert pool_rows(world) == []
 
     async def more(vms: WorkVms) -> int:
-        return await vms.pool_pass()  # 100 + 2 x 50 > 120: no entry
+        return await vms.pool_pass()  # 28 GiB free: no entry
 
     assert world.run(more) == 0
     with pytest.raises(OperationFailed) as caught:
-        world.run(lambda vms: request(vms, {}, session(CHILD, task_id=TASK_B)))  # 100 + 50 > 120: waits, times out
+        world.run(lambda vms: request(vms, {}, session(CHILD, task_id=TASK_B)))  # waits, times out
     assert caught.value.code == "timeout"
 
 
@@ -2561,7 +2561,7 @@ def test_on_class_m5_a_third_start_after_two_disks_passes_where_the_disk_is_free
         **{**world.settings.__dict__, "slots": 4, "queue_seconds": 2, "vm_class": "M5"}
     )
     disk = world.settings.sizes[4][2]
-    world.disk_free_gib = 357
+    world.disk_free_gib, world.disk_written_gib = 357, disk
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
         return [
@@ -2572,7 +2572,7 @@ def test_on_class_m5_a_third_start_after_two_disks_passes_where_the_disk_is_free
 
     assert [found["created"] for found in world.run(body)] == [True, True, True]
     assert 3 * disk <= 357
-    world.disk_free_gib = 3 * disk + disk - 1  # the fourth disk does not fit beside the three
+    world.disk_free_gib = 3 * disk + 20 + 16 - 1  # full disks leave a start less than its 16 GiB beside the reserve
 
     with pytest.raises(OperationFailed) as caught:
         world.run(lambda vms: request(vms, {}, session(FOURTH, task_id=FOURTH_TASK)))
@@ -2583,10 +2583,12 @@ def test_on_the_sold_class_the_measured_free_disk_holds_the_second_start(world: 
     world.settings = manager_module.Settings(
         **{**world.settings.__dict__, "slots": 3, "queue_seconds": 2, "vm_class": "M6"}
     )
-    world.disk_free_gib = 110
+    world.disk_free_gib, world.disk_written_gib = 60 + 20 + 15, 60
     assert world.run(request)["created"] is True
     with pytest.raises(OperationFailed) as caught:
-        world.run(lambda vms: request(vms, {}, session(CHILD, task_id=TASK_B)))  # 60 + 60 > 110: waits, times out
+        world.run(
+            lambda vms: request(vms, {}, session(CHILD, task_id=TASK_B))
+        )  # 15 GiB beside the reserve: waits, times out
     assert caught.value.code == "timeout"
 
 
@@ -3122,12 +3124,12 @@ def test_a_refusal_of_the_admission_names_its_own_reason_and_never_counts_as_roo
 
 
 def test_a_work_vm_whose_disk_the_device_cannot_hold_does_not_start(world: World) -> None:
-    """#1855: a work VM of 4 cores needs 60 GiB of the measured free disk beside what every disk may still take; one GiB
-    short it does not start, and without a measurement the hub's judgement stands."""
+    """#1855, ADR-2928: a work VM of 4 cores (60 GiB) needs 16 GiB of the measured free disk beside the reserve of
+    20 GiB; one GiB short it does not start, and without a measurement the hub's judgement stands."""
 
     async def body(vms: WorkVms) -> list[tuple[bool, str | None]]:
         found = []
-        for free in (vm_size.disk_gib(4) - 1, vm_size.disk_gib(4), None):
+        for free in (20 + 15, 20 + 16, None):
             world.disk_free_gib = free
             found.append((await vms.can_start(4), await vms.start_refusal(4)))
         return found
