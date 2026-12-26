@@ -64,13 +64,16 @@ def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     figures: dict[str, list[float]] = {}
+    stored: dict[str, int] = {}
     source = scene.fleet.client(scene.short)
     _, session = scene.task(state="working")
 
     def held(name: str, client: Any, path: str, body: dict[str, Any], *, status: int = 200) -> dict[str, Any]:
-        """One request sent while a writer holds the audit lock `HOLD_S`, writing the first row of its key."""
+        """One request sent while a writer holds the audit lock `HOLD_S`, writing the first row of its key, which is
+        stored to wait for its place. Counted per request: an unmeasured poll beside a pass of the sweeper may store
+        its row as well."""
         _first_rows(hub.app.state.hub.read_log)
-        before = len(hub_time.seconds)
+        before, rows = len(hub_time.seconds), _stored(scene)
         with ThreadPoolExecutor(max_workers=1) as worker, hub.pool.connection() as writer:
             with writer.transaction():
                 writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
@@ -80,6 +83,7 @@ def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_
             answer = sent.result(timeout=20)
         assert answer.status_code == status, (name, answer.text)
         assert len(hub_time.seconds) == before + 1
+        stored[name] = stored.get(name, 0) + _stored(scene) - rows
         figures.setdefault(name, []).append(hub_time.seconds[-1])
         return dict(answer.json())
 
@@ -90,7 +94,6 @@ def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_
         assert answer["state"] == "placed", answer
         return op, answer, scene.fleet.client(_target_of(scene, answer))
 
-    before = _stored(scene)
     for index in range(TRIES):
         op, answer, target = placement(2 * index + 1)
         pid = answer["placement_id"]
@@ -106,14 +109,13 @@ def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_
         _op, answer, _target = placement(2 * index + 2)
         cancel = {"placement_id": answer["placement_id"], "reason": "operation_ended"}
         assert held("cancel", source, CANCEL, cancel)["state"] == "cancelled"
-    waited = _stored(scene) - before
     for name, found in figures.items():
         print(
             f"PLACED RUN under a held audit lock, first write log row, {name}: slowest {max(found) * 1000:.1f} ms at"
             f" the hub, every call ms {[round(value * 1000, 1) for value in found]}"
         )
     assert all(len(found) == TRIES and max(found) < BOUND for found in figures.values()), figures
-    assert waited == TRIES * len(figures)  # every one of them stored its row instead of waiting for the lock
+    assert stored == dict.fromkeys(figures, TRIES)  # each of them stored its row instead of waiting for the lock
     readwait.chain_all(hub.pool)
     with hub.pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
