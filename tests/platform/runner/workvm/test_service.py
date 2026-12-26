@@ -407,10 +407,10 @@ def test_the_installed_slots_come_from_the_wrapper_without_a_lookup(tmp_path: Pa
     slots = accounts.slot_accounts("agent", 4, 47200)
     text = accounts.wrapper_script({"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604})
     assert accounts.wrapper_accounts(text) == {"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604}
-    assert service.installed_slots(slots, lambda: text) == slots[:2]  # from the first one on, as before
+    assert INSTALLED_SLOTS(slots, lambda: text) == slots[:2]  # from the first one on, as before
     older = 'user=$(/usr/bin/id -un)\ncase "$user" in\n  agentwvm00|agentwvm01) ;;\n'
     assert accounts.wrapper_accounts(older) is None
-    assert service.installed_slots(slots, lambda: older) == slots  # asked one by one (`installed`, faked here)
+    assert INSTALLED_SLOTS(slots, lambda: older) == slots  # asked one by one (`installed`, faked here)
     wrapper = tmp_path / "wrapper"
     assert service._wrapper_text(str(wrapper)) == ""
     wrapper.write_text(text, encoding="utf-8")
@@ -804,14 +804,16 @@ def fake_service(monkeypatch: pytest.MonkeyPatch, db: Any = None, found: bool = 
 
 
 INSTALLED = service.installed
+INSTALLED_SLOTS = service.installed_slots
 
 
 @pytest.fixture(autouse=True)
 def installed_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An installed device whose RAM above the reserve (4096 MiB here) holds one standard work VM, two with the
-    overcommit of the admission: two accounts."""
+    """An installed device whose RAM above the reserve (4096 MiB here) holds one VM of four cores, seven work VMs of one
+    core with the overcommit of the admission, and whose install created two accounts."""
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 8400 + 100)
     monkeypatch.setattr(service, "installed", lambda slots: True)
+    monkeypatch.setattr(service, "installed_slots", lambda slots: slots[:2] if service.installed(slots) else [])
     monkeypatch.setattr(os, "cpu_count", lambda: 12)
 
 
@@ -846,6 +848,7 @@ def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
     """ADR-059 addendum 4, ADR-075 addendum 2: no setting of a number; the slot accounts follow the RAM above the
     reserve, and work VMs are on once `workvm install` created the first slot account (checked once per daemon)."""
     monkeypatch.setattr(service, "installed", INSTALLED)
+    monkeypatch.setattr(service, "installed_slots", INSTALLED_SLOTS)
     seen = fake_service(monkeypatch)
     probed: list[list[str]] = []
     present: set[str] = set()
@@ -869,10 +872,11 @@ def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
 def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """HOT-45: the admission would admit ten (the RAM holds five, twice with the overcommit), `workvm install` created
-    three (an older install). Before, the daemon counted every slot and its boundary check failed for the missing
-    accounts; now it offers the three and says so."""
+    """HOT-45: the admission would admit 37 work VMs of one core (twice the RAM above the reserve), `workvm install`
+    created three (an older install). Before, the daemon counted every slot and its boundary check failed for the
+    missing accounts; now it offers the three and says so."""
     monkeypatch.setattr(service, "installed", INSTALLED)
+    monkeypatch.setattr(service, "installed_slots", INSTALLED_SLOTS)
     fake_service(monkeypatch)
     present = {"agentwvm00", "agentwvm01", "agentwvm02"}
 
@@ -890,7 +894,7 @@ def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
     assert isinstance(bases, Bases)
     assert [account for _, account, _ in boundary.slots] == sorted(present)
     assert bases.command.accounts == ("agentwvm00", "agentwvm01", "agentwvm02")
-    assert "runner.workvm slots_short installed=3 possible=10\n" in ctx.log.getvalue()
+    assert "runner.workvm slots_short installed=3 possible=37\n" in ctx.log.getvalue()
 
 
 def test_no_work_vms_before_enrollment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -964,7 +968,8 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     deps.log("runner.workvm started")
     deps.log("second")
-    assert ctx.log.getvalue() == "runner.workvm started\nsecond\n"
+    short = "runner.workvm slots_short installed=2 possible=7\n"  # the accounts `workvm install` can add (HOT-45)
+    assert ctx.log.getvalue() == f"{short}runner.workvm started\nsecond\n"
     # the volume of the slot homes is checked at its mount point (HOT-25)
     assert isinstance(deps.volume_ok, service.VolumeCheck)
     assert deps.volume_ok.self_mode is False

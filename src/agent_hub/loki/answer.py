@@ -9,7 +9,8 @@ store answered; the last ones are left out (`truncated`) until the answer is at 
 `MAX_SERIES` series or `MAX_VALUES` points of one series is `client.TooLarge`, as a body beyond the bytes the hub
 reads; any other shape is `Broken`.
 
-The result exists only in the memory of the request that relays it: nothing here stores, caches or logs it.
+The result exists only in the memory of the process, until the device took it (`agent_hub.loki.pending`): nothing here
+stores, caches or logs it.
 """
 
 from __future__ import annotations
