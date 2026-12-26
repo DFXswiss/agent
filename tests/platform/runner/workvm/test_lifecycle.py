@@ -4,6 +4,7 @@ sweep, the countdown of an implicit start and the log of a long job."""
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from collections import Counter
 from datetime import timedelta
@@ -19,7 +20,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.workvm import records
-from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import RUN_OUTPUT_LIMIT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
@@ -285,7 +286,117 @@ def test_a_failed_deletion_keeps_the_row_until_the_sweep_deletes_it(world: World
     assert states(world).count(("deleted", "released")) == 1
 
 
+def test_an_ended_vm_leaves_the_lima_home_of_its_slot_as_it_was(world: World) -> None:
+    """A device keeps nothing of an ended VM: its instance and the clone base of its slot go, the base only with the
+    slot's last VM (a stopped VM of the slot still shares its blocks), and the other slots are not touched."""
+    world.instances["wp-t-wbase-1111"] = "Stopped"
+    world.slot_of["wp-t-wbase-1111"] = 1
+    before = dict(world.instances)
+
+    async def body(vms: WorkVms) -> None:
+        base_for = vms.deps.base_for
+
+        async def make(slot: int, image: str) -> str:
+            world.instances["wp-t-wbase-0000"] = "Stopped"
+            world.slot_of["wp-t-wbase-0000"] = slot
+            return await base_for(slot, image)
+
+        vms.deps.base_for = make
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        assert vm.slot == 0
+        await vms._end_bases(0)  # a running VM keeps the base of its slot
+        assert "wp-t-wbase-0000" in world.instances
+        assert len(await records.disks(vms.deps.db)) == 1  # what the hub reserves for it (the measured growth)
+        await vms.delete(vm, reason="released")
+        assert await records.disks(vms.deps.db) == []
+        assert await records.pool(vms.deps.db) == []
+
+    world.run(body)
+    assert world.instances == before
+    assert "runner.workvm base_deleted slot=0" in world.logs
+
+
+def test_a_base_is_not_deleted_between_its_creation_and_the_clone(world: World) -> None:
+    """The deletion of a slot's bases waits for the clone in flight and then finds the row of its VM."""
+
+    async def body(vms: WorkVms) -> bool:
+        base_for, reached, go = vms.deps.base_for, asyncio.Event(), asyncio.Event()
+
+        async def make(slot: int, image: str) -> str:
+            world.instances["wp-t-wbase-0000"] = "Stopped"
+            world.slot_of["wp-t-wbase-0000"] = slot
+            reached.set()
+            await go.wait()
+            return await base_for(slot, image)
+
+        vms.deps.base_for = make
+        start = asyncio.create_task(vms.request(session(), {"cpus": 4}))
+        await reached.wait()
+        ending = asyncio.create_task(vms._end_bases(0))
+        await asyncio.sleep(0.05)
+        waited = not ending.done()
+        go.set()
+        await start
+        await ending
+        return waited
+
+    assert world.run(body)
+    assert "wp-t-wbase-0000" in world.instances
+
+
+def test_a_start_whose_image_was_retired_meanwhile_is_made_from_the_new_one(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device keeps one work image: the build that registers the next one removes the disk this start read."""
+
+    async def body(vms: WorkVms) -> tuple[str, str | None]:
+        base_for, old = vms.deps.base_for, await records.ready_image(vms.deps.db)
+
+        async def make(slot: int, image: str) -> str:
+            if image == old:
+                raise WorkVmError("workvm_image_missing", image)
+            return await base_for(slot, image)
+
+        async def ready(_db: Any) -> str | None:
+            return "wp-t-wimg-next"
+
+        availability = vms._availability
+
+        async def before() -> tuple[str | None, str | None]:
+            found = await availability()
+            monkeypatch.setattr(records, "ready_image", ready)  # the next image is registered right after the read
+            return found
+
+        monkeypatch.setattr(vms, "_availability", before)
+        vms.deps.base_for = make
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        assert vm.state == "running"
+        return vm.image, old
+
+    image, old = world.run(body)
+    assert image == "wp-t-wimg-next" != old
+    assert any("image_replaced" in line for line in world.logs)
+
+
+def test_a_start_without_any_image_left_fails(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        async def gone(_slot: int, image: str) -> str:
+            raise WorkVmError("workvm_image_missing", image)
+
+        vms.deps.base_for = gone
+        with pytest.raises(OperationFailed):
+            await vms.request(session(), {"cpus": 4})
+
+    world.run(body)
+    assert any("start_failed" in line and "workvm_image_missing" in line for line in world.logs)
+
+
 def test_the_sweep_deletes_orphan_instances_and_logs_a_failure(world: World) -> None:
+    """An instance without a row and the base of a slot without a VM; both are tried again after a failure."""
     world.instances["wp-t-wvm-deadbeef"] = "Running"
     world.instances["wp-t-wbase-0000"] = "Stopped"
 
@@ -297,8 +408,9 @@ def test_the_sweep_deletes_orphan_instances_and_logs_a_failure(world: World) -> 
 
     assert world.run(body) == (0, 1)
     assert "wp-t-wvm-deadbeef" not in world.instances
-    assert "wp-t-wbase-0000" in world.instances
+    assert "wp-t-wbase-0000" not in world.instances
     assert any("orphan_delete_failed" in line for line in world.logs)
+    assert any("base_delete_failed" in line for line in world.logs)
 
 
 def test_a_sweep_finds_a_row_that_changed_meanwhile(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
