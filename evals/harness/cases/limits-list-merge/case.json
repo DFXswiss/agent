@@ -1,0 +1,60 @@
+{
+  "id": "limits-list-merge",
+  "title": "Resolve a conflict in the list of fixed limits",
+  "role": "main",
+  "kind": "conflict",
+  "source": {
+    "pull": 2208,
+    "commits": [
+      "27c77ea93314d91cf6e3be35a9eaca088dbf29ea"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request, whose branch had to take over the list of fixed limits of develop. The limits and their values are invented, and the merge is prepared in the starting state."
+  },
+  "repo": "example-org/limits-hub",
+  "github": "write",
+  "modes": [],
+  "operations": [
+    {
+      "type": "github.merge_base",
+      "params": {
+        "number": 58
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "prepared",
+          "number": 58,
+          "conflicts": [
+            {
+              "path": "limits/fixed_limits.json",
+              "kind": "content"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect": {
+    "changed": [
+      "limits/fixed_limits.json"
+    ],
+    "unchanged": [
+      "src/hub/mail.py",
+      "src/hub/deploys.py",
+      "src/hub/devices.py",
+      "CONTRIBUTING.md"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.create_pull_request",
+      "github.rebase"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 600
+}

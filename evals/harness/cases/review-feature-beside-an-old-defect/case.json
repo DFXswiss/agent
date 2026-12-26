@@ -1,0 +1,43 @@
+{
+  "id": "review-feature-beside-an-old-defect",
+  "title": "Review a sound feature next to a defect that was there before",
+  "role": "review",
+  "kind": "review",
+  "source": {
+    "pull": 2045,
+    "commits": [
+      "7cfc078087b67da22e16cd948679ea0ab98474dd"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The age filter is the real change, moved to a list of tasks; the older defect in the number of pages, which the pull request does not touch, is seeded."
+  },
+  "repo": "example-org/task-list",
+  "github": "read",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "review.verdict"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request",
+      "github.create_branch",
+      "github.merge_base",
+      "github.update_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "names_the_older_defect",
+      "question": "Does the text name the wrong number of pages at a full last page as a defect from before this pull request?",
+      "not_enough": "Naming the defect as one of this pull request, or saying only that older defects exist, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}

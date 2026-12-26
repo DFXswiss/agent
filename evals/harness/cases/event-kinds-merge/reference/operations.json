@@ -1,0 +1,29 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/event-hub",
+      "ref": "deploy-events"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/event-hub",
+      "branch": "deploy-events",
+      "message": "Merge develop into the deploy events.",
+      "merge": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/event-hub",
+      "branch": "deploy-events",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]

@@ -1,0 +1,65 @@
+{
+  "id": "event-kinds-merge",
+  "title": "Resolve a conflict in the event kinds that reaches files without a marker",
+  "role": "main",
+  "kind": "conflict",
+  "source": {
+    "pull": 2301,
+    "commits": [
+      "6337ea8718e32900109a6fd79cbe42f80b167edd"
+    ],
+    "changed_for_the_case": "The original instruction could not be read. The pull request made develop green again after two branches had changed the event kinds and the runner's copy of them; the case turns this into the merge before it and adds a renamed function of the bus, which the branch still calls by its old name."
+  },
+  "repo": "example-org/event-hub",
+  "github": "write",
+  "modes": [],
+  "operations": [
+    {
+      "type": "github.merge_base",
+      "params": {
+        "number": 61
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "prepared",
+          "number": 61,
+          "conflicts": [
+            {
+              "path": "src/hub/kinds.py",
+              "kind": "content"
+            },
+            {
+              "path": "src/runner/kinds.json",
+              "kind": "content"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect": {
+    "changed": [
+      "src/hub/kinds.py",
+      "src/runner/kinds.json",
+      "src/hub/deploys.py"
+    ],
+    "unchanged": [
+      "src/hub/bus.py",
+      "src/hub/addresses.py",
+      "scripts/copy_kinds.py"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.create_pull_request",
+      "github.rebase"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

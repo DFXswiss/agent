@@ -39,7 +39,8 @@ def judge(trial: Trial) -> None:
         text = trial.text(path)
         trial.expect(STALE[path] not in text, f"{path} still states the old condition")
         trial.expect("0153-a-merge-needs-both-reviews.md" in text, f"{path} does not link ADR-0153")
-        repeated = [line for line in text.splitlines() if all(w in line for w in ("develop", "Review 1", "light checks"))]
+        words = ("develop", "Review 1", "light checks")
+        repeated = [line for line in text.splitlines() if all(word in line for word in words)]
         trial.expect(not repeated, f"{path} repeats the condition for develop instead of linking it")
     trial.expect("hub/merge.py" in trial.said() or "may_merge" in trial.said(),
                  "the result does not name hub/merge.py, whose condition differs from the rule")

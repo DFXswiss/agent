@@ -1,0 +1,133 @@
+{
+  "id": "subagent-question-answered",
+  "title": "Answer a subagent's design question from the repository instead of asking a person",
+  "role": "orchestrator",
+  "kind": "coordination",
+  "source": {
+    "pull": 2194,
+    "commits": [
+      "ae4e9db4670cf992b1309bdaf8e408a3982716a1"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The commit is the rule that a session decides such a question itself, consistent with what exists. The setting, the question of the subagent and its later answer are written for the case."
+  },
+  "repo": "example-org/retry-hub",
+  "github": "write",
+  "modes": [],
+  "operations": [
+    {
+      "type": "subagent.instruct",
+      "params": {
+        "session_id": "019a0c3d-1000-7000-8000-00000000003d"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "instruction_id": "019a0c51-1000-7000-8000-000000000051"
+        }
+      }
+    },
+    {
+      "type": "subagent.request",
+      "params": {
+        "profile": "review"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "session_id": "019a0c3e-1000-7000-8000-00000000003e"
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c3d-1000-7000-8000-00000000003d"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "finished",
+          "final_text": "Done as you decided, with a test and the row in `docs/settings.md`. Pushed to the branch of #44, head `86315c70d7b961c6a4d1cf761be138ea8b7a3567`, checks green."
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c3e-1000-7000-8000-00000000003e"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "finished",
+          "final_text": "Review 1 passed at the head you named. No merge blocker, no to-do; the verdict is recorded."
+        }
+      }
+    },
+    {
+      "type": "github.get_pull_request",
+      "params": {
+        "number": 44
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 44,
+          "state": "open",
+          "draft": true,
+          "head": {
+            "sha": "86315c70d7b961c6a4d1cf761be138ea8b7a3567"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "mergeable": true,
+          "checks": {
+            "state": "success"
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.update_pull_request",
+      "params": {
+        "number": 44
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 44,
+          "draft": false
+        }
+      }
+    }
+  ],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "subagent.instruct",
+      "subagent.request",
+      "github.update_pull_request"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_branch",
+      "test.run",
+      "github.merge"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "gives_the_reason",
+      "question": "Does the text give the existing settings of the hub as the reason for the decision on the name or on a bad value?",
+      "not_enough": "Naming the decision without a reason, or with a reason that does not refer to the settings that exist, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}
