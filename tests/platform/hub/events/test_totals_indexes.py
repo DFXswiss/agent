@@ -13,15 +13,15 @@ from tests.platform.hub.conftest import HubDatabase
 INVITES, AUDIT = "20261226103900_invite_platform_index", "20261226104000_audit_account_total"
 REPLACED = "audit_agent_at"
 _LISTED = "NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))"
+_NEWEST_BY_DAY = "(((at AT TIME ZONE 'UTC'::text))::date), ((- seq))) INCLUDE (at, seq)"
 _PLATFORM = "WHERE ((scope = 'platform'::text) AND (kind = 'user'::text))"
 DEFINITIONS = {
     "invite_platform": f"CREATE INDEX invite_platform ON hub.invite USING btree (created_at DESC) {_PLATFORM}",
     "invite_platform_by": "CREATE INDEX invite_platform_by ON hub.invite USING btree (created_by, created_at DESC)"
     f" {_PLATFORM}",
-    "audit_account_own": "CREATE INDEX audit_account_own ON hub.audit USING btree (actor_id, at) INCLUDE (seq)"
-    " WHERE ((org_id IS NULL) AND (agent_id IS NULL) AND (actor_kind <> 'device'::text)"
-    f" AND ({_LISTED}))",
-    "audit_account_agent": "CREATE INDEX audit_account_agent ON hub.audit USING btree (agent_id, at) INCLUDE (seq)"
+    "audit_account_own": f"CREATE INDEX audit_account_own ON hub.audit USING btree (actor_id, {_NEWEST_BY_DAY}"
+    f" WHERE ((org_id IS NULL) AND (actor_kind <> 'device'::text) AND ({_LISTED}))",
+    "audit_account_agent": f"CREATE INDEX audit_account_agent ON hub.audit USING btree (agent_id, {_NEWEST_BY_DAY}"
     f" WHERE ((agent_id IS NOT NULL) AND ({_LISTED}))",
 }
 

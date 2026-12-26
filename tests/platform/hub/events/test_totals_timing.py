@@ -3,20 +3,24 @@ every single call at a volume like production's: `GET /v1/orgs/{org}/invites` (a
 `GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`,
 `GET /v1/workgroups/{wg}/agent-profiles` and `GET /v1/me/audit`.
 
-The account audit is measured for three users over an audit of `AUDITED` rows: one whose few rows are the oldest of the
-chain (the list once walked every newer row of everyone to find them), one with more rows than a total counts, and one
-without a row. The calls are measured at the hub (`HubTime`); the time at the client holds the harness's own check of
-every answer and is printed only."""
+The account audit is measured for four users over an audit of `AUDITED` rows: one whose few rows are the oldest of the
+chain (the list once walked every newer row of everyone to find them), one with a fifth of all rows, one whose rows are
+just more than a total counts and lie thinly over the whole audit, and one without a row; also in a window that ends
+before the newest `PAST` rows. One row in 500 waited for its place in the chain, so its time is up to ten days older
+than its neighbours' (`agent_hub.audit.readwait`). The calls are measured at the hub (`HubTime`); the time at the client
+holds the harness's own check of every answer and is printed only."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.events.totals import TOTAL_MAX
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
@@ -33,6 +37,8 @@ QUERIED = 50_000
 AUDITED = 1_000_000
 FEW = 100
 """Rows of the user with few, the oldest of the audit."""
+PAST = 850_000
+"""Rows of the audit newer than the end of the window far in the past, one a second."""
 SEEDED = ("hub.invite", "hub.log_query", "hub.audit", "hub.agent")
 
 _CODE = "translate(rtrim(encode(decode(md5(%(scope)s::text || i), 'hex'), 'base64'), '='), '+/', '-_')"
@@ -55,9 +61,11 @@ FROM generate_series(1, %(count)s) i
 _AUDIT = """
 WITH head AS (SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1)
 INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, agent_id, detail, prev_hash, hash)
-SELECT head.seq + i, %(now)s - (%(count)s - i) * interval '1 second',
-  CASE WHEN i <= %(few)s THEN %(sparse)s WHEN i %% 10 = 0 THEN %(heavy)s ELSE %(other)s END::uuid, 'user',
-  'read.org.audit', 'ok', CASE WHEN i > %(few)s AND i %% 10 <> 0 THEN %(org)s::uuid END,
+SELECT head.seq + i,
+  %(now)s - (%(count)s - i + CASE WHEN i %% 500 = 3 THEN i::bigint * 7919 %% 864000 ELSE 0 END) * interval '1 second',
+  CASE WHEN i <= %(few)s THEN %(sparse)s WHEN i %% 10 = 0 THEN %(heavy)s WHEN i %% 90 = 7 THEN %(medium)s
+    ELSE %(other)s END::uuid, 'user', 'read.org.audit', 'ok',
+  CASE WHEN i > %(few)s AND i %% 10 <> 0 AND i %% 90 <> 7 THEN %(org)s::uuid END,
   CASE WHEN i > %(few)s AND i %% 10 = 1 THEN %(agent)s::uuid END, '{}'::jsonb,
   CASE WHEN i = 1 THEN head.hash ELSE encode(sha256(convert_to((head.seq + i - 1)::text, 'UTF8')), 'hex') END,
   encode(sha256(convert_to((head.seq + i)::text, 'UTF8')), 'hex')
@@ -66,13 +74,14 @@ FROM head, generate_series(1, %(count)s) i
 
 
 class Estate:
-    """The organization of `founder`, who holds the platform role; `heavy` and `sparse` own rows of the audit."""
+    """The organization of `founder`, who holds the platform role; `heavy`, `medium` and `sparse` own rows of the
+    audit."""
 
     def __init__(self, world: World, owner: psycopg.Connection[Any]) -> None:
         self.world = world
         self.draft: OrgDraft = world.public_org()
         self.founder = self.draft.founder
-        self.heavy, self.sparse, self.nobody = world.user(), world.user(), world.user()
+        self.heavy, self.medium, self.sparse, self.nobody = (world.user() for _ in range(4))
         agent = stored_agent(world.hub, UUID(self.heavy.id)).agent_id
         now, org = world.hub.clock(), self.draft.id
         owner.execute(
@@ -94,6 +103,7 @@ class Estate:
                 "few": FEW,
                 "sparse": self.sparse.id,
                 "heavy": self.heavy.id,
+                "medium": self.medium.id,
                 "other": self.founder.id,
                 "org": org,
                 "agent": agent,
@@ -162,6 +172,19 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     until = {"to": "2026-11-21T11:59:59.000Z"}  # before the reads this test itself writes to the audit
     first = measure(estate.heavy, audit, "rows", 10, more, limit="10", **until)
     measure(estate.heavy, audit, "rows", 200, more, limit="200", before=first["next_before"], **until)
+    past = {"to": format_time(estate.world.hub.clock() - timedelta(seconds=PAST))}
+    first = measure(estate.heavy, audit, "rows", 10, more, limit="10", **past)
+    measure(estate.heavy, audit, "rows", 200, more, limit="200", before=first["next_before"], **past)
+    first = measure(estate.medium, audit, "rows", 10, more, limit="10", **until)
+    measure(estate.medium, audit, "rows", 200, more, limit="200", before=first["next_before"], **until)
+    older = estate.world.rows(
+        "SELECT count(*) FROM hub.audit WHERE actor_id = %s AND org_id IS NULL AND at < %s::timestamptz"
+        " + interval '1 millisecond'",
+        UUID(estate.medium.id),
+        past["to"],
+    )[0][0]
+    first = measure(estate.medium, audit, "rows", 10, older, limit="10", **past)
+    measure(estate.medium, audit, "rows", 200, older, limit="200", before=first["next_before"], **past)
     first = measure(estate.sparse, audit, "rows", 10, FEW, limit="10", **until)
     measure(estate.sparse, audit, "rows", FEW - 10, FEW, limit="200", before=first["next_before"], **until)
     measure(estate.sparse, audit, "rows", 50, None, **until)

@@ -34,9 +34,9 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
 org audit. A request with `before` or `limit` also gets `total`, the rows of the time window, the same on every page and
-bounded (`agent_hub.events.totals`). Count and page are found from two indexes that hold only such rows with their
-`seq` (`account_statement`): a row of the audit read from the table is one random read on a cold cache, and a user with
-few rows must not walk the audit of everyone else.
+bounded (`agent_hub.events.totals`). Count and page are found from two indexes that hold only such rows
+(`account_statement`): a row of the audit read from the table is one random read on a cold cache, and no account walks
+the audit of everyone else, whatever its rows and its window.
 
 **Verify.** `verify` is the full check of the operator's `agent-hub audit verify` (`agent_hub.audit.cli`); the route
 `GET /v1/orgs/{org}/audit/verify` (admin) answers the stored verification of `agent_hub.audit.verification` instead,
@@ -358,62 +358,89 @@ def _target_window(
     return found, int(low) if scanned >= TARGET_SCAN else None
 
 
-ACCOUNT_ROWS = (
-    "((actor_id = %s AND org_id IS NULL) OR agent_id = ANY(ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)))"
-)
-"""The rows of a user's account audit (parameters: the user twice). The agents are read once into an array; an
-`IN (SELECT ...)` would be a filter on every row."""
+NO_JIT = "SET LOCAL jit = off"
+"""The account's statement reads a few thousand index entries in some milliseconds; compiling it would take longer."""
+_DAY = "((at AT TIME ZONE 'UTC')::date)"
+"""The UTC day of a row, as `audit_account_own` and `audit_account_agent` hold it."""
+_OWN = f"actor_id = %(user)s AND org_id IS NULL AND actor_kind <> 'device' AND {HIDDEN}"
+"""The user's own rows outside any org (`audit_account_own`); a user's row is never a device's."""
+_AGENTS = "(SELECT id AS agent_id FROM hub.agent WHERE user_id = %(user)s)"
+_AGENT = f"agent_id = d.agent_id AND {HIDDEN}"
+"""Every row of one of the user's agents `d` (`audit_account_agent`). A row of both sets is listed and counted once."""
 
 
-def _account_set(user: UUID, cursor: int | None, window: Window) -> tuple[str, list[Any]]:
-    """The `seq` of at most `totals.TOTAL_MAX` + 1 rows of the account audit, with its parameters: the rows of
-    `ACCOUNT_ROWS` that are not `HIDDEN`, as two sets without a row in common - the user's own rows outside any org that
-    no agent wrote, and every row of the user's agents. Each is read from a partial index that holds only such rows with
-    their `seq` (`audit_account_own`, `audit_account_agent`; a user's row is never a device's), never from the table."""
-    own = ["actor_id = %s", "org_id IS NULL", "agent_id IS NULL", "actor_kind <> 'device'", HIDDEN]
-    agents = ["agent_id = ANY(ARRAY(SELECT id FROM hub.agent WHERE user_id = %s))", HIDDEN]
-    bound = totals.TOTAL_MAX + 1
-    parts, params = [], []
-    for clauses in (own, agents):
-        values: list[Any] = [user]
-        if cursor is not None:
-            clauses.append("seq < %s::bigint")
-            values.append(cursor)
-        window.apply(clauses, values)
-        parts.append(f"(SELECT seq FROM hub.audit WHERE {' AND '.join(clauses)} LIMIT %s)")
-        params += [*values, bound]
-    return f"{' UNION ALL '.join(parts)} LIMIT %s", [*params, bound]
-
-
-def account_statement(user: UUID, *, cursor: int | None, limit: int, window: Window) -> tuple[str, list[Any]]:
+def account_statement(user: UUID, *, cursor: int | None, limit: int, window: Window) -> tuple[str, dict[str, Any]]:
     """The one statement of a page of the account audit and its parameters: `limit` + 1 rows and the `total`
     (`totals.joined`).
 
-    `counted` holds the rows of the window, `below` those below the cursor (the same set without one), each bounded
-    (`_account_set`). While `below` is complete, the page is its newest rows, read by their `seq`: a user with few rows
-    never walks the audit of everyone else to find them. Only an account with more rows than the bound below the cursor
-    walks `audit_pkey` backwards, where so many rows of its own are met soon. The other branch is never run."""
-    bound = totals.TOTAL_MAX + 1
-    counted, params = _account_set(user, None, window)
-    sets, below = f"WITH counted AS MATERIALIZED ({counted})", "counted"
-    if cursor is not None:
-        rest, values = _account_set(user, cursor, window)
-        sets, below = f"{sets}, below AS MATERIALIZED ({rest})", "below"
-        params += values
-    clauses, walked = [ACCOUNT_ROWS, HIDDEN], list[Any]([user, user])
-    if cursor is not None:
-        clauses.append("seq < %s::bigint")
-        walked.append(cursor)
-    window.apply(clauses, walked)
-    size = f"(SELECT count(*) FROM {below})"
-    page = (
-        f"(SELECT {COLUMNS} FROM hub.audit WHERE {size} < %s"
-        f" AND seq = ANY(ARRAY(SELECT seq FROM {below} ORDER BY seq DESC LIMIT %s)))"
-        f" UNION ALL (SELECT {COLUMNS} FROM hub.audit WHERE {size} >= %s AND {' AND '.join(clauses)}"
-        " ORDER BY seq DESC LIMIT %s)"
+    A page is ordered by `seq` and its window bounds `at`. Neither follows from the other: a row that waited for its
+    place in the chain keeps its old `at` (`agent_hub.audit.readwait`), however long it waited. So the two indexes hold
+    an account's rows by day and, within a day, newest first:
+
+    - `own_days`, `agent_days`: the days of the window with a row of the user, or of an agent; one probe finds the next.
+    - `heads`: the newest row of each of these days inside the window and below the cursor.
+    - `floor`: the oldest of the `limit` + 1 newest heads. When there are so many, no older row is on the page, and no
+      day with an older head holds a row of it.
+    - `page`: the rows of the other days from the floor on, at most `limit` + 1 of each; the newest are read by `seq`.
+
+    Every read, also the one of the total, asks for an order only its index yields, so no plan takes another way.
+
+    The first and the last day of the window hold rows outside it, and the day of the cursor's row newer ones; the index
+    entries of these are read and left out, never a row of the table and never one of another account."""
+    params = {
+        "user": user,
+        "cursor": cursor,
+        "since": window.since,
+        "until": window.before,
+        "limit": limit + 1,
+        "bound": totals.TOTAL_MAX + 1,
+    }
+    days, inside = "", ""
+    if window.since is not None:
+        days += f" AND {_DAY} >= (%(since)s::timestamptz AT TIME ZONE 'UTC')::date"
+        inside += " AND at >= %(since)s"
+    if window.before is not None:
+        days += f" AND {_DAY} <= (%(until)s::timestamptz AT TIME ZONE 'UTC')::date"
+        inside += " AND at < %(until)s"
+    below = "" if cursor is None else " AND (- seq) > - %(cursor)s::bigint"
+
+    def next_day(rows: str, more: str = "") -> str:
+        return f"(SELECT {_DAY} FROM hub.audit WHERE {rows}{days}{more} ORDER BY {_DAY} DESC LIMIT 1)"
+
+    def newest(source: str, rows: str, more: str, most: str) -> str:
+        return (
+            f"SELECT d.agent_id, d.day, r.seq FROM {source} AS d CROSS JOIN LATERAL (SELECT seq FROM hub.audit"
+            f" WHERE {rows} AND {_DAY} = d.day{inside}{below}{more} ORDER BY (- seq) LIMIT {most}) AS r"
+        )
+
+    def bounded(rows: str) -> str:
+        return f"(SELECT seq FROM hub.audit WHERE {rows}{days}{inside} ORDER BY {_DAY} LIMIT %(bound)s)"
+
+    counted = (
+        f"{bounded(_OWN)} UNION"
+        f" (SELECT r.seq FROM {_AGENTS} AS d CROSS JOIN LATERAL {bounded(_AGENT)} AS r LIMIT %(bound)s)"
     )
-    statement = f"{sets} {totals.joined('SELECT 1 FROM counted', page, 'r.seq DESC')}"
-    return statement, [*params, bound, limit + 1, bound, *walked, limit + 1]
+    floor = " AND (- seq) <= (SELECT - f.seq FROM floor AS f)"
+    kept = "(SELECT h.agent_id, h.day FROM heads AS h WHERE h.agent_id {} AND h.seq >= (SELECT f.seq FROM floor AS f))"
+    sets = (
+        f"WITH RECURSIVE own_days AS (SELECT NULL::uuid AS agent_id, {next_day(_OWN)} AS day"
+        f" UNION ALL SELECT d.agent_id, {next_day(_OWN, f' AND {_DAY} < d.day')} FROM own_days AS d"
+        " WHERE d.day IS NOT NULL),"
+        f" agent_days AS (SELECT d.agent_id, {next_day(_AGENT)} AS day FROM {_AGENTS} AS d"
+        f" UNION ALL SELECT d.agent_id, {next_day(_AGENT, f' AND {_DAY} < d.day')} FROM agent_days AS d"
+        " WHERE d.day IS NOT NULL),"
+        f" heads AS MATERIALIZED ({newest('own_days', _OWN, '', '1')}"
+        f" UNION ALL {newest('agent_days', _AGENT, '', '1')}),"
+        " floor AS MATERIALIZED (SELECT CASE WHEN count(*) = %(limit)s THEN min(n.seq) ELSE 1 END AS seq"
+        " FROM (SELECT DISTINCT seq FROM heads ORDER BY seq DESC LIMIT %(limit)s) AS n),"
+        f" page AS MATERIALIZED ({newest(kept.format('IS NULL'), _OWN, floor, '%(limit)s')}"
+        f" UNION ALL {newest(kept.format('IS NOT NULL'), _AGENT, floor, '%(limit)s')})"
+    )
+    rows = (
+        f"SELECT {COLUMNS} FROM hub.audit"
+        " WHERE seq = ANY(ARRAY(SELECT DISTINCT seq FROM page ORDER BY seq DESC LIMIT %(limit)s))"
+    )
+    return f"{sets} {totals.joined(f'{counted} LIMIT %(bound)s', rows, 'r.seq DESC')}", params
 
 
 def list_account_audit(
@@ -432,7 +459,9 @@ def list_account_audit(
     total, found = 0, list[tuple[Any, ...]]()
     if not window.empty:
         statement, params = account_statement(user, cursor=cursor, limit=limit, window=window)
-        total, found = totals.split(connection.execute(statement, params).fetchall())
+        with connection.transaction():
+            connection.execute(NO_JIT)
+            total, found = totals.split(connection.execute(statement, params).fetchall())
     rows = [row(record) for record in found[:limit]]
     page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"]) if len(found) > limit else None}
     return {**page, "total": total} if counted else page
