@@ -180,9 +180,12 @@ def test_a_restarted_vm_reserves_its_start_for_the_fixed_time(scene: Moves) -> N
 
 
 def test_the_pending_session_vm_has_the_size_of_the_device_s_class() -> None:
-    assert diskroom._pending(["wg:4"], "M6", 65536) == (("wg", START, SESSION_RAM),)
-    assert diskroom._pending(["b:1", "a:4"], "M6", 65536) == (("a", START, SESSION_RAM), ("b", 15 * GIB, 2 * GIB))
-    assert diskroom._pending(["wg:4"], None, 65536) == ()  # a device without a class takes no placement
+    assert diskroom._pending(["wg:4:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
+    assert diskroom._pending(["b:1:1", "a:4:0"], "M6", 65536) == (("a", START, SESSION_RAM), ("b", 15 * GIB, 2 * GIB))
+    assert diskroom._pending(["wg:4:1"], None, 65536) == ()  # a device without a class takes no placement
+    # only the children's part is booked as well, at most the size a child books
+    assert diskroom._booked(["b:1:1", "a:4:0"], "M6", 65536) == 2 * GIB
+    assert diskroom._booked(["wg:8:1"], "M6", 65536) == diskroom.CHILD_VM_MIB
     assert diskroom._restarts(["vm-0a1b2c3d:20:4096"]) == (("vm-0a1b2c3d", START, 4096),)
     assert diskroom._restarts(["vm-0a1b2c3d:15:4096"]) == (("vm-0a1b2c3d", 15 * GIB, 4096),)
 
@@ -193,13 +196,14 @@ def test_every_promise_counts_in_both_sums() -> None:
         work_mib=1,
         session_mib=2,
         pending=(("a", 4, 100),),
+        booked_memory_mib=60,
         restarts=(("vm", 8, 200),),
         work_memory_mib=400,
         session_memory_mib=800,
         image_memory_mib=1600,
     )
     assert found.container_mib == 15
-    assert found.unbooked_memory_mib == 2700
+    assert found.unbooked_memory_mib == 2640
     assert found.memory_mib == 3100
 
 

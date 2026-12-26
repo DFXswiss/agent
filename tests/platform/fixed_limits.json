@@ -753,7 +753,6 @@
   },
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT_SECONDS": "time",
-   "PREPARED_MAX": "rate",
    "limit_reached": "time"
   },
   "src/agent_hub/device/routes.py": {
@@ -838,7 +837,8 @@
   },
   "src/agent_hub/db/pool.py": {
    "DEVICE_POOL_MAX": "rate",
-   "GENERAL_POOL_MAX": "rate"
+   "GENERAL_POOL_MAX": "rate",
+   "PREPARED_MAX": "rate"
   },
   "src/agent_hub/db/arrays.py": {
    "ENTITY_TEXT_MAX": "size"
@@ -2756,6 +2756,10 @@
    "MAX_ENTRY_BYTES": "size",
    "MAX_DURATION": "integer",
    "MAX_CORES": "integer"
+  },
+  "src/agent_hub/pulls/owner.py": {
+   "MAX_AGE": "time",
+   "IGNORED_MAX": "page"
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
@@ -6093,6 +6097,12 @@
   },
   "contracts/api/org-pull-todos.response.json": {
    "/properties/todos/maxItems": "page"
+  },
+  "contracts/api/org-github.response.json": {
+   "/properties/ignored/maxItems": "page"
+  },
+  "contracts/api/org-github-entries.response.json": {
+   "/properties/entries/maxItems": "page"
   },
   "contracts/api/org-repairs.response.json": {
    "/properties/repairs/maxItems": "page"

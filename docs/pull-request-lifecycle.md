@@ -105,7 +105,7 @@ The one exception is the platform's own Review 1: when it posts a defect-free Re
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
 The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run, and the hub merges it only once they passed.
-While the hub merges every finished pull request by itself, a draft needs no class for that ([The hub merges by itself](#the-hub-merges-by-itself)).
+While the hub merges by itself, an admin's draft needs no class for that, and no other draft leaves draft by the hub's own decision ([The hub merges by itself](#the-hub-merges-by-itself)).
 Otherwise a draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
 A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
@@ -340,6 +340,7 @@ Report the pull request as completed only after the merge is verified.
 
 Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"): the hub - not a session and not a model - merges every finished pull request into an allowed base (`develop`) by itself, by default, with the organization's separate merge account.
 Since [ADR-1276](platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) the hub merges by itself only a pull request whose head is in a class that changes nothing in production.
+Since the owner decision of 2026-12-26 it merges by itself only the pull requests of an admin ([The hub merges by itself](#the-hub-merges-by-itself)).
 Every other finished pull request into `develop` is merged on request ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), the owner's decision of 2026-12-21).
 An authorized agent - the authoring session with `github.merge`, a local agent or the hosted orchestrator with `agent-platform pr merge` - or a person asks the hub under the merge grant of the person it acts for, and the hub's executor merges exactly the pinned head once every condition below holds.
 No person's click and no separate approval is needed because the requester is an agent; without a grant the hub answers `no_grant` and names who provides it.
@@ -366,19 +367,24 @@ person's: the pull request is completed once GitHub reports it merged.
 While the hub's switch `hub_self_merge` is on, merging a finished pull request into an allowed base (`develop`) is the hub's work alone, and nobody asks it to ([KONZEPT E-60](platform/KONZEPT.md#e-60), supplement of 2026-12-24).
 While it is off, the rules above hold as written.
 
-- **Every finished pull request.**
+- **Only an admin's pull request** (the owner's decision of 2026-12-26, [ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of that day), in every repository, DFXswiss/agent included.
+  The hub merges a pull request by itself, and takes a draft out of draft for that, only when the person of the task that created it is an admin of the organization at that moment.
+  A task that pushed to it, reviewed it, fixed it or asked for it says nothing, and neither do the title or the author GitHub shows; with several creating tasks, each must be an admin's.
+  Every other pull request waits `not_admin`: one of a member, and one no task of the platform created, since the hub then cannot tell whose it is.
+  The setting `on`, the working mode `auto_merge` and a class lift nothing of it.
+  A person merges such a pull request as before, by a request under a merge grant, or an admin's merge order covers it.
+- **Every finished pull request of an admin.**
   No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
   Every other condition of "Finished" above holds unchanged, on exactly the current head.
 - **At once.**
   The pass of the hub's reader that sees the last condition fulfilled decides the pull request and hands it to the merge executor; a sweep every few seconds only catches what no such pass brings, for example the end of a freeze.
-- **A draft is finished when nobody works on it any more.**
+- **The reviews finish a draft.**
   "Draft" alone holds nothing: once Review 1 and Review 2 are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
-  It waits while a session of a task that works on the pull request is scheduled, starts or works, or while a prompt of such a task is not delivered yet.
-  A task works on a pull request when it created, adopted, pushed, rebased or resolved it, asked for it, or when the title names it; a task that only read or reviewed it does not count.
+  Neither a session that still works on the pull request nor a prompt that is not delivered yet holds it (the owner's decision of 2026-12-26).
   A new commit starts the conditions anew, since both reviews name exactly one head.
 - **Into `develop` of DFXswiss/agent, Review 2 follows the merge** ([ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24).
   Review 1 without a merge blocker and green checks at the head are enough; neither a missing Review 2 nor one with a merge blocker holds the merge.
-  The clean Review 1 says that the work is finished, so a session that still works holds nothing there; the hub takes the draft out of draft once its checks passed.
+  The hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and its findings are repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
