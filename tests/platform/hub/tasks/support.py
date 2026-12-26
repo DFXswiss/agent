@@ -228,6 +228,16 @@ class Desk:
         assert response.status_code == 200, response.text
         return dict(response.json()["task"])
 
+    def placed(self, response: httpx.Response) -> Json:
+        """The answer of `POST /v1/tasks` with its task and main session as they stand once the scheduler's worker
+        placed the session right after the answer (ADR-2431 decision 9 as amended; the test client waits for it,
+        `tests/platform/hub/conftest.placed_after_the_answer`): the answer itself names the session waiting, so the
+        device, the estimate and a reason the placement found are read here."""
+        assert response.status_code == 200, response.text
+        body = dict(response.json())
+        task, session = body["task"]["task_id"], body["session"]["session_id"]
+        return {**body, "task": self.task(task), "session": self.session(session)}
+
 
 def hints(published: MemoryPublisher, device: Actor | None = None, kind: str | None = None) -> list[Json]:
     """The device hints sent (checked against their contracts), as `{"type", ...}` frames."""
