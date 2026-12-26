@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -271,6 +272,22 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
     assert (firewall.LAUNCHCTL, "bootstrap", "system", firewall.DAEMON_PATH) in fake.calls
     # the mount point survives a restart only through fstab (HOT-25)
     assert fake.files[volume.FSTAB] == (FSTAB_ENTRY, 0o644)
+
+
+def test_install_from_a_source_tree_alone_does_the_same(
+    fake: FakeMachine, monkeypatch: pytest.MonkeyPatch, runner_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`main`: how a device that updates itself runs `install` (`scripts/release/runner_update.py`)."""
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert workvm_cli.main(["--runner-account", "runner"]) == 0
+    out, err = capsys.readouterr()
+    assert (out.splitlines()[-1], err) == ("runner.workvm.install result=ok slots=2", "")
+    assert fake.files[accounts.SUDOERS_PATH][1] == 0o440
+    monkeypatch.setattr(os, "geteuid", lambda: 501)
+    assert workvm_cli.main(["--runner-account", "runner"]) == 1
+    assert capsys.readouterr() == ("", "runner.error code=workvm_root_required\n")
 
 
 def test_install_creates_the_accounts_the_ram_can_use(
@@ -1019,7 +1036,9 @@ def test_image_list_without_store(image_cli: Any) -> None:
 def test_image_lima_is_the_runner_lima() -> None:
     from agent_runner.vm import cli as vm_cli  # noqa: PLC0415
 
-    assert workvm_cli.image_lima is vm_cli.make_lima
+    config: Any = SimpleNamespace(vm_prefix="t")
+    made, own = workvm_cli.image_lima(config, {}), vm_cli.make_lima(config, {})
+    assert (type(made), made.prefix) == (type(own), "t")
 
 
 def test_uninstall_removes_the_empty_mount_point_and_reports_one_that_stays(
