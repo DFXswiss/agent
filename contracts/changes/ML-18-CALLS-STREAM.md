@@ -13,5 +13,6 @@ All changes are additive.
 - The audit actions `run_stream.connect` and `run_stream.close` take the phase `calls`; their target kind is then `work_placement`.
 - The whole phase is behind the switch `work_vm_anywhere`: while it is off, a frame naming the phase `calls` breaks the form exactly as before this change (the socket closes with 1008), no statement runs and no hint is sent.
   Switching the switch off therefore ends the calls of every running placed VM at their next frame.
-  The job `workplace.switched_off` (ML-18-WORK-PLACED.md) then ends its placement within a minute (`cancelled`, reason `switched_off`), unless the source's cancel, `source_gone` or the lease ended it before; the routes of the placement keep serving it.
+  The job `workplace.switched_off` (ML-18-WORK-PLACED.md) then ends its placement (`cancelled`, reason `switched_off`), unless the source's cancel, `source_gone` or the lease ended it before; the routes of the placement keep serving it.
+  The job runs every 60 s; it leaves a placement whose ticket another transaction holds, and those beyond 2,000 in one pass, to its next pass.
 - No route, table, migration or column changes, and no runner behaviour changes: the runner's stream end of the phase `calls` (`agent_runner.workvm.calls`) is not wired into the daemon yet, no runner announces `work.placed`, and the runner version does not rise.

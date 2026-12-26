@@ -43,7 +43,8 @@ INTERVAL_SECONDS = 60.0
 STEP = 100
 """The tickets of one step (one transaction)."""
 PASS_STEPS = 20
-"""The steps of one pass at most: 2,000 tickets a minute, far more than the hub ever placed at once."""
+"""The steps of one pass at most: 2,000 tickets, far more than the hub ever placed at once; the next pass takes the
+rest."""
 SILENT = timedelta(minutes=10)
 """How long the time of a ticket lapsed before its source counts as silent: longer than a restart of the hub, during
 which no source can poll."""
