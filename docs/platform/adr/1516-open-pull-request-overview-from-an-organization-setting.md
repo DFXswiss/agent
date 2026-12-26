@@ -260,6 +260,7 @@ The rule, for the whole web client ([ADR-796](796-calm-pages.md) section 12, [06
 - A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
 - If there are more, one link with the total leads to a page of its own for this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
 - Only two views have no limit of 10: a page whose single purpose is one list, which has search, filters and order (`web/src/ui/calm/FullListPage`), and a conversation.
+- A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
 - A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
 - A control such as "50 weitere Einträge – anzeigen", "Load more", "Load all" or "Search further" exists nowhere.
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.

@@ -609,6 +609,7 @@ It widens C3 from the landing pages to every page and changes C4:
 - The hub does the filter, the order or the grouping wherever it can.
 - Only where the content is sealed or the hub has no such order does a list page read the further pages by itself, one request at a time, and say how many it has read.
 - A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched.
+- A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
 - A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
 - The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
 

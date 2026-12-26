@@ -216,6 +216,7 @@ For a change of the web client each of these is a defect:
 - A list on a page that shows anything else as well has more than 10 entries, or loads more than these from the Agent API (C3).
   The same holds for a list with more entries that lacks the one link "Show all {n}" with the total to a page of its own, or whose link loses the chosen filters.
   Only two views have no limit of 10: a page whose single purpose is one list, and a conversation.
+  A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
   A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
   The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
 - A control brings further entries of a list, such as "50 more entries – show", "Load more", "Load all" or "Search further", or a list page has numbered pages (C4).

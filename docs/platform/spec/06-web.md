@@ -4110,7 +4110,7 @@ The page
 "Invitations" is in the category "Platform" of the main navigation, shown only to these users
 ([ADR-765](../adr/765-header-without-navigation.md)).
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
-list open/used/revoked/expired (newest first, the first ten and their list page, §7.1), revoke.
+list open/used/revoked/expired (windowed, newest first, further pages while scrolling, §7.1), revoke.
 
 ### 7.5 Org switcher
 
@@ -6773,6 +6773,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - A total the hub bounds is shown as "mehr als {n}" / "more than {n}" in that link, never as an exact number.
 - Only two views have no limit of 10: a list page, which has search, filters and order (`web/src/ui/calm/FullListPage`), and a conversation.
 - A list page may carry the filters and the figures that filter its one list; with those alone it is still a page whose single purpose is one list.
+- A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
 - A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere: a list page brings further entries by itself while scrolling, and a search goes on the same way (§12.4).
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
 - A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
