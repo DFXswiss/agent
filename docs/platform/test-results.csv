@@ -23,7 +23,7 @@ hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:0
 
 hub/agents,2026-12-26T16:51:30Z,140.181,2,pass,
 
-hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
+hub/analysis and attachments,2026-12-26T19:14:29Z,255.275,2,pass,
 
 hub/attention,2026-12-26T18:24:39Z,91.945,4,fail,2027-01-09T00:00:00Z
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
+hub/crypto and db,2026-12-26T19:17:37Z,288.696,2,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 

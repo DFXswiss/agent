@@ -1,4 +1,5 @@
-"""U-HUB-analysis (kept figures per session, V54, migration `20261226123000_session_figures`): the figures of
+"""U-HUB-analysis (kept figures per session, V54, migrations `20261226123000_session_figures` and
+`20261226190500_session_figure_identity`): the figures of
 `GET /v1/device/workgroups/{wg}/usage` come from `hub.session_figure` and `hub.session_figure_delta` and never drift
 from the sessions, usage counters, charges and operations: after every kind of write, before and after the fold of the
 job `analysis.session_figures`."""
@@ -19,7 +20,7 @@ from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.analysis.support import Reads
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
 
 _TRUTH = """
 SELECT s.id, s.task_id, coalesce(u.requests, 0), coalesce(u.input_tokens, 0), coalesce(u.output_tokens, 0),
@@ -121,6 +122,96 @@ def test_the_figures_follow_every_write(reads: Reads, owner: psycopg.Connection[
     _assert_equal(reads)
     _fold(reads)
     _assert_equal(reads)
+
+
+@pytest.mark.parametrize("folded", [False, True], ids=["changes waiting", "folded"])
+def test_a_usage_counter_that_moves_takes_its_figures_with_it(reads: Reads, *, folded: bool) -> None:
+    start = reads.ago(hours=3)
+    left, right, plain = (reads.session(reads.task(start), start) for _ in range(3))
+    reads.usage(left, 5, 8000, 300)
+    reads.usage(plain, 2, 1600, 40)
+    if folded:
+        _fold(reads)
+    # the same statement also counts on: the old session loses what it had, the new one gets the new values
+    reads.execute(
+        "UPDATE hub.usage_counter SET session_id = %s, requests = requests + 1, cost_micro_usd = 7"
+        " WHERE session_id = %s",
+        right,
+        left,
+    )
+    _assert_equal(reads)
+    # equal counters: only the session changes
+    reads.execute("UPDATE hub.usage_counter SET session_id = %s WHERE session_id = %s", left, plain)
+    _assert_equal(reads)
+    _fold(reads)
+    _assert_equal(reads)
+
+
+def _own(reads: Reads, session: str) -> tuple[int, ...]:
+    with reads.hub.pool.connection() as connection:
+        [values] = figures.of_sessions(connection, [session], reads.now()).values()
+    return values
+
+
+def _full(reads: Reads) -> str:
+    """An ended session with a counter, charges and operations."""
+    start = reads.ago(hours=3)
+    session = reads.session(reads.task(start), start, state="stopped", ended=reads.ago(hours=2))
+    reads.usage(session, 5, 8000, 300)
+    for number, amount in enumerate((11, 22)):
+        reads.charge(session, amount, number + 1)
+    for state in ("succeeded", "failed", "failed"):
+        reads.operation(session, reads.ago(hours=2), state=state)
+    return session
+
+
+@pytest.mark.parametrize("folded", [False, True], ids=["changes waiting", "folded"])
+def test_a_session_that_comes_back_has_its_figures_again(
+    reads: Reads, owner: psycopg.Connection[Any], *, folded: bool
+) -> None:
+    """The counters, charges and operations of a deleted session stay stored; the job folds the changes of a session
+    that is not there into nothing, so the insert reads them again."""
+    session = _full(reads)
+    before = _own(reads, session)
+    assert before == (5, 8000, 4000, 2000, 1000, 300, 33, 3_600_000, 3, 2)
+    if folded:
+        _fold(reads)
+    with owner.transaction():
+        owner.execute("CREATE TEMP TABLE gone AS SELECT * FROM hub.session WHERE id = %s", (session,))
+        owner.execute("DELETE FROM hub.session WHERE id = %s", (session,))
+    _assert_equal(reads)
+    reads.execute("UPDATE hub.usage_counter SET requests = requests + 1 WHERE session_id = %s", session)
+    if folded:
+        _fold(reads)  # the change of the session that is gone goes with it
+    with owner.transaction():
+        owner.execute("INSERT INTO hub.session SELECT * FROM gone")
+    for _ in range(2):
+        assert _own(reads, session) == (6, *before[1:])
+        _assert_equal(reads)
+        _fold(reads)
+
+
+@pytest.mark.parametrize("folded", [False, True], ids=["changes waiting", "folded"])
+def test_a_session_with_a_new_id_has_the_figures_of_that_id(
+    reads: Reads, owner: psycopg.Connection[Any], *, folded: bool
+) -> None:
+    """The counter, charges and operations name a session by its ID without a foreign key: those that move with it
+    count, before or after the session takes the ID."""
+    session, moved = _full(reads), new_id()
+    before = _own(reads, session)
+    if folded:
+        _fold(reads)
+    with owner.transaction():
+        owner.execute("UPDATE hub.usage_counter SET session_id = %s WHERE session_id = %s", (moved, session))
+        owner.execute("UPDATE hub.session SET id = %s WHERE id = %s", (moved, session))
+        owner.execute("UPDATE hub.operation SET session_id = %s WHERE session_id = %s", (moved, session))
+    # the charges are append-only: they stay with the old ID, which no session has
+    after = (*before[:6], 0, *before[7:])
+    for _ in range(2):
+        assert _own(reads, moved) == after
+        _assert_equal(reads)
+        _fold(reads)
+    assert _rows(reads, "SELECT count(*) FROM hub.session_figure WHERE session_id = %s", (session,)) == [(0,)]
 
 
 def test_a_write_that_changes_no_figure_writes_no_delta(reads: Reads) -> None:
