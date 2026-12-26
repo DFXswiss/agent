@@ -79,6 +79,24 @@ def test_filters_narrow_the_list(board: Board) -> None:
     assert _ids(scene.writer, wg=board.other_wg) == [refs["other"]]
 
 
+def test_the_total_counts_what_the_filters_select(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`total` is the number of readable entries the filters select, the same on every page, up to its cap."""
+    scene = board.scene
+    refs = _setup(board)
+    actors = (scene.writer, scene.reader, board.outsider, scene.stranger)
+    assert [_list(actor)["total"] for actor in actors] == [4, 3, 1, 0]
+    first = _list(scene.writer, limit="1")
+    second = _list(scene.writer, limit="1", before=first["next_before"])
+    assert (first["total"], second["total"]) == (4, 4)
+    assert _list(scene.writer, wg=scene.wg)["total"] == 2
+    assert _list(scene.writer, task=refs["task_id"])["total"] == 1
+    # an entry of a task has no other level: the two filters exclude each other
+    neither = _list(scene.writer, task=refs["task_id"], level="workgroup")
+    assert neither == {"entries": [], "next_before": None, "total": 0}
+    monkeypatch.setattr(read, "TOTAL_MAX", 2)
+    assert _list(scene.writer)["total"] == 2
+
+
 def test_named_objects_the_caller_may_not_read_are_not_found(board: Board) -> None:
     scene = board.scene
     refs = _setup(board)

@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_
 
 from agent_hub.auth.fields import not_null
 from agent_hub.errors import HubError
-from agent_hub.events.routes import parse_uuid
+from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -151,10 +151,24 @@ def _user(principal: Any) -> UUID:
     feature=WORK_MANAGEMENT,
 )
 async def list_types(
-    context: Context, principal: CurrentPrincipal, org: str, *, archived: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    archived: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
-    shown = _archived(archived)
-    return await asyncio.to_thread(_read, context, store.list_types, _user(principal), path_id(org), archived=shown)
+    try:
+        place = parse_uuid(before)
+    except ValueError:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    options = {
+        "archived": _archived(archived),
+        "before": place,
+        "limit": parse_count(limit, store.STORED_TYPES, 1, store.STORED_TYPES),
+    }
+    return await asyncio.to_thread(_read, context, store.list_types, _user(principal), path_id(org), **options)
 
 
 @router.put("/v1/orgs/{org}/issue-types/{type_id}", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
@@ -201,9 +215,12 @@ async def unarchive_type(
     read_resource="org.topic.types",
     feature=WORK_MANAGEMENT,
 )
-async def get_topic_types(context: Context, principal: CurrentPrincipal, org: str, topic: str) -> dict[str, Any]:
+async def get_topic_types(
+    context: Context, principal: CurrentPrincipal, org: str, topic: str, *, limit: str | None = None
+) -> dict[str, Any]:
+    count = parse_count(limit, store.TOPIC_TYPES_MAX, 1, store.STORED_TYPES)
     return await asyncio.to_thread(
-        _read, context, store.get_topic_types, _user(principal), path_id(org), path_id(topic)
+        _read, context, store.get_topic_types, _user(principal), path_id(org), path_id(topic), limit=count
     )
 
 

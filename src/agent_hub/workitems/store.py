@@ -225,18 +225,30 @@ def built_in() -> list[dict[str, Any]]:
     return [{"issue_type": code, "level": level, "icon": code} for code, level in BUILT_IN.items()]
 
 
-def list_types(connection: Connection, user: UUID, org: UUID, *, archived: bool) -> dict[str, Any]:
+def list_types(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    *,
+    archived: bool,
+    before: UUID | None = None,
+    limit: int = STORED_TYPES,
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/issue-types`: the built-in types and the live own types of the organization, with
     `archived` the archived ones as well, newest first (by ID); `icons` and `colors` are the closed lists a type
-    takes. The stored bound keeps the answer whole."""
+    takes. Without `limit` the stored bound keeps the answer whole; with it, or `before` (the types after this one), a
+    page. `total` is the number of own types the list holds, whatever the page."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     live = "" if archived else " AND archived_at IS NULL"
+    # the whole list, at most `STORED_TYPES` rows: the page and its total come from the same statement
     found = connection.execute(
         f"SELECT {_TYPE} FROM hub.issue_type WHERE org_id = %s{live} ORDER BY id DESC LIMIT %s", (org, STORED_TYPES)
     ).fetchall()
+    rest = [row for row in found if before is None or row[0] < before]
     return {
         "built_in": built_in(),
-        "types": [_type_json(row) for row in found],
+        "types": [_type_json(row) for row in rest[:limit]],
+        "total": len(found),
         "icons": list(ICONS),
         "colors": list(COLORS),
     }
@@ -429,7 +441,9 @@ def _checked_version(connection: Connection, org: UUID, topic: UUID, expected: i
     return version
 
 
-def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int) -> dict[str, Any]:
+def _topic_types_json(
+    topic: UUID, rows: Sequence[tuple[Any, ...]], version: int, limit: int = TOPIC_TYPES_MAX
+) -> dict[str, Any]:
     if not rows:
         items = [{"issue_type": code, "type_id": None, "hidden": False} for code in BUILT_IN]
     else:
@@ -445,22 +459,25 @@ def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int
     return {
         "topic_id": str(topic),
         "listed": bool(rows),
-        "types": items,
+        "types": items[:limit],
         "offered": len(items) - hidden,
         "hidden": hidden,
         "version": version,
     }
 
 
-def get_topic_types(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
+def get_topic_types(
+    connection: Connection, user: UUID, org: UUID, topic: UUID, *, limit: int = TOPIC_TYPES_MAX
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/types`: the list of the topic's types in its order (`listed` false: the
     topic has none and offers the five built-in types), with the hub's numbers of the types it offers and hides, and
-    the list's version from the same snapshot as its rows (`_topic_list`)."""
+    the list's version from the same snapshot as its rows (`_topic_list`). `limit` answers only the first entries; the
+    numbers stay those of the whole list."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     rows, version = _topic_list(connection, org, topic)
-    return {"topic": _topic_types_json(topic, rows, version)}
+    return {"topic": _topic_types_json(topic, rows, version, limit)}
 
 
 def _check_offered(

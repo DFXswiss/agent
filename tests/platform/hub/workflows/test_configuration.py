@@ -494,6 +494,61 @@ def test_a_workflow_is_archived_only_while_no_topic_uses_it(desk: Desk) -> None:
 # ---------------------------------------------------------------------------------------------------- resolutions
 
 
+def test_the_resolutions_in_pages_with_their_total(desk: Desk) -> None:
+    path, reader = f"/v1/orgs/{desk.org}/resolutions", desk.scene.reader.browser
+    assert reader.get(path).json() == {"resolutions": [], "total": 0}
+    last, *tied = resolution(desk, 5), resolution(desk, 1), resolution(desk, 1)
+    order = [*sorted(tied), last]  # the ID decides between two at one position
+
+    def ids(**params: str) -> tuple[list[str], int]:
+        body = reader.get(path, params=params).json()
+        return [row["resolution_id"] for row in body["resolutions"]], body["total"]
+
+    assert ids() == (order, 3)
+    assert ids(limit="1") == (order[:1], 3)
+    assert ids(limit="2", after=order[0]) == (order[1:], 3)
+    assert ids(after=order[2]) == ([], 3)
+    assert _admin(desk).post(f"{path}/{last}/archive", json={}).status_code == 200
+    assert ids(limit="1") == (order[:1], 2)
+    assert ids(limit="1", after=order[1], archived="true") == ([last], 3)
+    # a resolution the list does not hold: an unknown one, an archived one without `archived`, no ID
+    for after in (new_id(), last):
+        refused = reader.get(path, params={"after": after})
+        assert refusal(refused) == (400, "request_invalid", {"pointers": ["/after"]})
+    for query in ("after=x", "limit=0", "limit=101", "limit=x"):
+        assert reader.get(f"{path}?{query}", **OFF_CONTRACT).status_code == 400, query
+
+
+def test_every_topic_of_an_organization(desk: Desk) -> None:
+    """`all=true`: the topics without an own workflow as well, each once however often it was renamed."""
+    path, reader = f"/v1/orgs/{desk.org}/topics/work", desk.scene.reader.browser
+    assert reader.get(path, params={"all": "true"}).json() == {"topics": [], "total": 0}
+    flow = Flow(desk).saved()
+    first, second, third = topic(desk), topic(desk), topic(desk)
+    assert assign(desk, second, flow.id).status_code == 200
+    writer = desk.scene.writer
+    renamed = desk.scene.post(writer, desk.scene.org_event(writer, "topic.profile", ref=first))
+    assert renamed.status_code == 200, renamed.text
+    rows = [
+        {"topic_id": found, "workflow_id": flow.id if found == second else None}
+        for found in sorted((first, second, third), reverse=True)
+    ]
+    assert reader.get(path, params={"all": "true"}).json() == {"topics": rows, "total": 3}
+    assert reader.get(path, params={"all": "true", "limit": "2"}).json() == {"topics": rows[:2], "total": 3}
+    after = {"all": "true", "limit": "2", "before": rows[1]["topic_id"]}
+    assert reader.get(path, params=after).json() == {"topics": rows[2:], "total": 3}
+    beyond = {"all": "true", "before": rows[2]["topic_id"]}
+    assert reader.get(path, params=beyond).json() == {"topics": [], "total": 3}
+    assert reader.get(path).json()["total"] == 1  # without it only the topics with an own workflow
+    beside = reader.get(path, params={"all": "true", "workflow": flow.id})
+    assert refusal(beside) == (400, "request_invalid", {"pointers": ["/all"]})
+    assert reader.get(f"{path}?all=false", **OFF_CONTRACT).status_code == 400
+    # the topics of another organization are none of this one
+    theirs = desk.scene.world.public_org()
+    other = theirs.founder.browser.get(f"/v1/orgs/{theirs.id}/topics/work", params={"all": "true"})
+    assert other.json() == {"topics": [], "total": 0}
+
+
 def test_the_resolutions_of_an_organization(desk: Desk) -> None:
     org = desk.org
     wont, duplicate = resolution(desk, 2), resolution(desk, 1)

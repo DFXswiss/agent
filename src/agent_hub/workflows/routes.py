@@ -108,6 +108,13 @@ def _archived(text: str | None) -> bool:
     return text is not None
 
 
+def _every(text: str | None, workflow: str | None) -> bool:
+    """The query parameter `all`: absent or `true`, and not beside `workflow` (`400 request_invalid` otherwise)."""
+    if text not in (None, "true") or (text is not None and workflow is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/all"]})
+    return text is not None
+
+
 def _read(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, **options: Any) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return work(connection, *args, **options)
@@ -224,12 +231,20 @@ async def unarchive_workflow(
     feature=WORK_MANAGEMENT,
 )
 async def list_resolutions(
-    context: Context, principal: CurrentPrincipal, org: str, *, archived: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    archived: str | None = None,
+    after: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
-    shown = _archived(archived)
-    return await asyncio.to_thread(
-        _read, context, store.list_resolutions, _user(principal), path_id(org), archived=shown
-    )
+    options = {
+        "archived": _archived(archived),
+        "after": None if after is None else _body_id(after, "/after"),
+        "limit": parse_count(limit, store.STORED_RESOLUTIONS, 1, store.STORED_RESOLUTIONS),
+    }
+    return await asyncio.to_thread(_read, context, store.list_resolutions, _user(principal), path_id(org), **options)
 
 
 @router.put("/v1/orgs/{org}/resolutions/{resolution}", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
@@ -284,8 +299,10 @@ async def list_topics(
     workflow: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    all: str | None = None,
 ) -> dict[str, Any]:
     options = {
+        "every": _every(all, workflow),
         "workflow": None if workflow is None else _body_id(workflow, "/workflow"),
         "before": None if before is None else _body_id(before, "/before"),
         "limit": parse_count(limit, store.TOPICS_DEFAULT, 1, store.TOPICS_MAX),

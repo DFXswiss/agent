@@ -15,6 +15,12 @@
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "the operations of the task, the same on every page; counted up to 10001, which means that many or more; absent from a hub before #2893"
     }
   },
   "required": [

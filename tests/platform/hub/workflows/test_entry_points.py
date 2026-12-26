@@ -52,8 +52,8 @@ ROUTES = (
 """The 13 routes of the area (`agent_hub.workflows.routes`)."""
 QUERIES = {
     "/v1/orgs/{org}/workflows": ("archived",),
-    "/v1/orgs/{org}/resolutions": ("archived",),
-    "/v1/orgs/{org}/topics/work": ("workflow", "before", "limit"),
+    "/v1/orgs/{org}/resolutions": ("archived", "after", "limit"),
+    "/v1/orgs/{org}/topics/work": ("workflow", "before", "limit", "all"),
 }
 TEXTS = (
     "",

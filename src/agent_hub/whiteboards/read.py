@@ -6,9 +6,10 @@ the workgroup or task level while reading its workgroup (`wg:read`, which needs 
 
 **List** (`list_entries`): the visible entries, optionally filtered by `org`, `wg`, `task` and `level`, newest first
 (`created_at DESC, id DESC`), at most `limit` (default 50, max 200) with the opaque cursor `next_before` of the other
-lists. Deleted entries are listed with `deleted: true`. `latest_event` is the scope position of the entry's newest
-projected event. The routes check the named filters first (`404 not_found` for an org the caller is not a member of, a
-workgroup it does not read or a task of such a workgroup).
+lists, and `total`, the number of entries the filters select whatever the page, counted up to `TOTAL_MAX` (that figure
+means "that many or more"). Deleted entries are listed with `deleted: true`. `latest_event` is the scope position of the
+entry's newest projected event. The routes check the named filters first (`404 not_found` for an org the caller is not a
+member of, a workgroup it does not read or a task of such a workgroup).
 
 **History** (`history`): exactly the events the projection applied, ascending: the creating `whiteboard.entry` and the
 `whiteboard.edit`/`whiteboard.delete` events of the entry in its scope and task up to the latest projected event
@@ -21,7 +22,7 @@ most `HISTORY_MAX` events, `truncated: true` when the cap cut the history. With 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -34,6 +35,8 @@ from agent_hub.whiteboards.projection import DELETE, EDIT, ORG
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 200
+TOTAL_MAX = 10001
+"""The highest figure of `total`: a count ends there, so its cost has an end as well."""
 HISTORY_MAX = 10000
 MAX_SEQ = 10**16
 """Above every `scope_seq` (the paged history without `before` starts at the newest event)."""
@@ -79,9 +82,20 @@ def list_entries(
         if value is not None:
             clauses.append(f"w.{column} = %({column})s")
             params[column] = value
+    if filters.task is not None:
+        # a task's entries name its organization, its workgroup and the level `task`: with them the index
+        # `whiteboard_entry_scope` answers the page and the count, with the task alone every entry was examined
+        clauses.append(
+            "w.level = 'task' AND (w.org_id, w.wg_id) ="
+            " (SELECT t.org_id, t.wg_id FROM hub.task t WHERE t.id = %(task_id)s)"
+        )
     if filters.level is not None:
         clauses.append("w.level = %(level)s")
         params["level"] = filters.level
+    counted = (
+        f"SELECT count(*) FROM (SELECT 1 FROM hub.whiteboard_entry w WHERE {' AND '.join(clauses)}"
+        f" LIMIT {TOTAL_MAX}) counted"
+    )
     if before is not None:
         params["at"], params["last"] = decode_cursor(before)
         clauses.append("(w.created_at, w.id) < (%(at)s, %(last)s)")
@@ -98,7 +112,11 @@ def list_entries(
         entry["latest_event"] = {"scope_id": str(item[9]), "scope_seq": int(item[10])}
         entries.append(entry)
     last: tuple[Any, ...] | None = page[-1] if len(found) > limit else None
-    return {"entries": entries, "next_before": None if last is None else encode_cursor(last[6], last[0])}
+    return {
+        "entries": entries,
+        "next_before": None if last is None else encode_cursor(last[6], last[0]),
+        "total": int(cast(tuple[int], connection.execute(counted, params).fetchone())[0]),
+    }
 
 
 def entry(connection: Connection, entry_id: UUID) -> Entry | None:
