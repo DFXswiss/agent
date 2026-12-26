@@ -74,6 +74,7 @@ import httpx
 
 from agent_runner.ci.repos import OWNER
 from agent_runner.github.app import app_jwt
+from agent_runner.httpshare import AsyncClient
 
 APP_NAME = "DFX Agent"
 """The app's default name; `--name` gives another one (a name GitHub already knows is taken)."""
@@ -200,7 +201,7 @@ class AppApi:
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
-        async with httpx.AsyncClient(transport=self.transport, timeout=30.0, trust_env=False) as client:
+        async with AsyncClient(transport=self.transport, timeout=30.0, trust_env=False) as client:
             try:
                 answer = await client.request(method, self.api_url + path, headers=headers)
             except httpx.HTTPError:
