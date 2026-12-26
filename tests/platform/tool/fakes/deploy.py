@@ -20,7 +20,9 @@ installed by `HubFake.start`:
 
 `answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `signatures`,
 `approvals`, `overview`)
-with `(status, body)`; every request body is kept in `bodies` and every query in `queries`.
+with `(status, body)`, and `once` answers the next requests of a route from its list before the route itself (a
+`403 confirmation_required` of a step of the person, ADR-1750); every request body is kept in `bodies` and every
+query in `queries`.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ class Deploy:
     overviews: dict[tuple[str, int], Json] = field(default_factory=dict)
     bound: str | None = "newest"
     answers: dict[str, tuple[int, Any]] = field(default_factory=dict)
+    once: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
     bodies: list[tuple[str, Json]] = field(default_factory=list)
     queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
@@ -68,6 +71,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     found = state_of(hub)
 
     def answered(name: str) -> tuple[int, Any] | None:
+        queued = found.once.get(name)
+        if queued:
+            return queued.pop(0)
         return found.answers.get(name)
 
     def readable(request: Request, wg: str) -> bool:

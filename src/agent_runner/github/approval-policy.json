@@ -7,7 +7,7 @@
     "stg": false,
     "prd": false
   },
-  "repositories": ["DFXswiss/*"],
+  "repositories": ["DFXswiss/*", "21gifts/app", "21gifts/api"],
   "a38": {
     "inline": [
       "DFXswiss/agent",
@@ -19,7 +19,9 @@
       "DFXswiss/docs",
       "DFXswiss/wdk-protocol-fiat-dfx",
       "DFXswiss/agent-core",
-      "DFXswiss/tools"
+      "DFXswiss/tools",
+      "21gifts/app",
+      "21gifts/api"
     ],
     "guard_removed": [
       "DFXswiss/agent",
@@ -31,7 +33,9 @@
       "DFXswiss/docs",
       "DFXswiss/wdk-protocol-fiat-dfx",
       "DFXswiss/agent-core",
-      "DFXswiss/tools"
+      "DFXswiss/tools",
+      "21gifts/app",
+      "21gifts/api"
     ],
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },

@@ -540,12 +540,12 @@
 
 ### VM-36  Which golden images are kept on disk
 - where: `src/agent_runner/vm/golden_cleanup.py` `GoldenCleanup.run_pass` (61), `GoldenCleanup.unused` (80)
-- names: `agent_runner.vm.golden_cleanup:GoldenCleanup.run_pass`, `agent_runner.vm.golden_cleanup:GoldenCleanup.unused`, `agent_runner.vm.golden_cleanup:INTERVAL_S`, `agent_runner.vm.guest_stand:previous_of`, `agent_runner.vm.guest_stand:newest_first`
+- names: `agent_runner.vm.golden_cleanup:GoldenCleanup.run_pass`, `agent_runner.vm.golden_cleanup:GoldenCleanup.unused`, `agent_runner.vm.golden_cleanup:INTERVAL_S`, `agent_runner.vm.guest_stand:newest_first`
 - kind: schedule, choose
-- decides: every 10 min the retired goldens no VM uses are deleted, except the current and the previous one.
+- decides: every 10 min the retired goldens no VM uses are deleted, each once two passes found it so.
 - inputs: `runner.golden`, `runner.vm`, the build lock.
 - hub knows today: nothing.
-- two devices differ: the way back to the previous golden exists on one device and not on another.
+- two devices differ: one device still holds a golden an idle VM uses and another does not.
 - verdict: moves
 - why: which goldens a device holds follows VM-30 (the hub names the wanted and the fallback golden); the deletion itself is carried out locally.
   Unsure: could stay as disk housekeeping.

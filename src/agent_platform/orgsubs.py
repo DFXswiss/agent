@@ -498,6 +498,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # one request: the rows with every record sealed as stored (`records=sealed`), opened here - never a read per row
     answer = account.call("GET", f"{_base(org)}/subscriptions?records=sealed")
     rows = rows_of(answer, "subscriptions")
+    open_checks = _open_checks(answer)
     records = answer.get("records")
     sealed = {
         str(item.get("id")): item.get("record")
@@ -550,11 +551,23 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     }
     if kas is not None:  # only while the organization holds a KAS login: without one the answer of before
         listed["kas"] = kas
-    unchecked = answer.get("unchecked")
-    open_checks = unchecked.get("subscriptions") if isinstance(unchecked, dict) else None
-    if isinstance(open_checks, list) and open_checks:  # only while a check is open, never from an older hub
-        listed["unchecked"] = [str(record) for record in open_checks]
+    if open_checks:  # only while a check is open, never from an older hub
+        listed["unchecked"] = open_checks
     return listed
+
+
+def _open_checks(answer: dict[str, Any]) -> list[str]:
+    """The subscriptions whose signature check the hub has not made yet (`unchecked`), none from an older hub, which
+    sends no such field; a malformed one is `response_invalid`, as `rows_of` answers a malformed list."""
+    if "unchecked" not in answer:
+        return []
+    found = answer["unchecked"]
+    named = found.get("subscriptions") if isinstance(found, dict) else None
+    if not isinstance(named, list) or not all(isinstance(record, str) for record in named):
+        raise unverified("response_invalid")
+    if found.get("count") != len(named):
+        raise unverified("response_invalid")
+    return named
 
 
 def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:
