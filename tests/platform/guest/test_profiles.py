@@ -72,6 +72,8 @@ LOOKUPS = [
     "browser.close",
     "browser.open",
     "github.checkout",
+    "github.comment",
+    "github.create_issue",
     "github.get_checks",
     "github.get_issue",
     "github.get_job_logs",
@@ -81,8 +83,10 @@ LOOKUPS = [
     "github.list_pull_requests",
     "github.list_repositories",
     "github.list_reviews",
+    "github.update_issue",
+    "github.update_pull_request",
 ]
-"""The built-in snapshot's types since ADR-912 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
+"""The built-in snapshot's types since ADR-2807 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
 
 
 def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookups() -> None:
@@ -114,12 +118,13 @@ def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookup
     # the right alone opens nothing: an input tool needs browser.open as well
     alone = set(profiles.disallowed_tools({"name": "x", "operations": ["browser.input"], "reads": "all"}))
     assert {f"mcp__platform__{tool}" for tool in BROWSER_INPUT} <= alone
-    # the lookups are allowed; every other operation type is refused locally, one of every forbidden group
+    # its types are allowed; every other operation type is refused locally, one of every forbidden group
     assert all(profiles.refusal(orchestrator, op_type) is None for op_type in LOOKUPS)
     for op_type in (
         "github.merge",
         "github.commit",
-        "github.comment",
+        "github.rerun",
+        "github.workflow_dispatch",
         "github.create_pull_request",
         "review.verdict",
         "test.run",
