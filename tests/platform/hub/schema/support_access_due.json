@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["user_id", "uuid"],
+    ["wg_ids", "uuid[]"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the first accesses of support persons still to be told, one row per request and organization (ADR-096 section 5,",
+      "migration 20261226171500_support_access_due)"
+    ],
+    "writer": [
+      "the job support.tell_access takes off the workgroups it told of and removes the row with the last ones"
+    ]
+  }
+}

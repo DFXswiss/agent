@@ -19,7 +19,7 @@ Support (ADR-096): an active support person (`agent_hub.support.store`) holds `w
 released to support, and - only where a route asks with `support_write` (prompts, the workgroup whiteboard) -
 `wg:write`/`task:write` with a `write` release on a workgroup that is not archived; `org:support` is an active release
 of some workgroup of the org (the org's log and its own wraps). Never `org:member`, `org:admin` or a device right. The
-first access of a person under a release is recorded and notified once (`note_access`).
+first access of a person under a release is recorded, and the organization notified of it once (`note_access`).
 """
 
 from __future__ import annotations
@@ -159,13 +159,15 @@ def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]
 
 
 def _holding(holds: str) -> str:
-    """The statement of `readable_holding`."""
+    """The statement of `readable_holding`. Whether an access is noted is a subquery with `LIMIT`: PostgreSQL looks it
+    up in the primary key per release, but answers an `EXISTS` by hashing every access the person ever had (28 ms, not
+    8, at 1,000 releases and up to 220,000 accesses, `docs/platform/hub-call-inventory/V-PR2834.md`)."""
     return (
         "WITH own AS MATERIALIZED (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
         " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL),"
-        " released AS MATERIALIZED (SELECT r.wg_id, EXISTS (SELECT 1 FROM hub.support_access s WHERE s.wg_id = r.wg_id"
-        " AND s.user_id = %(user)s AND s.granted_seq = r.granted_seq) AS noted"
+        " released AS MATERIALIZED (SELECT r.wg_id, (SELECT true FROM hub.support_access s WHERE s.wg_id = r.wg_id"
+        " AND s.user_id = %(user)s AND s.granted_seq = r.granted_seq LIMIT 1) IS NOT NULL AS noted"
         " FROM hub.support_release r JOIN hub.wg w ON w.id = r.wg_id"
         " WHERE EXISTS (SELECT 1 FROM hub.support_person p WHERE p.user_id = %(user)s AND p.active)"
         f" AND r.wg_id NOT IN (SELECT o.wg_id FROM own o) AND ({holds}))"

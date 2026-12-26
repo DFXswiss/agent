@@ -770,6 +770,7 @@
    "LIST_MAX": "page"
   },
   "src/agent_hub/events/paging.py": {
+   "CURSOR_MAX": "size",
    "LIST_MAX": "page",
    "limit": "page"
   },

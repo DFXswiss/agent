@@ -1,7 +1,8 @@
 """The list of monitors for a user who reads very many workgroups (timing, ADR-1191): every call of `GET /v1/monitors`
 answers within 100 ms in the hub's process, on a real PostgreSQL, for a reader of `WORKGROUPS` workgroups and for a
-support person with `RELEASED` released ones. The first call of that person records the access of all of them and is not
-timed: repeated, its thousands of rows make the database write checkpoints (`hub-call-inventory/V-PR2834.md`).
+support person with `RELEASED` released ones, also when the call is the first access of all of these at once and records
+it: before each such call every release is given again, so it is a first access each time. The steps of the job that
+tells the organization of these accesses stay below 100 ms too (`hub-call-inventory/V-PR2834.md`).
 
 The estate: `TASKS` tasks spread evenly over `ALL_WORKGROUPS` workgroups, each with a monitor that ran, except every
 hundredth, whose record is not written yet, and silent (`stale`) in every five hundredth; the mode is on for `ON` of
@@ -13,12 +14,15 @@ the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`)
 from __future__ import annotations
 
 import gc
+import time
 from typing import Any
 
 import pytest
 
+from agent_hub.db.pool import transaction
 from agent_hub.http import limits
 from agent_hub.monitor.routes import LIST_MAX, TOTAL_MAX
+from agent_hub.support import notify
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -75,6 +79,7 @@ QUERIES: dict[str, dict[str, str]] = {
     "a state none has": {"state": "degraded", "limit": "10"},
 }
 NEXT = "next page"
+FIRST, TOLD = "support, first access of every release", "job support.tell_access, one step"
 
 
 @pytest.mark.timing
@@ -132,4 +137,33 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
         assert len(timer.seen) == CALLS
         print("ms max/p99/median", name, [round(value, 1) for value in figures(timer.seen)])
         over[name] = [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS]
+    quiet(migrated_db, "hub.support_release", "hub.support_access", "hub.support_access_due")
+    gc.collect()
+    for n in range(WARM + CALLS):
+        if n == WARM:
+            timer.seen.clear()
+        ops.desk.execute("UPDATE hub.support_release SET granted_seq = granted_seq + 1")  # given again: not timed
+        call({"limit": "10"}, person)
+    assert len(timer.seen) == CALLS
+    print("ms max/p99/median", FIRST, [round(value, 1) for value in figures(timer.seen)])
+    over[FIRST] = [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS]
+    # the very first call above and these: every one recorded each release and left one row for the job
+    calls = 1 + WARM + CALLS
+    assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(calls * RELEASED,)]
+    assert ops.desk.rows("SELECT count(*), min(cardinality(wg_ids)) FROM hub.support_access_due") == [(calls, RELEASED)]
+    steps: list[float] = []
+    with ops.hub.pool.connection() as connection:
+        waiting = notify.access_due(connection)
+    for due in waiting:
+        told: int | None = 0
+        while told is not None and len(steps) < CALLS:
+            started = time.perf_counter()
+            with transaction(ops.hub.pool) as connection:
+                told = notify.tell_due(connection, due)
+            if told is not None:
+                assert told >= notify.STEP_WORKGROUPS  # an admin at least, each workgroup
+                steps.append(time.perf_counter() - started)
+    assert len(steps) == CALLS
+    print("ms max/p99/median", TOLD, [round(value, 1) for value in figures(steps)])
+    over[TOLD] = [round(value * 1000, 1) for value in steps if value >= BOUND_SECONDS]
     assert not any(over.values()), over

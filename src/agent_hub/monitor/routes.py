@@ -310,7 +310,7 @@ def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, st
     request time, with one readability rule for the items and the figures (`task:read` on the task's workgroup,
     `rights.readable_holding`). A task with the mode on and no record yet is listed with the defaults (`read`,
     `store.virtual`). The number of statements grows neither with the list nor with the workgroups the user reads,
-    their own or released ones; two more record the first accesses of a support person together. The caller
+    their own or released ones; one more records the first accesses of a support person together. The caller
     reads it in one `REPEATABLE READ` transaction, so the figures and the items come from one snapshot. It runs without
     JIT: compiling costs more than these reads take (`agent_hub.monitoring.capacity._no_jit`)."""
     connection.execute("SET LOCAL jit = off")
@@ -347,7 +347,7 @@ async def list_monitors(
     user, now = cast(UUID, principal.principal_id), context.clock()
     if state is not None and state not in STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    window = paging.window(before, limit, LIST_MAX, UUID, most=LIST_MAX)
+    window = paging.bounded_window(before, limit, LIST_MAX, UUID, most=LIST_MAX)
 
     def run() -> dict[str, Any]:
         # one snapshot: the figures and the items see the same commits, so they never disagree in one answer

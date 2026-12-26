@@ -354,7 +354,7 @@ async def get_mutes(
 ) -> dict[str, Any]:
     """The mutes that bind, newest first: as before at most `MUTES_CAP`, or one page with `next_before` and the
     `total` (`agent_hub.events.paging`)."""
-    user, window = _user(principal), paging.window(before, limit, MUTES_CAP, UUID)
+    user, window = _user(principal), paging.bounded_window(before, limit, MUTES_CAP, UUID)
 
     def work(connection: Any) -> tuple[list[Any], int]:
         store.require_moderator(connection, user)

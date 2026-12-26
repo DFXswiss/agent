@@ -143,7 +143,7 @@ async def get_releases(
     context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    window = paging.window(before, limit, RELEASES_MAX, UUID)
+    window = paging.bounded_window(before, limit, RELEASES_MAX, UUID)
     return await asyncio.to_thread(_run, context, lambda connection: releases(connection, user, window))
 
 

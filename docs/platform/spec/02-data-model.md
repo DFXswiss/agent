@@ -204,7 +204,11 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: the active `support_grant` per workgroup (ADR-096), a projection of the membership log
 - Table: `support_access`
   - Columns: (`wg_id`,`user_id`,`granted_seq`) PK, `first_at`
-  - Notes: the first access of a support person under a release (the notification `support.access` once)
+  - Notes: the first access of a support person under a release (the notification `support.access` once, written by the job from `support_access_due`)
+- Table: `support_access_due` **(new, ADR-096 §5, ADR-1191)**
+  - Columns: `id` PK, `org_id`, `user_id`, `wg_ids` uuid[] (at least one), `at` (the `first_at` of these accesses)
+  - Notes: since hub migration `20261226171500_support_access_due`: the first accesses whose notification is still to be written, one row per request and organization, written with the rows of `support_access`.
+    The job `support.tell_access` (every 5 s) writes the notifications of at most 200 workgroups per transaction, takes these off the row and removes it with the last ones.
 - Table: `platform_policy` [P]
   - Columns: `name` PK (`open_platform_access`, `open_platform_invites`), `on` bool, `seq`
   - Notes: the switches of the platform log (ADR-079, migration 0023); a switch without a row is off
@@ -2914,6 +2918,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables ([pull request records](../pull-request-records.md), section "Releases"): `release_todos_due` (the open request of a repository's count, overwritten by every request; the count is in `core_pull.contained_open_todos`, whose changes `core_pull` keeps)
   - Tables ([ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md)): `model_retry_due` (the open mark of a model credential write that left tasks, overwritten by every such write; the attempts are in `session`, their transitions and the audit chain)
   - Tables ([ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md)): `org_rotation_record` (a record on its way into `credential`, removed after the rotation or after an hour; the rotation is in the audit chain)
+  - Tables ([ADR-096](../adr/096-support-release.md) §5): `support_access_due` (the first accesses still to be told, removed once told; each access stays in `support_access`, what was told in `notification`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events);

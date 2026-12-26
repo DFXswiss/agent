@@ -4,7 +4,8 @@
   batch to the org's admins and to the releasing user (`ref` = `grant:<access>` or `revoke`, `wg_id` = the
   workgroup); for a grant also to every active support person (they see the new release in their area);
 - `support.access` (`first_access`): the first access of a support person under a release, to the org's admins and
-  to the user that released it (`ref` = the person);
+  to the user that released it (`ref` = the person); the job `support.tell_access` writes it from what the request
+  recorded (`tell_due`, `agent_hub.support.jobs`);
 - `support.people` (`people_notices`, in the platform-log append transaction): a person joined or left support, to
   the admins of every org with an active release, because the set of readers of its released workgroups changed
   (`ref` = `joined:<user>` / `left:<user>`).
@@ -74,24 +75,57 @@ _ID = (
 """A UUIDv7 with the milliseconds `%(ms)s`, as `new_id` makes one: the time in the first 48 bits of a random UUID and
 its version 4 raised to 7."""
 _ACCESS = (
-    "WITH w AS MATERIALIZED (SELECT id, org_id FROM hub.wg WHERE id = ANY(%(wgs)s::uuid[])),"
-    " admins AS MATERIALIZED (SELECT org_id, principal_id FROM hub.org_member WHERE role = 'admin'"
-    " AND removed_seq IS NULL AND org_id IN (SELECT org_id FROM w)),"
-    " told AS MATERIALIZED (SELECT w.id, w.org_id, a.principal_id FROM w JOIN admins a ON a.org_id = w.org_id"
-    " UNION SELECT w.id, w.org_id, m.principal_id FROM w JOIN hub.support_release r ON r.wg_id = w.id"
-    " JOIN hub.membership_entry e ON e.org_id = r.org_id AND e.seq = r.granted_seq"
+    "WITH w AS MATERIALIZED (SELECT a.wg_id, a.granted_seq FROM hub.support_access a"
+    " WHERE a.wg_id = ANY(%(wgs)s::uuid[]) AND a.user_id = %(user)s AND a.first_at = %(at)s),"
+    " told AS MATERIALIZED (SELECT w.wg_id, m.principal_id FROM w CROSS JOIN hub.org_member m"
+    " WHERE m.org_id = %(org)s AND m.role = 'admin' AND m.removed_seq IS NULL"
+    " UNION SELECT w.wg_id, m.principal_id FROM w"
+    " JOIN hub.membership_entry e ON e.org_id = %(org)s AND e.seq = w.granted_seq"
     " JOIN hub.org_member m ON m.org_id = e.org_id AND m.principal_id = e.by_id AND m.removed_seq IS NULL)"
     " INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
-    f" SELECT {_ID}, t.principal_id, %(kind)s, t.org_id, t.id, NULL, %(person)s, %(at)s FROM told t"
+    f" SELECT {_ID}, t.principal_id, %(kind)s, %(org)s, t.wg_id, NULL, %(person)s, %(at)s FROM told t"
 )
-"""Told of a first access in a workgroup: the org's admins and the active member that released it, each once."""
+"""Told of a first access in a workgroup: the org's admins and the active member that gave the release the access was
+recorded under (`support_access.granted_seq`, so also when that release ended meanwhile), each once."""
+STEP_WORKGROUPS = 200
+"""How many workgroups one step of the job tells of: at three admins 600 rows, some 10 ms."""
+PASS_ROWS = 100
+"""How many waiting rows one pass of the job takes, the oldest first; the next pass takes the others."""
 
 
-def first_access(connection: Connection, wgs: Sequence[UUID], person: UUID, at: datetime) -> int:
-    """`support.access` for the first access of `person` under the current release of each of `wgs`, in one statement
+def first_access(connection: Connection, org: UUID, wgs: Sequence[UUID], person: UUID, at: datetime) -> int:
+    """`support.access` for the first access of `person` recorded at `at` in each of `wgs` of the org, in one statement
     however many they are; the number of notifications."""
-    values = {"wgs": list(wgs), "kind": ACCESS, "person": str(person), "at": at, "ms": int(at.timestamp() * 1000)}
-    return connection.execute(_ACCESS, values).rowcount
+    values = {"org": org, "wgs": list(wgs), "user": person, "person": str(person), "kind": ACCESS, "at": at}
+    return connection.execute(_ACCESS, {**values, "ms": int(at.timestamp() * 1000)}).rowcount
+
+
+def access_due(connection: Connection) -> list[UUID]:
+    """The rows of `support_access_due` one pass tells of."""
+    rows = connection.execute("SELECT id FROM hub.support_access_due ORDER BY at, id LIMIT %s", (PASS_ROWS,)).fetchall()
+    return [UUID(str(found[0])) for found in rows]
+
+
+def tell_due(connection: Connection, due: UUID) -> int | None:
+    """One step of a waiting row: the notifications of its first `STEP_WORKGROUPS` workgroups, which leave the row in
+    this transaction, the last ones with the row; the number of notifications, None when nothing of it waits (told, or
+    held by another process)."""
+    found = connection.execute(
+        "SELECT org_id, user_id, at, wg_ids[1:%(step)s], cardinality(wg_ids) > %(step)s FROM hub.support_access_due"
+        " WHERE id = %(id)s FOR UPDATE SKIP LOCKED",
+        {"id": due, "step": STEP_WORKGROUPS},
+    ).fetchone()
+    if found is None:
+        return None
+    org, person, at, wgs, more = found
+    written = first_access(connection, org, wgs, person, at)
+    if more:
+        connection.execute(
+            "UPDATE hub.support_access_due SET wg_ids = wg_ids[%s:] WHERE id = %s", (STEP_WORKGROUPS + 1, due)
+        )
+    else:
+        connection.execute("DELETE FROM hub.support_access_due WHERE id = %s", (due,))
+    return written
 
 
 def people_notices(

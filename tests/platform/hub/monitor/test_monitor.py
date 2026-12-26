@@ -12,7 +12,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.events import paging
 from agent_hub.monitor import jobs, routes, rules, store
 from agent_hub.monitor.routes import LIST_MAX
@@ -435,7 +435,14 @@ def test_the_list_of_one_state_is_the_whole_list_filtered(ops: Ops) -> None:
     assert (len(read["monitors"]), read["total"]) == (3, 3)
 
 
-@pytest.mark.parametrize("params", [{"state": "other"}, {"limit": "0"}, {"limit": "101"}, {"before": "x"}])
+EMPTY = [{"state": ""}, {"limit": ""}, {"before": ""}]
+HUGE = [{"limit": "9" * 4_400}, {"before": b64u_encode(b"[" * 48_000)}, {"state": "running" * 700}]
+"""More digits than Python converts, more brackets than its JSON parser nests, and a long state."""
+
+
+@pytest.mark.parametrize(
+    "params", [{"state": "other"}, {"limit": "0"}, {"limit": "101"}, {"before": "x"}, *EMPTY, *HUGE]
+)
 def test_a_malformed_page_of_monitors_is_refused(ops: Ops, params: dict[str, str]) -> None:
     refused = ops.scene.reader.browser.get("/v1/monitors", params=params, extensions={"contract": False})
     assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")

@@ -9,6 +9,7 @@ import pytest
 from psycopg import sql
 
 from agent_hub.community import routes, store
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.community.conftest import Community, frames
 from tests.platform.hub.kept import history
@@ -116,6 +117,11 @@ def test_the_mutes_are_read_by_pages(community: Community, monkeypatch: pytest.M
     monkeypatch.setattr(routes, "MUTES_CAP", 3)
     assert founder.client.get(mutes).json() == {"mutes": whole["mutes"][:3], "truncated": True}
     assert members[5].client.get(mutes, params={"limit": "1"}).json() == {"error": "forbidden"}
+    # empty, more digits than Python converts, and more brackets than its JSON parser nests
+    huge = ({"limit": "9" * 4_400}, {"before": b64u_encode(b"[" * 48_000)})
+    for params in ({"limit": ""}, {"before": ""}, *huge):
+        refused = founder.client.get(mutes, params=params, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
 
 
 def test_moderators_cannot_be_muted_and_only_members(community: Community) -> None:
