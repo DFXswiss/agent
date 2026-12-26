@@ -214,6 +214,7 @@ def test_the_total_ends_at_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch
         ("/summary", {"limit": "0"}),
         ("/summary", {"limit": "51"}),
         ("/summary", {"limit": "05"}),
+        ("/summary", {"limit": "1" * 4301}),
         ("/summary", {"sort": "open"}),
         ("/summary", {"show": "red"}),
         ("/summary", {"repo": "a/b/c"}),
@@ -221,6 +222,8 @@ def test_the_total_ends_at_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch
         ("", {"limit": "0"}),
         ("", {"limit": "51"}),
         ("", {"limit": "x"}),
+        ("", {"limit": "1" * 4301}),
+        ("", {"after": ""}),
         ("", {"total": "false"}),
         ("", {"total": "true"}),  # a count goes only with a short page
     ],

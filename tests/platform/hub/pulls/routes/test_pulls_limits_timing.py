@@ -5,16 +5,18 @@ and `GET /v1/orgs/{org}/pulls` with `limit` and `total`, at the volume of `test_
 half the repositories merged in the second part, so the count of a history is measured as well, and with the planner's
 statistics gone in the third: a page and its count must not depend on a plan that only fresh statistics bring about.
 
-Measured, `ROUNDS` times each: the preview and the list page (every page) of one repository, the first page of every
-filter of the page over every repository - the count meets its end (`read.TOTAL_MAX`) or reads the whole filter -, and
-every form of the summary. Every request, from the client's call to its answer through the hub app, and every statement
-of the two routes the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round
-(ADR-1191 section 2). The test prints the figures a pull request names. Marked `timing`: CI runs it without coverage
-tracing (CONTRIBUTING, "Tests marked `timing`")."""
+Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - the
+count meets its end (`read.TOTAL_MAX`) or reads the whole filter, and every filter but the one of nobody has rows in
+every part -, and in the first part every form of the summary; once, there, every page of the list page of one
+repository. Every request, from the client's call to its answer through the hub app, and every statement of the two
+routes the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191
+section 2). The test prints the figures a pull request names. Marked `timing`: CI runs it without coverage tracing
+(CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -38,6 +40,8 @@ MERGED = """
 UPDATE hub.core_pull SET state = 'merged', merged_at = updated_at, closed_at = updated_at, merged_by = 'someone'
 WHERE org_id = %(org)s AND repo_id IN (SELECT id FROM hub.core_repo WHERE org_id = %(org)s ORDER BY id LIMIT 25)
 """
+ENDS = "SELECT full_name FROM hub.core_repo WHERE org_id = %(org)s ORDER BY id"
+"""The repositories in the order of `MERGED`: the pull requests of the first are merged, those of the last open."""
 STATISTICS = ("hub.core_repo", "hub.core_pull", "hub.core_pull_ignore")
 """The tables whose statistics the third part takes away, as before the first analysis of a new or restored database."""
 SUMMARIES: dict[str, dict[str, str]] = {
@@ -58,6 +62,8 @@ LISTS: dict[str, dict[str, str]] = {
     "releases": {"release": "1"},
     "ready": {"merge_ready": "1"},
 }
+Call = Callable[[str, str, dict[str, str]], dict[str, Any]]
+"""One measured request: its kind in the figures, the path after `/pulls` and the query; the answer."""
 
 
 def _forget_statistics(database: HubDatabase) -> None:
@@ -66,6 +72,56 @@ def _forget_statistics(database: HubDatabase) -> None:
             admin.execute("DELETE FROM pg_statistic WHERE starelid = %s::regclass", (table,))
         # never vacuumed or analyzed: the planner guesses the caller's ignored pull requests from the table's size
         admin.execute("UPDATE pg_class SET reltuples = 0, relpages = 0 WHERE oid = 'hub.core_pull_ignore'::regclass")
+
+
+def _caller(desk: Desk, measured: dict[str, list[float]]) -> Call:
+    def call(kind: str, path: str, query: dict[str, str]) -> dict[str, Any]:
+        url = f"/v1/orgs/{desk.scene.org}/pulls{path}"
+        started = time.perf_counter()
+        response = desk.scene.reader.browser.get(url, params=query, extensions=NOT_CONTRACT)
+        measured.setdefault(kind, []).append((time.perf_counter() - started) * 1000)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    return call
+
+
+def _first_pages(call: Call, part: str, state: str, repo: str, page_sizes: tuple[int, ...]) -> None:
+    """The first page with its total of every filter; `repo` is the one repository, with pull requests of `state`."""
+    for name, query in LISTS.items():
+        one = {"repo": repo} if "repo" in query else {}
+        for limit in page_sizes:
+            asked = {**query, **one, "state": state, "limit": str(limit), "total": "true"}
+            total = call(f"{part}: {name}", "", asked)["total"]
+            assert (total > 0) == (name != "nobody"), (part, name)
+            assert name != "every repository" or total == read.TOTAL_MAX + 1, part
+
+
+def _every_page(call: Call) -> None:
+    """Every page of the list page of one repository; its first page names the number of their rows."""
+    cursor: dict[str, str] = {}
+    count, total = 0, None
+    while True:
+        query = {"repo": REPO, "limit": str(PAGE), "total": "true", **cursor}
+        body = call("open: every page of one repository", "", query)
+        count, total = count + len(body["pulls"]), body.get("total", total)
+        if not body["more"]:
+            break
+        cursor = {"after": body["next"]}
+    assert count == total
+    assert PULLS / 2 < count < PULLS  # the release pull requests and the ignored ones are left out
+
+
+def _hold(figures: timing.Timings, measured: dict[str, list[float]]) -> None:
+    """Print the slowest request of each kind and the slowest statement, and hold every one to the bound."""
+    longest = max(
+        (kept for kept in figures.snapshot().statements if kept.owner in (SUMMARY, LIST)), key=lambda kept: kept.largest
+    )
+    print("per request, the slowest in ms:", {name: round(max(took), 1) for name, took in measured.items()})
+    print(f"the slowest statement: {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
+    over = {name: max(took) for name, took in measured.items() if max(took) > BOUND_MS}
+    assert not over, over
+    assert longest.largest * 1000 <= BOUND_MS, longest
 
 
 @pytest.mark.timing
@@ -81,15 +137,7 @@ def test_every_short_page_answers_within_100_ms(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     figures = timing.Timings()
     measured: dict[str, list[float]] = {}
-
-    def call(kind: str, path: str, query: dict[str, str]) -> dict[str, Any]:
-        url = f"/v1/orgs/{desk.scene.org}/pulls{path}"
-        started = time.perf_counter()
-        response = desk.scene.reader.browser.get(url, params=query, extensions=NOT_CONTRACT)
-        measured.setdefault(kind, []).append((time.perf_counter() - started) * 1000)
-        assert response.status_code == 200, response.text
-        return dict(response.json())
-
+    call = _caller(desk, measured)
     whole = call("whole", "/summary", {})  # the first call of the process is checked and not measured
     assert (len(whole["repos"]), whole["totals"]["open"] > read.TOTAL_MAX) == (REPOS, True)
     measured.clear()
@@ -97,35 +145,15 @@ def test_every_short_page_answers_within_100_ms(
     for _ in range(ROUNDS):
         for name, query in SUMMARIES.items():
             assert call(f"summary: {name}", "/summary", query)["totals"] == whole["totals"]
-        for name, query in LISTS.items():
-            for limit in ("10", str(PAGE)):
-                call(f"open: {name}", "", {**query, "limit": limit, "total": "true"})
-    assert call("open: every repository", "", {"limit": "10", "total": "true"})["total"] == read.TOTAL_MAX + 1
-    cursor: dict[str, str] = {}
-    count, total = 0, None
-    while True:
-        query = {"repo": REPO, "limit": str(PAGE), "total": "true", **cursor}
-        body = call("open: every page of one repository", "", query)
-        count, total = count + len(body["pulls"]), body.get("total", total)
-        if not body["more"]:
-            break
-        cursor = {"after": body["next"]}
-    assert count == total
-    assert PULLS / 2 < count < PULLS  # the release pull requests and the ignored ones are left out
+        _first_pages(call, "open", "open", REPO, (10, PAGE))
+    _every_page(call)
     owner.execute(MERGED, params)
     quiet(migrated_db, *SEEDED)
-    for part in ("", " without statistics"):
-        if part:
-            _forget_statistics(migrated_db)
-        for _ in range(ROUNDS):
-            for name, query in LISTS.items():
-                for state in ("merged", "open") if part else ("merged",):
-                    call(f"{state}{part}: {name}", "", {**query, "state": state, "limit": "10", "total": "true"})
-    longest = max(
-        (kept for kept in figures.snapshot().statements if kept.owner in (SUMMARY, LIST)), key=lambda kept: kept.largest
-    )
-    print("per request, the slowest in ms:", {name: round(max(took), 1) for name, took in measured.items()})
-    print(f"the slowest statement: {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
-    over = {name: max(took) for name, took in measured.items() if max(took) > BOUND_MS}
-    assert not over, over
-    assert longest.largest * 1000 <= BOUND_MS, longest
+    names = [str(row[0]) for row in owner.execute(ENDS, params).fetchall()]
+    for _ in range(ROUNDS):
+        _first_pages(call, "merged", "merged", names[0], (10,))
+    _forget_statistics(migrated_db)
+    for _ in range(ROUNDS):
+        _first_pages(call, "merged without statistics", "merged", names[0], (10,))
+        _first_pages(call, "open without statistics", "open", names[-1], (10,))
+    _hold(figures, measured)

@@ -23,6 +23,8 @@ A request without the new parameters gets exactly the answer of before.
 - `totals`, `blocked` and `ignored` of the summary count every listed repository, whatever `show`, `repo` and `limit`: they are the total row and the tiles of the page.
 - `reader` and `blocked_repos` are what the notes above the list say about every repository, so a page of 10 rows still names a reader that does not read and a red `develop` or `staging` of a repository it does not show.
 - `sort` orders as the table of the page did: a name with its numbers read as numbers, equal figures in the order the repositories were listed, a repository without the figure last in both directions.
+- The place of a pull request in the list (its repository and number) never changes, so none is on two pages.
+  One that enters or leaves the filter between two pages, for example because it is merged, can be on none of them.
 
 ## Order of the releases
 
