@@ -1790,7 +1790,7 @@ The hub re-runs the scheduler also after a placement change.
 Until then a new session waits without a device and its task is `scheduling` with `state_reason` null (the situation view's `working/queued`); the answer of such a request shows that state, and the `task` and `session` frames of the placement follow it.
 The same audit rows, frames and hints are written as when the request placed them; only their time moves after the answer, and the job of the re-scheduling places them within 15 s when the worker did not.
 This holds whether the hub switch `child_anywhere` (rule E-92) is on or off; the worker's queue keeps one pending pass per workgroup, shared with the presence, capacity and assignment signals (`agent_hub.scheduler.signals.on_workgroup`).
-Creating a session costs time too, so a credential write creates at most five attempts itself (the worker creates the others right after the answer) and a conflict report starts at most two tasks (the device's next reports start the others).
+Creating a session costs time too, so a credential write creates at most two attempts itself (the worker creates the others right after the answer) and a conflict report starts at most two tasks (the device's next reports start the others).
 Tasks waiting
 with `platform_access_required`, or with `no_device` while no device could be assigned, are listed for the operator
 (`GET /v1/platform/waiting`).
@@ -4903,7 +4903,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the ledger of GitHub's deliveries (`agent_hub.deliveryledger`), from the hub's rows only, nothing read at GitHub and nothing of a delivery's body;
     per webhook whose list of deliveries the hub compares (`hub.gh_hook_health`, at most 50; `kind` `app` or `owner`; until decision O-3 of ADR-2032 is built only `app:<App ID>`, the webhook of a GitHub App the hub holds the key of) whether it is healthy and the reasons it is not:
     `not_compared` (its list was not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open gaps of deliveries GitHub could not deliver), `signature` (open gaps of deliveries the route refused for their signature),
-    `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold), `import` (a walk asked for an import within the last 600 seconds), `budget_unknown` (the pass's last reading of the App's budget was missing; it reads one page a pass);
+    `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold), `import` (a walk asked for an import within the last 600 seconds);
+    until 2026-12-26 (#2887) also `budget_unknown` (the pass's last reading of the App's budget was missing), which the contract keeps for the answers of an older hub: a missing reading slows nothing any more and is no reason;
     an open gap closes when its delivery arrives - through the job's own redelivery while the switch `github_delivery_redelivery` is on (S1c), or a person's from GitHub's list -, else after GitHub's three days;
     `redelivery` is where GitHub last named the hook's webhook posting (`address`: `ours`, this hub's public webhook address, or `foreign_address`, where nothing is asked) and until when an answer of the hook (a rate limit, a refusal, GitHub's own failure) holds its redeliveries (`held_until`);
     `address` is absent also after the last read of the address failed, and nothing is asked then;
@@ -6591,8 +6592,8 @@ JSON bodies except tar streams.
     `harness.rule_switches` (`docs/platform/pull-request-records.md`; guests with the change `RECORDS-RULES`): the hub's switches of the review records that are on (`pull_records`, `finding_classes`, `task_todos`, `records_decide`, each once; `pull_records_all_repositories` only to guests with the change `RECORDS-ALL-RULES`, `hub_self_merge` only to guests with the change `SELF-MERGE-RULES`).
     `pull_records_outside_hub` goes into `harness.rule_switches` only to guests with the change `OUTSIDE-HUB-RULES`.
     The guest renders the rules file with the blocks of these switches (`agent_guest.harness.switched`); absent, every switch is off, so the session reads the rules as before the records.
-    `harness.skills` (ADR-433 §4; guests with the change `ADR-433-skills`): the organization's skill set of this start, `[{name, files: [{path, content_b64u}]}]`, installed root-owned and read-only at `$CLAUDE_CONFIG_DIR/skills/<name>/` (files and directories;
-    `.claude` itself belongs to the session user, so the model reads the skills from the harness block, not the directory), replacing any earlier set; absent: no skills directory.
+    `harness.skills` (ADR-433 §4; guests with the change `ADR-433-skills`): the organization's skill set of this start, `[{name, files: [{path, content_b64u}]}]`, installed for root alone in the session's base folder, replacing any earlier set; absent: none.
+    The harness file names each skill with its description, and the session reads the files with `read_skill` (guests with the change `ADR-433-on-demand`; an earlier one pastes every `SKILL.md`).
     `question_attempt` and `accepted_turns` (ADR-2194, guests with the change `WORK-THROUGH-HANDOVER`, a main session only): the runner's attempt of this start, named back in the `sandbox_ready` record the guest accepts it with, and the count of the session's accepted prompts, from which the guest counts on for the `turn` of a continuation (`POST /v1/sessions/{id}/prompts`).
     Without `accepted_turns` the guest keeps the count an earlier start of the same session gave it, so a resumed session counts on; a session that never got one takes no registration with `turn`.
     `restore` (ADR-072 §7, not with `resume_claude_session_id`) creates the sandbox from the context staged for this session ID and resumes its conversation (`note`: the sentence about what changed, delivered as the session notice of 05-runner.md §8); without a matching staging `409 state_conflict`
@@ -6755,9 +6756,9 @@ JSON bodies except tar streams.
 - Kind: `ping.delivered`
   - Body: `{ping_id,via:"hook"|"tool"}`
 - Kind: `platform.read`
-  - Body: `{tool:"get_notifications",result_count}` (a read the guest answers itself; the runner records event and audit as for a forwarded read, KOR-07)
+  - Body: `{tool:"get_notifications"|"read_skill",result_count}` (a read the guest answers itself, for `read_skill` without the skill's name; the runner records event and audit as for a forwarded read, KOR-07)
 - Kind: `platform.refused`
-  - Body: `{code,tool,method?}`: an MCP request refused before it was forwarded or answered; `code` ∈ `parse_error`, `invalid_request`, `method_not_found`, `unknown_tool`, `size_exceeded` (`tool` null), `params_invalid` (a tool name or null), `not_found` (`get_subagent_result`), `rate_limited` (a read tool); never arguments (KOR-07);
+  - Body: `{code,tool,method?}`: an MCP request refused before it was forwarded or answered; `code` ∈ `parse_error`, `invalid_request`, `method_not_found`, `unknown_tool`, `size_exceeded` (`tool` null), `params_invalid` (a tool name or null), `not_found` (`get_subagent_result`, `read_skill`), `rate_limited` (a read tool); never arguments (KOR-07);
     `method` only with `method_not_found`: the refused method by name when it is a request method of the protocol (`server/discover`, `resources/read`, `prompts/get`, `completion/complete`, …), else `other` (HOT-09)
 - Kind: `guest.error`
   - Body: `{code}`
@@ -6834,6 +6835,12 @@ Integers reject booleans.
 - Tool: `get_notifications`
   - Arguments: `{}`
   - Result: content-free pending pings `[{ping_id,kind,level?,ref,at}]`; marks them delivered
+- Tool: `read_skill` (ADR-433 §4)
+  - Arguments: `{skill?,path?,offset?}`
+  - Result: without `skill` `{skills:[{name,description}],next_offset}`, the organization's skills of this start (`offset` counts skills);
+    with it `{skill,path,text,next_offset,files?}`, a page of its `SKILL.md` or of the file `path` from the character `offset` on, `files` (every file of the skill) with the first page of `SKILL.md`
+  - A page holds at most 20 000 characters and 36 000 bytes; `next_offset` is null with the last one.
+  - Answered by the guest from the set it installed; an unknown skill or path is `not_found` with one sentence for every case, a file that is not UTF-8 text or a `path` without `skill` is `params_invalid`
 - Tool: `request_operation`
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
