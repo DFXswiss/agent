@@ -25,9 +25,11 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
   or absent receiver only stops its own sender. The hub hands the frame to the receiver's socket at once (its data
   queue, behind the socket's hints, `agent_hub.stream.ws.DeviceSocket.offer_data`) and keeps nothing else.
 - `run.close {placement, phase, role}`: the end leaves; the other end gets `run.closed {reason: source_left |
-  target_left}`. A device socket that ends closes every transfer it has an end in the same way.
+  target_left}`, the end that left hears nothing and may open the phase again at once. A device socket that ends closes
+  every transfer it has an end in the same way.
 
-A transfer lasts at most `STREAM_SECONDS` (`run.closed {reason: expired}`); the hub, not a device, bounds it.
+A transfer lasts at most `STREAM_SECONDS` (`run.closed {reason: expired}`), one of the phase `calls` as long as its
+placement runs (below); the hub, not a device, bounds it.
 
 The same frames serve every placement, also one whose target is the session's own device: one socket then holds both
 roles, and the frames go back on it with the other role (rule E-92: one device or two makes no difference).
@@ -38,10 +40,19 @@ hub learns only the pairing, the time and the byte count (the audit rows `run_st
 
 **The phase `calls`** (ML-18 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-13): the same frames carry the
 calls of a work VM the hub placed on another device (`agent_hub.workplace`) - the records `call.open`, `call.data`,
-`call.out` and `call.close` of `agent_runner.workvm.remote`, sealed for the placement end to end, so the hub sees
-neither a kind nor a command, only fragments. Its `placement` is a row of `hub.work_placement`, and its ends are checked
-by `agent_hub.workplace.stream.admitted` instead of `admitted` below; everything else - the pairing, the credit, the
-bounds, the audit rows - is the same. The phase exists only while the switch `work_vm_anywhere` is on (`calls` of
+`call.out` and `call.close` of `agent_runner.workvm.remote` and those of its long-lived processes, sealed for the
+placement end to end, so the hub sees neither a kind nor a command, only fragments. Its `placement` is a row of
+`hub.work_placement`, and its ends are checked by `agent_hub.workplace.stream.admitted` instead of `admitted` below;
+everything else but its end by time - the pairing, the credit, the other bounds, the audit rows - is the same.
+
+A stream of calls lasts as long as its placement runs, because it carries the relay of a job's SSH agent, which is not
+begun again once it is cut, and relays overlap without an end, so no fixed time would fit. Every `STREAM_SECONDS` the
+hub repeats the check of the target's end (`Channels._check`: one statement over the primary key, none per frame, and
+no hint, which only a source's end causes) and ends the stream `expired` when the placement no longer runs, its lease
+ran out or the switch is off. A check that fails, for example because the database does not answer, ends nothing: the
+hub checks again after `CHECK_AGAIN_SECONDS`.
+
+The phase exists only while the switch `work_vm_anywhere` is on (`calls` of
 `parse` and `Channels.frame`): off, a frame that names it breaks the form exactly as before the phase existed
 (`FrameInvalid`, the socket closes), without a statement, so switching the switch off ends the calls of every running
 placed VM at their next frame.
@@ -51,6 +62,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -62,6 +74,7 @@ from uuid import UUID
 from agent_hub.errors import HubError
 from agent_hub.runplace import store
 
+LOG = logging.getLogger("agent_hub.stream")
 CALLS = "calls"
 """The phase of a placed work VM's calls (module docstring, "The phase `calls`")."""
 PHASES = ("workspace", "result", CALLS)
@@ -82,7 +95,9 @@ PAIR_SECONDS = 60.0
 """How long one end waits for the other (the source polls the attempt's state every few seconds and joins at once)."""
 STREAM_SECONDS = 3600.0
 """The longest one transfer stays open (a workspace of the largest size at a modest rate; a broken transfer is begun
-again, nothing ran)."""
+again, nothing ran). A stream of the phase `calls` is checked at this interval instead (module docstring)."""
+CHECK_AGAIN_SECONDS = 60.0
+"""How long after a check of a stream of calls that failed the hub checks it again (module docstring)."""
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 _DATA = re.compile(rf"[A-Za-z0-9_-]{{0,{4 * FRAGMENT_BYTES // 3 + 4}}}")
 
@@ -247,9 +262,7 @@ class Channels:
         found.paired = True
         if found.timer is not None:
             found.timer.cancel()
-        found.timer = asyncio.get_running_loop().call_later(
-            STREAM_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "expired", audit))
-        )
+        self._bound(found, admit=admit, audit=audit)
         for item in found.ends.values():
             item.sink.offer_data(text("run.paired", placement, phase, item.role))
         await audit("run_stream.connect", sink.device_id, placement, {"phase": phase})
@@ -266,12 +279,46 @@ class Channels:
             return
         await self._close(found, reason, audit=audit)
 
-    async def _close(self, found: Transfer, reason: str, *, audit: Audit) -> None:
-        if self.transfers.pop((found.placement, found.phase), None) is not found:
+    def _bound(self, found: Transfer, *, admit: Admit, audit: Audit) -> None:
+        """The timer of a paired transfer: a stream of calls is checked again, every other transfer ends."""
+        if found.phase == CALLS:
+            self._check_later(found, STREAM_SECONDS, admit=admit, audit=audit)
             return
+        found.timer = asyncio.get_running_loop().call_later(
+            STREAM_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "expired", audit))
+        )
+
+    def _check_later(self, found: Transfer, seconds: float, *, admit: Admit, audit: Audit) -> None:
+        found.timer = asyncio.get_running_loop().call_later(
+            seconds, lambda: asyncio.ensure_future(self._check(found, admit=admit, audit=audit))
+        )
+
+    async def _check(self, found: Transfer, *, admit: Admit, audit: Audit) -> None:
+        """Whether a stream of calls may go on (module docstring, "The phase `calls`"): the check its target's end
+        passed when it opened, once more. A stream that ended meanwhile gets no further timer."""
+        seconds = STREAM_SECONDS
+        try:
+            if not await admit(found.ends["target"].sink.device_id, found.placement, found.phase, "target"):
+                await self._close(found, "expired", audit=audit)
+        except Exception:
+            LOG.warning("the check of the calls stream of %s failed", found.placement, exc_info=True)
+            seconds = CHECK_AGAIN_SECONDS
+        if self.transfers.get((found.placement, found.phase)) is found:
+            self._check_later(found, seconds, admit=admit, audit=audit)
+
+    async def _close(self, found: Transfer, reason: str, *, audit: Audit) -> None:
+        """End `found` once and tell its ends. The end that left hears nothing: it waits for no answer, and it may have
+        opened the same phase again meanwhile, whose new end would take this frame as its own. A transfer that ended
+        already ends nothing: the one opened again under its key stays (a late answer of `_check`)."""
+        key = (found.placement, found.phase)
+        if self.transfers.get(key) is not found:
+            return
+        del self.transfers[key]
         if found.timer is not None:
             found.timer.cancel()
         for item in found.ends.values():
+            if reason == f"{item.role}_left":
+                continue
             item.sink.offer_data(text("run.closed", found.placement, found.phase, item.role, reason=reason))
         if found.paired:
             device = next(iter(found.ends.values())).sink.device_id

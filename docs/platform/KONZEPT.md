@@ -2311,7 +2311,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
   An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
   Was ein Pull Request testet und misst und was der Release nach `main` braucht, steht nur in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
-  Ein grüner Status kann in einer Lücke des Zeitplans von GitHub stehen bleiben, nachdem ein Ergebnis zu alt wurde (ADR-2559 Punkt 14).
+  Ein grüner Status bleibt bis zum nächsten Lauf stehen, auch wenn ein Ergebnis inzwischen zu alt ist (ADR-2559 Punkt 14).
+  Seit 2026-12-26 läuft das Release-Gate wie eine gewöhnliche Prüfung: beim Öffnen und Wiederöffnen, bei jedem Push des Release-Pull-Requests und über den Re-run-Knopf von GitHub, nie nach Zeitplan ([ADR-1065](adr/1065-a38-test-and-review-protocol.md) Abschnitt 13).
   Release-Review und Cloudflare-Security-Review bleiben Pflicht.
 
 <a id="e-60"></a>
@@ -2987,11 +2988,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bedienelement, die aktiven sichtbar.
   Geändert wird nur die Darstellung, nie die Funktion und nie der Inhalt.
   Was
-  „kompakt“ heisst, ist messbar festgelegt (Kriterien C1–C14 in [ADR-796](adr/796-calm-pages.md) und
+  „kompakt“ heisst, ist messbar festgelegt (Kriterien C1–C15 in [ADR-796](adr/796-calm-pages.md) und
   [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages): Höhe der aufgerufenen Seite, höchstens zehn Einträge je
   Liste, Unterseite mit Suche und Sortierung, Filter, zugeklappte Einzelheiten, Zeit ohne Millisekunden, Zustände in
   Worten, Namen statt IDs, eine Sprache, Befehle nie als einziger Weg, kein seitliches Scrollen, gefährliche Aktionen
-  abgesetzt, Zusammenfassung zuerst).
+  abgesetzt, Zusammenfassung zuerst, Erklärtexte hinter einem i-Symbol).
   Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md`
   machen ihren Bruch zum Review-Befund.
 - **Wortlaut:** „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich,
@@ -3023,7 +3024,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Millisekunden, Listen zeigen die relative Zeit mit der genauen Zeit auf Wunsch.
   Lässt [E-43](#e-43) (ein Task sieht
   aus wie Claude Code) und [E-21](#e-21) (Aufgabenübersicht als Menüpunkt) unverändert.
-- **Umsetzung:** teils – [ADR-796](adr/796-calm-pages.md): die Kriterien C1–C14 mit ihrer Begründung, die gemeinsamen
+- **Umsetzung:** teils – [ADR-796](adr/796-calm-pages.md): die Kriterien C1–C15 mit ihrer Begründung, die gemeinsamen
   Bausteine in `web/src/ui/calm/`, die Prüfung im Volumentest an beiden Bildschirmgrössen mit der Ausnahmeliste
   `web/e2e/volume/calm-allow.ts`, die nur kürzer wird, und vier umgebaute Seiten (`/subscriptions`,
   `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`).
@@ -3035,6 +3036,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
   **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
   Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
+  **Geändert 2026-12-26** für alle Seiten: ein Text, der erklärt, wie eine Seite, eine Zahl, ein Filter oder ein Bedienelement funktioniert, steht hinter einem i-Symbol daneben (Kriterium C15, [ADR-796, Nachtrag vom 2026-12-26](adr/796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol)).
+  Die bestehenden Seiten werden in eigenen Pull Requests angepasst.
   **Geändert 2026-12-26** für jede Liste der Web-App: Eine Liste auf einer Seite, die noch etwas anderes zeigt, hat höchstens 10 Einträge, und ein Link mit der Gesamtzahl führt auf ihre Listenseite.
   Nur eine Seite, deren einziger Zweck eine Liste ist, und ein Gespräch haben diese Grenze nicht; ein Bedienelement für weitere Einträge gibt es nirgends ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §12 mit dem Wortlaut, [ADR-796](adr/796-calm-pages.md) §12).
   `/o/:org/pulls` darf höher sein, als C2 erlaubt – Ausnahme von C2 für diese Seite –, hat aber keine Ausnahme von C3.
@@ -4949,7 +4952,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
     `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
-    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`); es ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
+    `POST /v1/device/loki/query` wartet seit #2868 nur noch für einen älteren Runner auf den Log-Speicher, bis zu 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`); das ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
+    Ein Gerät mit `loki.pending` bekommt sofort `pending`, der Hub fragt den Log-Speicher nach der Anfrage, und das Gerät holt die Antwort mit eigenen Aufrufen ab (`agent_hub.loki.pending`).
     Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
     Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
     Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
@@ -4962,7 +4966,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
     Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
-    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`).
+    `POST /v1/device/loki/query` eines älteren Runners wartet bis zu 20 s auf den Log-Speicher (`agent_hub.loki.client.TIMEOUT_SECONDS`).
     Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage; alle Stellen stehen in ADR-1191 Abschnitt 9.
     Die erste Lesung jedes Schlüssels im Leseprotokoll nimmt sie seit #1653 nur, wenn sie frei ist (`pg_try_advisory_xact_lock`), und wartet sonst nicht (ADR-063 Abschnitt 3, Nachtrag vom 2026-12-18).
     Aus demselben Grund wartet eine Anfrage ohne Grenze auf jede Zeilensperre (`SELECT ... FOR UPDATE`/`FOR SHARE` ohne `NOWAIT` oder `SKIP LOCKED`, ein widersprechendes `UPDATE` oder `DELETE`); nur die Anweisungen einer Aufgabenabfrage enden bei beiden Sperren nach ihrer Zeitgrenze von 10 s.
@@ -5210,6 +5214,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); Zeiten stehen mit Millisekunden;
     Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln.
     Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer.
+    Das Kriterium C15 (Erklärtexte hinter dem i-Symbol, seit 2026-12-26) ist auf den bestehenden Seiten, auch den umgebauten, noch nicht überall umgesetzt; das geschieht in eigenen Pull Requests.
     Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen.
     Die Änderung vom 2026-12-26 (höchstens 10 Einträge je Liste neben anderem Inhalt, Listenseiten laden beim Scrollen, kein Bedienelement für weitere Einträge) ist festgelegt, aber noch nicht gebaut
   - Schließt: für die Änderung vom 2026-12-26 die Pull Requests der einzelnen Bereiche; Arbeitspakete WP-2 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))

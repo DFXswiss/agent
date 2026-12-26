@@ -30,7 +30,7 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
    The organization and the people stay those of the platform's core organization.
 5. Their light checks are the ones their own trusted `.github/pr-guard.json` names, as for every other repository.
    A head on which a named check did not run is missing it: that is no pass, and nothing merges on it.
-   Such a repository must require a light workflow (amended on 2026-12-26, #2933): while its file is missing or requires none, the hub holds every head there, where it lets another repository without light checks through.
+   Such a repository must require a light workflow (amended on 2026-12-26, #2933): while its file is missing or requires none, the hub holds every head there, while the light-check rule alone lets another repository without light checks through.
    A workflow only listed for the approval of held runs (`workflow_approval.workflows`) is not enough, because a head on which it did not run is not missing it.
 6. This is no feature switch: it is a fact GitHub answers, and nobody sets it.
 

@@ -92,9 +92,10 @@ BOUNDS: dict[str, str] = {
     # pull request records: `before` and `limit` (at most `records.lists.PAGE`, 50); the findings of one record by
     # `after` and `limit` (at most `records.lists.MAX_FINDINGS`, 50)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "paged",
-    # the to-dos of a pull request and of a task: a page of `records.lists.PAGE` (50) to-dos with its `next`
+    # the to-dos of a pull request: a page of `records.lists.PAGE` (50) to-dos with its `next`; those of a task:
+    # `after` and `limit`, at most the same page (#2825)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
-    "/v1/tasks/{task}/todos": "capped:50",
+    "/v1/tasks/{task}/todos": "paged",
     # ADR-2778: a page of the open assignments of a repository's ignored entries (`tasks.repairs.PAGE`) with its `next`
     "/v1/orgs/{org}/repairs/{owner}/{name}": "capped:200",
     # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
@@ -412,6 +413,7 @@ BOUNDS: dict[str, str] = {
     # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
     "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
+    # #2825: the links and the queue take a cursor and a `limit` too; without one they answer up to these bounds
     "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
