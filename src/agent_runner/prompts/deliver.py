@@ -6,9 +6,12 @@
 - **Routing** (`apply_desired`, `hinted`, `route_one`): the hub names the session of each prompt in `pending_prompts`
   of `GET /v1/device/state` (reconcile step 60) and in the `prompt` hint. Each routing is checked against the stored,
   verified prompt event (`verify.check_route`) and recorded as a `prompt_delivery` row (`queue.route`). A prompt the
-  device has not pulled yet triggers one inbox pull; a prompt at or below the position this device began its scope at
-  (ADR-538 section 6a: it loaded no history) is then fetched as exactly that event (`inbox.pull.Inbox.fetch`, the
-  inbox's checks and consumer); when the scope's cursor passed its `scope_seq` and it is still missing, the inbox
+  device has not pulled yet is fetched by its own key (`inbox.pull.Inbox.fetch`, the inbox's checks and consumer),
+  whatever events of other sessions lie before it and while a pull runs: at or below the position this device began its
+  scope at (ADR-538 section 6a: it loaded no history) as exactly that event, above the scope's cursor together with the
+  earlier prompts of its task the pull has not reached either, in their order, so a prompt never overtakes one of its
+  task. Only one that a fetch did not bring triggers an inbox pull;
+  when the scope's cursor passed its `scope_seq` and it is still missing, the inbox
   refused it, and so is the routing (`prompt_unverified`). A fetch that fails (the hub, a check that waits) refuses
   nothing: it is said (`route_fetch_failed`) and the routing comes again. The hub's `delivered_prompt_event_ids`
   are adopted first (`queue.adopt_delivered`): after a store wipe they are never delivered again. A routing that
@@ -113,7 +116,7 @@ import asyncio
 import contextlib
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -124,7 +127,7 @@ from agent_guest.sandbox import unit
 from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.inbox.pull import FetchFailed, inbox_for, load_cursors
+from agent_runner.inbox.pull import FetchFailed, Inbox, inbox_for, load_cursors
 from agent_runner.orchestrator import gate, moves
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
@@ -415,19 +418,27 @@ class Deliverer:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(self.env.refresh_profiles(), REFRESH_TIMEOUT_S)
 
+    @staticmethod
+    def _ahead(inbox: Inbox, task_id: str, scope_id: str, *, cursor: int, seq: int) -> Coroutine[Any, Any, int]:
+        """The prompts of the task above the scope's cursor up to `seq`, in their order (module docstring)."""
+        return inbox.fetch(scope_id, ("prompt",), task=task_id, after=cursor, upto=seq, ahead=True)
+
     async def _fetch(self, missing: list[Routing]) -> set[str]:
-        """Fetch each missing prompt at or below the position its scope was begun at as exactly that event (module
-        docstring); the event IDs whose fetch failed, each said (`route_fetch_failed`). Bounded like the pull of
-        `refresh` (`REFRESH_TIMEOUT_S`): a running inbox pull never holds up the reconcile step; the routing comes
-        again."""
+        """Fetch each missing prompt by its own key (module docstring); the event IDs whose fetch failed, each said
+        (`route_fetch_failed`). Bounded like the pull of `refresh` (`REFRESH_TIMEOUT_S`): a hub that does not answer
+        never holds up the reconcile step; the routing comes again."""
         inbox = inbox_for(self.env.context) if self.env.context is not None else None
         failed: set[str] = set()
         if inbox is None:
             return failed
-        for routing in missing:
-            fetch = inbox.fetch(
-                routing.scope_id, ("prompt",), after=routing.scope_seq - 1, upto=routing.scope_seq, limit=1
-            )
+        async with self.env.transaction() as conn:
+            cursors = await load_cursors(conn, sorted({routing.scope_id for routing in missing}))
+        for routing in sorted(missing, key=lambda found: (found.scope_id, found.scope_seq)):
+            scope_id, seq, cursor = routing.scope_id, routing.scope_seq, cursors[routing.scope_id]
+            if seq > cursor:
+                fetch = self._ahead(inbox, routing.task_id, scope_id, cursor=cursor, seq=seq)
+            else:
+                fetch = inbox.fetch(scope_id, ("prompt",), after=seq - 1, upto=seq, limit=1)
             try:
                 await asyncio.wait_for(fetch, REFRESH_TIMEOUT_S)
             except (FetchFailed, TimeoutError) as exc:
@@ -445,10 +456,9 @@ class Deliverer:
         async with self.env.transaction() as conn:
             cursors = await load_cursors(conn, sorted({routing.scope_id for routing in missing}))
             for routing in missing:
-                if routing.event_id in failed:
-                    continue
                 if cursors[routing.scope_id] >= routing.scope_seq:
-                    await self.reject(conn, UNVERIFIED, routing.event_id, routing.session_id)
+                    if routing.event_id not in failed:
+                        await self.reject(conn, UNVERIFIED, routing.event_id, routing.session_id)
                 elif self._note("missing", routing):
                     self.line(
                         f"route_waiting session_id={routing.session_id} event_id={routing.event_id}"
@@ -457,10 +467,13 @@ class Deliverer:
 
     async def route(self, routings: list[Routing], via_agent: frozenset[str] = frozenset()) -> None:
         missing = await self._route_all(routings, via_agent)
-        if missing:
+        failed: set[str] = set()
+        if missing:  # by their own keys first: this waits for no event of another session
+            failed = await self._fetch(missing)
+            missing = await self._route_all(missing, via_agent)
+        if missing:  # the pull may begin the scope or bring its key
             await self.refresh()
             missing = await self._route_all(missing, via_agent)
-        failed: set[str] = set()
         if missing:
             failed = await self._fetch(missing)
             missing = await self._route_all(missing, via_agent)
@@ -534,11 +547,24 @@ class Deliverer:
                 self.line(f"withdrawn event_id={event_id} routed={int(session_id is not None)}")
 
     async def hinted(self, session_id: str, scope_id: str, scope_seq: int, *, via_agent: bool = False) -> None:
-        """The `prompt` hint: pull, then route the event at `(scope_id, scope_seq)` to the session (`via_agent`: the
-        hub received it from its author's agent)."""
-        await self.refresh()
+        """The `prompt` hint: fetch the event at `(scope_id, scope_seq)` with the earlier prompts of the session's task
+        (module docstring), or pull when that did not bring it, then route it to the session (`via_agent`: the hub
+        received it from its author's agent)."""
         async with self.env.transaction() as conn:
             prompt = await queue.event_at(conn, scope_id, scope_seq)
+            session = await records.get(conn, session_id)
+            cursor = (await load_cursors(conn, [scope_id]))[scope_id]
+        inbox = inbox_for(self.env.context) if self.env.context is not None else None
+        if prompt is None and session is not None and inbox is not None and scope_seq > cursor:
+            with contextlib.suppress(FetchFailed, TimeoutError):  # the pull below tries it, then every reconcile
+                fetch = self._ahead(inbox, session.task_id, scope_id, cursor=cursor, seq=scope_seq)
+                await asyncio.wait_for(fetch, REFRESH_TIMEOUT_S)
+            async with self.env.transaction() as conn:
+                prompt = await queue.event_at(conn, scope_id, scope_seq)
+        if prompt is None:
+            await self.refresh()
+            async with self.env.transaction() as conn:
+                prompt = await queue.event_at(conn, scope_id, scope_seq)
         if prompt is None:
             self.line(f"hint_event_missing scope={scope_id} seq={scope_seq}")
             return
