@@ -1191,10 +1191,12 @@ def _items(
     ]
 
 
-def _total(connection: Connection, source: str, where: str, params: Sequence[object]) -> int:
+def _total(connection: Connection, source: str, where: str, params: Sequence[object], order: str) -> int:
     """The number of the links of a list that is no task's, `LINKS_TOTAL_MAX` + 1 for every number above
-    `LINKS_TOTAL_MAX`: the count ends there, however many links a workgroup ever had (ADR-1191)."""
-    statement = f"SELECT count(*) FROM (SELECT 1 FROM {source} WHERE {where} LIMIT %s) counted"
+    `LINKS_TOTAL_MAX`: the count ends there, however many links a workgroup ever had (ADR-1191). `order` is the order of
+    the list of every link, whose index the count then reads: without it the planner reads the table from its start
+    until the next vacuum, past the links of others. The few links with an open obligation name none (empty)."""
+    statement = f"SELECT count(*) FROM (SELECT 1 FROM {source} WHERE {where}{order} LIMIT %s) counted"
     found = cast(tuple[int], connection.execute(statement, (*params, LINKS_TOTAL_MAX + 1)).fetchone())
     return found[0]
 
@@ -1330,7 +1332,8 @@ def list_links(
             answer.update(_people(every, now=now, limit=people, open_too=open_people_too))
     if total and cursor is None:
         if matching is None:  # a list that ends on its first page is counted by its rows
-            matching = len(rows) if last is None else _total(connection, source, where, params)
+            order = "" if obligation_only else _LINK_ORDER
+            matching = len(rows) if last is None else _total(connection, source, where, params, order)
         answer["total"] = min(matching, LINKS_TOTAL_MAX + 1)
     return answer
 

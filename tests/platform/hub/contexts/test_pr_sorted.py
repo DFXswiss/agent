@@ -14,6 +14,8 @@ import pytest
 from agent_hub.contexts import store
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.test_merge_obligations import merged
+from tests.platform.hub.contexts.test_pr_outcomes import report
 from tests.platform.hub.contexts.test_pr_person_filter import ONE_PAGE_OFF, read, scene_of_links
 from tests.platform.hub.contexts.test_pr_stale_people import linked, path
 
@@ -213,6 +215,23 @@ def test_the_total_of_every_list(checkpoints: Checkpoints, monkeypatch: pytest.M
     monkeypatch.setattr(store, "LINKS_TOTAL_MAX", 3)
     for query in lists:
         assert read(checkpoints, limit="2", total="true", **query)[1]["total"] == 4, query
+
+
+def test_the_total_and_the_pages_of_the_open_obligations(checkpoints: Checkpoints) -> None:
+    """The links whose merge still owes a review, over several pages, two of them made at one moment: every one once,
+    newest first, alone, of their person and of an age, and `total` is their number on the first page alone."""
+    task, session = checkpoints.outbox.session()
+    ages = (FRESH, FRESH + 1, FRESH + 1, FRESH + 2, 90000.0)
+    tags = [linked(checkpoints, task, 40 + number, age=age, session=session) for number, age in enumerate(ages)]
+    linked(checkpoints, task, 50, age=FRESH, session=session)  # owes nothing
+    status, body = report(checkpoints, *(merged(session, review2="missing", tag=tag) for tag in tags))
+    assert (status, [entry["obligation"]["state"] for entry in body["items"]]) == (200, ["review"] * len(tags))
+    whole, rows = every_page(checkpoints, 200, state="obligation", total="true")
+    assert {row["tag"] for row in rows} == set(tags)
+    for query, count in (({}, 5), ({"person": rows[0]["person_id"]}, 5), ({"age": "24h"}, 1)):
+        first, paged = every_page(checkpoints, 2, state="obligation", total="true", **query)
+        assert ([row["tag"] for row in paged], first["total"]) == ([row["tag"] for row in rows][-count:], count), query
+    assert whole["total"] == 5
 
 
 def test_the_first_persons_and_their_number(checkpoints: Checkpoints) -> None:

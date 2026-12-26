@@ -482,6 +482,7 @@ def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: C
         ({"cursor": "eyJhdCI6MSwiZXBvY2giOjEsInRhZyI6MX0"}, "/cursor"),  # a number tag
         ({"cursor": "eyJ0YWciOiJ4IiwiZXBvY2giOjEsImF0IjoxfQ"}, "/cursor"),  # not canonical
         ({"cursor": "eyJhdCI6OTk5OTk5OTk5OTk5OTk5OTk5LCJlcG9jaCI6MSwidGFnIjoieCJ9"}, "/cursor"),  # out of range
+        ({"limit": ""}, None),
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
         ({"state": "merged"}, "/state"),
