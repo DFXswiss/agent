@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-costs.response.json",
   "title": "GET /v1/orgs/{org}/costs response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/costs (03-api.md section 4.11b, ADR-1010): the cost monitoring of an organization over a span - the real costs (charges booked to the credit) and the computed costs (the USD equivalent at market prices) side by side, never added; per type, model, responsible person, bucket and task. Every figure, share and order is the hub's (summed in SQL from one snapshot); money in micro-USD. Only while the feature cost_monitoring is on.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/costs (03-api.md section 4.11b, ADR-1010): the cost monitoring of an organization over a span - the real costs (charges booked to the credit) and the computed costs (the USD equivalent at market prices) side by side, never added; per type, model, responsible person, bucket and task. Every figure, share and order is the hub's (summed in SQL from one snapshot); money in micro-USD. Only while the feature cost_monitoring is on. With limit each list holds at most that many rows; totals, models_count and every other figure and share stay those of the span. With part the answer is one page of that list alone: the span, part, by_person, top_tasks or models, next_before and total (contracts/changes/LISTS-COSTS.md).",
   "type": "object",
   "properties": {
     "org_id": {
@@ -189,7 +189,7 @@
     "models_truncated": {
       "type": "boolean",
       "const": true,
-      "description": "the span has more than the 1000 models listed (MODELS_MAX); absent otherwise"
+      "description": "the span has more than the 1000 models listed (MODELS_MAX); absent otherwise; never with limit, because part reads the rest"
     },
     "models_count": {
       "$ref": "../common.json#/$defs/count",
@@ -197,7 +197,7 @@
     },
     "limits": {
       "type": "object",
-      "description": "the caps this answer cut its lists at: people 10 or with people=all 10000, tasks 10 or with tasks=all 1000, models 1000 (a client copies no constant)",
+      "description": "the caps this answer cut its lists at: people 10 or with people=all 10000, tasks 10 or with tasks=all 1000, models 1000 (a client copies no constant); with limit that number for every list",
       "properties": {
         "people": {
           "$ref": "../common.json#/$defs/positive"
@@ -272,7 +272,7 @@
     "people_truncated": {
       "type": "boolean",
       "const": true,
-      "description": "people=all and more than 10000"
+      "description": "people=all and more than 10000; never with limit, because part reads the rest"
     },
     "series": {
       "$ref": "#/$defs/series"
@@ -325,7 +325,7 @@
     "tasks_truncated": {
       "type": "boolean",
       "const": true,
-      "description": "tasks=all and more than 1000"
+      "description": "tasks=all and more than 1000; never with limit, because part reads the rest"
     },
     "rates": {
       "type": "object",
@@ -446,6 +446,25 @@
         "price_list_versions"
       ],
       "additionalProperties": false
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "people",
+        "tasks",
+        "models"
+      ],
+      "description": "the list this page is of (by_person, top_tasks or models); only in an answer to part"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the before of the next page, null at the end; only in an answer to part"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "the rows of the whole list, the same on every page; counted up to 10001: 10001 means more than 10000; only in an answer to part"
     }
   },
   "required": [
@@ -458,18 +477,31 @@
     "bucket",
     "time_zone",
     "recorded_since",
-    "egress_through",
-    "totals",
-    "by_type",
-    "models",
-    "models_count",
-    "limits",
-    "by_person",
-    "people_more",
-    "series",
-    "top_tasks",
-    "tasks_more",
-    "rates"
+    "egress_through"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "totals",
+        "by_type",
+        "models",
+        "models_count",
+        "limits",
+        "by_person",
+        "people_more",
+        "series",
+        "top_tasks",
+        "tasks_more",
+        "rates"
+      ]
+    },
+    {
+      "required": [
+        "part",
+        "next_before",
+        "total"
+      ]
+    }
   ],
   "additionalProperties": false,
   "$defs": {

@@ -1,0 +1,38 @@
+# LISTS-COSTS – the lists of the cost monitoring and of the AI value overview answer a limit and pages
+
+Additive contract change (ADR-027 section 3) without a feature switch.
+A page that shows other content next to a list shows at most 10 entries of it, loads no more than these and leads with the total to the full list, which reads on page by page.
+A request without one of the new parameters gets exactly the answer of before.
+
+## Changed
+- `api/org-costs.request.json`: optional `part` (`people`, `tasks` or `models`), `before` and `limit` (1 to 200).
+- `api/org-costs-person.request.json`: optional `part` (`tasks` or `models`) and `limit`; `before` without `part` goes on with the tasks as before.
+- `api/org-costs-value.request.json`: optional `part` (`tasks`, `people`, `models` or `subscriptions`), `before` and `limit`.
+- `api/org-costs.response.json`, `api/org-costs-person.response.json` and `api/org-costs-value.response.json`: optional `part`, `next_before` and `total`.
+  An answer has every field that was required before, or it is a page with the span, `part`, `next_before` and `total`.
+  `tasks` of a person holds at most 200 entries instead of 50, because a page has up to 200.
+
+## Hub
+- `limit` alone answers the figures of the span and at most `limit` rows of each list; `limits` names it for every list.
+  The numbers of the whole lists are the fields that were there before: `totals.people`, `totals.tasks`, `models_count` and `subscription.subscriptions`.
+  The `*_truncated` fields say that rows cannot be read, so they are left out: `part` reads the rest.
+- `part` answers one page of one list in the order of its sort parameter, with `total` and `next_before`.
+  It reaches every row, also beyond the 10000 people and the 1000 tasks, models and subscriptions of a whole answer.
+  The rows stand under the name the whole answer gives them, for example `by_person` for the part `people`.
+- The cursor holds the sort value, two further values and the ID of the last row; that of a model holds a digest of the model ID, which may be longer than a cursor.
+- A share of a page is the share of the whole span, not of the page.
+- The total is counted in the statement of its rows, under the same condition, up to 10001: 10001 means more than 10000.
+- `part=subscriptions` is an admin's; another member gets `403 forbidden`, as from the settings.
+- `people=all` or `tasks=all` together with `limit` or `part` is `400 request_invalid`.
+- The figures of the cost monitoring come from one statement instead of nine, and the reads of both overviews run without JIT compilation: an overview of 30 days otherwise took longer than 100 ms at the volume of the test data set.
+  The figures and their order are the same.
+
+## Compatibility
+- An older client works with a newer hub: it sends none of the parameters.
+- A hub without this change refuses the new parameters with `400 request_invalid`, so the hub part is deployed first.
+
+## Fixtures
+- `org-costs.request`, `org-costs-person.request` and `org-costs-value.request`: `valid/limited.json`, `valid/part.json`, `valid/part-models.json`, `invalid/part-unknown.json`, `invalid/limit-over.json`.
+- `org-costs.response`: `valid/limited.json`, `valid/page-people.json`, `valid/page-tasks.json`, `valid/page-models.json`, `invalid/page-without-total.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
+- `org-costs-person.response`: `valid/page-tasks.json`, `valid/page-models.json`, `invalid/page-of-people.json`, `invalid/page-total-over-bound.json`.
+- `org-costs-value.response`: `valid/page-tasks.json`, `valid/page-people.json`, `valid/page-models.json`, `valid/page-subscriptions.json`, `invalid/page-without-next.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.

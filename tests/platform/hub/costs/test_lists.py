@@ -1,0 +1,376 @@
+"""U-HUB-costs-lists (03-api.md section 4.11b, contracts/changes/LISTS-COSTS.md): `limit` and `part` of the cost
+monitoring, of a person's costs and of the AI value overview.
+
+- `limit` alone: every list at most that long beside the numbers of the whole lists, every other figure unchanged;
+- `part`: the pages of a list, joined, are the whole list in every order, also where a page ends between rows that tie
+  on every amount; the total is that of the whole list on every page;
+- the refusals of the parameters, the rights, a list without a row, a model that left the span;
+- one snapshot without JIT compilation, and every request within 100 ms at volume (ADR-1191).
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import psycopg
+import pytest
+
+from agent_hub.costs import pages, read, routes, value
+from agent_hub.crypto.encoding import format_time
+from tests.platform.hub import statement_budget
+from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.costs.support import Costs
+from tests.platform.hub.costs.value_support import Value
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
+
+H = timedelta(hours=1)
+BOUND_MS = 100.0
+AMOUNTS = [(100, 10), (100, 20), (300, 20), (300, 20), (300, 20), (200, 5)]
+"""`(computed, real)` per task: ties on the first amount, on the second and on both."""
+CURSOR = "1_1_1_0193000d-0000-7000-8000-00000000000d"
+DIGEST = "1_1_1_" + "0" * 32
+VOLUME_TASKS, VOLUME_CHARGES = 1200, 2000
+"""The tasks with consumption of the volume data set (`scripts/hub_test_volume.py`), three token hours each."""
+
+
+@pytest.fixture
+def costs(bill: Bill) -> Costs:
+    return Costs(bill)
+
+
+@pytest.fixture
+def ai(costs: Costs) -> Value:
+    return Value(costs)
+
+
+def _sorts(keys: Any) -> list[str]:
+    return [f"{key}_{direction}" for key in keys for direction in ("asc", "desc")]
+
+
+def _walk(ask: Callable[..., dict[str, Any]], part: str, field: str, **params: str) -> list[dict[str, Any]]:
+    """The rows of every page of two rows of the list; every page but the last is full and names the same total."""
+    rows: list[dict[str, Any]] = []
+    totals: set[int] = set()
+    before: str | None = None
+    while True:
+        body = ask(part=part, limit="2", **params, **({} if before is None else {"before": before}))
+        assert body["part"] == part
+        rows += body[field]
+        totals.add(body["total"])
+        before = body["next_before"]
+        if before is None:
+            break
+        assert len(body[field]) == 2
+    assert totals == {len(rows)}
+    return rows
+
+
+@pytest.fixture
+def spent(costs: Costs) -> Costs:
+    """Six tasks shaped like `AMOUNTS`, three of them `writer`'s and three of one new person each, with a model each,
+    one of them unknown."""
+    for index, (computed, real) in enumerate(AMOUNTS):
+        task, session = costs.session()
+        if index % 2:
+            costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", new_id(), task)
+        model = f"vendor/m_{index}" if index < 5 else None
+        costs.usage(
+            session,
+            model,
+            input_tokens=10,
+            output_tokens=5,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            cost_micro_usd=computed,
+        )
+        costs.charge_tokens(session, real, model)
+    costs.charge_without_task(7, 3)
+    costs.hub.clock.advance(1)
+    return costs
+
+
+def test_a_limit_shortens_the_lists_of_the_costs_and_no_figure(spent: Costs) -> None:
+    whole = spent.overview(people="all", tasks="all")
+    short = spent.overview(limit="2")
+    for field in ("by_person", "top_tasks", "models"):
+        assert (short[field], len(whole[field]) > 2) == (whole[field][:2], True)
+    for field in ("totals", "by_type", "series", "models_count", "rates"):
+        assert short[field] == whole[field]
+    assert (short["totals"]["people"], short["people_more"]) == (4, 2)
+    assert (short["totals"]["tasks"], short["tasks_more"], short["models_count"]) == (6, 4, 6)
+    assert short["limits"] == {"people": 2, "tasks": 2, "models": 2}
+    assert not [name for name in short if name.endswith("_truncated")]
+
+
+def test_a_limit_shortens_the_lists_of_a_person_and_goes_on_with_before(spent: Costs) -> None:
+    writer = spent.scene.writer.id
+    whole = spent.person(writer)
+    short = spent.person(writer, limit="2")
+    assert (short["tasks"], short["models"]) == (whole["tasks"][:2], whole["models"][:2])
+    assert (short["totals"], short["models_count"]) == (whole["totals"], 3)
+    assert short["limits"] == {"tasks": 2, "models": 2}
+    assert "models_truncated" not in short
+    rest = spent.person(writer, limit="2", before=short["next"])
+    assert (rest["tasks"], rest["next"]) == (whole["tasks"][2:], None)
+
+
+def test_the_pages_of_the_costs_are_the_whole_lists_in_every_order(spent: Costs) -> None:
+    lists = (
+        (pages.PEOPLE, "by_person", read.PEOPLE_SORTS),
+        (pages.TASKS, "top_tasks", read.TASK_SORTS),
+        (pages.MODELS, "models", read.MODEL_SORTS),
+    )
+    for part, field, keys in lists:
+        for sort in _sorts(keys):
+            order = {f"{part}_sort": sort}
+            whole = spent.overview(people="all", tasks="all", **order)[field]
+            assert _walk(spent.overview, part, field, **order) == whole, (part, sort)
+    page = spent.overview(part=pages.TASKS)
+    whole = spent.overview()
+    assert (page["top_tasks"], page["next_before"]) == (whole["top_tasks"], None)  # one page of `LIST_DEFAULT`
+    head = ("org_id", "currency", "at", "period", "from", "to", "bucket", "time_zone", "recorded_since")
+    assert {name: page[name] for name in head} == {name: whole[name] for name in head}
+
+
+def test_the_pages_of_a_person_are_the_whole_lists_in_every_order(spent: Costs) -> None:
+    writer = spent.scene.writer.id
+
+    def ask(**params: str) -> dict[str, Any]:
+        body = spent.person(writer, **params)
+        assert body["user_id"] == writer
+        return body
+
+    for part, name, keys in ((pages.TASKS, "sort", read.TASK_SORTS), (pages.MODELS, "models_sort", read.MODEL_SORTS)):
+        for sort in _sorts(keys):
+            whole = ask(**{name: sort})[part]
+            assert len(whole) == 3
+            assert _walk(ask, part, part, **{name: sort}) == whole, (part, sort)
+
+
+@pytest.fixture
+def valued(ai: Value) -> tuple[Value, dict[str, str]]:
+    """Five tasks of five people with tokens of five models, ties on every value, and four subscriptions, of which two
+    cost the same; the parameters of their span."""
+    top = ai.hour()
+    for index, (tokens, api) in enumerate([(100, 10), (100, 20), (300, 20), (300, 20), (200, 5)]):
+        task, session = ai.costs.session()
+        if index:
+            ai.costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", new_id(), task)
+        ai.tokens(session, top - H, tokens, api, f"m-{index}" if index else "")
+    for hours in (40, 40, 10, 5):
+        record = ai.subscription(top - hours * H)
+        ai.use(record, ai.org)
+        ai.assign(record, "pro", top - 30 * H)
+    ai.price("pro", 30_000_000, top - 30 * H)
+    return ai, {"period": "range", "from": format_time(top - 24 * H), "to": format_time(top)}
+
+
+def test_a_limit_shortens_the_lists_of_the_value_and_no_figure(valued: tuple[Value, dict[str, str]]) -> None:
+    ai, span = valued
+    whole, short = ai.read(people="all", tasks="all", **span), ai.read(limit="2", **span)
+    for field in value.PARTS:
+        assert (short[field], len(whole[field]) > 2) == (whole[field][:2], True)
+    for field in ("totals", "api", "subscription", "factor", "tiers", "series", "models_count", "assumptions"):
+        assert short[field] == whole[field]
+    assert (short["tasks_more"], short["people_more"], short["subscription"]["subscriptions"]) == (3, 3, 4)
+    assert short["limits"] == dict.fromkeys(("tasks", "people", "models", "subscriptions"), 2)
+    assert not [name for name in short if name.endswith("_truncated")]
+
+
+def test_the_pages_of_the_value_are_the_whole_lists_in_every_order(valued: tuple[Value, dict[str, str]]) -> None:
+    ai, span = valued
+    lists = (
+        (pages.TASKS, value.TASK_SORTS),
+        (pages.PEOPLE, value.PEOPLE_SORTS),
+        (pages.MODELS, value.MODEL_SORTS),
+    )
+    for part, keys in lists:
+        for sort in _sorts(keys):
+            order = {f"{part}_sort": sort}
+            whole = ai.read(people="all", tasks="all", **span, **order)[part]
+            assert _walk(ai.read, part, part, **span, **order) == whole, (part, sort)
+    whole = ai.read(**span)
+    assert whole["subscriptions"][0]["cost_micro_usd"] == whole["subscriptions"][1]["cost_micro_usd"]
+    assert _walk(ai.read, pages.SUBSCRIPTIONS, pages.SUBSCRIPTIONS, **span) == whole["subscriptions"]
+
+
+def test_a_total_is_counted_up_to_its_bound(
+    valued: tuple[Value, dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ai, span = valued
+    monkeypatch.setattr(pages, "TOTAL_MAX", 2)
+    for part in value.PARTS:
+        assert ai.read(part=part, **span)["total"] == 3
+
+
+def test_a_model_that_left_the_span_loses_no_row(spent: Costs) -> None:
+    """The cursor names the digest of a model that is no longer listed: the models with exactly its values repeat,
+    those after it follow."""
+    ask = {"part": pages.MODELS, "models_sort": "computed_desc"}
+    whole = _walk(spent.overview, pages.MODELS, "models", models_sort="computed_desc")
+    before = spent.overview(limit="1", **ask)["next_before"]
+    gone = f"{before.rpartition('_')[0]}_{'0' * 32}"
+    assert spent.overview(before=before, **ask)["models"] == whole[1:]
+    assert spent.overview(before=gone, **ask)["models"] == whole
+
+
+def test_the_pages_of_an_organization_without_costs(ai: Value) -> None:
+    costs, writer = ai.costs, ai.scene.writer.id
+    for part, field in ((pages.PEOPLE, "by_person"), (pages.TASKS, "top_tasks"), (pages.MODELS, "models")):
+        body = costs.overview(part=part)
+        assert (body[field], body["next_before"], body["total"]) == ([], None, 0)
+    for part in read.PERSON_PARTS:
+        body = costs.person(writer, part=part)
+        assert (body[part], body["next_before"], body["total"]) == ([], None, 0)
+    for part in value.PARTS:
+        body = ai.read(part=part)
+        assert (body[part], body["next_before"], body["total"]) == ([], None, 0)
+
+
+def _refused(response: httpx.Response, pointer: str) -> None:
+    expected = {"error": "request_invalid", "detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, expected)
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"part": "series"}, "/part"),
+        ({"limit": "0"}, "/limit"),
+        ({"limit": "201"}, "/limit"),
+        ({"part": "tasks", "limit": "many"}, "/limit"),
+        ({"part": "tasks", "before": "1_2_3"}, "/before"),
+        ({"part": "tasks", "before": DIGEST}, "/before"),
+        ({"part": "models", "before": CURSOR}, "/before"),
+    ],
+)
+def test_a_parameter_out_of_form_is_refused(ai: Value, params: dict[str, str], pointer: str) -> None:
+    _refused(ai.costs.get(contract=False, params=params), pointer)
+    _refused(ai.costs.get_person(ai.scene.writer.id, contract=False, params=params), pointer)
+    _refused(ai.get(contract=False, params=params), pointer)
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"before": CURSOR}, "/before"),
+        ({"people": "all", "limit": "10"}, "/people"),
+        ({"tasks": "all", "part": "people"}, "/tasks"),
+    ],
+)
+def test_a_whole_list_and_a_page_exclude_each_other(ai: Value, params: dict[str, str], pointer: str) -> None:
+    _refused(ai.costs.get(contract=False, params=params), pointer)
+    _refused(ai.get(contract=False, params=params), pointer)
+
+
+def test_the_lists_of_another_route_are_refused(ai: Value) -> None:
+    _refused(ai.costs.get(contract=False, params={"part": "subscriptions"}), "/part")
+    _refused(ai.costs.get_person(ai.scene.writer.id, contract=False, params={"part": "people"}), "/part")
+
+
+def test_who_reads_a_page(ai: Value) -> None:
+    """Every member reads the pages; the subscriptions are an admin's, as in the whole answer; a stranger learns
+    nothing of the organization."""
+    scene = ai.scene
+    asked = {"part": pages.TASKS}
+    for response in (
+        ai.costs.get(scene.reader, params=asked),
+        ai.costs.get_person(scene.writer.id, scene.reader, params=asked),
+        ai.get(scene.reader, params=asked),
+        ai.get(scene.admin, params={"part": pages.SUBSCRIPTIONS}),
+    ):
+        assert response.status_code == 200, response.text
+    refused = ai.get(scene.reader, contract=False, params={"part": pages.SUBSCRIPTIONS})
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    for response in (
+        ai.costs.get(scene.stranger, contract=False, params=asked),
+        ai.costs.get_person(scene.writer.id, scene.stranger, contract=False, params=asked),
+        ai.get(scene.stranger, contract=False, params={"part": pages.SUBSCRIPTIONS}),
+    ):
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+
+
+def test_the_snapshot_of_a_read_compiles_nothing(costs: Costs) -> None:
+    with costs.hub.pool.connection() as connection, connection.transaction():
+        routes._snapshot(connection)
+        shown = [connection.execute(f"SHOW {name}").fetchone() for name in ("transaction_isolation", "jit")]
+    assert shown == [("repeatable read",), ("off",)]
+
+
+@pytest.fixture
+def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
+    """`VOLUME_TASKS` tasks of 31 people with three token hours each and `VOLUME_CHARGES` charges, all within 29 days,
+    beside as many tasks without a cost."""
+    values = {
+        "org": ai.org,
+        "wg": ai.scene.wg,
+        "owner": ai.scene.writer.id,
+        "device": ai.scene.device.id,
+        "top": ai.hour(),
+        "tasks": VOLUME_TASKS,
+        "charges": VOLUME_CHARGES,
+    }
+
+    def named(kind: int, number: str) -> str:
+        return f"('01930000-0000-7000-900{kind}-' || lpad(to_hex({number}), 12, '0'))::uuid"
+
+    with statement_budget.fixture_setup("many"):
+        owner.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+            f" assignee_id) SELECT {named(1, 'n')}, %(org)s, %(wg)s, %(owner)s, 'idle', %(top)s, %(top)s, %(top)s,"
+            f" 100000 + n, CASE WHEN n %% 31 > 0 THEN {named(2, 'n %% 31')} END"
+            " FROM generate_series(1, 2 * %(tasks)s::int) AS n",
+            values,
+        )
+        owner.execute(
+            "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
+            f" value_micro_usd) SELECT %(top)s - (1 + (n * 37 + h * 97) %% 690) * interval '1 hour', {named(3, 'n')},"
+            f" {named(1, 'n')}, %(org)s, %(wg)s, 'tokens', CASE WHEN n %% 50 = 0 THEN '' ELSE 'm-' || (n + h) %% 60"
+            " END, 1000 * (n %% 70 + 1), 500 * (n %% 5 + 1)"
+            " FROM generate_series(1, %(tasks)s::int) AS n, generate_series(1, 3) AS h",
+            values,
+        )
+        owner.execute(
+            "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
+            f" amount_micro_usd, price_version, quantity) SELECT {named(4, 'n')}, %(org)s, %(wg)s,"
+            f" {named(1, '1 + n %% %(tasks)s::int')}, {named(3, '1 + n %% %(tasks)s::int')}, %(device)s, 1000000 + n,"
+            " 'runtime', %(top)s - (1 + n %% 690) * interval '1 hour', 100 * (n %% 4 + 1), 1,"
+            " '{\"runtime_ms\": 1000}'::jsonb FROM generate_series(1, %(charges)s::int) AS n",
+            values,
+        )
+    quiet(migrated_db, "hub.task", "hub.cost_hour", "hub.charge")
+    return ai
+
+
+@pytest.mark.timing
+def test_every_request_at_volume_stays_within_100_ms(many: Value) -> None:
+    person = "01930000-0000-7000-9002-000000000001"
+
+    def one(**params: str) -> dict[str, Any]:
+        return many.costs.person(person, **params)
+
+    routes_and_parts: tuple[tuple[Callable[..., dict[str, Any]], tuple[str, ...]], ...] = (
+        (many.costs.overview, read.PARTS),
+        (one, read.PERSON_PARTS),
+        (many.read, value.PARTS),
+    )
+    worst: dict[str, float] = {}
+    for ask, parts in routes_and_parts:
+        requests: list[dict[str, str]] = [{}, {"limit": "10"}, *({"part": part, "limit": "200"} for part in parts)]
+        for params in requests:
+            took = []
+            for _ in range(10):
+                started = time.perf_counter()
+                body = ask(period="30d", **params)
+                took.append((time.perf_counter() - started) * 1000)
+            worst[f"{getattr(ask, '__name__', ask)} {params}"] = max(took)
+            if ask is not one and params == {"limit": "10"}:
+                assert body["totals"]["tasks"] == VOLUME_TASKS
+    print(worst)
+    assert max(worst.values()) <= BOUND_MS, worst

@@ -1,0 +1,24 @@
+{
+  "org_id": "01930000-0000-7000-8000-000000000001",
+  "currency": "USD",
+  "at": "2026-12-14T12:00:00.000Z",
+  "period": "7d",
+  "from": "2026-12-07T12:00:00.000Z",
+  "to": "2026-12-14T12:00:00.000Z",
+  "bucket": "day",
+  "time_zone": "Europe/Zurich",
+  "recorded_since": "2026-12-12T10:00:00.000Z",
+  "part": "models",
+  "models": [
+    {
+      "model_id": "claude-fable-5-2",
+      "tokens": 25000000,
+      "api_micro_usd": 80000000,
+      "subscription_micro_usd": 50000000,
+      "api_share": 0.8888888888888888,
+      "tokens_share": 0.8333333333333334
+    }
+  ],
+  "next_before": "2000_2000_1000_0cc175b9c0f1b6a831c399e269772661",
+  "total": 2
+}

@@ -19,6 +19,11 @@ Every sum is SQL over the same base relations (`_BASE`): `cost` (the hour rows w
 `agent_hub.costs.attribution.RESPONSIBLE`); a person's answer restricts all three to that person's tasks. The hub
 computes every figure, share and order (CONTRIBUTING "The frontend shows what the database holds", E-58).
 
+The base relations cost far more than any figure over them, so an answer reads all its figures in one statement
+(`_gather`), which computes them once (ADR-1191: 100 ms for every request and statement).
+
+`limit` shortens the lists of both answers; `page(...)` is one page of one list alone (`agent_hub.costs.pages`).
+
 A bucket is found with `width_bucket` over the starts of the buckets (`agent_hub.costs.periods.Span.edges`): an hour
 row by its hour, a charge by the start of the UTC hour of its `at`.
 """
@@ -34,6 +39,7 @@ import psycopg
 
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.consumption import prices
+from agent_hub.costs import pages
 from agent_hub.costs.attribution import RESPONSIBLE
 from agent_hub.costs.periods import Span
 from agent_hub.crypto.encoding import format_time
@@ -41,6 +47,7 @@ from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
+Row = dict[str, Any]
 MIGRATION = 20261212093011
 """The version of the migration that created `hub.cost_hour`: its time is `recorded_since`."""
 COMPUTED = ("tokens", "vcpu", "memory", "disk", "mac", "egress")
@@ -107,13 +114,16 @@ _SERIES = (
     " SELECT 'c', source, b, sum(amount) FROM rc WHERE amount IS NOT NULL GROUP BY source, b"
     " UNION ALL SELECT 'r', kind, b, sum(amount) FROM rp GROUP BY kind, b"
 )
-_MODELS = (
-    " SELECT nullif(coalesce(c.key, r.key), ''), coalesce(c.tokens, 0), coalesce(c.amount, 0), coalesce(r.amount, 0),"
-    " count(*) OVER ()"
+_MODEL_SPLIT = (
     " FROM (SELECT model_id AS key, sum(quantity) AS tokens, sum(amount) AS amount FROM rc WHERE source = 'tokens'"
     " GROUP BY model_id) c"
     " FULL JOIN (SELECT coalesce(model, '') AS key, sum(amount) AS amount FROM rp WHERE kind = 'tokens'"
     " GROUP BY coalesce(model, '')) r ON r.key = c.key"
+)
+"""The computed (`c`) and the real (`r`) split per model."""
+_MODELS = (
+    " SELECT nullif(coalesce(c.key, r.key), ''), coalesce(c.tokens, 0), coalesce(c.amount, 0), coalesce(r.amount, 0),"
+    f" count(*) OVER (){_MODEL_SPLIT}"
     " ORDER BY coalesce(c.key, r.key) = '', {key} {direction}, coalesce(c.amount, 0) DESC, coalesce(r.amount, 0) DESC,"
     " coalesce(c.key, r.key) LIMIT %(models)s"
 )
@@ -125,7 +135,7 @@ _PEOPLE = (
     " SELECT user_id, sum(real), sum(computed), count(*),"
     + ", ".join(f"sum({name})" for name in _SPLIT.split(", "))
     + " FROM tf GROUP BY user_id"
-    " ORDER BY {key} {direction}, sum(computed) DESC, sum(real) DESC, user_id LIMIT %(limit)s"
+    " ORDER BY {key} {direction}, sum(computed) DESC, sum(real) DESC, user_id LIMIT %(people)s"
 )
 PEOPLE_SORTS = {"computed": "sum(computed)", "real": "sum(real)", "tasks": "count(*)"}
 """The orders of the people (`people_sort`): their computed or real amount or their number of tasks."""
@@ -138,7 +148,7 @@ DEFAULT_SORT = ("computed", "desc")
 _TASK_COLUMNS = f"tf.task_id, t.number, t.wg_id, t.state, t.status, tf.user_id, tf.real, tf.computed, {_SPLIT}"
 _TASKS = (
     f" SELECT {_TASK_COLUMNS} FROM tf JOIN hub.task t ON t.id = tf.task_id"
-    " ORDER BY {key} {direction}, tf.computed DESC, tf.real DESC, tf.task_id LIMIT %(limit)s"
+    " ORDER BY {key} {direction}, tf.computed DESC, tf.real DESC, tf.task_id LIMIT %(tasks)s"
 )
 _PAGE = (
     f" SELECT {_TASK_COLUMNS}, tf.held, tf.tokens, {{key}} FROM tf JOIN hub.task t ON t.id = tf.task_id"
@@ -149,6 +159,31 @@ _PAGE = (
 )
 """One page of a person's tasks in the chosen order, after the cursor's task (keyset: the sort value, then the
 computed and real amounts and the ID)."""
+_LISTED = {
+    pages.PEOPLE: (
+        "SELECT user_id AS id, false AS ends, {key} AS k, sum(computed) AS a, sum(real) AS b, user_id::text AS token,"
+        " sum(real) AS real, sum(computed) AS computed, count(*) AS tasks, "
+        + ", ".join(f"sum({name}) AS {name}" for name in _SPLIT.split(", "))
+        + " FROM tf GROUP BY user_id"
+    ),
+    pages.TASKS: (
+        "SELECT tf.task_id AS id, false AS ends, {key} AS k, tf.computed AS a, tf.real AS b, tf.task_id::text AS token,"
+        f" t.number, t.wg_id, t.state, t.status, tf.user_id, tf.real, tf.computed, {_SPLIT}, tf.held, tf.tokens"
+        " FROM tf JOIN hub.task t ON t.id = tf.task_id"
+    ),
+    pages.MODELS: (
+        "SELECT coalesce(c.key, r.key) AS id, coalesce(c.key, r.key) = '' AS ends, {key} AS k,"
+        " coalesce(c.amount, 0) AS a, coalesce(r.amount, 0) AS b, md5(coalesce(c.key, r.key)) AS token,"
+        " coalesce(c.tokens, 0) AS tokens, coalesce(c.amount, 0) AS computed, coalesce(r.amount, 0) AS real"
+        f"{_MODEL_SPLIT}"
+    ),
+}
+"""The lists of a page (`pages.read`), each in the order of the whole answer (`_PEOPLE`, `_TASKS`, `_MODELS`)."""
+_SORTS = {pages.PEOPLE: PEOPLE_SORTS, pages.TASKS: TASK_SORTS, pages.MODELS: MODEL_SORTS}
+PARTS = (pages.PEOPLE, pages.TASKS, pages.MODELS)
+"""The lists of the overview a page reads (`part`)."""
+PERSON_PARTS = (pages.TASKS, pages.MODELS)
+"""The lists of a person's answer a page reads (`part`)."""
 _BASES = (
     " SELECT DISTINCT u.cost_basis FROM hub.usage_counter u"
     " WHERE u.session_id IN (SELECT session_id FROM rc WHERE source = 'tokens') AND u.cost_basis IS NOT NULL"
@@ -166,6 +201,46 @@ _IN_FORCE = (
 )
 """The market prices in force somewhere in the span: per resource the entry in force at its start and every later one
 starting before its end."""
+
+
+_WHOLE = (
+    "(SELECT coalesce(sum(amount), 0) FROM rp)",
+    "(SELECT coalesce(sum(amount), 0) FROM rc)",
+    "(SELECT coalesce(sum(amount), 0) FROM rc WHERE source = 'tokens')",
+)
+"""The sums beside a page (`pages.read`), the wholes of its shares: the real and the computed amount and the computed
+amount of the tokens."""
+_FIGURES = {
+    "computed": (_TOTALS_COMPUTED, 5),
+    "real": (_TOTALS_REAL, 5),
+    "counts": (_COUNTS, 2),
+    "series": (_SERIES, 4),
+}
+"""The statements of every whole answer with their number of columns (`_gather`)."""
+_RATES = {"bases": (_BASES, 1), "versions": (_VERSIONS, 1)}
+_MODELS_WIDTH = 5
+_PEOPLE_WIDTH = 4 + len(COMPUTED) + len(REAL)
+_TASKS_WIDTH = 8 + len(COMPUTED) + len(REAL)
+_PAGE_WIDTH = _TASKS_WIDTH + 3
+Found = dict[str, list[list[Any]]]
+
+
+def _gather(
+    connection: Connection, base: str, statements: Mapping[str, tuple[str, int]], params: Mapping[str, Any]
+) -> Found:
+    """The rows of several statements over the base relations `base`, by name, each with its number of columns: read in
+    one statement, so the base relations are computed once. A row comes as a list of JSON values (an ID as text)."""
+    parts = []
+    for statement, width in statements.values():
+        names = [f"c{index}" for index in range(width)]
+        values = ", ".join(f"q.{name}" for name in names)
+        parts.append(
+            f"(SELECT coalesce(json_agg(json_build_array({values})), '[]'::json)"
+            f" FROM ({statement}) AS q({', '.join(names)}))"
+        )
+    found = connection.execute(f"{base} SELECT {', '.join(parts)}", params).fetchone()
+    assert found is not None
+    return dict(zip(statements, found, strict=True))
 
 
 def _base(person: bool) -> str:
@@ -212,26 +287,22 @@ def _head(connection: Connection, span: Span, now: datetime) -> dict[str, Any]:
 
 
 class Figures:
-    """The sums of one answer's base relations (module docstring)."""
+    """The sums of one answer's base relations (module docstring), of the rows of `_FIGURES`."""
 
-    def __init__(self, connection: Connection, base: str, params: Mapping[str, Any]) -> None:
+    def __init__(self, found: Found) -> None:
         self.computed: dict[str, tuple[int, int, int, int]] = {
             source: (int(amount), int(quantity), int(unpriced), int(spread))
-            for source, amount, quantity, unpriced, spread in connection.execute(
-                base + _TOTALS_COMPUTED, params
-            ).fetchall()
+            for source, amount, quantity, unpriced, spread in found["computed"]
         }
         self.real: dict[str, list[int]] = {kind: [0, 0] for kind in REAL}
         self.without = [0, 0]
-        for kind, without, amount, quantity, count in connection.execute(base + _TOTALS_REAL, params).fetchall():
+        for kind, without, amount, quantity, count in found["real"]:
             self.real[kind][0] += int(amount)
             self.real[kind][1] += int(quantity)
             if without:
                 self.without[0] += int(amount)
                 self.without[1] += int(count)
-        found = connection.execute(base + _COUNTS, params).fetchone()
-        assert found is not None
-        self.tasks, self.people = int(found[0]), int(found[1])
+        self.tasks, self.people = (int(count) for count in found["counts"][0])
 
     def amount(self, source: str) -> int:
         return self.computed.get(source, (0, 0, 0, 0))[0]
@@ -297,10 +368,10 @@ class Figures:
         }
 
 
-def _series(connection: Connection, base: str, params: Mapping[str, Any], span: Span) -> dict[str, Any]:
+def _series(found: Found, span: Span) -> dict[str, Any]:
     width = len(span.edges)
     columns = {("c", source): [0] * width for source in COMPUTED} | {("r", kind): [0] * width for kind in REAL}
-    for kind, source, bucket, amount in connection.execute(base + _SERIES, params).fetchall():
+    for kind, source, bucket, amount in found["series"]:
         column = columns.get((kind, source))
         if column is not None:
             column[bucket] += int(amount)
@@ -311,34 +382,33 @@ def _series(connection: Connection, base: str, params: Mapping[str, Any], span: 
     }
 
 
-def _models(
-    connection: Connection,
-    base: str,
-    params: Mapping[str, Any],
-    tokens_total: int,
-    sort: tuple[str, str] = DEFAULT_SORT,
-) -> dict[str, Any]:
-    """`models` of an answer, at most `MODELS_MAX`; `models_count`, how many the span has before the cut, and
-    `models_truncated: true` when that is more."""
-    statement = _MODELS.format(key=MODEL_SORTS[sort[0]], direction=DIRECTIONS[sort[1]])
-    rows = connection.execute(base + statement, {**params, "models": MODELS_MAX}).fetchall()
+def _models_by(sort: tuple[str, str]) -> tuple[str, int]:
+    return _MODELS.format(key=MODEL_SORTS[sort[0]], direction=DIRECTIONS[sort[1]]), _MODELS_WIDTH
+
+
+def _models(rows: Sequence[Sequence[Any]], tokens_total: int, limit: int | None = None) -> dict[str, Any]:
+    """`models` of an answer, at most `limit` or, without one, `MODELS_MAX`; `models_count`, how many the span has
+    before the cut, and without a `limit` `models_truncated: true` when that is more."""
     count = int(rows[0][-1]) if rows else 0
     found: dict[str, Any] = {
-        "models": [
-            {
-                "model_id": model,
-                "tokens": int(tokens),
-                "computed_micro_usd": int(computed),
-                "share": share(int(computed), tokens_total),
-                "real_micro_usd": int(real),
-            }
-            for model, tokens, computed, real, _count in rows
-        ],
+        "models": [_model_row(row, tokens_total) for row in rows],
         "models_count": count,
     }
-    if count > MODELS_MAX:
+    if limit is None and count > MODELS_MAX:
         found["models_truncated"] = True
     return found
+
+
+def _model_row(row: Sequence[Any], tokens_total: int) -> dict[str, Any]:
+    """An entry of `models` of `(model, tokens, computed, real, ...)`."""
+    model, tokens, computed, real = row[:4]
+    return {
+        "model_id": model or None,
+        "tokens": int(tokens),
+        "computed_micro_usd": int(computed),
+        "share": share(int(computed), tokens_total),
+        "real_micro_usd": int(real),
+    }
 
 
 def _split(values: Sequence[Any]) -> tuple[dict[str, int], dict[str, int]]:
@@ -347,13 +417,68 @@ def _split(values: Sequence[Any]) -> tuple[dict[str, int], dict[str, int]]:
     return computed, real
 
 
-def _rates(connection: Connection, base: str, params: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
-    """`rates` of the overview; `market_prices` only for an `admin` of the organization (ADR-477 section 7: the market
-    price list with its sources is the admins', as `GET /v1/orgs/{org}/market-prices`), left out for every other
-    member."""
+def _person_row(row: Sequence[Any], real_total: int, computed_total: int) -> Row:
+    """An entry of `by_person` of `(user, real, computed, tasks, *split)`."""
+    user, real, computed, tasks, *split = row
+    split_computed, split_real = _split(split)
+    return {
+        "user_id": str(user),
+        "real_micro_usd": int(real),
+        "computed_micro_usd": int(computed),
+        "real_share": share(int(real), real_total),
+        "computed_share": share(int(computed), computed_total),
+        "tasks": int(tasks),
+        "computed": split_computed,
+        "real": split_real,
+    }
+
+
+def _task_row(row: Sequence[Any], readable: set[str]) -> Row:
+    """An entry of `top_tasks` of `(task, number, wg, state, status, user, real, computed, ...)`."""
+    task, number, wg, _state, _status, user, real, computed = row[:8]
+    return {
+        "task_id": str(task),
+        "number": int(number),
+        "wg_id": str(wg),
+        "readable": str(wg) in readable,
+        "responsible_id": str(user),
+        "real_micro_usd": int(real),
+        "computed_micro_usd": int(computed),
+    }
+
+
+def _own_task_row(row: Sequence[Any], readable: set[str]) -> Row:
+    """An entry of a person's `tasks` of `(task, number, wg, state, status, user, real, computed, *split, held,
+    tokens, ...)`; the state and status only of a task the caller reads."""
+    task, number, wg, state, status, _user, real, computed, *rest = row
+    split_computed, split_real = _split(rest)
+    held, tokens = rest[len(COMPUTED) + len(REAL) :][:2]
+    return {
+        "task_id": str(task),
+        "number": int(number),
+        "wg_id": str(wg),
+        "readable": str(wg) in readable,
+        **({"state": state, "status": status} if str(wg) in readable else {}),
+        "real_micro_usd": int(real),
+        "computed_micro_usd": int(computed),
+        "computed": split_computed,
+        "real": split_real,
+        "held_ms": int(held),
+        "tokens": int(tokens),
+    }
+
+
+def _readable(connection: Connection, org: UUID, caller: UUID) -> set[str]:
+    return {str(wg) for wg in readable_workgroups(connection, org, caller)}
+
+
+def _rates(connection: Connection, rows: Found, params: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
+    """`rates` of the overview, of the rows of `_RATES`; `market_prices` only for an `admin` of the organization
+    (ADR-477 section 7: the market price list with its sources is the admins', as `GET /v1/orgs/{org}/market-prices`),
+    left out for every other member."""
     found: dict[str, Any] = {
-        "token_bases": [row[0] for row in connection.execute(base + _BASES, params).fetchall()],
-        "price_list_versions": [int(row[0]) for row in connection.execute(base + _VERSIONS, params).fetchall()],
+        "token_bases": [row[0] for row in rows["bases"]],
+        "price_list_versions": [int(row[0]) for row in rows["versions"]],
     }
     if admin:
         found["market_prices"] = [prices.entry_json(row) for row in connection.execute(_IN_FORCE, params).fetchall()]
@@ -372,63 +497,47 @@ def overview(
     people_sort: tuple[str, str] = DEFAULT_SORT,
     tasks_sort: tuple[str, str] = DEFAULT_SORT,
     models_sort: tuple[str, str] = DEFAULT_SORT,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/costs` (module docstring); `people_sort`, `tasks_sort` and `models_sort` are
-    `(key, direction)` of `PEOPLE_SORTS` / `TASK_SORTS` / `MODEL_SORTS` and `DIRECTIONS` (`parse_sort`)."""
+    `(key, direction)` of `PEOPLE_SORTS` / `TASK_SORTS` / `MODEL_SORTS` and `DIRECTIONS` (`parse_sort`); `limit` is the
+    most rows of each list, in place of the caps."""
     base, params = _base(False), span_params(org, span, None)
-    figures = Figures(connection, base, params)
+    people_limit = limit or (PEOPLE_MAX if all_people else PEOPLE_OVERVIEW)
+    tasks_limit = limit or (TASKS_MAX if all_tasks else TASKS_OVERVIEW)
+    people_sql = _PEOPLE.format(key=PEOPLE_SORTS[people_sort[0]], direction=DIRECTIONS[people_sort[1]])
+    tasks_sql = _TASKS.format(key=TASK_SORTS[tasks_sort[0]], direction=DIRECTIONS[tasks_sort[1]])
+    statements = {
+        **_FIGURES,
+        **_RATES,
+        "models": _models_by(models_sort),
+        "people": (people_sql, _PEOPLE_WIDTH),
+        "tasks": (tasks_sql, _TASKS_WIDTH),
+    }
+    limits = {"people": people_limit, "tasks": tasks_limit, "models": limit or MODELS_MAX}
+    found = _gather(connection, base, statements, params | limits)
+    figures = Figures(found)
     totals = figures.totals() | {
         "people": figures.people,
         "without_task": {"real_micro_usd": figures.without[0], "charges": figures.without[1]},
     }
-    people_limit = PEOPLE_MAX if all_people else PEOPLE_OVERVIEW
-    people_sql = _PEOPLE.format(key=PEOPLE_SORTS[people_sort[0]], direction=DIRECTIONS[people_sort[1]])
-    people_rows = connection.execute(base + people_sql, {**params, "limit": people_limit}).fetchall()
-    by_person = []
-    for user, real, computed, tasks, *rest in people_rows:
-        split_computed, split_real = _split(rest)
-        by_person.append(
-            {
-                "user_id": str(user),
-                "real_micro_usd": int(real),
-                "computed_micro_usd": int(computed),
-                "real_share": share(int(real), figures.real_total),
-                "computed_share": share(int(computed), figures.computed_total),
-                "tasks": int(tasks),
-                "computed": split_computed,
-                "real": split_real,
-            }
-        )
-    tasks_limit = TASKS_MAX if all_tasks else TASKS_OVERVIEW
-    tasks_sql = _TASKS.format(key=TASK_SORTS[tasks_sort[0]], direction=DIRECTIONS[tasks_sort[1]])
-    task_rows = connection.execute(base + tasks_sql, {**params, "limit": tasks_limit}).fetchall()
-    readable = set(readable_workgroups(connection, org, caller))
-    top_tasks = [
-        {
-            "task_id": str(task),
-            "number": int(number),
-            "wg_id": str(wg),
-            "readable": wg in readable,
-            "responsible_id": str(user),
-            "real_micro_usd": int(real),
-            "computed_micro_usd": int(computed),
-        }
-        for task, number, wg, _state, _status, user, real, computed, *_split_values in task_rows
-    ]
+    by_person = [_person_row(row, figures.real_total, figures.computed_total) for row in found["people"]]
+    readable = _readable(connection, org, caller)
+    top_tasks = [_task_row(row, readable) for row in found["tasks"]]
     body: dict[str, Any] = {
         "org_id": str(org),
         **_head(connection, span, now),
         "totals": totals,
         "by_type": figures.by_type(),
-        **_models(connection, base, params, figures.amount("tokens"), models_sort),
+        **_models(found["models"], figures.amount("tokens"), limit),
         "by_person": by_person,
         "people_more": figures.people - len(by_person),
-        "series": _series(connection, base, params, span),
+        "series": _series(found, span),
         "top_tasks": top_tasks,
         "tasks_more": figures.tasks - len(top_tasks),
-        "rates": _rates(connection, base, params, admin=rights.can(connection, caller, rights.ORG_ADMIN, org_id=org)),
+        "rates": _rates(connection, found, params, admin=rights.can(connection, caller, rights.ORG_ADMIN, org_id=org)),
         # the caps this answer cut its lists at, so a client copies no constant
-        "limits": {"people": people_limit, "tasks": tasks_limit, "models": MODELS_MAX},
+        "limits": limits,
     }
     if all_people and figures.people > PEOPLE_MAX:
         body["people_truncated"] = True
@@ -478,18 +587,22 @@ def person(
     after: tuple[int, int, int, UUID] | None = None,
     sort: tuple[str, str] = DEFAULT_SORT,
     models_sort: tuple[str, str] = DEFAULT_SORT,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/costs/people/{user}` (module docstring): the person's figures, their models in
     the order `models_sort` and one page of their tasks in the order `sort` (`TASK_SORTS`, default as `top_tasks`),
-    after the cursor `after` (`parse_cursor`, which the route applies to `before` before the membership is checked)."""
+    after the cursor `after` (`parse_cursor`, which the route applies to `before` before the membership is checked).
+    `limit` is the most rows of both lists, in place of `PAGE_MAX` and `MODELS_MAX`."""
+    tasks_limit = limit or PAGE_MAX
     base, params = _base(True), span_params(org, span, user)
-    figures = Figures(connection, base, params)
     key, direction = sort
     page_sql = _PAGE.format(
         key=TASK_SORTS[key], beyond="<" if direction == "desc" else ">", direction=DIRECTIONS[direction]
     )
-    page = connection.execute(
-        base + page_sql,
+    found = _gather(
+        connection,
+        base,
+        {**_FIGURES, "models": _models_by(models_sort), "tasks": (page_sql, _PAGE_WIDTH)},
         {
             **params,
             "after": after is not None,
@@ -497,48 +610,66 @@ def person(
             "computed": None if after is None else after[1],
             "real": None if after is None else after[2],
             "task": None if after is None else after[3],
-            "limit": PAGE_MAX + 1,
+            "limit": tasks_limit + 1,
+            "models": limit or MODELS_MAX,
         },
-    ).fetchall()
-    readable = set(readable_workgroups(connection, org, caller))
-    tasks = []
-    keys: list[int] = []
-    for task, number, wg, state, status, _user, real, computed, *rest in page[:PAGE_MAX]:
-        split_computed, split_real = _split(rest[: len(COMPUTED) + len(REAL)])
-        held, tokens, value = rest[len(COMPUTED) + len(REAL) :]
-        keys.append(int(value))
-        row: dict[str, Any] = {
-            "task_id": str(task),
-            "number": int(number),
-            "wg_id": str(wg),
-            "readable": wg in readable,
-        }
-        if row["readable"]:
-            row |= {"state": state, "status": status}
-        tasks.append(
-            row
-            | {
-                "real_micro_usd": int(real),
-                "computed_micro_usd": int(computed),
-                "computed": split_computed,
-                "real": split_real,
-                "held_ms": int(held),
-                "tokens": int(tokens),
-            }
-        )
+    )
+    figures, page = Figures(found), found["tasks"]
+    readable = _readable(connection, org, caller)
+    tasks = [_own_task_row(row, readable) for row in page[:tasks_limit]]
     following = None
-    if len(page) > PAGE_MAX:
+    if len(page) > tasks_limit:
         last = tasks[-1]
-        following = cursor(keys[-1], last["computed_micro_usd"], last["real_micro_usd"], UUID(last["task_id"]))
+        value = int(page[tasks_limit - 1][-1])
+        following = cursor(value, last["computed_micro_usd"], last["real_micro_usd"], UUID(last["task_id"]))
     return {
         "org_id": str(org),
         "user_id": str(user),
         **_head(connection, span, now),
         "totals": figures.totals(),
         "by_type": figures.by_type(),
-        **_models(connection, base, params, figures.amount("tokens"), models_sort),
-        "series": _series(connection, base, params, span),
+        **_models(found["models"], figures.amount("tokens"), limit),
+        "series": _series(found, span),
         "tasks": tasks,
         "next": following,
-        "limits": {"tasks": PAGE_MAX, "models": MODELS_MAX},
+        "limits": {"tasks": tasks_limit, "models": limit or MODELS_MAX},
+    }
+
+
+def page(
+    connection: Connection,
+    org: UUID,
+    caller: UUID,
+    span: Span,
+    now: datetime,
+    *,
+    wanted: pages.Wanted,
+    sort: tuple[str, str],
+    person: UUID | None = None,
+) -> dict[str, Any]:
+    """One page of one list of the overview (`PARTS`) or, with `person`, of that person's answer (`PERSON_PARTS`): the
+    rows of the whole answer in its order `sort`, the total and the next cursor (`pages.read`). A share stays that of
+    the whole span."""
+    part = str(wanted.part)
+    base, params = _base(person is not None), span_params(org, span, person)
+    statement = _LISTED[part].format(key=_SORTS[part][sort[0]])
+    found = pages.read(connection, base, statement, params, wanted, descending=sort[1] == "desc", whole=_WHOLE)
+    real_total, computed_total, tokens_total = found.whole
+    rows: list[Row]
+    if part == pages.MODELS:
+        field, rows = "models", [_model_row(row, tokens_total) for row in found.rows]
+    elif part == pages.PEOPLE:
+        field, rows = "by_person", [_person_row(row, real_total, computed_total) for row in found.rows]
+    else:
+        readable = _readable(connection, org, caller)
+        field, task_row = ("top_tasks", _task_row) if person is None else ("tasks", _own_task_row)
+        rows = [task_row(row, readable) for row in found.rows]
+    return {
+        "org_id": str(org),
+        **({} if person is None else {"user_id": str(person)}),
+        **_head(connection, span, now),
+        "part": part,
+        field: rows,
+        "next_before": found.next_before,
+        "total": found.total,
     }

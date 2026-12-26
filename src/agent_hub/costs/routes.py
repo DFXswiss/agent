@@ -18,6 +18,9 @@ paths), and of the AI value overview (ADR-1164), only while the feature `ai_valu
   (`agent_hub.costs.read.person`), a page of 50 tasks after `before`; any user ID (a person without costs answers
   zeros). Read-logged (`read.org.costs.person`).
 
+`limit` shortens the lists of the three reads of a span, `part` with `before` and `limit` reads one page of one list
+(`agent_hub.costs.pages`); neither goes together with `people=all` or `tasks=all`.
+
 Every active member of the organization reads the whole organization's figures (ADR-896); anyone else, an unknown or
 a malformed organization (or user) answer `404 not_found` alike. Both read one snapshot (`REPEATABLE READ`). The
 period parameters are checked before the database is asked (`agent_hub.costs.periods`, `400 request_invalid`).
@@ -36,7 +39,7 @@ from pydantic import Field
 
 from agent_hub import features
 from agent_hub.auth.fields import Strict, Uuid7
-from agent_hub.costs import read, value
+from agent_hub.costs import pages, read, value
 from agent_hub.costs.periods import Span, invalid, span
 from agent_hub.db.pool import transaction
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -62,20 +65,40 @@ def _all(value: str | None, pointer: str) -> bool:
     return True
 
 
+def _asked(
+    parts: tuple[str, ...], part: str | None, before: str | None, limit: str | None, **whole: bool
+) -> pages.Wanted | None:
+    """What `part`, `before` and `limit` ask for; `400 request_invalid` when a parameter of `whole` asks for a whole
+    list at the same time."""
+    wanted = pages.asked(parts, part=part, before=before, limit=limit)
+    for name, given in whole.items():
+        if wanted is not None and given:
+            raise invalid(f"/{name}")
+    return wanted
+
+
+def _snapshot(connection: read.Connection) -> None:
+    """One snapshot for every statement of the transaction, and no JIT compilation: the planner's estimate of the
+    joined base relations grows far faster than their rows, and compiling then took more than a second, against the
+    bound of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
+    connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    connection.execute("SET LOCAL jit = off")
+
+
 def _overview(
     context: HubContext, answer: Callable[..., dict[str, Any]], user: UUID, org: UUID, found: Span, **choices: Any
 ) -> dict[str, Any]:
-    """An organization's overview of a span for an active member, from one snapshot: `answer` is the cost monitoring's
-    (`read.overview`) or the AI value overview's (`value.overview`)."""
+    """An organization's figures of a span for an active member, from one snapshot: `answer` is the cost monitoring's
+    (`read.overview`, `read.page`) or the AI value overview's (`value.overview`, `value.page`)."""
     with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        _snapshot(connection)
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         return answer(connection, org, user, found, context.clock(), **choices)
 
 
 def _person(context: HubContext, user: UUID, org: UUID, person: UUID, **choices: Any) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        _snapshot(connection)
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         return read.person(connection, org, caller=user, user=person, now=context.clock(), **choices)
 
@@ -102,18 +125,27 @@ async def get_costs(
     people_sort: str | None = None,
     tasks_sort: str | None = None,
     models_sort: str | None = None,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     org_id = path_id(org)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
-    choices = {
+    choices: dict[str, Any] = {
         "all_people": _all(people, "/people"),
         "all_tasks": _all(tasks, "/tasks"),
         "people_sort": read.parse_sort(people_sort, read.PEOPLE_SORTS, "/people_sort"),
         "tasks_sort": read.parse_sort(tasks_sort, read.TASK_SORTS, "/tasks_sort"),
         "models_sort": read.parse_sort(models_sort, read.MODEL_SORTS, "/models_sort"),
     }
+    wanted = _asked(read.PARTS, part, before, limit, people=people is not None, tasks=tasks is not None)
+    answer: Callable[..., dict[str, Any]] = read.overview
+    if wanted is not None and wanted.part is not None:
+        answer, choices = read.page, {"wanted": wanted, "sort": choices[f"{wanted.part}_sort"]}
+    elif wanted is not None:
+        choices["limit"] = wanted.limit
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(functools.partial(_overview, context, read.overview, user, org_id, found, **choices))
+    return await asyncio.to_thread(functools.partial(_overview, context, answer, user, org_id, found, **choices))
 
 
 @router.get(
@@ -137,18 +169,28 @@ async def get_person_costs(
     before: str | None = None,
     sort: str | None = None,
     models_sort: str | None = None,
+    part: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     org_id, person = path_id(org), path_id(user)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
     # the form of every parameter is checked before the membership, for anyone (03-api.md section 4.11b)
-    after = None if before is None else read.parse_cursor(before)
-    choices = {
+    # without `part`, `before` goes on with the tasks as it always did
+    after = None if before is None or part is not None else read.parse_cursor(before)
+    wanted = _asked(read.PERSON_PARTS, part, None if part is None else before, limit)
+    choices: dict[str, Any] = {
         "span": found,
         "after": after,
         "sort": read.parse_sort(sort, read.TASK_SORTS, "/sort"),
         "models_sort": read.parse_sort(models_sort, read.MODEL_SORTS, "/models_sort"),
     }
     caller = cast(UUID, principal.principal_id)
+    if wanted is not None and wanted.part is not None:
+        order = choices["models_sort" if wanted.part == pages.MODELS else "sort"]
+        answer = functools.partial(read.page, wanted=wanted, sort=order, person=person)
+        return await asyncio.to_thread(functools.partial(_overview, context, answer, caller, org_id, found))
+    if wanted is not None:
+        choices["limit"] = wanted.limit
     return await asyncio.to_thread(functools.partial(_person, context, caller, org_id, person, **choices))
 
 
@@ -177,22 +219,32 @@ async def get_value(
     tasks_sort: str | None = None,
     people_sort: str | None = None,
     models_sort: str | None = None,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     """The AI value overview (`agent_hub.costs.value.overview`); read-logged (`read.org.costs.value`)."""
     org_id = path_id(org)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
-    choices = {
-        "root_key": context.config.platform_root_key,
+    root_key = context.config.platform_root_key
+    choices: dict[str, Any] = {
+        "root_key": root_key,
         "all_people": _all(people, "/people"),
         "all_tasks": _all(tasks, "/tasks"),
         "tasks_sort": read.parse_sort(tasks_sort, value.TASK_SORTS, "/tasks_sort", value.DEFAULT_SORT),
         "people_sort": read.parse_sort(people_sort, value.PEOPLE_SORTS, "/people_sort", value.DEFAULT_SORT),
         "models_sort": read.parse_sort(models_sort, value.MODEL_SORTS, "/models_sort", value.DEFAULT_SORT),
     }
+    wanted = _asked(value.PARTS, part, before, limit, people=people is not None, tasks=tasks is not None)
+    answer: Callable[..., dict[str, Any]] = value.overview
+    if wanted is not None and wanted.part is not None:
+        # the subscriptions have one order, most cost first
+        order = choices.get(f"{wanted.part}_sort", value.DEFAULT_SORT)
+        answer, choices = value.page, {"root_key": root_key, "wanted": wanted, "sort": order}
+    elif wanted is not None:
+        choices["limit"] = wanted.limit
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(
-        functools.partial(_overview, context, value.overview, user, org_id, found, **choices)
-    )
+    return await asyncio.to_thread(functools.partial(_overview, context, answer, user, org_id, found, **choices))
 
 
 class PriceEntry(Strict):
