@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -702,11 +704,89 @@ def test_one_rate_limit_holds_every_operation_of_the_installation(made: DfxAppPr
     sent = len(github.calls)
     with pytest.raises(DfxAppError) as raised:
         made.role("writer").client("merge", "DFXswiss/app", tenant=TENANT, authorization=_merge("DFXswiss/app"))
-    assert raised.value.code == "throttled"
+    assert (raised.value.code, raised.value.unsent) == ("throttled", True)
     assert len(github.calls) == sent
     assert made.status()["quota"] == "throttled"
     github.clock[0] = reset + 1
     made.role("writer").client("merge", "DFXswiss/app", tenant=TENANT, authorization=_merge("DFXswiss/app"))
+
+
+@pytest.mark.parametrize("hangs", ["token", "verification"])
+def test_ready_never_waits_for_a_request_to_github(github: GitHub, key: rsa.RSAPrivateKey, hangs: str) -> None:
+    """ADR-1191: a request path asks `ready` and `paused`; another thread's mint or verification holds the provider's
+    lock for as long as GitHub takes."""
+    slow, entered, release = threading.Event(), threading.Event(), threading.Event()
+    answer = github.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if slow.is_set():
+            entered.set()
+            assert release.wait(10)
+        return answer(request)
+
+    github.handler = handler  # type: ignore[method-assign]
+    made = provider(github, key)
+    made.verify()
+    slow.set()
+
+    def call() -> None:
+        if hangs == "verification":
+            made.verify()
+        else:
+            made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+
+    thread = threading.Thread(target=call)
+    thread.start()
+    try:
+        assert entered.wait(10)
+        started = time.perf_counter()
+        assert (made.ready(), made.paused()) == (True, False)
+        assert time.perf_counter() - started < 0.1
+        assert thread.is_alive()
+    finally:
+        release.set()
+        thread.join(10)
+    assert made.ready()
+
+
+def test_a_refusal_ends_ready_until_a_verification_passes_again(made: DfxAppProvider, github: GitHub) -> None:
+    assert not made.ready()
+    made.verify()
+    assert made.ready()
+    made._refuse("unauthorized")
+    assert not made.ready()
+    made.verify()
+    assert made.ready()
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "unsent"),
+    [
+        (httpx.ConnectError("no"), "unreachable", True),
+        (httpx.ConnectTimeout("no"), "timeout", True),
+        (httpx.PoolTimeout("no"), "timeout", True),
+        (httpx.ReadTimeout("no"), "timeout", False),  # GitHub may have carried it out
+        (httpx.WriteTimeout("no"), "timeout", False),
+        (httpx.RemoteProtocolError("no"), "unreachable", False),
+        (httpx.ReadError("no"), "unreachable", False),
+    ],
+)
+def test_only_a_request_that_never_left_the_hub_is_named_unsent(
+    made: DfxAppProvider, monkeypatch: pytest.MonkeyPatch, error: Exception, code: str, *, unsent: bool
+) -> None:
+    client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+
+    def failing(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(made._http, "stream", failing)
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", f"/repos/DFXswiss/agent/statuses/{HEAD}", json={})
+    assert (raised.value.code, raised.value.unsent) == (code, unsent)
+    made._tokens.clear()  # the write needs a new token first: whatever its mint met, the write was not sent
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", f"/repos/DFXswiss/agent/statuses/{HEAD}", json={})
+    assert (raised.value.code, raised.value.unsent) == (code, True)
 
 
 # --- the echo of the hub's own writes (ADR-2032 S1b) --------------------------------------------------------------
