@@ -328,9 +328,10 @@ def _by_order(
         return None  # its only usable device is the parent's, which never takes a child of its own program (ADR-1882)
     # only devices that run the task's program (ADR-1027) and, for a child of its own program, that program's runtime
     # (`load.with_runtime`, ADR-1882); the parent's device is a candidate only for a child of the task's program
+    # without their disk reservations: nothing before `refreshed` judges them, and it reads them (as `load.decide`)
     found = load.for_model(
         connection,
-        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id),
+        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False),
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
@@ -539,9 +540,10 @@ def _beside_parent(
         return None if old or not parent_runs else parent_device
     # only devices that run the task's program (ADR-1027) and, for a child of its own program, that program's runtime
     # (`load.with_runtime`, ADR-1882); the parent's device is a candidate only for a child of the task's program
+    # without their disk reservations: nothing before `refreshed` judges them, and it reads them (as `load.decide`)
     found = load.for_model(
         connection,
-        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id),
+        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False),
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
