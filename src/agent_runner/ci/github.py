@@ -130,7 +130,7 @@ from agent_cli.pr_guard_config import PrGuardConfigError, load_pr_guard_config
 from agent_runner.ci import light
 from agent_runner.ci.definition import PATH, STAMP, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
+from agent_runner.github import absent, budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, ReadyRefused, TextRefused
@@ -600,15 +600,11 @@ async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | 
 
 async def read_file(client: GitHubClient, repo: str, path: str, ref: str | None) -> bytes | None:
     """The bytes of the file `path` at `ref` (`GET /repos/{repo}/contents/{path}?ref=<ref>`, base64), at the tip of
-    the repository's default branch for None (GitHub's default of `ref`); None when it is missing (`404`); a failure
-    is the client's `GitHubError`."""
-    try:
-        params = None if ref is None else {"ref": ref}
-        answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params=params)
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return None
-        raise
+    the repository's default branch for None (GitHub's default of `ref`); None when it is missing (`404`, asked again
+    without a counted request, `github.absent`); a failure is the client's `GitHubError`."""
+    answer = await absent.contents(client, repo, path, ref)
+    if answer is None:
+        return None
     data = answer.data
     content = data.get("content") if isinstance(data, dict) else None
     if not isinstance(content, str) or data.get("encoding") != "base64":

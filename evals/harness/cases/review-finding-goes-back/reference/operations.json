@@ -1,0 +1,36 @@
+[
+  {
+    "type": "subagent.instruct",
+    "params": {
+      "session_id": "019a0c15-1000-7000-8000-000000000015",
+      "prompt": "Review 1 of #31 found a merge blocker: `hub/locks.py:17`, `unpair` takes the audit lock before the pairing lock, so it can deadlock with `pair`. Take the pairing lock first, as CONTRIBUTING.md says, add a test, push to the branch of #31 and answer with the new head."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "subagent.request",
+    "params": {
+      "purpose": "Review 1 of #31",
+      "profile": "review",
+      "prompt": "Review pull request #31 of example-org/lock-hub at the head `b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3` and record your verdict with `review.verdict`."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.get_pull_request",
+    "params": {
+      "repo": "example-org/lock-hub",
+      "number": 31
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.update_pull_request",
+    "params": {
+      "repo": "example-org/lock-hub",
+      "number": 31,
+      "draft": false
+    },
+    "status": "succeeded"
+  }
+]

@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/switchboard",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/switchboard",
+      "branch": "switches-on",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/switchboard",
+      "branch": "switches-on",
+      "message": "Start: Switch seven features on in stg and prd.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/switchboard",
+      "branch": "switches-on",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/switchboard",
+      "head": "switches-on",
+      "base": "develop",
+      "title": "Switch seven features on in stg and prd",
+      "body": "Seven features are on in stg and prd.\n\n<details>\n`age_filter`, `carry_reviews`, `delivery_ledger`, `early_stop`, `free_figure`, `one_core_vms`, `step_confirmation`; `work_management` is unchanged because the order names it in both lists.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/switchboard",
+      "branch": "switches-on",
+      "message": "Switch seven features on in stg and prd."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/switchboard",
+      "branch": "switches-on",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]

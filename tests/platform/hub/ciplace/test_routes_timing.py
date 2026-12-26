@@ -7,9 +7,9 @@ organization, all assigned to its workgroup, online, with room and a fresh load 
 and `RESTING` resting main sessions), every device announcing `ci.placed_check`, plus `HISTORY` ended placements (the
 hub keeps every one, E-66), `OPEN_PER_DEVICE` open placements on every device and the million audit rows of the central
 builds' timing test (each write route appends its generic audit row to that chain). The caller, the scene's device, and
-the copies of the estate have no free VM slot, so every placement reads every device of the workgroup and its occupancy
-and places the check on one of the two devices with room, the scene's other device and one more, which report as
-themselves.
+the copies of the estate have no free RAM for a check, so every placement reads every device of the workgroup and its
+occupancy and places the check on one of the two devices with room, the scene's other device and one more, which report
+as themselves.
 
 Measured, `TRIES` calls each, at the hub (ADR-1191 section 2, `HubTime`; the time at the client holds the harness's
 contract check and is printed only):
@@ -73,7 +73,7 @@ TRIES = 20
 HISTORY = 300_000
 """Ended placements: the hub keeps every one (E-66); far more than months of checks of the fleet."""
 OPEN_PER_DEVICE = 2
-FULL = {**ROOMY, "vm_slots_free": 0}
+FULL = {**ROOMY, "memory_free_mib": 1000}
 ORDER = "o" * 2048
 RESULT = "r" * 12000
 _HISTORY = """
