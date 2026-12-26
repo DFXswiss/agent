@@ -80,6 +80,8 @@ KEPT_COUNTS = frozenset(
 """The kept counts of the task counters (ADR-108 section 1b, `agent_hub.tasks.kept`)."""
 NOT_PROJECTED = frozenset(
     {
+        "audit_count",
+        "audit_count_cursor",
         "audit_piece_window",
         "audit_read_wait",
         "gh_delivery_gap",
@@ -104,7 +106,9 @@ locked, it would hold up every row the sweeper writes until the rebuild ends. An
 `session_open_count` and `session_open_delta`, which only the owner's
 functions write (the triggers of `hub.session` and the fold of the job `monitoring.session_counts`, migration
 `20261222182519_session_active_order`): the writer may not lock them, and the fold moves rows between them while a
-rebuild runs without changing their sums. And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
+rebuild runs without changing their sums. The same holds for the counts of the audit `audit_count` and their cursor
+`audit_count_cursor` (the job `audit.counts`, migration `20261226113000_audit_counts`), derived from the append-only
+`hub.audit` by the owner's function. And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
 job `deliveryledger.compare` writes (`agent_hub.deliveryledger`, migration `20261222182000_github_delivery_ledger`):
 the writer may insert a gap and set its `closed_at` and `closed_by` once, a column grant that is no right to lock the
 table, and no rebuilder reads or writes it, so a gap the job appends or closes while a rebuild runs changes nothing the

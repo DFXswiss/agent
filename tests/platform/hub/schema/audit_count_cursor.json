@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["seq", "bigint"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "columns": [
+      "one row: the last audit row the job audit.counts took into audit_count (V54, migration",
+      "20261226113000_audit_counts)"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes: the cursor of the audit's counts only through the owner's function",
+      "`hub.audit_count_fold`, migration 20261226113000_audit_counts: the writer may read it, nothing else."
+    ]
+  }
+}

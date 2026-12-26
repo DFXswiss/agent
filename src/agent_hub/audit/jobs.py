@@ -1,7 +1,8 @@
 """Background jobs of the audit area (ADR-027 section 4): the hourly signed checkpoint of the audit head
 (02-data-model.md section 2.9, `agent_hub.audit.checkpoint`), the summary rows of the events of `BATCHED_KINDS`
 (`agent_hub.audit.eventbatch`, ADR-063 section 4) and the stored verification of the chain that
-`GET /v1/orgs/{org}/audit/verify` answers (`agent_hub.audit.verification`, ADR-1191 section 4).
+`GET /v1/orgs/{org}/audit/verify` answers (`agent_hub.audit.verification`, ADR-1191 section 4) and the kept counts
+per workgroup (`agent_hub.audit.counts`, V54).
 
 The job runs every `CHECK_SECONDS` and writes a checkpoint of the current head when the newest checkpoint of the hub
 key is at least `CHECKPOINT_INTERVAL` (one hour) old by the hub clock, or when there is none; a head that a checkpoint
@@ -18,7 +19,7 @@ from typing import Any
 import psycopg
 
 from agent_core.signing import HubSigner
-from agent_hub.audit import verification
+from agent_hub.audit import counts, verification
 from agent_hub.audit.checkpoint import AuditCheckpoint, newest_checkpoint, write_checkpoint
 from agent_hub.audit.eventbatch import INTERVAL_SECONDS, run_summary
 from agent_hub.jobs import Job
@@ -49,4 +50,5 @@ JOBS = [
     Job("audit.checkpoint", CHECK_SECONDS, run_checkpoint, initial_delay_seconds=CHECK_SECONDS),
     Job("audit.event_batch", INTERVAL_SECONDS, run_summary, initial_delay_seconds=INTERVAL_SECONDS),
     Job("audit.verify", verification.CHECK_SECONDS, verification.run_verify, initial_delay_seconds=CHECK_SECONDS),
+    Job("audit.counts", counts.FOLD_SECONDS, counts.run_fold),
 ]
