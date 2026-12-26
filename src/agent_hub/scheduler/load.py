@@ -9,7 +9,8 @@ neither a platform operator nor a production release closed it for new sessions 
 here on every placement; ADR-075 addenda 11 and 12: a closed device counts exactly as an offline one, also as a chosen
 device). The workgroup's VMs on a
 device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`, `stopped`, any other
-counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`);
+counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`), the
+programs of its sessions and whether it has room for one more (`agent_hub.scheduler.sessionvms`, ADR-3028);
 the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
@@ -132,7 +133,7 @@ from agent_hub.features import (
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
+from agent_hub.scheduler import diskroom, health, occupancy, reach, sessionvms, settings
 from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
@@ -140,10 +141,7 @@ from agent_hub.scheduler.core import (
     FREE_FULL_MILLI,
     FREE_MEMORY,
     NO_DEVICE,
-    OTHER,
     PLATFORM_ACCESS_REQUIRED,
-    RUNNING,
-    STOPPED,
     Candidate,
     Capacity,
     Decision,
@@ -151,7 +149,6 @@ from agent_hub.scheduler.core import (
     Load,
     NoPlacement,
     Placement,
-    Vm,
     choose,
 )
 
@@ -333,25 +330,6 @@ def online_after(now: datetime, online_seconds: int) -> datetime:
     return now - timedelta(seconds=online_seconds)
 
 
-def _state(state: str) -> str:
-    return state if state in (RUNNING, STOPPED) else OTHER
-
-
-def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
-    """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
-    found: dict[str, list[Vm]] = {}
-    for device, vm_id, state, sessions, disk_gib in connection.execute(
-        "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
-        " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
-        " ORDER BY v.id",
-        (list(OCCUPYING), wg_id),
-    ):
-        found.setdefault(str(device), []).append(
-            Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
-        )
-    return found
-
-
 def _rows(
     connection: Connection,
     wg_id: UUID | str,
@@ -525,7 +503,7 @@ def candidates(
     # ML-22: only while the switch `placement_free_figure` is on does the statement read the free figure
     # (`free_placement`), and never for a placed test run's targets (`starts._run_ranked`, ADR-1776)
     by_free = free_placement() and not run
-    vms = _vms(connection, wg_id)
+    session_vms = sessionvms.read(connection, wg_id, now)
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][8], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
@@ -542,7 +520,8 @@ def candidates(
             device_id=str(row[0]),
             online=bool(row[2]),
             capacity=Capacity.of(row[1]),
-            vms=tuple(vms.get(str(row[0]), ())),
+            vms=tuple(session_vms.vms.get(str(row[0]), ())),
+            awaiting=session_vms.awaiting.get(str(row[0]), {}),
             pending=int(row[4]),
             refused=bool(row[3]),
             keys=not row[5] or bool(row[6]),
@@ -817,6 +796,8 @@ def monitor_holder(
     return any(usable(item) and item.device_id not in missing for item in rest)
 
 
+_PROGRAM_OF = {feature: program for program, feature in RUNTIME_FEATURES.items()}
+"""The agent program of each runtime feature (`with_runtime`)."""
 PROGRAM = "SELECT agent_program FROM hub.task_combination WHERE task_id = %s"
 
 
@@ -833,7 +814,9 @@ def runtime_of(connection: Connection, task_id: UUID | str | None) -> str | None
 
 
 def with_runtime(connection: Connection, found: list[Candidate], runtime: str | None) -> list[Candidate]:
-    """The candidates that announced `runtime` (all of them for None): the devices that run the task's program."""
+    """The candidates that announced `runtime` (all of them for None): the devices that run the task's program, or the
+    child's own. Each then stands for a session of that program, which decides the VMs it may join
+    (`Candidate.program`, ADR-3028); a feature that is no program's runtime leaves the program as it is."""
     if runtime is None or not found:
         return found
     announced = {
@@ -843,7 +826,9 @@ def with_runtime(connection: Connection, found: list[Candidate], runtime: str | 
             ([item.device_id for item in found], runtime),
         )
     }
-    return [item for item in found if item.device_id in announced]
+    program = _PROGRAM_OF.get(runtime)
+    kept = [item for item in found if item.device_id in announced]
+    return kept if program is None else [replace(item, program=program) for item in kept]
 
 
 def no_runtime(runtime: str) -> NoPlacement:

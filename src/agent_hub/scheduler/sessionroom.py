@@ -27,6 +27,9 @@ PRESSURE_SOME = 0.1
 PENDING_MIB = 512
 PENDING_LOAD = 0.5
 """The RAM and the load a session keeps at least that no sample holds yet (the runner's constants)."""
+OPEN_TARGETS: Mapping[tuple[int, int], int] = {(4, 8192): 12}
+"""Open sessions per running session VM by its package (cores, MiB of RAM), the soft target of ADR-1872: only a measured
+package has one. It orders the VMs that have room and never says whether one has."""
 LOAD_MAX = 0.85
 """The load per vCPU after one more task (the default of the runner's `VM_LOAD_MAX_PERCENT`)."""
 

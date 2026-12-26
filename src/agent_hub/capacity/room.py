@@ -136,8 +136,11 @@ def is_short(device: Device, kinds: frozenset[str] = WORK_KINDS) -> bool:
 def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candidate, Fit]]:
     """The candidates that are eligible at `now` as the scheduler judges them, in its order (the smallest occupancy
     once it takes the work, then the lowest stored load score, then the turn of the round, ADR-1452;
-    `agent_hub.scheduler.core.judge`), each with its fit."""
-    return [(item, fit) for _score, item, fit in judge(candidates, now).eligible]
+    `agent_hub.scheduler.core.judge`), each with its fit; the ones where the next session joins a session VM of its
+    program that is there come first (`Fit.reuse`, ADR-3028)."""
+    return sorted(
+        ((item, fit) for _score, item, fit in judge(candidates, now).eligible), key=lambda pair: pair[1].reuse
+    )
 
 
 def has_room(item: Candidate, need_mib: int, booked: int) -> bool:

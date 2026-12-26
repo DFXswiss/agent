@@ -697,8 +697,8 @@ class Candidate:
         return "" if need <= room else f"disk need_mib={need} free_mib={room}"
 
     def awaited(self) -> bool:
-        """A VM of the session's program is on its way on this device, already charged there, and still has room for this
-        session once the ones that wait for it run (`sessionroom`): the runner lets it wait for that VM."""
+        """A VM of the session's program is on its way on this device, already charged there, and still has room for
+        this session once the ones that wait for it run (`sessionroom`): the runner lets it wait for that VM."""
         waiting = self.awaiting.get(self.program, 0)
         if waiting == 0 or not self.session_cpus or not self.session_memory_mib:
             return False

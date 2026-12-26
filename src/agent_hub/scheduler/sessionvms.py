@@ -37,13 +37,12 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.agents.combinations import CLAUDE_CODE
-from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.placement.density import OPEN_TARGETS
 from agent_hub.scheduler import occupancy, sessionroom
 from agent_hub.scheduler.core import OTHER, RUNNING, STOPPED, Vm, best_vm
 
-FRESH = timedelta(seconds=STALE_SECONDS)
-"""How long a sample of a VM or a session counts (the monitoring's own bound, as `agent_hub.placement.density`)."""
+FRESH = timedelta(seconds=60)
+"""How long a sample of a VM or a session counts: the monitoring's bound of a fresh sample (`agent_hub.monitoring.read.
+STALE_SECONDS`, which imports this area; `tests/platform/hub/scheduler/test_sessionvms.py` keeps the two equal)."""
 AWAIT = timedelta(seconds=30)
 """How long a session placed without a named VM is taken to have a VM on the way others can join."""
 REFUSED_FOR = timedelta(seconds=120)
@@ -151,7 +150,7 @@ def _vm(vm_id: str, body: Mapping[str, Any], joining: list[str]) -> Vm:
     figures = _figures(body, len(joining))
     usable = state == RUNNING and body["sized"] and not body["refused"] and not body["per_task"]
     count = len(sessions) + len(joining)
-    target = OPEN_TARGETS.get((int(body["cpus"] or 0), int(body["memory"] or 0)))
+    target = sessionroom.OPEN_TARGETS.get((int(body["cpus"] or 0), int(body["memory"] or 0)))
     return Vm(
         vm_id,
         state,

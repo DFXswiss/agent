@@ -14,9 +14,9 @@ and neither does a number of slots, sessions or VMs.
 
 Both the work start (`agent_hub.capacity.disk`, `capacity.starts`) and the session placement
 (`agent_hub.scheduler.core.Candidate.fit`, `scheduler.load.candidates`) use it; it imports only the leaf modules
-`agent_hub.vm_size`, `agent_hub.images.states`, `scheduler.counters` and `scheduler.occupancy`, so the scheduler's core
-and the capacity package both depend on it. The runner's last physical check computes the same room with the same
-constants (`agent_runner.vm.diskfit`).
+`agent_hub.vm_size`, `agent_hub.images.states`, `scheduler.counters`, `scheduler.occupancy` and `scheduler.sessionroom`,
+so the scheduler's core and the capacity package both depend on it. The runner's last physical check computes the same
+room with the same constants (`agent_runner.vm.diskfit`).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from typing import Any, Final
 
 from agent_hub import vm_size
 from agent_hub.images.states import LIVE_SQL as IMAGE_LIVE_SQL
-from agent_hub.scheduler import counters, occupancy
+from agent_hub.scheduler import counters, occupancy, sessionroom
 
 CONTAINER_FREE = "disk_container_free_mib"
 CONTAINER_GROWTH = "disk_container_growth_mib"
@@ -122,11 +122,13 @@ class Reserved:
     work_mib: int = 0
     session_mib: int = 0
     pending: tuple[tuple[str, int, int], ...] = ()
-    """Per workgroup with sessions placed on the device whose VM is not known yet, for at most `PENDING` after their
-    placement: the disk and the RAM of the one session VM they wait for, `(wg_id, disk, RAM)`."""
+    """Per workgroup and program with sessions placed on the device that need a new session VM and whose VM is not known
+    yet, for at most `PENDING` after their placement: the disk and the RAM of the VMs they wait for together
+    (`sessionroom.vms_for`), `(wg_id, disk, RAM)`. A session that joins a running VM (`hub.session.join_vm_id`) is
+    charged nothing (ADR-3028)."""
     booked_memory_mib: int = 0
-    """The part of the RAM of `pending` that the bookings hold as well: a workgroup whose sessions waiting there are all
-    children is counted once per child by `agent_hub.operations.placement.booked_mib` (`CHILD_VM_MIB` each)."""
+    """The part of the RAM of `pending` that the bookings hold as well: the VMs its children wait for, which
+    `agent_hub.operations.placement.booked_mib` books by the same rule."""
     restarts: tuple[tuple[str, int, int], ...] = ()
     """The stopped session VMs a session just placed or resumed names, each `(vm_id, disk, RAM)`, for at most `PENDING`:
     their restart takes room no measurement holds yet (review 2 of #1855)."""
@@ -218,12 +220,16 @@ def _sums(alias: str) -> str:
 
 RESERVED_SQL = (
     "SELECT d.id::text, w.disk + r.disk + p.disk, w.ram + r.ram + p.ram, v.disk, v.ram,"
-    # the workgroups with sessions placed on the device whose VM is not known yet, placed within `PENDING`: each waits
-    # for one session VM of its size; whether they are all children, whose RAM the bookings hold
-    " (SELECT coalesce(array_agg(q.wg_id::text || ':' || g.session_vm_cpus || ':' || q.booked::int), '{}')"
-    " FROM (SELECT s.wg_id, bool_and(s.parent_session_id IS NOT NULL AND s.state <> 'stopping') AS booked"
-    f" FROM hub.session s WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
-    " AND coalesce(s.placed_at, s.created_at) > %(pending)s GROUP BY s.wg_id) q JOIN hub.wg g ON g.id = q.wg_id),"
+    # the workgroups and programs with sessions placed on the device within `PENDING` that need a new VM not known yet,
+    # and how many of them are children, whose RAM the bookings hold
+    " (SELECT coalesce(array_agg(q.wg_id::text || ':' || g.session_vm_cpus || ':' || q.waiting || ':' || q.booked),"
+    " '{}') FROM (SELECT s.wg_id, count(*) AS waiting,"
+    " count(*) FILTER (WHERE s.parent_session_id IS NOT NULL AND s.state <> 'stopping') AS booked"
+    " FROM hub.session s LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+    " LEFT JOIN hub.task_combination tc ON tc.task_id = s.task_id"
+    f" WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.join_vm_id IS NULL AND s.state IN ({_PENDING})"
+    " AND coalesce(s.placed_at, s.created_at) > %(pending)s"
+    " GROUP BY s.wg_id, coalesce(sc.agent_program, tc.agent_program)) q JOIN hub.wg g ON g.id = q.wg_id),"
     f" {vm_size.class_sql('d')}, (d.capacity->>'vm_memory_budget_mib')::bigint,"
     # the stopped session VMs a session placed or resumed within `PENDING` names: the device's few stopped VMs
     # (`vm_device_stopped`), each probed for such a session by its own index (`session_vm_occupying`)
@@ -261,19 +267,19 @@ A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds wha
 time less `SKEW`; one that does not, what came before the hub received its capacity (`hub.device.updated_at`, which
 moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but
 received after it never ends that grant's reservation. A VM is counted here until the first measurement that holds it,
-and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions placed on the device whose
-VM is not known yet (`vm_id` NULL, index `session_device_pending`) reserves one session VM of its size on the device's
-class, and every stopped VM a session just placed or resumed names reserves its restart - each for at most `PENDING`:
-a session that hangs without a VM longer holds no room (ADR-2928), and the hub places it elsewhere. A grant whose start
-never cloned counts until that next change - on the safe side -, but never longer than `WINDOW`: the floor `%(floor)s`
-is also what keeps the statement within 100 ms (ADR-1191) - against the correlated bound alone the planner guessed a
-thousand grants per device, and at 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of index
-probes."""
+and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions of a program placed on the
+device that need a new VM not known yet (`vm_id` and `join_vm_id` NULL, index `session_device_pending`) reserves the
+session VMs of its size on the device's class that hold them, and every stopped VM a session just placed or resumed
+names reserves its restart - each for at most `PENDING`: a session that hangs without a VM longer holds no room
+(ADR-2928), and the hub places it elsewhere. A grant whose start never cloned counts until that next change - on the
+safe side -, but never longer than `WINDOW`: the floor `%(floor)s` is also what keeps the statement within 100 ms
+(ADR-1191) - against the correlated bound alone the planner guessed a thousand grants per device, and at 300 devices
+the plan's JIT compilation took 93 of 99 ms for some 6 ms of index probes."""
 WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 room is in its measurement within a minute; a grant whose VM never came (refused, lapsed) frees its room then."""
 CHILD_VM_MIB = 8192
-"""What a child placed on a device books there (`agent_hub.operations.placement.CHILD_MIB`, the same number)."""
+"""The RAM of a session VM of unknown size (`agent_hub.operations.placement.CHILD_MIB`, the same number)."""
 PENDING_SECONDS = 120
 PENDING = timedelta(seconds=PENDING_SECONDS)
 """How long a placed session without a VM, or a stopped VM it restarts, reserves room at most (`RESERVED_SQL`), from its
@@ -435,23 +441,36 @@ def _restarts(found: Iterable[str]) -> tuple[tuple[str, int, int], ...]:
 
 
 def _pending(found: Iterable[str], vm_class: object, budget_mib: int | None) -> tuple[tuple[str, int, int], ...]:
-    """`Reserved.pending` from `wg:cores:booked` of the statement on a device of `vm_class` with the VM memory budget
-    `budget_mib`: per workgroup the disk (`vm_size.disk_gib`, `start_mib`) and the RAM (`vm_size.memory_mib`) of one
-    session VM; none on a device without a class, which takes no placement."""
+    """`Reserved.pending` from `wg:cores:waiting:booked` of the statement on a device of `vm_class` with the VM memory
+    budget `budget_mib`: per workgroup and program the disk (`vm_size.disk_gib`, `start_mib`) and the RAM
+    (`vm_size.memory_mib`) of the session VMs its sessions wait for; none on a device without a class, which takes no
+    placement."""
     if vm_class not in vm_size.CLASSES:
         return ()
     name = str(vm_class)
-    return tuple(
-        (wg, start_mib(vm_size.disk_gib(int(cpus), name) * 1024), vm_size.memory_mib(int(cpus), name, budget_mib))
-        for wg, cpus, _booked_too in (item.split(":", 2) for item in sorted(found))
-    )
+    rows = []
+    for wg, cpus, waiting, _booked_too in (item.split(":") for item in sorted(found)):
+        memory = vm_size.memory_mib(int(cpus), name, budget_mib)
+        vms = sessionroom.vms_for(int(waiting), int(cpus), memory)
+        rows.append((wg, vms * start_mib(vm_size.disk_gib(int(cpus), name) * 1024), vms * memory))
+    return tuple(rows)
 
 
 def _booked(found: Iterable[str], vm_class: object, budget_mib: int | None) -> int:
-    """`Reserved.booked_memory_mib` from the same rows as `_pending`: of each workgroup whose waiting sessions are all
-    children the RAM of its one session VM, at most `CHILD_VM_MIB`, which at least one booking holds."""
-    children = [item for item in found if item.endswith(":1")]
-    return sum(min(ram, CHILD_VM_MIB) for _wg, _disk, ram in _pending(children, vm_class, budget_mib))
+    """`Reserved.booked_memory_mib` from the same rows as `_pending`: per workgroup and program the RAM of the session
+    VMs its waiting children need, which the bookings hold."""
+    if vm_class not in vm_size.CLASSES:
+        return 0
+    rows = [item.split(":") for item in found]
+    return sum(new_vms_mib(int(children), int(cpus), vm_class, budget_mib) for _wg, cpus, _all, children in rows)
+
+
+def new_vms_mib(sessions: int, cpus: int, vm_class: object, budget_mib: int | None) -> int:
+    """The RAM of the new session VMs of `cpus` cores that `sessions` sessions of one workgroup and program wait for on
+    a device of `vm_class` with the VM memory budget `budget_mib` (`sessionroom.vms_for`); `CHILD_VM_MIB` per VM on a
+    device without a class."""
+    memory = vm_size.memory_mib(cpus, str(vm_class), budget_mib) if vm_class in vm_size.CLASSES else CHILD_VM_MIB
+    return sessionroom.vms_for(sessions, cpus, memory) * memory
 
 
 class Refusal(Enum):

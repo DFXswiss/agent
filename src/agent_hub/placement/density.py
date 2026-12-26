@@ -52,10 +52,9 @@ from typing import Any
 
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.scheduler.occupancy import OCCUPYING
+from agent_hub.scheduler.sessionroom import OPEN_TARGETS
 
 FIELD = "session_vm_order"
-OPEN_TARGETS: Mapping[tuple[int, int], int] = {(4, 8192): 12}
-"""Open sessions per running session VM by its package (cores, MiB of RAM): only a measured package has a target."""
 MIB = 1024 * 1024
 FRESH_SECONDS = STALE_SECONDS
 """A VM or session sample counts while it is at most this old: the monitoring's own bound of a fresh sample
