@@ -114,6 +114,8 @@ describe('the overview', () => {
     expect(to.pathname).toBe(`/o/${t.org}/milestones/all`);
     expect(Object.fromEntries(to.searchParams)).toEqual({ wg: t.wg, sort: 'title' });
     expect(to.hash).toBe('#q=pay');
+    // "Every milestone" of the head keeps the same filters
+    expect(screen.getByTestId('milestones.every')).toHaveAttribute('href', href);
     // the ended ones: their number in the workgroup, and the list the hub is asked for is that workgroup's
     const link = screen.getByTestId('milestones.open.remainder');
     expect(link).toHaveTextContent('Reached or cancelled: 3');

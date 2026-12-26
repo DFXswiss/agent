@@ -341,7 +341,7 @@ export function MilestonesScreen() {
                 {t('milestone.create')}
               </Link>
             )}
-            <Link className={GHOST_LINK} to={milestonePath(org, undefined, 'all')} data-testid="milestones.every">
+            <Link className={GHOST_LINK} to={every()} data-testid="milestones.every">
               {t('milestone.all.title')}
             </Link>
           </>

@@ -5962,8 +5962,8 @@ a condition `web/src/core/work/rule-text.ts`.
   The organization's page shows how many rules are switched on and off and the newest ten that are not archived, in
   the hub's order and all it reads; with more than ten a line says so.
   The full list shows the switched-on ones first, each newest first as the hub sends them.
-  A topic's view shows the rules of the topic and those
-  of the whole organization, which act on its tasks too.
+  A topic's view shows the newest ten of the topic's rules and those of the whole organization, which act on its
+  tasks too, with the same line when there are more.
   The two figures are those of the live state; the archived rules are reached through the full list.
   The figures are the hub's answer for the list's scope, and whether the organization reached a bound and which one
   the hub's answer for the whole organization, also on a topic's view (`figures`, `full`, `full_reason`, #2323); where
