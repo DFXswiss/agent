@@ -1272,7 +1272,7 @@ packages that add them.
 - Code: `skills_unavailable`
   - Where: session failure
   - Class: `option`
-  - Why it is needed: the organization's skill source could not be resolved, read or validated, or the workgroup's VM runs a guest without the change `ADR-433-skills` (ADR-433 §5); a session never starts without the skills
+  - Why it is needed: the organization's skill source could not be resolved, read or validated, or the workgroup's VM runs a guest without the change `ADR-433-skills` (ADR-433 §5); a session never starts without the skills; a guest without the change `ADR-433-on-demand` is `guest_outdated` as well when the set exceeds the limits of the text it pastes
   - Handling: the step the platform starts (E-05): an admin fixes the source in Organization → "Organization skills" (`/o/:org/skills`, `org skills set`), the task owner connects GitHub when the error is `github_not_connected`, the operator lets the workgroup VM follow the newest golden (ADR-093) when it is `guest_outdated`, then "Try again"; the admins are notified (`skills.failed`)
   - Started by: admin, user
 - Code: `vm_set_aside`

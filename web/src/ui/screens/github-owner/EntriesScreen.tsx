@@ -244,7 +244,7 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
         key: 'branch',
         label: t('github-owner.filter.branch'),
         // the lists of a branch stand alone: without a choice the hub answers develop, never both
-        all: 'develop',
+        emptyLabel: 'develop',
         options: LIST_BRANCHES.filter((name) => name !== 'develop').map((name) => ({ value: name, label: name })),
       },
     ],
