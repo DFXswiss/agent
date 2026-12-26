@@ -963,7 +963,7 @@ GET /v1/orgs/{org}/pulls/open-list,2.0,2026-12-26T11:02:47.165Z,
 
 GET /v1/orgs/{org}/pulls/summary,11.7,2026-12-26T15:56:33.322Z,
 
-GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},5.6,2026-12-26T11:15:05.369Z,
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},21.5,2026-12-26T22:08:52.308Z,
 
 PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,6.0,2026-12-26T10:18:45.556Z,
 

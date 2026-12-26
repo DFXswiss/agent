@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
 hub/measuring runs,2026-12-26T14:27:25Z,31.632,2,pass,
 
-hub/merging,2026-12-26T18:44:57Z,331.619,2,pass,
+hub/merging,2026-12-26T22:18:29Z,372.729,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -187,7 +187,7 @@ hub/pulls,2026-12-26T18:51:02Z,236.176,4,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
-hub/pulls: routes,2026-12-26T14:10:40Z,247.860,2,pass,
+hub/pulls: routes,2026-12-26T22:23:27Z,374.672,4,pass,
 
 hub/records,2026-12-26T19:59:54Z,151.616,4,pass,
 
@@ -281,7 +281,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-26T19:10:50Z,130.261,2,pass,
+repository/basics,2026-12-26T22:17:27Z,74.872,4,pass,
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
