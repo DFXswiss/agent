@@ -158,7 +158,11 @@ MANDATORY = [
     "continues your operation afterwards.",
     "Do not explain what is missing and do not offer workarounds.",
     "If no other type fits yet, request `github.request_connection`.",
-    "comment on an issue or a pull request",
+    "comment on an issue, or on a pull request of a repository that keeps its comments on GitHub",
+    # ADR-2925: what a session found about a pull request is a note of the platform, never a comment on GitHub
+    "write what you found about a pull request, your own task's or another one's, on its page of the platform",
+    "A note informs and holds no merge",
+    "is a note of `pull.note` on that pull request, never a comment on GitHub",
     # FIX-02: an A38 review comment is checked by the guard's parser and posted in one call
     'For an A38 review comment add `"a38_review": true`',
     "posts it only if the guard would count it, otherwise the operation fails with the guard's reasons",

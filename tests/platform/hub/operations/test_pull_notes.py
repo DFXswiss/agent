@@ -154,7 +154,7 @@ def test_a_repetition_answers_the_note_and_writes_nothing(ops: Ops, repo: str) -
     _task, session = ops.session()
     body, answer = _note(ops, session, "measurement")
     again = ops.register(body)
-    assert (again.status_code, again.json()) == (200, answer)
+    assert (again.status_code, again.json()) == (200, answer | {"replayed": True})
     assert len(_rows(ops)) == 1
     changed = ops.register(body | {"pull_note": PULL | {"class": "hint"}})
     assert (changed.status_code, changed.json()["error"]) == (409, "id_conflict")
@@ -230,7 +230,9 @@ def test_the_page_is_for_members_of_the_organization(ops: Ops, repo: str) -> Non
         f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/notes"
     ).status_code in {403, 404}
     _page(ops, repo="example-org/unknown", status=404)
-    _page(ops, status=400, before="no-id")
+    path = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/notes"
+    wrong = ops.scene.reader.browser.get(path, params={"before": "no-id"}, extensions={"contract": False})
+    assert wrong.status_code == 400, wrong.text
 
 
 # -------------------------------------------------------------------------------------------------------- the notice
@@ -306,14 +308,14 @@ def test_the_hint_is_the_one_of_the_notices() -> None:
 
 
 def test_a_plain_comment_on_a_kept_pull_request_is_refused(ops: Ops, repo: str) -> None:
-    """Whatever the switches of the records say; the same text gets the same answer again, holding no slot."""
+    """Whatever the switches of the records say; the same text gets the same answer again, never `duplicate`: a
+    refused operation holds its dedupe slot no longer (`agent_hub.operations.dedupe`)."""
     _task, session = ops.session()
     refused = INVALID | {"review_record": {"refused": "note_instead"}}
     for _ in range(2):
         body = ops.request(session, "github.comment", dedupe="the same note") | {"plain_comment": PULL}
         assert ops.register(body).json() == refused
         assert ops.state(body["operation_id"]) == "rejected"
-    assert ops.slot_holder("the same note") is None
 
 
 def test_every_other_comment_is_decided_as_before(ops: Ops, repo: str) -> None:

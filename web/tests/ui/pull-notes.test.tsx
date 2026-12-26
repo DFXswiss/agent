@@ -78,6 +78,7 @@ describe('the card', () => {
     show(t);
     expect(await screen.findByText('Short line')).toBeVisible();
     const [lines, long] = screen.getAllByTestId('notes.note');
+    fireEvent.click(within(lines!).getByTestId('notes.whole.toggle'));
     expect(within(lines!).getByTestId('notes.whole.text').textContent).toBe('Short line\nand the evidence');
     expect(within(long!).getByTestId('notes.text')).toHaveTextContent(`${'x'.repeat(LEAD)} …`);
   });
@@ -95,8 +96,8 @@ describe('the card', () => {
   it('shows ten and more of them on request, up to the oldest', async () => {
     const t = await taskWorld();
     const newest = Array.from({ length: 12 }, (_, n) => note(t, 40 - n));
-    t.client.on(ROUTE(t), (call) =>
-      call.target.includes('before=') ? { notes: [note(t, 1)], next: null } : { notes: newest, next: newest[11]!.id },
+    t.client.on(ROUTE(t), (_body, target) =>
+      target.includes('before=') ? { notes: [note(t, 1)], next: null } : { notes: newest, next: newest[11]!.id },
     );
     show(t);
     expect(await screen.findAllByTestId('notes.note')).toHaveLength(10);
