@@ -119,7 +119,9 @@ def test_an_assignment_in_the_log_places_waiting_sessions(world: World) -> None:
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 99 WHERE wg_id = %s", desk.wg)
     response = desk.create(desk.scene.writer)
     assert response.status_code == 200
-    assert response.json()["task"]["state_reason"] == "no_device"
+    # the answer names the session waiting ("queued"); the worker right after it finds no device (ADR-2431 decision 9)
+    assert response.json()["task"]["state_reason"] is None
+    assert desk.task(response.json()["task"]["task_id"])["state_reason"] == "no_device"
     # a task that waits because its devices went away after it was created
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = NULL WHERE wg_id = %s", desk.wg)
     desk.offline(desk.scene.device)
