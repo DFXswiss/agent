@@ -1197,6 +1197,7 @@
   "history_page": {
     "counted": 6,
     "next": null,
+    "prepared": true,
     "restarted": false,
     "total": 6
   },
