@@ -270,6 +270,62 @@ def test_an_idle_main_session_is_released_once_and_ends_stopped_with_device_shor
     go(rig, tmp_path, body)
 
 
+@pytest.mark.parametrize("cut", [False, True])
+@pytest.mark.parametrize("why", ["workspace_incomplete", "late", None])
+def test_a_move_never_costs_files_git_does_not_hold(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: bool, why: str | None
+) -> None:
+    """A checkpoint holds no workspace (ADR-072 addendum 2026-12-12). A release and a cut wait for what the session's
+    checkpoint says, beside the reconcile step: the step ends at once and no gate or lock is held meanwhile. Files git
+    does not hold, or no checkpoint in time, answer `busy` and the session stays as it was; a complete checkpoint lets
+    the move go on. One request is asked and answered once."""
+
+    async def body(r: R) -> None:
+        told, asked = asyncio.Event(), []
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            asked.append((session.id, fresh))
+            await told.wait()
+            return why
+
+        r.releaser.saved = saved
+        if why == "late":
+            monkeypatch.setattr(release, "SAVE_S", 0.05)
+        prompt = waiting = None
+        if cut:
+            await r.occupy()
+            prompt = await r.turn()
+            waiting = await r.waiting_request()
+        state = (await r.local_session()).state
+        await r.ask(cut=cut, prompt=prompt)
+        await r.ask(cut=cut, prompt=prompt)  # the next step, while the checkpoint is still taken
+        await asyncio.sleep(0)
+        assert asked == [(MAIN, cut)]
+        assert await r.answers() == []
+        assert r.moves.gated == set()
+        assert not r.pk.deliverer.lock(MAIN).locked()
+        if why != "late":
+            told.set()
+        await r.releaser.settle()
+        await r.ask(cut=cut, prompt=prompt)
+        assert len(asked) == 1
+        if why is None:
+            assert await r.answers() == [(MAIN, CUTTING if cut else RELEASING)]
+            assert (await r.local_session()).state in ("stopping", "stopped")
+        else:
+            assert await r.answers() == [(MAIN, BUSY)]
+            assert r.why() == ["checkpoint_due" if why == "late" else why]
+            assert (await r.local_session()).state == state
+            assert r.moves.leaving == {}
+            assert r.moves.gated == set()
+        if waiting is not None:
+            waiting.cancel()
+            with contextlib.suppress(asyncio.CancelledError, OperationFailed):
+                await waiting
+
+    go(rig, tmp_path, body)
+
+
 def test_after_releasing_a_prompt_routed_late_and_a_terminal_start_no_turn(
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

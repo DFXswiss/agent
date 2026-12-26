@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -23,7 +24,8 @@ import psycopg
 import pytest
 
 from agent_hub import config
-from agent_hub.audit.chain import AUDIT_LOCK, try_audit_lock
+from agent_hub.audit import chain
+from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock, try_audit_lock
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -2502,7 +2504,8 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     (`taskstate.try_lock_task`), so it never holds the row while it comes to the lock. Here a registration of the
     child's task (the test's `holder`, with the same two calls) holds the audit lock and asks for the task row at the
     moment the sweep comes to the lock: it gets the row at once, the sweep only tries the lock
-    (`audit.chain.try_audit_lock`), rolls the child's transaction back, logs `reschedule.held` and leaves the child as
+    (`audit.chain.try_audit_lock`; on, it waits `BRIEF_WAIT_MS` for it, `brief_audit_lock`, ADR-2928), rolls the
+    child's transaction back, logs `reschedule.held` and leaves the child as
     it was, on (`reschedule.reschedule`) and off (`reschedule.end_leftovers`, whose position does not pass it). Every
     writer of an operation's state takes the lock first (`agent_hub.outbox.handlers_operation.handle`,
     `agent_hub.operations.jobs`): the holder ends the request and commits, and the next pass reads the ended request
@@ -2525,11 +2528,11 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
 
     with psycopg.connect(migrated_db.writer_url) as holder:
         registering = threading.Thread(target=lambda: lock_task(holder, task))
-        real = try_audit_lock
+        real = brief_audit_lock if anywhere else try_audit_lock
 
         def tried(connection: Any) -> None:
             """The sweep comes to the audit lock: the registration asks for the task row and gets it, then the sweep
-            tries the lock."""
+            tries the lock, or waits its brief time for it."""
             registering.start()
             registering.join(timeout=30)
             assert not registering.is_alive(), "the sweep took the task row before the audit lock and holds it"
@@ -2538,12 +2541,14 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
         with holder.transaction():
             holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
             # wherever the sweep comes to the lock first: before the rows, or after them as before #2562
-            for module in (taskstate, scheduler_reschedule):
-                monkeypatch.setattr(module, "try_audit_lock", tried)
+            name = "brief_audit_lock" if anywhere else "try_audit_lock"
+            modules = (scheduler_reschedule,) if anywhere else (taskstate, scheduler_reschedule)
+            for module in modules:
+                monkeypatch.setattr(module, name, tried)
             with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
                 assert sweep() == 0
-            for module in (taskstate, scheduler_reschedule):
-                monkeypatch.setattr(module, "try_audit_lock", real)
+            for module in modules:
+                monkeypatch.setattr(module, name, real)
             registering.join(timeout=60)
             assert not registering.is_alive()
             assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
@@ -2554,6 +2559,41 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
         ("stopped", None, None)
     ]
+
+
+def test_a_waiting_child_queues_for_the_busy_audit_lock_and_is_placed_in_the_same_pass(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-2928: a waiting child whose turn finds the global audit lock held by another transaction waits in the lock's
+    queue (`audit.chain.brief_audit_lock`) and is placed once that transaction ends, in the same pass; before, a try
+    left it unjudged (`reschedule.held`) pass after pass while the hub was busy. The wait stays below the 100 ms of
+    every statement; the test lengthens it, so a slow machine does not end it."""
+    assert chain.BRIEF_WAIT_MS < 100
+    monkeypatch.setattr(chain, "BRIEF_WAIT_MS", 30_000)
+    [child] = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    hub, other = ops.hub.app.state.hub, ops.scene.other_device
+    _capacity(ops, other, children=3)
+    placed: list[int] = []
+    queued = (
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+        " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    )
+    with psycopg.connect(migrated_db.writer_url) as holder, caplog.at_level(logging.INFO, "agent_hub.scheduler"):
+        with holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            sweep = threading.Thread(
+                target=lambda: placed.append(scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)]))
+            )
+            sweep.start()
+            end = time.monotonic() + 25
+            while ops.desk.rows(queued) == [(0,)] and time.monotonic() < end:
+                time.sleep(0.01)
+            assert ops.desk.rows(queued) == [(1,)]
+            assert placed == []
+        sweep.join(timeout=60)
+    assert placed == [1]
+    assert _waiting(ops, child)[0] == other.id
+    assert not [record for record in caplog.records if "reschedule.held" in record.getMessage()]
 
 
 @pytest.mark.usefixtures("child_anywhere_off")

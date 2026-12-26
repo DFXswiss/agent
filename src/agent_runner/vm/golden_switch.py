@@ -35,8 +35,8 @@ A VM set aside after a failed restart (`runner.vm_broken`, HOT-34) is never visi
 analysis, and its paused sessions move with their next prompt (`vm.lifecycle`).
 
 `GoldenSwitch.run_pass()` (task `vm-pool`, after every refill) visits the outdated VMs - the ones a member asked for
-(`request`, from the desired state's `vm_switch`, section 5) first, then by VM ID - each under its workgroup's lock, so
-no session start chooses the VM meanwhile:
+(`request`, from the desired state's `vm_switch`, section 5) first, then by VM ID - each held by a
+claim (`vm.claims`), so no session start chooses the VM meanwhile (one a start works on now waits for the next pass):
 
 1. a hold by a session, an incomplete workspace or a session that can never be checkpointed on this VM
    (`checkpoint_impossible`): the VM stays as it is (reported) - it is neither started nor stopped for the switch. A
@@ -304,7 +304,9 @@ class GoldenSwitch:
 
     async def _visit(self, row: VmRow, golden: GoldenRef) -> bool:
         assert row.wg_id is not None
-        async with self.manager.lock(row.wg_id):
+        async with self.manager.claims.alone(row.wg_id, row.id, "switch", cpus=row.cpus, wait=False) as mine:
+            if not mine:
+                return False  # a session starts it or it is being stopped: the next pass
             current = await records.get(self.env.db, row.id)
             if current is None or current.state not in SWITCH_STATES:
                 return False
@@ -409,15 +411,13 @@ class GoldenSwitch:
         agent of a session on the VM that has not ended runs in it (`VmManager.active_agents`, read past the session
         store, which follows the guest's journal: an agent the store shows paused still runs there; a VM that cannot be
         asked counts as busy, at most `MAX_UNREAD` passes in a row). The store's own judgement needs no second look:
-        every start or resume chooses its VM under the workgroup lock the switch holds, and a resume placed on the VM
-        before it whose guest has not taken it yet is a hold of `judge` (`room.held_resumes`). A VM without a live
-        session is not asked at all: no unit there could hold it. A unit of an ended (or unknown) session holds nothing
-        - it outlived a stop of its guest session that nobody waited for - and ends with the stop
-        (`vm.golden_stop_strays`).
-        A VM whose units cannot be read `MAX_UNREAD` passes in a row is stopped on the store's judgement alone
-        (`vm.golden_stop_unread`): a read that keeps failing must not keep a VM on its old golden for ever, also not
-        against a request by hand. What keeps the VM goes to `busy`; False leaves it running (ADR-093 addendum of
-        2026-12-04)."""
+        no start or resume takes a VM the switch holds (`vm.claims`), and a resume placed on it before whose guest has
+        not taken it yet is a hold of `judge` (`room.held_resumes`). A VM without a live session is not asked at all: no
+        unit there could hold it. A unit of an ended (or unknown) session holds nothing - it outlived a stop of its
+        guest session that nobody waited for - and ends with the stop (`vm.golden_stop_strays`). A VM whose units cannot
+        be read `MAX_UNREAD` passes in a row is stopped on the store's judgement alone (`vm.golden_stop_unread`): a read
+        that keeps failing must not keep a VM on its old golden for ever, also not against a request by hand. What keeps
+        the VM goes to `busy`; False leaves it running (ADR-093 addendum of 2026-12-04)."""
         live = {session.id for session in await records.sessions_on(self.env.db, row.id)}
         if not live:
             self._unread.pop(row.id, None)
