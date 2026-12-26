@@ -1122,13 +1122,7 @@ def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
 
 def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     """Every candidate of a session with its reason, figure, counted placements and release, by key (module
-    docstring), with the collector of cycles paused: a thousand candidates are many small objects without a cycle
-    (`summary.COLLECTOR_PAUSE`, ADR-1191). The caller holds its locks already, so the pause never waits for one."""
-    with summary.COLLECTOR_PAUSE:
-        return _candidates(connection, scope)
-
-
-def _candidates(connection: Connection, scope: Scope) -> list[Candidate]:
+    docstring)."""
     if scope.shared is None:
         # a decision outside a pass keeps its reads for itself, so what it read once serves it to the end
         scope = replace(scope, shared={})
@@ -1143,10 +1137,12 @@ def _candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     marks = limits.marks_in(held, model=scope.model, device=scope.device, session=scope.session)
     refusals = limits.refusals_in(held, model=scope.model)
     # the subscriptions that refused this session itself with a `429` lately: it leaves them (`RATE_LIMITED`)
-    limited = limits.rate_limited(connection, scope.session, keys, scope.now)
+    # sent before the records on probation are read, so within a pipeline both wait for the database once (ADR-1191)
+    refused = limits.rate_limited_sent(connection, scope.session, keys, scope.now)
     unproven = _kept(
         kept, ("probation", tuple(sorted(set(keys))), scope.now), lambda: limits.probation(connection, keys, scope.now)
     )
+    limited = refused()
     live = placements(connection, scope.session, keys, unproven)
     judged = []
     for draft in drafts:
@@ -2340,8 +2336,6 @@ def record(
     orders, is never a placement (`applies`). `since`: since when the session is on the ordered subscription when
     that is earlier than this order (a session adopted from a runner that chose itself); a subscription the session
     was ordered onto before keeps its time anyway (`RECORD`)."""
-    with summary.COLLECTOR_PAUSE:  # a JSON object per candidate, none of them in a cycle (as `candidates`)
-        listed = Jsonb([candidate.as_json() for candidate in found])
     wait = order.wait()
     values = {
         "session": facts.session,
@@ -2354,7 +2348,7 @@ def record(
         "wait": None if wait is None else Jsonb(wait),
         "cause": Jsonb(cause_of(trigger, order, former)),
         "reason": order.reason,
-        "candidates": listed,
+        "candidates": Jsonb([candidate.as_json() for candidate in found]),
         "applied": applies(facts, order),
         "at": facts.now,
         "placed": since or facts.now,

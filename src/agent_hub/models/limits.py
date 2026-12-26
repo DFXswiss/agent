@@ -182,7 +182,7 @@ session has an order without an access, which neither of them finds.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -350,14 +350,25 @@ the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATI
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
     """The limits of `keys` that hold at `now` (module docstring), oldest first per key."""
+    return active_sent(connection, keys, now)()
+
+
+def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, list[Limit]]]:
+    """`active` in two steps: its statement is sent now, the call of the result reads the answer. Within a pipeline
+    (`agent_hub.operations.register`) several independent reads sent first and read afterwards wait for the database
+    once together instead of once each (ADR-1191); outside of one the statement is answered when it is sent."""
     wanted = sorted(set(keys))
-    found: dict[str, list[Limit]] = {}
     if not wanted:
+        return dict
+    answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
+
+    def read() -> dict[str, list[Limit]]:
+        found: dict[str, list[Limit]] = {}
+        for key, kind, at, until, model, device, session in answer.fetchall():
+            found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
         return found
-    values = {"keys": wanted, "now": now, "record": RECORD_RE.pattern}
-    for key, kind, at, until, model, device, session in connection.execute(_ACTIVE, values).fetchall():
-        found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
-    return found
+
+    return read
 
 
 def state(found: Sequence[Limit]) -> Limit | None:
@@ -465,11 +476,19 @@ def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now
     turn was refused on the same subscription again and again. This mark concerns the refused session alone - the
     guest's word costs only its own session -, so it needs no limit of the untrusted guest: it holds for any
     subscription the session was refused on, also after it acted on another within `ONE_ACT`."""
+    return rate_limited_sent(connection, session, keys, now)()
+
+
+def rate_limited_sent(
+    connection: Connection, session: UUID, keys: Iterable[str], now: datetime
+) -> Callable[[], dict[str, datetime]]:
+    """`rate_limited` in two steps (`active_sent`)."""
     wanted = sorted(set(keys))
     if not wanted:
-        return {}
+        return dict
     values = {"session": session, "since": now - DEFER, "keys": wanted, "effects": list(COUNTS_FOR_SESSION)}
-    return {str(key): at + DEFER for key, at in connection.execute(_RATE_LIMITED, values).fetchall()}
+    answer = connection.execute(_RATE_LIMITED, values)
+    return lambda: {str(key): at + DEFER for key, at in answer.fetchall()}
 
 
 _RENEWED_MARKS = (
@@ -957,11 +976,17 @@ def probation(connection: Connection, keys: Iterable[str], now: datetime) -> dic
     A later block needs no clause of its own: while it holds the record is `blocked` (which wins over a deferral), and
     once a reading or an answered request ended it, its end is the newer one; a block of an older version is no fact
     about the current one."""
+    return probation_sent(connection, keys, now)()
+
+
+def probation_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, datetime]]:
+    """`probation` in two steps (`active_sent`)."""
     wanted = sorted({key for key in keys if RECORD_RE.fullmatch(key)})
     if not wanted:
-        return {}
+        return dict
     values = {"keys": wanted, "now": now, "within": CONFIRMED_WITHIN, "record": RECORD_RE.pattern}
-    return {row[0]: row[1] for row in connection.execute(_PROBATION, values).fetchall()}
+    answer = connection.execute(_PROBATION, values)
+    return lambda: {row[0]: row[1] for row in answer.fetchall()}
 
 
 def _proven(

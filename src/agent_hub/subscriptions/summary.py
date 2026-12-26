@@ -1555,8 +1555,7 @@ class _CollectorPause:
     objects that form no cycle - rows, windows, figures -, and each collection the allocations trigger walks the
     objects of the process: about half of the summary's time in a test process, more in one that holds more. The
     objects are freed by their reference counts as before; only the search for cycles waits until the summary ends.
-    `compute` runs in a thread of its own (`routes.py`), so the count is kept under a lock. The access decision builds
-    its candidates and their log the same way (`agent_hub.models.access.candidates`, `record`)."""
+    `compute` runs in a thread of its own (`routes.py`), so the count is kept under a lock."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -1577,14 +1576,13 @@ class _CollectorPause:
                 gc.enable()
 
 
-COLLECTOR_PAUSE = _CollectorPause()
-"""The one pause of the process: its count covers every user of it."""
+_PAUSE = _CollectorPause()
 
 
 def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring), with the collector of cycles paused
     (`_CollectorPause`)."""
-    with COLLECTOR_PAUSE:
+    with _PAUSE:
         return _compute(inputs, query, now)
 
 
