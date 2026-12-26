@@ -52,7 +52,7 @@ import {
 import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn } from '../../../core/tasks/handling';
 import { STATE_COLUMN, WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
-import { WorkStateWord } from './WorkStateLabel';
+import { WorkStateLabel } from './WorkStateLabel';
 import type { Label } from '../../../core/tasks/labels';
 import { PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
@@ -1302,7 +1302,7 @@ export function TableView(props: TableViewProps) {
                   {column === STATE_COLUMN ? (
                     // the task state as ring and word, the only status marker of the design (nothing while the hub
                     // names none: the client derives no state)
-                    value !== null && <WorkStateWord state={value as WorkState} testId="table.value" />
+                    <WorkStateLabel task={row.task_id} testId="table.value" />
                   ) : column === 'title' || column === 'number' ? (
                     // the title as the prototype's table shows it: the medium text, the link underlined on hover
                     <Link

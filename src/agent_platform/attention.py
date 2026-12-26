@@ -43,9 +43,11 @@ OVERVIEWS = {"waiting": "waiting", "no-agent": "no_agent"}
 OVERVIEW_KEYS = ("open_working", "open_waiting", "open_no_agent")
 """The summary counts of the overview and their names in the answer of `task overview`."""
 OVERVIEW_NAMES = {"open_working": "working", "open_waiting": "waiting", "open_no_agent": "no_agent"}
-SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "result", "todo", "working")
+SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "pull", "result", "todo", "working")
 """The situations of the open tasks, the start page's tiles (HOT-53, `agent_hub.attention.derive.SITUATIONS`); the
 summary counts them as `open_<situation>`."""
+LATER = "pull"
+"""The situation a hub of an older release does not count: its number is left out of that hub's answer."""
 ASKING = {"question": "human.question", "approval": "human.approval"}
 """Reason -> the operation type whose `operation.params` holds the question."""
 SUMMARY_KEYS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since")
@@ -211,13 +213,17 @@ def _overview(answer: dict[str, Any]) -> dict[str, int] | None:
 
 def _numbers(answer: object) -> dict[str, Any]:
     """The start page's numbers of one summary of the hub: the three of the overview, the situations (HOT-53) and
-    `open_total`, every open task (HOME-TOTALS) - shown as the hub counted them, never added up here."""
-    keys = (*OVERVIEW_KEYS, *(f"open_{name}" for name in SITUATIONS), "open_total")
-    if not isinstance(answer, dict) or not all(type(answer.get(key)) is int for key in keys):
+    `open_total`, every open task (HOME-TOTALS) - shown as the hub counted them, never added up here. `LATER` is left
+    out when the hub does not name it."""
+    if not isinstance(answer, dict):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    situations = [name for name in SITUATIONS if name != LATER or f"open_{LATER}" in answer]
+    keys = (*OVERVIEW_KEYS, *(f"open_{name}" for name in situations), "open_total")
+    if not all(type(answer.get(key)) is int for key in keys):
         raise PlatformError("hub_refused", reason="response_invalid")
     return {
         **{OVERVIEW_NAMES[key]: answer[key] for key in OVERVIEW_KEYS},
-        "situations": {name: answer[f"open_{name}"] for name in SITUATIONS},
+        "situations": {name: answer[f"open_{name}"] for name in situations},
         "open_total": answer["open_total"],
     }
 
