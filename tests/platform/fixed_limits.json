@@ -367,7 +367,6 @@
    "MAX_CHARGES": "rate"
   },
   "src/agent_guest/harness.py": {
-   "MAX_BACKTICK_RUN": "size",
    "MAX_CONTEXT_CHARS": "size",
    "MAX_PERSONAL_RULES_CHARS": "size",
    "memory_max": "resource",
@@ -465,7 +464,9 @@
   },
   "src/agent_guest/skills.py": {
    "MAX_BLOCK_CHARS": "size",
+   "MAX_DESCRIPTION": "size",
    "MAX_FILE_BYTES": "size",
+   "MAX_PATHS_BYTES": "size",
    "MAX_SET_BYTES": "size"
   },
   "src/agent_guest/transcribe.py": {
@@ -2701,7 +2702,10 @@
   },
   "src/agent_hub/automerge/rules/migrations.py": {
    "MAX_DECLARATION_BYTES": "size",
-   "MAX_SERIES": "answer"
+   "MAX_LISTED": "external",
+   "MAX_NEW": "rate",
+   "MAX_SERIES": "answer",
+   "REQUIRED_MAX": "size"
   },
   "src/agent_hub/automerge/rules/paths.py": {
    "MAX_CLASS_PATTERNS": "size"
@@ -2817,6 +2821,10 @@
   "src/agent_hub/prflow/live.py": {
    "DESCRIPTION_MAX": "external",
    "LIVE_LIMIT": "page"
+  },
+  "src/agent_hub/prflow/plan.py": {
+   "STATUS_LIMIT": "external",
+   "UNSENT_WAIT_MAX": "time"
   },
   "src/agent_hub/prflow/ready.py": {
    "CLOCK_SKEW_LIMIT": "time",
@@ -4829,6 +4837,7 @@
    "/$defs/input_list_operations/properties/limit/maximum": "page",
    "/$defs/input_list_tasks/properties/limit/maximum": "page",
    "/$defs/input_list_workgroup_operations/properties/limit/maximum": "page",
+   "/$defs/input_read_skill/properties/offset/maximum": "integer",
    "/$defs/input_workvm_browse/properties/wait_ms/maximum": "time",
    "/$defs/input_workvm_exec/properties/env/maxItems": "answer",
    "/$defs/input_workvm_exec/properties/timeout_seconds/maximum": "time",
@@ -4856,6 +4865,10 @@
    "/$defs/output_list_workgroup_operations/anyOf/0/properties/operations/maxItems": "page",
    "/$defs/output_list_workgroup_operations/anyOf/1/properties/groups/maxItems": "page",
    "/$defs/output_list_workgroups/properties/workgroups/maxItems": "answer",
+   "/$defs/output_read_skill/oneOf/0/properties/next_offset/anyOf/0/maximum": "integer",
+   "/$defs/output_read_skill/oneOf/0/properties/skills/maxItems": "answer",
+   "/$defs/output_read_skill/oneOf/1/properties/files/maxItems": "answer",
+   "/$defs/output_read_skill/oneOf/1/properties/next_offset/anyOf/0/maximum": "integer",
    "/$defs/output_workvm_browse/properties/status/anyOf/0/maximum": "integer",
    "/$defs/output_workvm_exec/properties/exit_code/anyOf/0/maximum": "integer",
    "/$defs/output_workvm_kill/properties/exit_code/anyOf/0/maximum": "integer",

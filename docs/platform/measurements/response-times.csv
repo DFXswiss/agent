@@ -475,7 +475,7 @@ GET /v1/device/notices,8.4,2026-12-26T11:12:09.921Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
-POST /v1/device/operations,1.9,2026-12-26T09:07:05.773Z,
+POST /v1/device/operations,10.5,2026-12-26T18:02:03.485Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
@@ -729,7 +729,7 @@ POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05
 
 GET /v1/me/subscriptions,4.0,2026-12-25T07:40:06.900Z,
 
-GET /v1/me/subscriptions/summary,35.2,2026-12-26T12:28:19.309Z,
+GET /v1/me/subscriptions/summary,25.9,2026-12-26T19:03:45.294Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
@@ -841,7 +841,7 @@ GET /v1/orgs/{org}/github/{owner}/entries,22.9,2026-12-26T14:14:15.407Z,
 
 GET /v1/orgs/{org}/invites,2.9,2026-12-26T11:10:38.445Z,
 
-POST /v1/orgs/{org}/invites,4.5,2026-12-26T11:10:38.441Z,
+POST /v1/orgs/{org}/invites,5.3,2026-12-26T17:04:29.428Z,
 
 POST /v1/orgs/{org}/invites/{id}/revoke,2.7,2026-12-26T09:27:04.428Z,
 
@@ -865,7 +865,7 @@ POST /v1/orgs/{org}/kas/reveal,2.9,2026-12-26T11:02:09.132Z,
 
 GET /v1/orgs/{org}/log,3.1,2026-12-26T11:03:03.448Z,
 
-POST /v1/orgs/{org}/log,31.9,2026-12-26T15:51:12.464Z,
+POST /v1/orgs/{org}/log,10.4,2026-12-26T17:04:39.591Z,
 
 GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
