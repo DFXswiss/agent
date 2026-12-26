@@ -316,6 +316,8 @@ def central_host_sql(device: str, feature: str = "%s") -> str:
         f"({feature} = ANY({device}.features)"
         f" OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = {device}.id))"
     )
+
+
 RUN_PLACED = "run.placed"
 """The runner takes part in placed runs (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776): as a source it asks the hub for
 the VM of a `test.run` with a work start of kind `run` and follows the answer `placed` (the export is sealed to the
