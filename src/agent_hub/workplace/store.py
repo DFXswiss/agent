@@ -36,7 +36,9 @@ keys the source reads from its own verified logs) and have a known class. Every 
   `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
 
 The switch gates only new placements (`admit` runs only while it is on): `report`, `cancel` and `orders` serve every
-placement that exists, so a placement made while it was on is settled after it went off.
+placement that exists, so a placement made while it was on is settled after it went off. While it is off the job
+`workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, whose VM no session can call then,
+and an unstarted one whose source fell silent: `cancelled` with the reason `switched_off`.
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
