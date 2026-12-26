@@ -17,8 +17,9 @@ work that needs a connection of its own after the commit - a write, or reads kep
 Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
 stored before the handlers run, in a transaction of their own, so no handler ever waits for a lock while the push holds
 a scope head (`agent_hub.outbox.process`, rule 2; rule 2a for a push whose handlers wait for none); then the handlers
-run in `origin_seq` order; a handler locks task rows before session rows and writes its audit rows last. The rows the items leave with `item.together` are written after
-everything else, so a push holds them only for its commit and never waits for another lock while it does. A handler
+run in `origin_seq` order; a handler locks task rows before session rows and writes its audit rows last. The rows
+the items leave with `item.together` are written after everything else, so a push holds them only for its
+commit and never waits for another lock while it does. A handler
 whose effect locks the task rows of other sessions and then takes the lock of the audit chain again - a decision of the
 model access made again (`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock
 of the audit chain already (an earlier item), and every other writer of a session takes the task row first.

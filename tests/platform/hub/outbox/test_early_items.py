@@ -1,20 +1,19 @@
-"""U-HUB-outbox-early (rule E-87, ADR-1191 sections 3 and 6): the items of a push that need none of the event phase's
-locks and share no row with another push run before it (`agent_hub.outbox.process.early_items`, rule 2), so a push
-holds the scope head of its workgroup, the org rows and the audit lock for less.
+"""U-HUB-outbox-early (rule E-87, ADR-1191 sections 3 and 6): no item of a push runs while the push holds the scope head
+of its workgroup (`agent_hub.outbox.process`, rules 2 and 2a).
 
-Held: a `metrics` item before which the push holds only events, `runtime` and `metrics` items runs before the scope
-heads are locked (`agent_hub.events.store._lock_heads`); every other item, every `runtime` item too, runs after them, in
-request order, as before. The `runtime` items of one session from two devices write the same `cost_hour` row: both run
-under the scope head, so neither push holds that row while it waits for the head, and they never deadlock. A reseal
-stops the push at its event: an early item after it is not applied (the attempt is rolled back and the push runs as
-without early items), an early item before it is kept.
+Held: a push with an item that may wait for a lock stores its events in a transaction of their own, which commits
+before the first item runs; the items then run in request order. The `runtime` items of one session from two devices
+write the same `cost_hour` row: the push that writes it in its items holds no scope head, so a push that holds the head
+and waits for the row never deadlocks with it. A reseal stops the push at its event: an item after it is not applied,
+an item before it is kept.
 
 The measurement (`timing`): two devices push the same mix into one workgroup at once - session events, `runtime`, a
 `metrics` and a `usage` item, as a runner sends them - with and without a busy Python thread in the hub's process (a
-thread that holds the interpreter about 85 % of the time). Each push's wait for the scope head (the call that locks it)
+thread that holds the interpreter about 85 % of the time). Each push's wait for the scope head (the call that takes it)
 and its hold (from the end of that call to the end of its commit) are measured on the push's thread, once with the
-early items and once with none (`early_items` answering nothing: the order of before, events first). The figures are
-printed (`pytest -s`).
+events in a transaction of their own (rule 2) and once with the heads in the last pipeline (rule 2a, how the hub runs
+this mix; that call only sends its statement, so its wait counts as hold there). The figures are printed
+(`pytest -s`).
 """
 
 from __future__ import annotations
@@ -33,11 +32,10 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.events import store
 from agent_hub.http import timing
 from agent_hub.outbox import process, routes
-from agent_hub.outbox.bodies import RawItem, RuntimeBody
-from agent_hub.outbox.process import Planned, early_items, parse_all
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import Outbox, item, sample, usage_body
 
 RUNTIME_MS = 5_000
@@ -97,8 +95,8 @@ def metrics(seq: int, outbox: Outbox, session: str, seconds: float = 0) -> Json:
 
 
 class Order:
-    """For every item the push ran (`process.run_item`): its kind, `origin_seq` and whether the push held its scope
-    heads by then (`store._lock_heads` was called)."""
+    """For every item the push ran (`process.run_item`): its kind, `origin_seq` and whether its transaction held a scope
+    head by then (`store._lock_heads` or `process.send_events` was called since the last commit)."""
 
     def __init__(self) -> None:
         self.heads = False
@@ -108,24 +106,36 @@ class Order:
 @pytest.fixture
 def order(monkeypatch: pytest.MonkeyPatch) -> Order:
     found = Order()
-    lock_heads, run_item = store._lock_heads, process.run_item
+    lock_heads, send_events, run_item = store._lock_heads, store.send_events, process.run_item
+    done = timing.statement_done
 
     def locked(*args: Any, **kwargs: Any) -> Any:
         found.heads = True
         return lock_heads(*args, **kwargs)
 
+    def sent(*args: Any, **kwargs: Any) -> Any:
+        found.heads = True
+        return send_events(*args, **kwargs)
+
     def ran(context: Any, raw: Any, parsed: Any = None) -> Any:
         found.ran.append((raw.item_kind, raw.origin_seq, found.heads))
         return run_item(context, raw, parsed)
 
+    def ended(query: Any, seconds: float, **options: Any) -> None:
+        done(query, seconds, **options)
+        if options.get("command") and timing.command_shape(query).text in {"COMMIT", "ROLLBACK"}:
+            found.heads = False
+
     monkeypatch.setattr(store, "_lock_heads", locked)
+    monkeypatch.setattr(process, "send_events", sent)
     monkeypatch.setattr(process, "run_item", ran)
+    monkeypatch.setattr(timing, "statement_done", ended)
     return found
 
 
-def test_leading_metrics_items_run_before_the_scope_heads_are_taken(outbox: Outbox, order: Order) -> None:
-    """The scope head is not taken yet while a leading `metrics` item runs; the events, the `runtime` and `usage`
-    items and a `metrics` item after another kind run under it. Develop ran every item after the event phase."""
+def test_no_item_runs_while_its_push_holds_a_scope_head(outbox: Outbox, order: Order) -> None:
+    """The events are stored and committed before the first item runs, and the items keep their order. Before, every
+    item but a leading `metrics` item ran under the scope head, also while it waited for a lock of another scope."""
     _task, session = outbox.session()
     runtime = Runtime(outbox)
     mac = runtime(7, session, vm_id="mac-0000e001", vm_kind="mac", size="mac")
@@ -141,16 +151,8 @@ def test_leading_metrics_items_run_before_the_scope_heads_are_taken(outbox: Outb
         metrics(8, outbox, session, 1),
     ]
     assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
-    assert order.ran == [
-        ("metrics", 4, False),
-        ("runtime", 1, True),
-        ("event", 2, True),
-        ("runtime", 3, True),
-        ("usage", 5, True),
-        ("event", 6, True),
-        ("runtime", 7, True),
-        ("metrics", 8, True),  # after the `usage` item: it keeps its place
-    ]
+    kinds = ("runtime", "event", "runtime", "metrics", "usage", "event", "runtime", "metrics")
+    assert order.ran == [(kind, seq, False) for seq, kind in enumerate(kinds, start=1)]
     assert held(outbox, session) == 3 * RUNTIME_MS
     assert [row[0] for row in outbox.receipts()] == list(range(1, 9))
     rows = outbox.desk.rows(
@@ -162,21 +164,17 @@ def test_leading_metrics_items_run_before_the_scope_heads_are_taken(outbox: Outb
 def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     outbox: Outbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One session's `runtime` items from two devices write the same `cost_hour` row (its key names no device). Device
-    B holds the workgroup's scope head and writes the row with a Mac item after its event phase; device A pushes a
-    `runtime` item of the same session and an event. When A's item ran before the event phase (6fadbabd), A held the
-    row while it waited for B's head, and B waited for A's row: a deadlock that PostgreSQL broke by aborting one push.
-    Now A's item runs under the head as well, so A waits for B's commit before it writes anything and nothing
-    deadlocks."""
+    """One session's `runtime` items from two devices write the same `cost_hour` row (its key names no device). Device B
+    wrote the row with a Mac item, in the transaction of its items, and has not committed; device A takes the
+    workgroup's scope head with its event and waits for B's row behind it (rule 2a). B needs no scope head any more -
+    its event is stored and committed - so A goes on with B's commit. When a push wrote such a row before it waited for
+    the head (6fadbabd), the two waited for each other."""
     _task, session = outbox.session()
     other = outbox.scene.other_device
     runtime = Runtime(outbox)
     deadlocks: list[str] = []
-    phased: set[str] = set()
-    ran: list[tuple[str, str, bool]] = []
-    written = _written_behind_the_heads(monkeypatch, phased, outbox.device.id)
     holding, release = threading.Event(), threading.Event()
-    original, store_events, run_item = process.process, process.store_events, process.run_item
+    original, write_together = process.process, process._write_together
 
     def counted(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
         try:
@@ -185,22 +183,16 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
             deadlocks.append(str(device))
             raise
 
-    def in_order(context: Any, raw: Any, parsed: Any = None) -> Any:
-        # each device pushes once: whether its push's event phase (and with it the scope head) came before the item
-        ran.append((str(context.device), raw.item_kind, str(context.device) in phased))
-        return run_item(context, raw, parsed)
-
-    def heads_held(push: Any, new: Any, parsed: Any) -> Any:
-        phase = store_events(push, new, parsed)
-        phased.add(str(push.device))
+    def written(push: Any) -> None:
+        write_together(push)
         if str(push.device) == other.id and not holding.is_set():
-            holding.set()  # B holds the scope head until its commit
+            with push.connection.pipeline():
+                pass  # the end of the block waits for the rows sent so far: B holds them now
+            holding.set()
             assert release.wait(30)
-        return phase
 
     monkeypatch.setattr(routes, "process", counted)
-    monkeypatch.setattr(process, "store_events", heads_held)
-    monkeypatch.setattr(process, "run_item", in_order)
+    monkeypatch.setattr(process, "_write_together", written)
     outbox.hub.clock.advance(0.3)  # the pacer's refill for one push of each device
     mac = runtime(2, session, vm_id="mac-0000e201", vm_kind="mac", size="mac")
     items = {
@@ -215,81 +207,23 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
 
     pushes = {name: threading.Thread(target=push, args=(name,)) for name in items}
     pushes["b"].start()
-    assert holding.wait(30)
-    pushes["a"].start()
-    _until_a_lock_wait(outbox)
-    release.set()
+    try:
+        assert holding.wait(30)
+        pushes["a"].start()
+        until_waiting(outbox.hub.pool, what="device A (for the row of device B)")
+    finally:
+        release.set()
     for thread in pushes.values():
         thread.join(60)
     assert deadlocks == []
-    # B's Mac item, whose chain writes, ran after its push's event phase; A's item writes nothing itself, and the
-    # rows of both were written under the scope head: neither push holds a `cost_hour` row of the session while it
-    # waits for the scope head, so no cycle can form
-    runtime_items = [(device, after) for device, kind, after in ran if kind == "runtime"]
-    assert sorted(runtime_items) == sorted([(outbox.device.id, False), (other.id, True)])
-    assert sorted(written) == sorted([(outbox.device.id, True), (other.id, True)])
     for name in ("a", "b"):
         assert answers[name].status_code == 200, answers[name].text
         assert {result["status"] for result in answers[name].json()["results"]} == {"ok"}
     assert held(outbox, session) == 2 * RUNTIME_MS
 
 
-def _written_behind_the_heads(monkeypatch: pytest.MonkeyPatch, phased: set[str], last: str) -> list[tuple[str, bool]]:
-    """The devices whose pushes wrote their common rows, each with whether its scope head was taken before; the device
-    `last` takes its heads with the first statement of its last pipeline and is added to `phased` there."""
-    found: list[tuple[str, bool]] = []
-    send_events, write_together = store.send_events, process._write_together
-
-    def heads_sent(connection: Any, ready: Any, *, now: Any) -> Any:
-        phased.add(last)
-        return send_events(connection, ready, now=now)
-
-    def rows_written(push: Any) -> None:
-        found.append((str(push.device), str(push.device) in phased))
-        write_together(push)
-
-    monkeypatch.setattr(process, "send_events", heads_sent)
-    monkeypatch.setattr(process, "_write_together", rows_written)
-    return found
-
-
-def _until_a_lock_wait(outbox: Outbox) -> None:
-    """Until a backend of the hub waits for a lock (device A behind device B), at most 5 s."""
-    until = time.perf_counter() + 5
-    query = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
-    while time.perf_counter() < until and int(outbox.desk.rows(query)[0][0]) == 0:
-        time.sleep(0.02)
-
-
-def _planned(*items: Json) -> list[Planned]:
-    return [Planned(RawItem.model_validate(raw), b"", resend=False) for raw in items]
-
-
-def test_the_early_items_of_a_push() -> None:
-    session, end = new_id(), "2026-12-24T12:00:00.000Z"
-    body = {"samples": [sample("session", session, end)]}
-    new = _planned(
-        item(1, "metrics", body),
-        item(2, "event", {"event": {}}),
-        item(3, "runtime", runtime_body(session, 10, end=end)),
-        item(4, "runtime", runtime_body(session, 10, end=end, vm_id="mac-0000e002", vm_kind="mac", size="mac")),
-        item(5, "metrics", body),
-        item(6, "metrics", {"samples": "none"}),  # its body does not parse: refused in its place
-        item(7, "metrics", body),
-        item(8, "usage", usage_body(session)),
-        item(9, "runtime", runtime_body(session, 10, end=end)),
-        item(10, "metrics", body),
-    )
-    parsed = parse_all([entry.item for entry in new])
-    assert isinstance(parsed[3], RuntimeBody)
-    assert isinstance(parsed[4], RuntimeBody)
-    # no `runtime` item, of any device or VM: its rows are shared with the late `runtime` items of other devices
-    assert [entry.origin_seq for entry in early_items(new, parsed)] == [1, 5, 7]
-
-
-def test_a_reseal_before_an_early_item_applies_nothing_after_it(outbox: Outbox) -> None:
-    """The `metrics` item after the resealed event ran before the event phase: the attempt is rolled back, and the
-    push stores what comes before the reseal, as without early items."""
+def test_a_reseal_before_an_item_applies_nothing_after_it(outbox: Outbox) -> None:
+    """The push stores what comes before the reseal, and nothing of the items behind the resealed event."""
     _task, session = outbox.session()
     runtime = Runtime(outbox)
     stale = outbox.output(2, session, epoch=3)
@@ -313,14 +247,14 @@ def test_a_reseal_before_an_early_item_applies_nothing_after_it(outbox: Outbox) 
     assert scope_seqs == [(1,)]
 
 
-def test_a_reseal_after_the_early_items_keeps_them(outbox: Outbox, order: Order) -> None:
+def test_a_reseal_keeps_the_items_before_it(outbox: Outbox, order: Order) -> None:
     _task, session = outbox.session()
     stale = outbox.output(3, session, epoch=3)
     body = outbox.ok(metrics(1, outbox, session), outbox.output(2, session), stale, outbox.usage(4, session))
     assert body["acked_through"] == 2
     assert [result["status"] for result in body["results"]] == ["ok", "ok", "reseal"]
     assert latest(outbox, session) == 1
-    assert order.ran[0] == ("metrics", 1, False)
+    assert order.ran[-2:] == [("metrics", 1, False), ("event", 2, False)]
 
 
 # --- measurement ---
@@ -365,10 +299,13 @@ class Holds:
 @pytest.fixture
 def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
     found = Holds()
-    lock_heads, done = store._lock_heads, timing.statement_done
+    lock_heads, send_events, done = store._lock_heads, store.send_events, timing.statement_done
 
     def measured_lock(*args: Any, **kwargs: Any) -> Any:
         return found.lock(lambda: lock_heads(*args, **kwargs))
+
+    def measured_send(*args: Any, **kwargs: Any) -> Any:
+        return found.lock(lambda: send_events(*args, **kwargs))
 
     def measured_done(query: Any, seconds: float, **kwargs: Any) -> None:
         done(query, seconds, **kwargs)
@@ -376,6 +313,7 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
             found.committed()
 
     monkeypatch.setattr(store, "_lock_heads", measured_lock)
+    monkeypatch.setattr(process, "send_events", measured_send)
     monkeypatch.setattr(timing, "statement_done", measured_done)
     return found
 
@@ -479,11 +417,10 @@ def test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix(
     measured: dict[tuple[bool, str], int] = {}
     lines: list[str] = []
     for loaded in (False, True):
-        for mode in ("events_first", "early"):
+        for mode in ("apart", "last"):
             with monkeypatch.context() as patch:
-                patch.setattr(process, "takes_heads_last", lambda *_args: False)  # rule 2, not 2a
-                if mode == "events_first":
-                    patch.setattr(process, "early_items", lambda *_args: [])
+                if mode == "apart":
+                    patch.setattr(process, "takes_heads_last", lambda *_args: False)  # rule 2, not 2a
                 busy(loaded)
                 holds.clear()
                 try:
@@ -494,7 +431,7 @@ def test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix(
                     busy(False)
             measured[(loaded, mode)] = len(holds.holds)
             lines.append(
-                f"early-items gil_busy={loaded} mode={mode} pushes={len(holds.holds)}"
+                f"scope-head gil_busy={loaded} mode={mode} pushes={len(holds.holds)}"
                 f" hold_ms {_figures(holds.holds)} take_heads_ms {_figures(holds.waits)}"
                 f" take_heads_to_commit_ms {_figures(holds.spans)}"
             )
