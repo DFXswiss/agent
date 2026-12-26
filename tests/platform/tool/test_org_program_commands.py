@@ -245,6 +245,28 @@ def test_a_move_refused_by_a_stored_address_names_the_reason(routes: Routes, sid
     assert (refused.value.fields["reason"], refused.value.fields.get("address_fallback")) == ("same_account", reason)
 
 
+@pytest.mark.parametrize("side", ["earlier", "later", "both", "logged_out", "none"])
+def test_the_list_names_the_reason_when_a_stored_address_decided_the_comparison(routes: Routes, side: str) -> None:
+    """Review 1 of #3011: `same_account_as` of an entry carries the reason of either login's stored address; the login
+    of the earlier row that decided it is named by its own entry as before."""
+    stored, read = _kept("seat@example.com"), _body("Seat@example.com")
+    logged_out: Json = {"relogin": "logged_out", "email": "seat@example.com"}
+    bodies = {"earlier": (stored, read), "later": (read, stored), "both": (stored, stored), "none": (read, read)}
+    first, second = bodies.get(side, (logged_out, read))
+    earlier = routes.hold(first, primary=True)  # the primary one is listed first
+    later = routes.hold(second)
+    other = routes.hold(_body("other@example.com"))
+    found = routes.account
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    reason = "token_unreadable" if side in ("earlier", "later", "both") else None
+    assert (listed[later]["same_account_as"], listed[later].get("address_fallback")) == (earlier, reason)
+    assert ("address_fallback" in listed[later]) == (reason is not None)
+    own = "token_unreadable" if side in ("earlier", "both") else None
+    assert ("same_account_as" in listed[earlier], listed[earlier].get("address_fallback")) == (False, own)
+    assert not {"same_account_as", "address_fallback"} & set(listed[other])
+    assert "pasted-token" not in json.dumps(listed)
+
+
 def test_a_logout_that_keeps_a_stored_address_names_the_reason(routes: Routes) -> None:
     found = routes.account
     kept, named = routes.hold(_kept("kept@example.com")), routes.hold(_body("seat@example.com"))

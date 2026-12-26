@@ -1092,6 +1092,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `session show|stop|interrupt|terminal|workvm --session`
   - Effect: a session with transitions, usage, VM and children, its runtime and whether the hub reaches its device, a stop or interrupt that has not taken effect in time with its reason (`undelivered_control`, CONTROL-DELIVERY), why it runs on its subscription (`subscriptions.decision`, ADR-818 §8:
     the hub's newest decision - the chosen subscription named as `subscriptions list` names it, its figure "net free" as `subscriptions summary` writes it, the other candidates with their figure or the reason they were excluded, and `text`, the line of the session's page;
+    the chosen subscription and each candidate carry `address_fallback` beside `title` as the rows of `subscriptions summary` do, and `text` puts `[address_fallback: token_unreadable]` behind such a name, the one addition to the page's line;
     nothing is computed in the tool), its model binding (`binding`: the provider family `claude` or `openrouter` and the model it runs for its whole lifetime, with a sentence; null while it is not bound; ADR-791), the Claude subscriptions that served it (`subscriptions`: each named as the user may read it, `now` the one in use or `none` with the access, `unattributed_tokens`;
     ADR-103 §5), its control, the terminal output as text, and its work VM (KOR-29, ADR-059: state, size, runtime of the session and the task, runs)
 - Command: `whiteboard list|history|add|edit|delete`

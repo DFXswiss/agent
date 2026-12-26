@@ -258,10 +258,9 @@ def naming_of(found: dict[str, Any]) -> dict[str, Any]:
 
 
 def _line_name(part: dict[str, Any]) -> str:
-    """The name of a subscription inside a line, with the reason of a stored address behind it: a line has no field for
-    it, and `subscriptions list` gives the lines alone."""
-    fallback = part.get("address_fallback")
-    return str(part["name"]) if fallback is None else f"{part['name']} [address_fallback: {fallback}]"
+    """The name of a subscription inside a line, with the reason of a stored address behind it
+    (`subaddresses.fallback_mark`): `subscriptions list` gives the lines alone."""
+    return subaddresses.fallback_mark(str(part["name"]), part.get("address_fallback"))
 
 
 def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:

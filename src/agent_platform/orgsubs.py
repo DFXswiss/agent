@@ -594,7 +594,8 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
     (`opened_org_record`), titled by its address by the one naming rule (`subaddresses.program_title`), with its name
     and note, and `primary`, `state` and `need` as the hub names them (none from an older hub), never a secret. One that
     does not verify or open names why (`unverifiable` and its title) and no status; a login of the account of an
-    earlier row names that row (`same_account_as`: both share one quota)."""
+    earlier row names that row (`same_account_as`: both share one quota), with `address_fallback` when the stored
+    address of either login decided it (`Login`)."""
     rows = _program_rows(answer)
     if not rows:
         return []
@@ -622,9 +623,9 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
             email = subaddresses.program_address(body)
             entry.update({name: body[name] for name in ("name", "note") if name in body})
             body.clear()
-            same = next((found for found, other in accounts if _same_account(ours, other)), None)
+            same = next(((found, other) for found, other in accounts if _same_account(ours, other)), None)
             if same is not None:
-                entry["same_account_as"] = same
+                entry.update(same_account_as=same[0], **subaddresses.fallback_field(ours[2] or same[1][2]))
             accounts.append((record_id, ours))
             entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
             entry.update(subaddresses.program_title((record_id, email, ours[2]), record_id))
