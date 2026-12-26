@@ -368,7 +368,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
   - Right: user (every repository: org:member)
 - Route: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored`
-  - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub, filtered by repository, state and branch (§5.6c, ADR-796)
+  - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub while scrolling, filtered by repository, state and branch (§5.6c, ADR-796)
   - Right: user (every repository: org:member)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
@@ -3765,6 +3765,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The page computes no figure; a figure the hub has no data for is a dash, never 0; one line below the figures says for how many repositories the pull requests, test runs or endpoints are not up to date.
 - Rights: an owner without a repository the user may see and one of an organization the user is no member of show the same sentence, without a name or a number.
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
+  Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
 - Ignored test runs and endpoints: at most eight of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
   The expiry is the local date itself (`10.1.2027`, in English `1/10/2027`; `shortDate`) and beside it the time left ("in 2 Wochen", "in 2 wk."), here and in the lists.
@@ -3773,7 +3774,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   Each of these counts is a link, also in its colour, to exactly the rows of this repository and this list it counts, for example its ignored test runs (`/github/:owner/tests?state=ignored&repo=<name>`).
   What holds a release stands in plain words (`holds.tsx`), each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
-- Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page with "Load more".
+- Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
+  They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
+  A live frame reads as many rows again as are shown.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
   Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.all`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
@@ -3781,7 +3784,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
 - Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
-- Test IDs of the lists: `github-owner.entries` (`.back`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`), `github-owner.entry` (`data-state`).
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`), `github-owner.entry` (`data-state`).
 
 ## 6. Whiteboards and notifications
 

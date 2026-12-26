@@ -43,6 +43,8 @@ Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
 11. The page writes the date an ignored row expires itself, beside the time left, on the overview and in the lists.
     The overview shows the eight ignored rows that expire first, two fewer than the answer holds, so that it keeps the height of a landing page (criterion C2 of 06-web.md section 12.3c).
     Each count of a repository's card links to exactly the rows of this repository and this list it counts, the ignored ones as every other.
+12. The page shows seven figures and one card per maintained repository, as the owner approved the design on 2026-12-25; this is an exception to the six figures and, with several repositories, to the height of a landing page (criteria C14 and C2).
+13. The lists behind the figures bring their next rows while scrolling, without a control, as every new list page does.
 
 ## Consequences
 

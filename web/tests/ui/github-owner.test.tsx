@@ -30,6 +30,9 @@ async function world(answer?: Json) {
   return t;
 }
 
+/** The Tab key reaches the end of the list (jsdom has no `IntersectionObserver`). */
+const toEnd = () => act(() => screen.getByTestId('github-owner.entries.rows.older').focus());
+
 const rows = (t: TaskWorld) => `GET /v1/orgs/${t.org}/github/invented/entries`;
 
 describe('the overview', () => {
@@ -292,7 +295,9 @@ describe('the lists', () => {
     expect(await screen.findByTestId('github-owner.entries.total')).toHaveTextContent('2 entries on develop');
     expect(t.client.of(rows(t))[0]!.target).toContain('list=test-results&state=red&repo=one');
     expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('first');
-    fireEvent.click(screen.getByRole('button', { name: /more/i }));
+    // no control brings the next page: the end of the list does, also for the Tab key
+    expect(screen.queryByRole('button', { name: /more/i })).toBeNull();
+    toEnd();
     await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
     // the whole list is there: it names its number itself, and the page does not say it a second time
     expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
@@ -310,10 +315,46 @@ describe('the lists', () => {
     t.client.on(rows(t), () => held);
     act(() => t.store.update('repos', (state) => ({ ...state, changes: { ...state.changes, [t.org]: 1 } })));
     await waitFor(() => expect(t.client.of(rows(t))).toHaveLength(2));
-    fireEvent.click(screen.getByRole('button', { name: /more/i }));
+    toEnd();
     await act(async () => answer(entries({ total: 1, entries: [entry({ entry: 'new' })] })));
     await waitFor(() => expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('new'));
     expect(t.client.of(rows(t)).filter((call) => call.target.includes('after='))).toHaveLength(0);
+  });
+
+  it('keeps the rows when the next page cannot be read, and reads it again on request only', async () => {
+    const t = await world();
+    let fails = true;
+    t.client.on(rows(t), (_body, target) => {
+      if (!target.includes('after=')) return entries({ total: 2, next: 100, entries: [entry({ entry: 'first' })] });
+      if (fails) throw new HubError('unavailable', 503);
+      return entries({ total: 2, entries: [entry({ entry: 'second' })] });
+    });
+    mount(t, SCREEN, `${PATH}/tests`);
+    await screen.findByTestId('github-owner.entry');
+    toEnd();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The next entries could not be loaded.');
+    expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('first');
+    expect(t.client.of(rows(t))).toHaveLength(2);
+    fails = false;
+    fireEvent.click(screen.getByTestId('github-owner.entries.rows.retry'));
+    await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('reads as many rows again on a live frame as are shown, and shows a row that moved between two pages once', async () => {
+    const t = await world();
+    t.client.on(rows(t), (_body, target) =>
+      target.includes('after=')
+        ? entries({ total: 2, entries: [entry({ entry: 'first' }), entry({ entry: 'second' })] })
+        : entries({ total: 2, next: 100, entries: [entry({ entry: 'first' })] }),
+    );
+    mount(t, SCREEN, `${PATH}/tests`);
+    await screen.findByTestId('github-owner.entry');
+    toEnd();
+    await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
+    act(() => t.store.update('repos', (state) => ({ ...state, changes: { ...state.changes, [t.org]: 1 } })));
+    await waitFor(() => expect(t.client.of(rows(t))).toHaveLength(4));
+    expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2);
   });
 
   it('names the repositories whose list is absent or not up to date', async () => {

@@ -41,7 +41,17 @@ type Status =
       readonly page: EntryPage;
       readonly entries: readonly Entry[];
       readonly more: boolean;
+      /** The read of the next page failed. */
+      readonly failed: boolean;
     };
+
+const rowKey = (entry: Entry) => `${entry.repo} ${entry.list} ${entry.entry}`;
+
+/** The rows of a further page after the ones shown; a row that moved between two pages stands once. */
+function append(shown: readonly Entry[], next: readonly Entry[]): readonly Entry[] {
+  const known = new Set(shown.map(rowKey));
+  return [...shown, ...next.filter((entry) => !known.has(rowKey(entry)))];
+}
 
 const STATE_TONE: Readonly<Record<Entry['state'], Tone>> = {
   red: 'bad',
@@ -86,11 +96,18 @@ function EntryLine({ item }: RowProps<Item>) {
   );
 }
 
-/** The first page in the first of `orgs` that maintains a repository of `owner`, null when none does. */
-async function first(context: TasksContext, orgs: readonly string[], owner: string, query: EntryQuery) {
+/** The first `depth` rows (at least one page) in the first of `orgs` that maintains a repository of `owner`, null when
+ *  none does. */
+async function first(context: TasksContext, orgs: readonly string[], owner: string, query: EntryQuery, depth: number) {
   for (const org of orgs) {
     try {
-      return { org, page: await loadEntries(context, org, owner, query) };
+      let page = await loadEntries(context, org, owner, query);
+      let { entries } = page;
+      while (page.next !== null && entries.length < depth) {
+        page = await loadEntries(context, org, owner, { ...query, after: page.next });
+        entries = append(entries, page.entries);
+      }
+      return { org, page, entries };
     } catch (error) {
       if (sendErrorCode(error) !== 'not_found') throw error;
     }
@@ -98,8 +115,8 @@ async function first(context: TasksContext, orgs: readonly string[], owner: stri
   return null;
 }
 
-/** The rows of `query`, read again on a live frame, and the pages after them on request. An answer of a query the page
- *  left is dropped. */
+/** The rows of `query`, and the pages after them as the reader scrolls. A live frame reads as many rows again as are
+ *  shown, so nobody is thrown back to the first page. An answer of a query the page left is dropped. */
 function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
@@ -108,41 +125,45 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   // the read whose first page the rows shown come from: while a newer one is on its way, the rows and their cursor are
   // of the old filter or an older frame, and no further page is read for them
   const listed = useRef(0);
+  /** How many rows of which query are shown. */
+  const range = useRef({ of: '', rows: 0 });
   const { list, repo, branch, state } = query;
+  const of = JSON.stringify([owner, orgs, list, repo, branch, state]);
   useEffect(() => {
     if (orgs === null) return;
     const mine = (generation.current += 1);
-    first(app.tasks, orgs === '' ? [] : orgs.split(' '), owner, { list, repo, branch, state }).then(
+    const depth = range.current.of === of ? range.current.rows : 0;
+    first(app.tasks, orgs === '' ? [] : orgs.split(' '), owner, { list, repo, branch, state }, depth).then(
       (found) => {
         if (generation.current !== mine) return;
         listed.current = mine;
-        setStatus(
-          found === null
-            ? { kind: 'none' }
-            : { kind: 'ready', org: found.org, page: found.page, entries: found.page.entries, more: false },
-        );
+        range.current = { of, rows: found?.entries.length ?? 0 };
+        setStatus(found === null ? { kind: 'none' } : { kind: 'ready', ...found, more: false, failed: false });
       },
       (error: unknown) => {
         if (generation.current === mine) setStatus({ kind: 'error', code: sendErrorCode(error) });
       },
     );
-  }, [app, owner, orgs, list, repo, branch, state, changes]);
+  }, [app, owner, orgs, list, repo, branch, state, of, changes]);
   const loadMore = useCallback(() => {
     if (status.kind !== 'ready' || status.more || status.page.next === null) return;
     if (listed.current !== generation.current) return;
     const mine = generation.current;
     const { org, page, entries } = status;
-    setStatus({ ...status, more: true });
+    setStatus({ ...status, more: true, failed: false });
     loadEntries(app.tasks, org, owner, { list, repo, branch, state, after: page.next! }).then(
       (next) => {
         if (generation.current !== mine) return;
-        setStatus({ kind: 'ready', org, page: next, entries: [...entries, ...next.entries], more: false });
+        const all = append(entries, next.entries);
+        range.current = { of, rows: all.length };
+        setStatus({ kind: 'ready', org, page: next, entries: all, more: false, failed: false });
       },
-      (error: unknown) => {
-        if (generation.current === mine) setStatus({ kind: 'error', code: sendErrorCode(error) });
+      () => {
+        // the rows stay, and the list says it at its end
+        if (generation.current === mine) setStatus({ ...status, more: false, failed: true });
       },
     );
-  }, [app, owner, list, repo, branch, state, status]);
+  }, [app, owner, list, repo, branch, state, of, status]);
   return { status, loadMore };
 }
 
@@ -244,7 +265,7 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
       back={{ to: ownerPath(owner), label: t('github-owner.entries.back', { owner }) }}
       listId="github-owner.entries"
       items={items}
-      getKey={(item) => `${item.repo} ${item.list} ${item.entry}`}
+      getKey={rowKey}
       Row={EntryLine}
       filters={filters}
       // the hub filtered already: the address is the query of the read
@@ -253,6 +274,8 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
       hasMore={ready !== null && ready.page.next !== null}
       loading={ready !== null && ready.more}
       onLoadMore={loadMore}
+      failed={ready !== null && ready.failed}
+      byScroll
       intro={ready !== null && <Intro page={ready.page} />}
       empty={
         status.kind === 'error' ? (
