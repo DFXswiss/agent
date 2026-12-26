@@ -587,6 +587,32 @@ describe('reading position', () => {
     }
   });
 
+  it('leaves a reader at the start of a newest-first list there, whatever comes in, and holds the row of one below', () => {
+    // rows 10 px high; the list begins at the top of the window, then 15 px above it
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    let start = 0;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const top = [...this.parentElement!.children].indexOf(this) * 10 + start;
+      return { top, bottom: top + 10 } as DOMRect;
+    };
+    const scrollBy = vi.fn();
+    window.scrollBy = scrollBy;
+    try {
+      const view = mount({ items: newestFirst(4) });
+      // a burst larger than the window: the reader sees the newest rows and is not carried to the oldest ones
+      view.update({ items: newestFirst(6) });
+      view.update({ items: newestFirst(9) });
+      expect(texts()).toEqual(['t8', 't7', 't6', 't5', 't4', 't3']);
+      expect(scrollBy).not.toHaveBeenCalled();
+      // scrolled down: the second row is the first in view (t7, from -5 to 5)
+      start = -15;
+      view.update({ items: newestFirst(10) });
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 10);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
   it('never drops a row in or near the visible part: the window grows, and is small again after a jump', () => {
     const original = HTMLElement.prototype.getBoundingClientRect;
     let top = 0;

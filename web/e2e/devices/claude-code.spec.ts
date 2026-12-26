@@ -196,8 +196,9 @@ test('opens at the newest line, follows it, stays put when scrolled up, and olde
   let kept = await firstVisibleRow(page);
   for (let step = 0; step < 12 && (await loaded()) === total; step += 1) {
     const start = await firstShown();
+    // near the start (`NEAR_END_MARGIN`: within half the height of the box), but not at it
     await protocol.evaluate((box) => {
-      box.scrollTop = 300;
+      box.scrollTop = Math.round(box.clientHeight / 4);
     });
     kept = await firstVisibleRow(page);
     await expect.poll(async () => (await loaded()) > total || (await firstShown()) !== start).toBe(true);

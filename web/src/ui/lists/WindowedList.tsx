@@ -20,7 +20,8 @@
 //   once they are there, or to the last row when it was the end of the list. The next Tab leaves the list.
 // - "Jump to the newest" stands at the newest end while newer rows are hidden and stays in view.
 // - The reading position is kept by correcting the scroll offset when rows are added or dropped above the first row in
-//   view (no reliance on `overflow-anchor`, which Safari before 27 lacks).
+//   view (no reliance on `overflow-anchor`, which Safari before 27 lacks). A reader at the start of a newest-first list
+//   stays at its start instead, so live inflow never carries the reader away from the newest rows.
 // - Rows carry `aria-setsize`/`aria-posinset` of the whole list; a polite live region says that a page is read and
 //   which rows are shown after a move, never on live inflow.
 import '../../core/i18n/lazy/lists';
@@ -147,6 +148,8 @@ interface KeeperProps {
   readonly list: RefObject<HTMLElement | null>;
   /** Keys of the rows shown after this update. */
   readonly shown: readonly string[];
+  /** The newest row is the first one and the window follows it. */
+  readonly follows: boolean;
   readonly children: ReactNode;
 }
 
@@ -163,6 +166,10 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  * else of the first row that stays; after the change it scrolls by the distance that row moved. The row in view counts,
  * not the first row of the list: rows may come in below a row above the view (older lines of a session load below its
  * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves.
+ *
+ * A reader at the start of a newest-first list (its newest row begins in or below the view) stays there: held at the
+ * row in view, live inflow would carry the reader down to the oldest row shown, where the window moves on to older rows
+ * and drops the newest ones.
  */
 class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
@@ -172,7 +179,11 @@ class ScrollKeeper extends Component<KeeperProps> {
     const parent = scrollParent(list);
     const edge = parent === window ? 0 : (parent as Element).getBoundingClientRect().top;
     let first: Snapshot | null = null;
-    for (const row of list.querySelectorAll<HTMLElement>('[data-key]')) {
+    const rows = [...list.querySelectorAll<HTMLElement>('[data-key]')];
+    // a window of its own may hold no row with a key
+    const atStart = rows.slice(0, 1).some((row) => row.getBoundingClientRect().top >= edge);
+    if (atStart && previous.follows && this.props.follows) return null;
+    for (const row of rows) {
       if (!stays.has(row.dataset.key!)) continue;
       const box = row.getBoundingClientRect();
       if (box.bottom > edge) return { row, top: box.top };
@@ -506,7 +517,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       {n === 0 ? (
         (props.empty ?? null)
       ) : (
-        <ScrollKeeper list={list} shown={shownKeys}>
+        <ScrollKeeper list={list} shown={shownKeys} follows={newest === 'start' && settled.mode === 'follow'}>
           <List
             ref={list}
             className={props.className}
