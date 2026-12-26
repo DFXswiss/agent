@@ -131,8 +131,12 @@ registration runs in one transaction:
      names at most one record, its kind's decision is made once and refused after the dedupe slot, and its outcome is
      kept in the audit detail under the record's field, which a repetition answers;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
-     main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
-     `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
+     main session may turn to a person or book its task as done: `human.question` / `human.approval` /
+     `person.request` / `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3,
+     HOT-53);
+   - H4a no session asks a question (ADR-2911): `human.question` and `human.approval` of a main session are `rejected`
+     (`question_needs_reason`, a code every published runner knows), with or without a reason and whatever the switch
+     `work_through`; what only a person can do is an open step, a `person.request`;
    - H5/H6 with a dedupe slot: a held slot makes the operation a `duplicate` of its holder, otherwise the operation
      takes the slot for the type's window (`agent_hub.operations.dedupe`); without a slot it is accepted directly.
    - Routing (rule E-62, ADR-538 section 4b point 1, `limits.api` 6; `agent_hub.central.store.route_operation`): an
@@ -298,6 +302,8 @@ from agent_hub.operations.types import (
     MAIN_ONLY,
     OPERATION_TYPES,
     PERSON_REQUEST,
+    QUESTION_REFUSED,
+    QUESTIONS,
     SUBAGENT_REQUEST,
     TASK_CAPTURE,
     window,
@@ -1005,12 +1011,16 @@ def _refusal(
 
 
 def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
-    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
+    """H4a: a question (`human.question`, `human.approval`) is `rejected` `question_needs_reason`, whatever its reason
+    and whatever the switch `work_through` (ADR-2911), and so is, `params_invalid`, a `person.request` without its
+    request or for nobody it may reach (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
     `agent_hub.tasks.repairs.refusal`."""
+    if request.type in QUESTIONS:
+        return "rejected", QUESTION_REFUSED
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
@@ -1021,7 +1031,7 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
         return repairs.refusal(connection, request.task_capture, task)
     if request.type != PERSON_REQUEST:
         return None
-    refused = requests.refusal(connection, request.person_request, task, _asker(task))
+    refused = requests.refusal(connection, request.person_request, task)
     return None if refused is None else ("rejected", refused)
 
 

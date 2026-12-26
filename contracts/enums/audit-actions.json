@@ -878,6 +878,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.open_steps",
+      "group": "read"
+    },
+    {
       "action": "read.me.tasks.counts",
       "group": "read"
     },

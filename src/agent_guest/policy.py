@@ -6,17 +6,13 @@ Rules in this order; the first match decides (rule numbers as in 05 section 5.3,
 1. ``mcp__platform__<tool>`` with ``<tool>`` in the tool list of 03-api.md section 8.1 -> allow; also
    ``mcp__orchestrator__search`` and ``mcp__orchestrator__run``, the agent tool's server of the main orchestrator's
    session (05-runner.md section 17.5; only that session has the server, ``/mcp-orchestrator`` refuses every other)
-1a. ``AskUserQuestion`` of a main session whose question could be built (``ask``) -> deny ``question_passed``
-   (journaled as rule 1); the caller requests the operation ``human.question`` with ``question_text(tool_input)``
-   before it answers (KOR-39, ADR-076 section 3). A subagent's call, or one without any question text, falls
-   through to rule 2; so does the call of a main session whose start held the hub's question rule (``agent_guest.
-   questions``, ADR-2194): the caller passes ``ask`` false and denies it with ``question_needs_reason`` (rule 2), and
-   nobody is asked
 1b. ``WebSearch`` of a session whose model access offers Claude Code's own web search (``web_search``: access
    ``api_key`` or ``subscription``, 13-work-vm.md section 13.7) -> allow (journaled as rule 1); for the platform
    access it falls through to rule 2. The search runs at the model provider, not in the sandbox; ``WebFetch`` stays
    denied
-2. a tool other than ``Read``, ``Glob``, ``Grep``, ``Edit``, ``Write`` -> deny ``tool_forbidden``
+2. a tool other than ``Read``, ``Glob``, ``Grep``, ``Edit``, ``Write`` -> deny ``tool_forbidden``; ``AskUserQuestion``
+   of a main session (``main``) -> deny ``question_needs_reason``: a session asks no question, and nobody is asked
+   (``agent_guest.questions``, ADR-2911)
 3. ``Glob.pattern`` / ``Grep.glob`` that starts with ``/`` or ``~``, has a ``..`` segment or a NUL -> deny
    ``pattern_outside_workspace``; brace alternatives (``{/etc,x}``, ``{..,x}``) and backslash escapes (``\\.\\.``)
    count as well
@@ -124,7 +120,6 @@ WEB_SEARCH_TOOL = "WebSearch"
 WEB_SEARCH_ACCESS = frozenset({"api_key", "subscription"})
 WRITE_TOOLS = frozenset({"Edit", "Write"})
 ASK_TOOL = "AskUserQuestion"
-QUESTION_MAX = 4000
 PATH_KEYS = ("file_path", "path")
 PATTERN_KEYS = {"Glob": "pattern", "Grep": "glob"}
 MAX_SYMLINKS = 40
@@ -155,10 +150,6 @@ TOOL_FORBIDDEN = (
     "(mcp__platform__request_operation)."
 )
 REASONS: dict[str, str] = {
-    "question_passed": (
-        "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as "
-        "your next prompt."
-    ),
     "question_needs_reason": questions.ASK_REFUSED,
     "tool_forbidden_unnamed": (
         "This tool is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools "
@@ -188,38 +179,6 @@ def deny_reason(reason_id: str, tool_name: str = "") -> str:
             return TOOL_FORBIDDEN.format(name=tool_name)
         return REASONS["tool_forbidden_unnamed"]
     return REASONS[reason_id]
-
-
-def _option(option: object) -> str | None:
-    if isinstance(option, str):
-        return option if option.strip() else None
-    if not isinstance(option, Mapping):
-        return None
-    label, description = option.get("label"), option.get("description")
-    label = label if isinstance(label, str) and label.strip() else None
-    description = description if isinstance(description, str) and description.strip() else None
-    if label is None:
-        return description
-    return label if description is None else f"{label}: {description}"
-
-
-def question_text(tool_input: Mapping[str, object]) -> str:
-    """The ``question`` of the ``human.question`` operation for an ``AskUserQuestion`` call (05 section 5.3 rule 1a):
-    every question text followed by its options as a list (``- label: description``), questions separated by a blank
-    line, NUL characters removed, cut to ``QUESTION_MAX`` characters; empty when the input holds no question text.
-    Deterministic and formal: the input is only arranged, never interpreted."""
-    blocks: list[str] = []
-    questions = tool_input.get("questions")
-    for item in questions if isinstance(questions, list) else []:
-        if not isinstance(item, Mapping):
-            continue
-        question = item.get("question")
-        if not isinstance(question, str) or not question.strip():
-            continue
-        options = item.get("options")
-        found = [_option(option) for option in (options if isinstance(options, list) else [])]
-        blocks.append("\n".join([question, *(f"- {option}" for option in found if option is not None)]))
-    return "\n\n".join(blocks).replace("\x00", "")[:QUESTION_MAX]
 
 
 @dataclass(frozen=True)
@@ -356,15 +315,15 @@ class Policy:
         return resolve(path, self._lstat, self._readlink)
 
     def evaluate(
-        self, tool_name: str, tool_input: Mapping[str, object], *, ask: bool = False, web_search: bool = False
+        self, tool_name: str, tool_input: Mapping[str, object], *, main: bool = False, web_search: bool = False
     ) -> Decision:
-        """The decision for one call; ``ask``: the call is ``AskUserQuestion`` of a main session with a question;
+        """The decision for one call; ``main``: the call is one of a main session (rule 2 of ``AskUserQuestion``);
         ``web_search``: the session's model access offers ``WebSearch`` (rule 1b)."""
         platform = tool_name.startswith(PLATFORM_PREFIX) and tool_name[len(PLATFORM_PREFIX) :] in PLATFORM_TOOLS
         if platform or tool_name in ORCHESTRATOR_TOOLS or (web_search and tool_name == WEB_SEARCH_TOOL):
             return Decision("allow", 1)
-        if ask and tool_name == ASK_TOOL:
-            return Decision("deny", 1, deny_reason("question_passed"))
+        if main and tool_name == ASK_TOOL:
+            return Decision("deny", 2, deny_reason(questions.CODE))
         if tool_name not in FILE_TOOLS:
             return Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
         key = PATTERN_KEYS.get(tool_name)

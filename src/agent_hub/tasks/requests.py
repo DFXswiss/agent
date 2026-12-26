@@ -1,13 +1,13 @@
 """The tasks a session captures: the operations `person.request` (ADR-351) and `task.capture` (ADR-2778), 03-api.md
 section 9.
 
-A session reaches a person of its organization only through the platform. The runner registers `person.request` with
+A `person.request` is an open step: what only a person can do, for the owner of the session's task or for another
+person of its organization (ADR-2911; a session asks no question). The runner registers it with
 the plaintext `person_request` of the registration: the new task's ID, the person (`assignee_id`), the urgency and the
 task's title and text as a `task.meta` it sealed and signed itself (a device-authored `task.meta` of the workgroup,
 04-crypto.md section 4.3), which the registration stores with the `operation.params` (`check_meta`; a refused request
-leaves it without a task, which no reader lists). The hub decides it like `human.question` (only a main session, H4)
-and refuses it `params_invalid` when the registration carries no request, names the task owner (that one is asked
-with `human.question`; the session asks as the agent of its task, ADR-636), or a person who is no active member of the
+leaves it without a task, which no reader lists). Only a main session may request it (H4), and the hub refuses it
+`params_invalid` when the registration carries no request or names a person who is no active member of the
 organization or does not read the workgroup.
 
 When the hub accepts it (`create`, in the registration's transaction) it captures the task exactly as `POST /v1/tasks`
@@ -16,7 +16,9 @@ the task owner (ADR-636: the registration's `triggered_by`, the person of the tu
 the audit only), and `request_operation_id` names the operation, so a reply finds the asking session (`asking_session`).
 Audit `task.create {origin: device, captured: true}` with the initial urgency and person (ADR-455 section 1) by the
 session on behalf of the owner. Its attention record is
-`needs_decision/assigned`, which tells the person at once (`task.attention`). While `work_management` is on the owner
+`needs_decision/assigned` until the step is closed, whatever its owner and its status (`agent_hub.attention.derive`,
+rule 6), which tells the person at once (`task.attention`) and lists it among the person's open steps
+(`agent_hub.attention.steps`). While `work_management` is on the owner
 watches the task as its creator and the person as its assignee from that moment (ADR-906 section 9,
 `agent_hub.watchers.changes.requested`); nobody is told `task.assigned` beside `task.attention`. The decision
 answers the task's ID (`request_task_id`), a repetition the same ID (`request_task`).
@@ -70,12 +72,12 @@ class NewTask(Strict):
     meta_event: dict[str, Any]
 
 
-def refusal(connection: Connection, request: PersonRequest | None, task: TaskRow, asker: UUID) -> str | None:
+def refusal(connection: Connection, request: PersonRequest | None, task: TaskRow) -> str | None:
     """The error code of a request the hub refuses (module docstring), None for one it may accept."""
     if request is None:
         return "params_invalid"
     person = UUID(request.assignee_id)
-    if person == asker or rights.org_role(connection, task.org_id, person) not in ("admin", "member"):
+    if rights.org_role(connection, task.org_id, person) not in ("admin", "member"):
         return "params_invalid"
     if not rights.can(connection, person, rights.WG_READ, wg_id=task.wg_id):
         return "params_invalid"

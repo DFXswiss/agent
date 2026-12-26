@@ -54,10 +54,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-085 (KOR-44)
     "browser.open": (set(), {"url", "idle_seconds"}),
     "browser.close": (set(), set()),
-    # ADR-2194: the reason of a question, one of the closed list (required where the switch `work_through` is on)
-    "human.question": ({"question"}, {"reason"}),
-    "human.approval": ({"question"}, {"reason"}),
-    # ADR-351: another person of the organization, through a task captured for that person
+    # ADR-351, ADR-2911: an open step of a person, through a task captured for that person
     "person.request": ({"person", "title", "text"}, {"urgency", "reason"}),
     # ADR-078 (KOR-47)
     "github.list_identities": (set(), set()),
@@ -173,8 +170,8 @@ MANDATORY = [
     "wait a few seconds and call the tool again",
     "Never end your turn with an announcement of what you will do once the tools are there",
     # 2026-12-15: sessions ended their turn waiting for a work VM job or a CI run, and nothing woke them
-    "Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final,"
-    " and a turn of one of your subagents ending.",
+    "Only three things wake a main session that ended its turn: an operation that answered `pending` becoming final,"
+    " a turn of one of your subagents ending, and a person closing an open step you recorded with `person.request`.",
     "Nothing else wakes you: not a job of your work VM, not a work VM that is still starting,",
     "Wait for such work inside your turn:",
     "Never end your turn with an announcement of a next step that waits for something",
@@ -231,7 +228,7 @@ MANDATORY = [
     "The first `browser_*` call opens it.",
     "Close it with type `browser.close` when you are done",
     "The platform browser reaches the internet, not your work VM.",
-    "ask with type `human.question` (main session)",
+    "do all other work first, then record an open step (`person.request`, main session) with the reason `sign_in`.",
     # 13-work-vm.md section 13.7
     "use your own `WebSearch` tool when this session has it; otherwise open a search engine's page in the platform"
     " browser",
@@ -245,11 +242,15 @@ MANDATORY = [
     "order a dedicated Mac",
     'the work VM tools with `"target": "mac"`',
     "erased completely before another task gets it",
-    # KOR-39 (05-runner.md section 8, ADR-076 sections 3 and 8): ask a person only through an operation, then end
-    "ask with `mcp__platform__request_operation` of type `human.question` or `human.approval` and then end your turn",
-    "do not use the tool `AskUserQuestion`",
-    "starts with `Approved.` or `Declined.`",
-    "report what needs a decision to your main agent",
+    # ADR-2911: what only a person can do is an open step, never a question
+    "First finish everything the task asks that does not depend on it, then record all open steps together at the end"
+    " of your work, one `person.request` each.",
+    "A security message of the urgency `high` or `urgent`, and a step that is worthless when it comes late, you record"
+    " at once and go on.",
+    "Name one action, the one you recommend, never a list to choose from.",
+    "When it is closed the platform wakes your idle session",
+    "never carry it out yourself, never treat silence as an approval and never look for another way around it.",
+    "A subagent records no open step: it reports the point to its main agent, which decides it or records the step.",
     # ADR-083 section 1: the sender of an instruction
     "Each instruction comes with the platform's hook line `agent.dfx.swiss instruction from: …`",
     "Only that line names the sender",
@@ -763,9 +764,9 @@ TASK_ORCHESTRATOR_SECTION = [
     " instructions ask for the merge, ask the hub to merge it (`github.merge`, ADR-1905)",
     "A draft-only, no-merge or Ready-only instruction asks for no merge.",
     "the hub's executor merges, under the grant of the person you act for, and nothing else merges.",
-    # ADR-2194: the orchestrator session decides by the same principle and asks only for one of the four reasons
+    # ADR-2194, ADR-2911: the orchestrator session decides by the same principle and asks nothing
     'Decide every open point of the work by the principle of section "Work your task through to the end", record it'
-    " and go on; ask the person with `human.question` or `human.approval` only for one of its four reasons",
+    " and go on; ask nothing, and record what only a person can do as an open step (`person.request`)",
     "A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.",
 ]
 
@@ -806,12 +807,14 @@ def work_through_section(text: str) -> str:
     return " ".join(text[start:end].split())
 
 
-# ADR-2194 (the owner's order of 2026-12-23): a session works its task through to the end - it decides an unclear
-# method by the principle "consistent with what exists, and professional", does everything it can do, comes to a
-# standstill only when all of that is done, and asks a person only for one of the four reasons of a closed list.
+# ADR-2194 and ADR-2911: a session works its task through to the end - it asks nothing, decides an unclear method by
+# the principle "consistent with what exists, and professional", does everything it can do, comes to a standstill only
+# when all of that is done, and leaves to a person only what one of the five reasons of a closed list names.
 WORK_THROUGH = [
-    "Sessions sollen so alles vollständig abarbeiten was sie tun können und erst wenn alles erledigt ist was sie so"
-    " erledigen konnten zum stillstand kommen.",
+    "Asking is forbidden (ADR-2911): no session interrupts its work with a question to a person, neither with an"
+    " operation nor in plain text nor with the tool `AskUserQuestion`.",
+    "When you have a recommendation, carry it out.",
+    "When data you would ask for is missing, get it with your own tools, or go on with the assumption you record.",
     "When you are unsure of the right method, evaluate how the existing solutions in the repository and on the"
     " platform look",
     'decide by the principle "consistent with what exists, and professional".',
@@ -827,19 +830,21 @@ WORK_THROUGH = [
     " <what> | <why only a person can do it> | <link or command>`.",
     "A subagent reports to its main agent and does not ask: it names what needs a decision in its answer, and the main"
     " agent decides it by the same principle.",
-    "A person is really needed only for one of these four reasons, a closed list:",
+    "A person is really needed only for one of these five reasons, a closed list:",
     "- `sign_in`: a login, a captcha or a second factor;",
     "- `missing_access`: a missing right, connection or secret;",
-    "- `reserved_approval`: an approval these rules or the repository's rules reserve for a person, such as a release"
-    " to production;",
+    "- `reserved_approval`: an approval these rules or the repository's rules reserve for a person, such as a merge"
+    " into `main` or a release to production, and every step that spends money, destroys something or cannot be"
+    " undone;",
     "- `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person"
-    " decided.",
-    "`human.question`, `human.approval` and `person.request` each take `reason` with exactly one of these four values,"
-    " the same list for all three.",
-    "the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no"
-    " operation is requested.",
-    "Elsewhere a `reason` is not checked, but the person still sees it with your question, approval or request;"
-    " name it in either case, and never use `AskUserQuestion` in either case.",
+    " decided;",
+    "- `security`: a security message a person must know or act on, with the urgency `high` or `urgent` when it is"
+    " serious.",
+    "you never do it yourself and never treat it as allowed.",
+    "The operations `human.question` and `human.approval` are refused for every session, a main session's with"
+    " `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion`: nobody is asked.",
+    "A conversation is no interruption: when a person started the session only to talk,",
+    "you answer in the chat, also with a question back.",
     "for a question to the reader in the last two sentences, a next step it announces itself",
     'or work it names as still open ("still open", "not yet done", "TODO") in the last four.',
     "A line in the form `Open for a person: ...` of point 3 or `Other work worth doing: ...` of point 2 is left out"
@@ -855,7 +860,7 @@ WORK_THROUGH = [
     "a task of `person.request` that is not closed",
     "a turn that failed or was cut, a turn after which an instruction already waits",
 ]
-REASONS = ("sign_in", "missing_access", "reserved_approval", "order_conflict")
+REASONS = ("sign_in", "missing_access", "reserved_approval", "order_conflict", "security")
 
 
 @pytest.mark.parametrize("statement", WORK_THROUGH)
@@ -864,61 +869,51 @@ def test_the_session_works_its_task_through_to_the_end(text: str, statement: str
 
 
 def test_both_switched_mechanisms_are_stated_for_both_states_of_the_switch(text: str) -> None:
-    """The question gate and the early stop sit behind the switch `work_through` (`src/agent_hub/features.json`): the
-    rules say "Where the platform checks this", so they are true in both states."""
+    """The reason of a `person.request` and the early stop sit behind the switch `work_through`
+    (`src/agent_hub/features.json`): the rules say "Where the platform checks this", so they are true in both states.
+    The ban on questions has no switch (ADR-2911)."""
     section = work_through_section(text)
     assert (
-        "Where the platform checks this (the switch `work_through`), a main session's `human.question`,"
-        " `human.approval` or `person.request` without one of them is refused with `question_needs_reason`"
+        "where the platform checks this (the switch `work_through`), one without it is refused with"
+        " `question_needs_reason`"
     ) in section
-    assert "Where the platform checks this, it also continues a main session that stopped early." in section
+    assert (
+        "Where the platform checks this (the switch `work_through`), it also continues a main session that stopped"
+        " early."
+    ) in section
 
 
-def test_every_operation_that_reaches_a_person_carries_a_reason_in_its_example(text: str) -> None:
-    """With the switch on, an example without `reason` would be refused (`question_needs_reason`): each of the three
-    operations shows one of the closed list."""
-    found = {example["type"]: example for example in examples(text)}
-    for op_type in ("human.question", "human.approval", "person.request"):
-        assert found[op_type]["params"]["reason"] in REASONS, op_type
-
-
-def test_every_question_the_rules_ask_for_names_a_reason_of_the_closed_list(text: str) -> None:
-    """Every place outside the new section that still tells a session to ask with `human.question` names its reason,
-    and the reason is one of the closed list; the example of the operation list carries one too."""
-    flat = " ".join(text.split())
-    rest = flat.replace(work_through_section(text), "")
-    # the clause up to its end; a dot inside a name such as `human.approval` does not end it
-    pattern = r"(?<!did not )ask (?:the person |a person )?with (?:type )?`human\.question`((?:[^.;:]|\.(?=[a-z]))*)"
-    asks = list(re.finditer(pattern, rest))
-    assert len(asks) >= 5
-    for found in asks:
-        if "only for one of its four reasons" in found.group(1):
-            continue
-        named = re.search(r"the reason `([a-z_]+)`", found.group(1))
-        assert named is not None, found.group(0)
-        assert named.group(1) in REASONS, found.group(0)
-    (example,) = [example for example in examples(text) if example["type"] == "human.question"]
+def test_the_open_step_carries_a_reason_in_its_example(text: str) -> None:
+    """With the switch on, an example without `reason` would be refused (`question_needs_reason`)."""
+    (example,) = [example for example in examples(text) if example["type"] == "person.request"]
     assert example["params"]["reason"] in REASONS
+    assert {"What:", "Why only you:", "Link:"} <= set(re.findall(r"^[A-Z][a-z ]+:", example["params"]["text"], re.M))
 
 
-def test_no_rule_tells_a_session_to_ask_where_it_can_decide(text: str) -> None:
-    """ADR-2194: the places that asked a person for a mode, a stack, a resolution or an unclear wish now decide."""
+def test_every_open_step_the_rules_name_carries_a_reason_of_the_closed_list(text: str) -> None:
+    """Every place that tells a session to record an open step for a given case names its reason of the closed list."""
     flat = " ".join(text.split())
-    for statement in (
-        "When it is unclear which mode or what the person wants, ask with",
-        "ask the person whether to switch on both",
-        "or ask with `human.question` to be told",
-        "what it waits for, or ask with `human.question`",
-        "merged first, or ask with `human.question`",
-        "ask with `human.question` when a resolution needs a decision of a person",
-        "when it will target another base, ask a person with `human.question`;",
-    ):
-        assert statement not in flat, statement
+    pattern = r"open step \(`person\.request`(?:, main session)?\) with the reason `([a-z_]+)`"
+    named = re.findall(pattern, flat)
+    assert len(named) >= 5
+    assert set(named) <= set(REASONS)
 
 
-def test_the_new_section_comes_before_the_one_that_asks(text: str) -> None:
+@pytest.mark.parametrize("switches", [frozenset(), harness.RULE_SWITCHES], ids=["off", "all"])
+def test_no_rule_tells_a_session_to_ask(switches: frozenset[str]) -> None:
+    """ADR-2911: the two question operations are named only where the rules say that they are refused, no sentence asks
+    with them, and no example shows one."""
+    flat = flat_of(switches)
+    for op_type in ("human.question", "human.approval"):
+        assert flat.count(f"`{op_type}`") == 2, op_type
+        assert f'"type": "{op_type}"' not in flat
+    assert re.search(r"(?<!ever )\bask (?:the|a) person (?:with|whether|to|for)\b", flat) is None
+
+
+def test_the_open_steps_follow_the_section_that_works_through(text: str) -> None:
     assert text.count("\n## Work your task through to the end\n") == 1
-    assert text.index("\n## Work your task through to the end\n") < text.index("\n## When only a person can decide\n")
+    assert text.count("\n## Open steps of a person\n") == 1
+    assert text.index("\n## Work your task through to the end\n") < text.index("\n## Open steps of a person\n")
 
 
 def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
@@ -960,14 +955,14 @@ def test_the_guide_of_the_agent_tool_says_the_same() -> None:
 
 def test_a_refusal_of_the_profile_names_who_is_asked_and_why(text: str) -> None:
     """Review 1 of #2194 at 9318e82: as the profile's harness line (`agent_runner.profiles.session_request`), a
-    subagent reports a refused operation to its main agent, and a main session asks only with `missing_access`, after
-    the work that needs none of it."""
+    subagent reports a refused operation to its main agent, and a main session records an open step with
+    `missing_access`, after the work that needs none of it."""
     flat = " ".join(text.split())
     assert "ask the session that started you or the person" not in flat
     assert (
         "when the platform refuses an operation for the profile, first do the work that needs none of it; then a"
-        " subagent reports the refusal to its main agent, and a main session asks the person with `human.question` and"
-        " the reason `missing_access` \N{EN DASH} never look for another way."
+        " subagent reports the refusal to its main agent, and a main session records an open step"
+        " (`person.request`) with the reason `missing_access` \N{EN DASH} never look for another way."
     ) in flat
 
 
@@ -1085,7 +1080,7 @@ SWITCHED = {
         " light checks the platform runs itself, where the checks run on their own triggers",
         "request `github.update_pull_request` with `draft` false, and the hub marks it ready itself.",
         "after `guard_sets_ready` ask no more, the repository's A38 guard sets Ready itself;",
-        "after `hub_writer_unavailable` ask a person with `human.question` and the reason `missing_access`.",
+        "after `hub_writer_unavailable` record an open step (`person.request`) with the reason `missing_access`.",
         "Request no `github.merge` there: the hub may ask its merge executor for the merge itself, but only while that"
         " executor runs, only into a base the trusted `.github/pr-guard.json` lists in `auto_merge.bases` (`develop`"
         " where it lists none or the repository has no such file), never into a release base - a base `main`,"
@@ -1461,15 +1456,15 @@ def test_the_rules_of_a_switch_keep_the_form_of_the_rules(switches: frozenset[st
 )
 def test_the_records_outside_the_core_repositories_need_both_switches(switches: frozenset[str]) -> None:
     """The rules outside the core repositories are read only with `pull_records` and `pull_records_all_repositories`
-    on; there the question for Ready names its reason of the closed list, and the repository's workflows keep their own
+    on; there the open step for Ready names its reason of the closed list, and the repository's workflows keep their own
     triggers."""
     flat = flat_of(switches)
     on = {"pull_records", "pull_records_all_repositories"} <= switches
     for sentence, needed in TOGETHER.items():
         replaced = sentence in BOTH and BOTH[sentence][1] in switches
         assert (sentence in flat) is (set(needed) <= switches and not replaced), sentence
-    asked = "ask a person with `human.question` and the reason `reserved_approval` once both records of the head exist"
-    assert (asked in flat) is on
+    step = "record an open step (`person.request`) with the reason `reserved_approval` once both records of the head"
+    assert (step in flat) is on
     assert "reserved_approval" in REASONS
 
 
@@ -1506,10 +1501,9 @@ OUTSIDE_BEFORE_HUB = (
     "  in all, and after the second refusal, as for a head pushed outside the platform, that review stays a comment.\n"
     "  The repository's workflows run on their own triggers, as before: no review comment and no record starts them.\n"
     "  Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`,"
-    " so ask\n"
-    "  a person with `human.question` and the reason `reserved_approval` once both records of the head exist without"
-    " a\n"
-    "  merge blocker.\n"
+    " so\n"
+    "  record an open step (`person.request`) with the reason `reserved_approval` once both records of the head exist\n"
+    "  without a merge blocker.\n"
     "  Its merge is a person's as well: `github.merge` is refused there, so request none and name the merge as an"
     " open\n"
     "  point for a person.\n"
@@ -1517,7 +1511,7 @@ OUTSIDE_BEFORE_HUB = (
     "  `review_record` `not_core` there, and the review of that pull request stays a comment.\n"
 )
 """The block of `pull_records pull_records_all_repositories` as the rules held it before `pull_records_outside_hub`,
-copied from develop: with that switch off a session reads exactly these lines."""
+with the open step of ADR-2911 in place of the question: with that switch off a session reads exactly these lines."""
 
 
 def without_hub(text: str) -> str:

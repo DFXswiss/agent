@@ -14,9 +14,7 @@ Every request:
    UserPromptSubmit ``block``, every other event ``{}``; it never answers with an error.
 4. The decision (03-api.md section 8.2):
 
-   - ``PreToolUse``: ``hook.pre_tool_use`` (policy as root, journal) -> allow / deny with the fixed reason; for
-     ``AskUserQuestion`` the op also carries the ``question`` built from the tool input (rule 1a: the control process
-     requests ``human.question`` for a main session)
+   - ``PreToolUse``: ``hook.pre_tool_use`` (policy as root, journal) -> allow / deny with the fixed reason
    - ``UserPromptSubmit``: ``prompt.check`` (registry, journal, ``prompt_accepted`` / ``prompt_refused``) -> ``{}`` or
      the block; an accepted prompt whose registration carries a sender line (ADR-083 section 1) answers it as
      ``hookSpecificOutput.additionalContext`` - part of the decision, not an addon: it comes first, addon texts
@@ -41,7 +39,7 @@ Every request:
    ``block``, ``{}`` for ``Stop``/``StopFailure``; the router answers the same closed answer when even its own
    ``HANDLER_TIMEOUT`` passed (``Route.on_timeout``). The decision ops carry ``answer_by``
    (``ANSWER_MARGIN_SECONDS`` before the deadline): a decision the control process takes after it is the closed one
-   (no prompt accepted, no question asked, the deny journaled), and once the closed answer left, no decision op is sent
+   (no prompt accepted, the deny journaled), and once the closed answer left, no decision op is sent
    at all (``prompt.check`` with ``prompt`` null: the refusal). A decision that still comes later is counted
    (``guest.error hook_handler_failed``); it ends the session only when the guest's state contradicts what Claude Code
    got (a prompt accepted that Claude Code saw blocked). The control calls of a turn's end are tried again
@@ -87,14 +85,12 @@ from agent_guest.apisock import NOT_SENT, SENT, ApiClient, ApiSockError, AuthLim
 from agent_guest.config import GuestConfig
 from agent_guest.fault import fault_mode, guard_suppressed
 from agent_guest.policy import (
-    ASK_TOOL,
     BLOCK_REASON,
     PATH_KEYS,
     PATTERN_KEYS,
     TOOL_NAME_RE,
     WRITE_TOOLS,
     deny_reason,
-    question_text,
 )
 from agent_guest.routing import (
     CHUNK,
@@ -280,7 +276,7 @@ def _pre_tool_use(
     closed = box.closed_sent()
     if body is None or closed or len(json.dumps(reduced)) > MAX_POLICY_INPUT:
         # an unreadable call, or one Claude Code already got the closed `deny` for (HOT-51 stage 2): no decision is
-        # asked for any more (no question is created for it); the journal records the deny Claude Code got
+        # asked for any more; the journal records the deny Claude Code got
         record: dict[str, Any] = {"event": "PreToolUse", "decision": "deny", "rule": 4}
         tool = _tool(body)
         if tool is not None:
@@ -293,9 +289,6 @@ def _pre_tool_use(
         decision = {"decision": "deny", "reason": record["reason"]}
     else:
         args: dict[str, Any] = {"session_id": session_id, "tool_name": body["tool_name"], "tool_input": reduced}
-        question = question_text(body["tool_input"]) if body["tool_name"] == ASK_TOOL else ""
-        if question:
-            args["question"] = question
         args["answer_by"] = box.answer_by
         decision = context.control.call("hook.pre_tool_use", args)
     output: dict[str, Any] = {"hookEventName": "PreToolUse", "permissionDecision": decision["decision"]}

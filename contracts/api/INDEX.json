@@ -4678,6 +4678,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/open-steps",
+      "name": "me-open-steps",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-open-steps.request.json",
+      "response": "api/me-open-steps.response.json",
+      "read_resource": "me.open_steps",
+      "streaming": false,
+      "owner": "OPEN-STEPS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/tasks/counts",
       "name": "me-tasks-counts",
       "section": "4.6",

@@ -56,7 +56,10 @@ that an open question (rule 3a) comes before the record of every other rule but 
 5. task `starting` → `working/starting`; task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`, no session of depth 0 `working` but a subagent `working` → `working/subagents`, else
    `working/working`;
-6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
+6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); an open step, a task a
+   session captured with `person.request` (`Inputs.step_of`, ADR-2911), until it is closed - also one for the owner of
+   the asking task, one the person began and one an agent worked on → `needs_decision/assigned` (ref: the user it waits
+   for); a task without a main session
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
    (ref: the user it is assigned to); a task with a link in a stored conflict that no session was told of past the
    bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a link nobody read
@@ -236,7 +239,7 @@ BEFORE_ANSWER = frozenset({"credit_empty", "device_missing", "quota_choice"})
 """Rule 3a (ADR-076 addendum 2026-12-14): the `needs_decision` reasons of every other rule that come before an open
 question - credit, a device, model quota: without them the answer cannot run."""
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
-"""Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
+"""Rule 6 (ADR-351, ADR-2911): a task captured for a person waits for that person (ref kind `user`)."""
 UNSTARTED = "unstarted"
 """Rule 6 (HOT-53): a task that never had a main session - nobody started an agent on it."""
 MERGE: Outcome = (NEEDS_DECISION, "merge")
@@ -556,6 +559,9 @@ class Inputs:
     """The main session has an open hold of the urgency rule (ADR-1148; read only while its switch is on)."""
     assigned_to: UUID | None = None
     """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
+    step_of: UUID | None = None
+    """The person an open step waits for (ADR-2911): the assignee of a task a `person.request` captured, its owner
+    included and whatever its status, or its owner while nobody is assigned; None for every other task."""
     github_wait_until: datetime | None = None
     """The earliest end of the GitHub quota waits of the task's live sessions (HOT-52), else None."""
     retry_until: datetime | None = None
@@ -677,6 +683,8 @@ def _idle(inputs: Inputs) -> Attention:
     credit = IDLE_REASONS.get(inputs.main_reason or "")
     if credit is not None:
         return _session(credit, inputs.main_id)
+    if inputs.step_of is not None:
+        return Attention(*ASSIGNED, "user", inputs.step_of)
     if inputs.main_id is None and inputs.assigned_to is not None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
     held = _held_pulls(inputs)

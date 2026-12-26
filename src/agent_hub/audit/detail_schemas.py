@@ -3384,6 +3384,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
     "read.me.model_credentials": {"properties": {}, "required": []},
+    "read.me.open_steps": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.pr_involvement": {"properties": {}, "required": []},

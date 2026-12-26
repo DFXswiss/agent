@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version tells its sessions to ask a person with human.question and human.approval, which the hub refuses, and wakes no idle session when a person closed its open step"}

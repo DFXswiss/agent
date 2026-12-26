@@ -199,6 +199,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
     "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
+    "/v1/me/open-steps": "paged",  # ADR-2911: `before` and `limit` (1 to 100)
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,

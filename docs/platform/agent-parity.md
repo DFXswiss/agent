@@ -629,6 +629,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md; the tiles and their sum `open_total` over every organization as the hub sums them, contracts/changes/HOME-TOTALS.md)
   - Command: `status --overview --org`
   - State: done
+- Action: open-steps
+  - Screen: screens/home (the steps that wait for the person across every organization, most urgent and longest waiting first, `?show=steps` the whole list; ADR-2911)
+  - Command: `status --steps`
+  - State: done
 - Action: home-overview-list
   - Screen: screens/home (a number of the overview: exactly its tasks, `?show=working|waiting|no_agent`; the states `working`, `waiting`, `no-agent` of the tool)
   - Command: `task list --org --state`
@@ -1825,6 +1829,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
+- Route: `GET /v1/me/open-steps`
+  - Actions: open-steps
 - Route: `GET /v1/me/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `GET /v1/orgs/{org}/people/agents`

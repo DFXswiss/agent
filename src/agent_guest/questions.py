@@ -1,19 +1,20 @@
-"""The hub's question rule in the guest (ADR-2194, the switch `work_through`; guest change `WORK-THROUGH`).
+"""No session asks a question (ADR-2911, the successor of ADR-2194): the sentences that say so, and the hub's list of
+what only a person can do.
 
-The owner's order of 2026-12-23: sessions work their task through to the end and ask a person only for what a person
-alone can do. The hub names the closed list of such reasons (`agent_hub.sessions.question_rule`); the runner hands it
-with the start of a main session (`sessions-create.request.json#/properties/question_rule`, kept in the session's
-meta). While a session holds it:
+A session decides itself by the principle "consistent with what exists, and professional" and records the decision.
+What only a person can do is an open step: a `person.request` for that person, the task owner included. So
 
-- `AskUserQuestion` carries no reason, so the control process refuses it with `ASK_REFUSED` (rule 2, `tool_forbidden`
-  kind: audited as `hook.denied`) instead of passing it on as the operation `human.question` (rule 1a of
-  `agent_guest.policy`), and nobody is asked;
-- the runner refuses a `human.question`, `human.approval` or `person.request` of the session whose `reason` is none of
-  the rule's with the operation error code `question_needs_reason` and `REFUSED` (`agent_runner.rules.questions`).
+- the control process refuses `AskUserQuestion` of every main session with `ASK_REFUSED` (rule 2 of
+  `agent_guest.policy`, audited as `hook.denied`) and requests nothing, whatever its start held;
+- the runner refuses every `human.question` and `human.approval` of a main session with the operation error code
+  `question_needs_reason` and `REFUSED` (`agent_runner.rules.questions`), and the hub does so for every runner
+  (`agent_hub.operations.register`, check H4a);
+- while a session holds the hub's rule (`agent_hub.sessions.question_rule`, the switch `work_through`; handed with the
+  start of a main session, `sessions-create.request.json#/properties/question_rule`, kept in the session's meta) the
+  runner also refuses a `person.request` whose `reason` is none of the rule's, with the same code and `NEEDS_REASON`.
 
-A session started without a rule (the switch off, a subagent, an older runner or hub) asks as before. A rule that does
-not have the form of the contract counts as none (`reasons_of`): the guest never refuses a question by a rule it cannot
-read. Both sentences are printable ASCII and stay within the 1024 characters of an operation error's message.
+A rule that does not have the form of the contract counts as none (`reasons_of`). The sentences are printable ASCII and
+stay within the 1024 characters of an operation error's message.
 
 Standard library only: the runner imports the sentences from here, so both name the same text.
 """
@@ -32,30 +33,37 @@ ATTEMPT = "question_attempt"
 runner takes the rule it stored with that attempt (`agent_runner.rules.questions`); the guest never names a rule
 back that the runner then trusts."""
 CODE = "question_needs_reason"
-"""The operation error code of a refused question or approval."""
+"""The operation error code of a refused question, and of an open step without a reason of the hub's list."""
 REASON_RE = re.compile(r"^[a-z][a-z_]{0,31}$")
 """`contracts/guest/objects.json#/$defs/question_reason`."""
 REASONS_MAX = 16
 
-_ONLY_A_PERSON = (
-    "a person is asked only for what a person alone can do, named in reason: sign_in (a login, captcha or second"
-    " factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve"
-    " for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a"
-    " change of the core the person decided). Decide everything else yourself: evaluate how the repository and the"
-    " platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and"
-    " professional', record the decision with its reason (in the pull request text, or in your answer when there is"
-    " no pull request) and go on."
+_DECIDE = (
+    "Decide it yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by"
+    " the principle 'consistent with what exists, and professional' - your recommendation is the decision -, record it"
+    " with its reason (in the pull request text, or in your answer when there is no pull request) and go on."
 )
-REFUSED = "Not passed to a person (question_needs_reason): " + _ONLY_A_PERSON
-"""The message of the operation error `question_needs_reason` (`agent_runner.rules.questions`)."""
-ASK_REFUSED = (
-    "AskUserQuestion was not passed to a person: "
-    + _ONLY_A_PERSON
-    + " When one of the four applies, ask with request_operation type human.question and its reason, for example"
-    " params {question: '...', reason: 'sign_in'}."
+_NO_QUESTION = (
+    "a session asks no question. "
+    + _DECIDE
+    + " What only a person can do (a login, a missing right or secret, a reserved approval, spending money, an"
+    " irreversible step, a contradiction to an explicit order, a security message) is an open step: do everything"
+    " else first, then record it with request_operation type person.request for that person (the task owner is"
+    " task.owner.id of get_context), naming what to do, why only a person can do it and the link or command."
 )
-"""The deny sentence of `AskUserQuestion` of a main session that holds the rule (`contracts/mcp/hook-deny-reasons.json`,
-id `question_needs_reason`)."""
+REFUSED = "Not passed to a person (question_needs_reason): " + _NO_QUESTION
+"""The message of the operation error `question_needs_reason` of a question (`agent_runner.rules.questions`)."""
+NEEDS_REASON = (
+    "Not passed to a person (question_needs_reason): person.request names in reason what only a person can do: sign_in"
+    " (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval"
+    " (an approval the rules reserve for a person, spending money or an irreversible step), order_conflict (a"
+    " contradiction to an explicit order of the person or a change of the core the person decided) or security (a"
+    " security message). Everything else is no step of a person. " + _DECIDE
+)
+"""The message of the same code for a `person.request` without a reason of the hub's list."""
+ASK_REFUSED = "AskUserQuestion was not passed to a person: " + _NO_QUESTION
+"""The deny sentence of `AskUserQuestion` of a main session (`contracts/mcp/hook-deny-reasons.json`, id
+`question_needs_reason`)."""
 
 
 def reasons_of(rule: object) -> frozenset[str] | None:
@@ -76,8 +84,3 @@ def reasons_of(rule: object) -> frozenset[str] | None:
 def rule_of(meta: Mapping[str, Any]) -> object:
     """The rule kept in a session's meta (None for a session started without one)."""
     return meta.get(FIELD)
-
-
-def refuses_ask(meta: Mapping[str, Any]) -> bool:
-    """Whether `AskUserQuestion` of the session is refused: its start held a rule of the contract."""
-    return reasons_of(rule_of(meta)) is not None

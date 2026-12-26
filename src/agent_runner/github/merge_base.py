@@ -28,9 +28,9 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), a `chmod` not committed yet is a change as well: against the head a
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
-   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after the person
-   agreed (`human.approval` with the reason `reserved_approval`, ADR-084, KOR-48: deleting uncommitted work is a
-   person's decision, ADR-2194). The data notes whether the guest keeps file modes (`modes`, as for
+   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after a person
+   closed the open step for it (`person.request` with the reason `reserved_approval`, ADR-084, KOR-48: deleting
+   uncommitted work is a person's decision, ADR-2911). The data notes whether the guest keeps file modes (`modes`, as for
    `github.checkout`).
 
 A failure of one of the four requests of steps 1 and 2 (the repository, the pull request, the base tip, the compare),
@@ -156,8 +156,8 @@ LISTING_QUERY = {"recursive": "1"}
 """The query of a recursive listing of a commit's tree (`commit_listing`), also of the one `github.commit` keeps of its
 own commit (`commit.own_listing`)."""
 WHAT_TO_DO = (
-    " Commit and push them first, then call github.merge_base again. Call it with discard: true only after the person"
-    " agreed to drop them: ask with human.approval and the reason reserved_approval (ADR-084, ADR-2194)."
+    " Commit and push them first, then call github.merge_base again. Call it with discard: true, which drops them for"
+    " good, only after a person closed the open step for it (person.request, reason reserved_approval; ADR-2911)."
 )
 UNPUSHED = "The workspace holds a commit that is not pushed yet: push it first."
 Files = dict[str, tuple[str, str]]

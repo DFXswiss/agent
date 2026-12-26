@@ -107,11 +107,17 @@ FEATURE_TYPES: Mapping[str, str] = MappingProxyType(
 """The types of a feature (`agent_hub.features`): unknown while the feature is off (ADR-1049 section 10)."""
 SUBAGENT_REQUEST = "subagent.request"
 PERSON_REQUEST = "person.request"
-"""A session reaches another person: the hub captures a task for that person (ADR-351)."""
+"""A session records an open step of a person, the task owner included: the hub captures a task for that person
+(ADR-351, ADR-2911)."""
+QUESTIONS = frozenset({"human.question", "human.approval"})
+"""The retired questions (ADR-2911): the hub knows the types, so an older runner gets an answer it understands, and
+refuses each of them (check H4a, `QUESTION_REFUSED`)."""
+QUESTION_REFUSED = "question_needs_reason"
+"""The code of a refused question, one every published runner and client knows (ADR-2194)."""
 TASK_CAPTURE = "task.capture"
 """A session captures the task that repairs an ignored entry of a repository's lists (ADR-2778)."""
-HUMAN_TYPES = frozenset({"human.question", "human.approval", PERSON_REQUEST})
-"""Operations that ask a person (KOR-39, ADR-351): only a main session may request them (check H4)."""
+HUMAN_TYPES = QUESTIONS | {PERSON_REQUEST}
+"""Operations that turn to a person (KOR-39, ADR-351): a subagent's are denied (check H4)."""
 TASK_COMPLETE = "task.complete"
 MAIN_ONLY = HUMAN_TYPES | {TASK_COMPLETE}
 """Operations only a main session may request (check H4): asking a person, and booking its task as done (HOT-53)."""
