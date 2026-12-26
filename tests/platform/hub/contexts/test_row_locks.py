@@ -608,8 +608,7 @@ AUDIT_WORDS = frozenset({"WAIT_AUDIT_LOCK", "TRY_AUDIT_LOCK", "AUDIT_LOCK"})
 AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
     ("capacity/starts.py", "_lock_owner"): (
         "the task and the session `SKIP LOCKED` (they never wait): `dispatch` under the placement lock, which is the"
-        " audit lock (module docstring, 'Lock order'), and `workplace.store.unjudged` in a savepoint it rolls back"
-        " before it takes the placement lock, so it keeps no row"
+        " audit lock (module docstring, 'Lock order'); the polls that judge nothing only read both rows (`locked` False)"
     ),
     ("contexts/outbox.py", "audit"): (
         "a handler of the outbox (`HANDLERS`): `outbox.process` stores the push's events (`append_events`, the audit"
