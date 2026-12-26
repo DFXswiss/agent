@@ -2,7 +2,7 @@
 // one full set (a newer sealed `topic.fields`; any member of the organization). Add a field (name and type), rename it,
 // set the range of an integer, mark a text unique, add, rename and archive options, archive or restore a field. Nothing
 // is removed: an archived field or option keeps the values tasks hold.
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   FIELD_TYPES,
   type FieldDef,
@@ -271,6 +271,10 @@ export function FieldsDialog({
   // "Close" or Escape over unsaved changes asks first: the working copy is never discarded without a choice
   const [leaving, setLeaving] = useState(false);
   const requestClose = () => (draft === null ? onClose() : setLeaving(true));
+  // the dialog opens while the definitions are read and every field is off: "Close" takes the focus, not the (i) that
+  // stands before it (this effect runs after the dialog's own)
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => close.current!.focus(), []);
   const busy = working || newest.status !== 'ready';
   const fields = draft?.fields ?? stored;
   const change = (next: readonly FieldDef[]) => {
@@ -403,7 +407,14 @@ export function FieldsDialog({
         >
           {t('ticketing.fields.save')}
         </button>
-        <button type="button" className={BUTTON} disabled={working} onClick={requestClose} data-testid="fields.close">
+        <button
+          ref={close}
+          type="button"
+          className={BUTTON}
+          disabled={working}
+          onClick={requestClose}
+          data-testid="fields.close"
+        >
           {t('ticketing.fields.close')}
         </button>
       </div>

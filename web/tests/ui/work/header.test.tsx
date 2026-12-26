@@ -2165,6 +2165,9 @@ describe('"Create"', () => {
       focusInside();
     }
     const typed = landed && outcome !== 'type refused' && outcome !== 'type lost';
+    /** A captured task's title is fixed: the focus is on the first field that still waits, never on an (i) before it. */
+    const focusWaits = () =>
+      waitFor(() => expect(typed ? codeField() : screen.getByTestId('tickets.capture.type')).toHaveFocus());
     if (typed && coded) {
       // the custom values follow the type
       await waitFor(() => expect(valueWrites()).toBe(1));
@@ -2189,6 +2192,7 @@ describe('"Create"', () => {
       else if (!typed) expect(await screen.findByTestId('tickets.capture.work-error')).toBeInTheDocument();
       else expect(await screen.findByTestId('tickets.capture.fields-error')).toBeInTheDocument();
       focusInside();
+      if (landed && outcome !== 'captured') await focusWaits();
       await away();
     }
     // every answer of the first submit is in: a later request is answered at once
@@ -2231,6 +2235,7 @@ describe('"Create"', () => {
     expect(screen.queryByTestId('work.create.resume')).toBeNull();
     expect(screen.queryByTestId('work.create.settled')).toBeNull();
     expect(screen.getByTestId('tickets.capture.captured')).toBeInTheDocument();
+    await focusWaits();
     if (!typed) {
       // the words of the failed write, as the open form says them: a parent that does not fit, else not set
       expect(screen.getByTestId('tickets.capture.work-error')).toHaveTextContent(

@@ -126,6 +126,9 @@ describe('workgroup screen', () => {
     fireEvent.click(opener);
     expect(screen.getByTestId('workgroups.placement.loading')).toBeVisible();
     expect(screen.getByTestId('workgroups.placement.save')).toBeDisabled();
+    // no field yet: the focus is on "Cancel", not on the (i) that stands before it
+    expect(screen.getByTestId('workgroups.placement.info')).toBeEnabled();
+    expect(screen.getByTestId('workgroups.placement.cancel')).toHaveFocus();
     act(() => release());
     await waitFor(() => expect(screen.getByTestId('workgroups.placement.vm_per_task')).toBeVisible());
     // no device to choose, also with devices assigned
@@ -387,6 +390,8 @@ describe('workgroup screen', () => {
     expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toHaveTextContent(
       'Paused sessions that move along: 2 (000000a1, 000000b2)',
     );
+    // the confirmation opens on "Cancel", not on the (i) that stands before it
+    expect(screen.getByTestId('workgroups.vm-switch.dialog.cancel')).toHaveFocus();
     // what happens to the sessions stands in the dialog, how the platform does it behind the (i)
     expect(screen.getByTestId('workgroups.vm-switch.dialog')).toHaveTextContent('continue from their saved state');
     expect(explained('workgroups.vm-switch.dialog.info')).toContain('A VM with a working session is never switched.');

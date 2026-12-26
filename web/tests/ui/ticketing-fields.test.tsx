@@ -722,7 +722,10 @@ describe('fields of this topic', () => {
     expect(screen.getByTestId('fields.loading').textContent).toBe('Reading the newest version from the hub …');
     expect(screen.getByTestId('fields.new.name')).toBeDisabled();
     expect(screen.getByTestId('fields.field.name')).toBeDisabled();
+    // every field is off: the focus is on "Close", not on the (i) that stands before it
+    expect(screen.getByTestId('fields.info')).toBeEnabled();
     expect(screen.getByTestId('fields.close')).toBeEnabled();
+    expect(screen.getByTestId('fields.close')).toHaveFocus();
     await act(async () => release());
     await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
     expect(screen.getAllByTestId('fields.field').map((node) => node.getAttribute('data-field'))).toEqual([

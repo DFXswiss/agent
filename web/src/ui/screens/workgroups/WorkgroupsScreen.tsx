@@ -13,7 +13,7 @@
 // administration rights). A device a platform operator retired (ADR-1006 C6, marked in the hub's device list) is in no
 // device count of a row and no device choice of the create dialog; the default device and the composer read the
 // workgroup's devices from the hub, which lists only active devices.
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
 import { setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
 import { type OutdatedVm, outdatedVms, requestVmSwitch, shortId } from '../../../core/tasks/vmswitch';
@@ -356,6 +356,10 @@ function PlacementDialog(props: {
   const [code, setCode] = useState<string | null>(null);
   const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
   const current = devices?.sessionVmCpus ?? null;
+  // the dialog opens while the placement is read and has no field yet: "Cancel" takes the focus, not the (i) that
+  // stands before it (this effect runs after the dialog's own)
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current!.focus(), []);
   const save = async () => {
     setBusy(true);
     setCode(null);
@@ -432,7 +436,14 @@ function PlacementDialog(props: {
         >
           {t('workgroups.placement.save')}
         </button>
-        <button type="button" className={BUTTON} disabled={busy} onClick={onClose}>
+        <button
+          ref={cancel}
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          onClick={onClose}
+          data-testid="workgroups.placement.cancel"
+        >
           {t('workgroups.placement.cancel')}
         </button>
       </div>
@@ -460,6 +471,57 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
         <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
       )}
     </span>
+  );
+}
+
+/** The confirmation of "Switch now" with its preview: which paused sessions move along. */
+function VmSwitchDialog({
+  vm,
+  run,
+  onDone,
+  onClose,
+}: {
+  readonly vm: OutdatedVm;
+  readonly run: () => Promise<void>;
+  readonly onDone: () => void;
+  readonly onClose: () => void;
+}) {
+  const { t } = useI18n();
+  // a confirmation has no field: its first button, "Cancel", takes the focus, not the (i) that stands before it (this
+  // effect runs after the dialog's own)
+  useEffect(
+    () => document.querySelector<HTMLElement>('[data-testid="workgroups.vm-switch.dialog.cancel"]')!.focus(),
+    [],
+  );
+  const title = t('workgroups.vm-switch.title', { vm: vm.vm_id });
+  return (
+    <ActionDialog
+      title={title}
+      testId="workgroups.vm-switch.dialog"
+      confirmLabel={t('workgroups.vm-switch.confirm')}
+      run={run}
+      onDone={onDone}
+      onClose={onClose}
+    >
+      <InfoField
+        info={
+          <Info topic={title} testId="workgroups.vm-switch.dialog.info">
+            {t('workgroups.vm-switch.how')}
+          </Info>
+        }
+      >
+        <p>{t('workgroups.vm-switch.body')}</p>
+      </InfoField>
+      <p data-testid="workgroups.vm-switch.dialog.sessions">
+        {vm.upgrade.sessions.length === 0
+          ? t('workgroups.vm-switch.sessions.none')
+          : t('workgroups.vm-switch.sessions', {
+              count: vm.upgrade.sessions.length,
+              ids: vm.upgrade.sessions.map(shortId).join(', '),
+            })}
+      </p>
+      <WithoutStateList upgrade={vm.upgrade} />
+    </ActionDialog>
   );
 }
 
@@ -854,10 +916,8 @@ export function WorkgroupsScreen() {
         />
       )}
       {open?.kind === 'vm-switch' && (
-        <ActionDialog
-          title={t('workgroups.vm-switch.title', { vm: open.vm.vm_id })}
-          testId="workgroups.vm-switch.dialog"
-          confirmLabel={t('workgroups.vm-switch.confirm')}
+        <VmSwitchDialog
+          vm={open.vm}
           run={async () => {
             const answer = await requestVmSwitch(app.tasks, open.row.id, open.vm.vm_id);
             if (answer.requested_at !== null) {
@@ -870,29 +930,7 @@ export function WorkgroupsScreen() {
             close();
           }}
           onClose={close}
-        >
-          <InfoField
-            info={
-              <Info
-                topic={t('workgroups.vm-switch.title', { vm: open.vm.vm_id })}
-                testId="workgroups.vm-switch.dialog.info"
-              >
-                {t('workgroups.vm-switch.how')}
-              </Info>
-            }
-          >
-            <p>{t('workgroups.vm-switch.body')}</p>
-          </InfoField>
-          <p data-testid="workgroups.vm-switch.dialog.sessions">
-            {open.vm.upgrade.sessions.length === 0
-              ? t('workgroups.vm-switch.sessions.none')
-              : t('workgroups.vm-switch.sessions', {
-                  count: open.vm.upgrade.sessions.length,
-                  ids: open.vm.upgrade.sessions.map(shortId).join(', '),
-                })}
-          </p>
-          <WithoutStateList upgrade={open.vm.upgrade} />
-        </ActionDialog>
+        />
       )}
       {open?.kind === 'org-rename' && <OrgRenameDialog org={org} current={directory.orgName ?? ''} onClose={close} />}
       {open?.kind === 'rename' && (
