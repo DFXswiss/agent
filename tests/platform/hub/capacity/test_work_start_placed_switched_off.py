@@ -154,8 +154,8 @@ def test_an_unstarted_work_vm_ends_only_when_its_source_fell_silent(scene: Moves
 def test_a_late_poll_of_a_size_only_another_class_offers_is_settled_after_the_job(scene: Moves) -> None:
     """The job runs first, then the source polls: the unstarted placement of 16 cores, a size the source's own class
     does not offer, ended `switched_off` while the source was silent, and its ticket stayed open. The late poll gets the
-    final answer `impossible` (reason `disk`) and the ticket closes; the placement keeps the job's reason. A poll of the
-    ticket with another size the class does not offer stays refused and changes nothing."""
+    final answer `impossible` (reason `disk`) and the ticket closes; the placement keeps the job's reason. A poll of 16
+    cores on a ticket opened with another size stays refused and changes nothing."""
     session = placed_unoffered(scene)
     client = scene.fleet.client(scene.short)
     with switched_off(scene):
@@ -163,9 +163,12 @@ def test_a_late_poll_of_a_size_only_another_class_offers_is_settled_after_the_jo
         assert jobs.switched_off(_context(scene, OFF)) == 1
         assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
         assert _ticket(scene, session) == [(False, None)]
-        refused = client.post(PATH, json=sized(session, 7, 64))
+        resize = "UPDATE hub.work_start SET cpus = %s WHERE session_id = %s"
+        scene.desk.execute(resize, 12, session)
+        refused = client.post(PATH, json=sized(session, 7, 16))
         assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
         assert _ticket(scene, session) == [(False, None)]
+        scene.desk.execute(resize, 16, session)
         answer = client.post(PATH, json=sized(session, 7, 16)).json()
         assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
         assert _ticket(scene, session) == [(True, None)]
