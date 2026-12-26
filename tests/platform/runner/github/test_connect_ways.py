@@ -55,13 +55,17 @@ ANNOUNCED = (
     "review.once",
     "subagent.retry",
     "model.admin_private",
+    "model.program_records",
     "ready.hub",
     "review.ended",
     "github.release_review",
     "wait.self_pull",
+    "mac.refusal",
+    "loki.pending",
 )
 """What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
-`ready.hub`, `review.ended` and `wait.self_pull` as that list names them; `github.release_review`: ADR-1821 section 7;
+`ready.hub`, `review.ended`, `wait.self_pull`, `mac.refusal` and `loki.pending` as that list names them;
+`model.program_records`: ADR-1882; `github.release_review`: ADR-1821 section 7;
 `wait.self_pull`: ADR-1191;
 `github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
 `task.model`: ADR-641; `telegram`: ADR-706; `model.access_order`: ADR-818; `orchestrator.lookups`: ADR-912;

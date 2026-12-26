@@ -23,6 +23,7 @@ import { idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const IDENTITY = '0190f000-0000-7000-8000-0000000000e1';
@@ -99,7 +100,8 @@ describe('the auto-merge of a linked pull request', () => {
     expect(opened().queryByTestId('pulls.auto-merge.form')).toBeNull();
     fireEvent.click(opened().getByTestId('pulls.auto-merge.settings.toggle'));
     const form = await waitFor(() => opened().getByTestId('pulls.auto-merge.form'));
-    expect(form).toHaveTextContent('never into staging or main');
+    expect(form).not.toHaveTextContent('changes nothing in production');
+    expect(explained('pulls.auto-merge.info', form)).toContain('every merge into staging or main');
     expect(within((openAll(), form)).getByTestId('pulls.auto-merge.setting')).toHaveValue('on');
     const route = `PUT /v1/workgroups/${t.wg}/pr-links/1/${row.tag}/auto-merge`;
     t.client.on(route, (body) => {
