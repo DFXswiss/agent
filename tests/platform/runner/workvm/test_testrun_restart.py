@@ -110,7 +110,7 @@ def test_a_run_goes_on_in_its_vm_after_a_restart_of_the_runner(world: World, bou
     (vm,) = vm_rows(world)
     assert (vm["state"], vm["delete_reason"]) == ("deleted", "run_ended")
     assert [event["state"] for event in events(world)] == ["running", "passed"]
-    assert ("lifetime" in result) == bound
+    assert ("lifetime" in row["result"]) == bound  # the scene's guest is one before the field
 
 
 def test_the_time_limit_counts_from_the_start_of_the_job_not_from_the_restart(world: World) -> None:
