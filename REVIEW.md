@@ -123,7 +123,10 @@ A check of the repository that fails, the coverage measurement among them, still
 
 Where this file or a rule names a defect of a review, it means a merge blocker: a merge blocker is fixed in the pull request itself, a to-do in a later pull request of the same task.
 Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
-The exception is a merge into `develop` of DFXswiss/agent, which Review 2 no longer holds but still follows ([ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
+The exception is a merge the organization's setting per repository and target branch lets Review 2 follow, today every one into `develop` of DFXswiss/agent ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
+
+A rule of the organization about a repository, a branch or a person is a setting, never a constant in the code (CONTRIBUTING.md, "A rule about a repository, branch or person is a setting").
+A pull request that adds such a constant, or widens one, has a `merge_blocker` with the harm `rule`; a constant that stood there before and that the pull request leaves as it is, is none.
 
 ## The to-do list of the task
 

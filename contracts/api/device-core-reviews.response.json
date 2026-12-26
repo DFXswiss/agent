@@ -56,6 +56,10 @@
         },
         "review2": {
           "$ref": "#/$defs/review"
+        },
+        "review2_follows": {
+          "description": "ADR-1153, amendment of 2026-12-26: whether Review 2 of this pull request follows the hub's merge and does not hold it, by the organization's setting as it is now and only while hub_self_merge is on; false without a pull request, at an older head and outside the core list. Only in the answer to follows=1",
+          "type": "boolean"
         }
       },
       "required": [

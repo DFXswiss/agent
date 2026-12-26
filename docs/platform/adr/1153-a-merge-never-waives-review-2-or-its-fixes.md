@@ -5,6 +5,7 @@ Extends [ADR-094](094-rights-profiles-and-agent-roles.md) (the checks of `github
 Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (the hub's state of the core pull requests).
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the rules stand, but the hub applies them alone - the pre-check of `github.merge` on a runner no longer refuses with `review_rule=<code>` or `checks_rule=<code>`; the hub's merge executor judges the reviews, the Review 2 model and the light checks of exactly the pinned head.
 Amended on 2026-12-24 (decision of the owner): Review 2 no longer holds a merge into `develop` of DFXswiss/agent ([amendment](#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
+Amended on 2026-12-26 (decision of the owner): when the hub merges is a setting per repository and target branch, no constant of the code ([amendment](#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -163,9 +164,45 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
   A merge without one is therefore made outside the platform and leaves the obligation of decision 4 on the responsible task, which stays open until Review 2 exists and the fix of a defect it found is merged.
 - **While the hub's switch `hub_self_merge` is on, the hub carries this rule out itself** ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), "Amendment (2026-12-24)").
   Its stored decision, auto-merge, the merge executor and its own Ready then ask such a pull request for Review 1 and the checks, and neither a missing Review 2 nor one with a merge blocker holds the merge (`agent_hub.automerge.selfmerge.review2_after`).
+  Since the amendment of 2026-12-26 the organization's setting names the repositories and bases this holds for.
   The hub takes such a draft out of draft only once its checks passed, also while a session of its task still works, since that session runs Review 2.
   Its merge leaves the same obligation of decision 4.
   An `agent/approval` the approval gate writes on such a head still holds it while it is red.
 - **Leaving draft.**
   The pull request stays a draft until the condition above holds.
   Whoever then merges it outside the platform takes it out of draft on GitHub right before the merge, since GitHub merges no draft; every other way out of draft keeps the Ready rule.
+
+## Amendment (2026-12-26): when the hub merges is a setting
+
+Decision of the owner of 2026-12-26: a rule of the organization about a repository, a branch or a person is a setting, never a constant in the code.
+The amendment of 2026-12-24 stood in the code as such a constant; it is now one value of a setting.
+
+- **The setting.**
+  `hub.core_merge_rule` (migration `20261226154600_core_merge_rule`) keeps, per organization, repository and target branch, when the hub merges a finished pull request.
+  `review1`: after a clean Review 1, and Review 2 follows the merge as the amendment of 2026-12-24 says.
+  `both`: after both reviews, which also holds without a rule.
+- **Whose pull requests.**
+  With `review1` the rule holds for `all` pull requests or only for those of `admins`: the creating task of the pull request belongs to an admin of the organization by the hub's verified membership at the decision (`agent_hub.automerge.admins`).
+  An unknown task, person or membership is no admin's, so both reviews hold.
+  `both` holds for every pull request.
+- **Who changes it.**
+  An admin of the organization, on the page "When the hub merges" (`/o/:org/settings/merge-rules`), with `agent-platform repo merge-rule set` or `PUT /v1/orgs/{org}/merge-rules`.
+  A member and a session read it (`GET`), and a session never changes it (`403 mode_needs_instruction`).
+  Each change is the audit row `org.merge_rule` with the person, the repository, the base and the values before and after, and the replaced row stays in `hub.row_history` (E-66).
+- **It acts at once.**
+  Every statement that decides Ready or a merge reads the setting itself (`agent_hub.automerge.mergerules.FACT`), the merge executor's last check before the merge included, so a change needs no deploy and no new build of the facts.
+- **It loosens nothing else.**
+  The setting lifts the condition of Review 2 alone; conflicts, red or missing checks, protected paths, holds, the freeze and an auto-merge set to `off` keep their conditions.
+  `staging` and `main` take no rule: the table and the route refuse them.
+  It acts only while the hub merges by itself (the switch `hub_self_merge`), as the constant did.
+- **The values of 2026-12-26.**
+  The migration carries over `develop` of DFXswiss/agent: `review1` for all.
+  It also writes the value the owner gave with this decision for `develop` of DFXswiss/app: `review1` for the pull requests of admins.
+- **The device's approval gate** (`agent/approval`).
+  `limits.review2_after` of the device state names the rules for every pull request.
+  For a rule for admins the gate asks per pull request (`follows=1` of `GET /v1/device/core-reviews/{owner}/{name}/{head}`, hub API 15), and a runner from before that keeps holding such a merge on Review 2.
+  A head the gate judged before a change is judged again on the pull request's next event or on the gate's hourly pass.
+- **The principle is a review rule.**
+  A pull request that adds or widens a constant with such a rule has a merge blocker ([REVIEW.md](../../../REVIEW.md#three-classes-of-finding)).
+  The constants that stood in the code before are listed in the pull request of this amendment (#2951) for the owner's decision.
+- Contract: `contracts/changes/ADR-1153-merge-rules.md`.

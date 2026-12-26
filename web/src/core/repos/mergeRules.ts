@@ -1,0 +1,76 @@
+// When the hub merges a finished pull request (ADR-1153, amendment of 2026-12-26): the organization's setting per
+// repository and base, in the clear.
+//
+// - `loadMergeRules`: `GET /v1/orgs/{org}/merge-rules` - the stored rules and the repositories a rule may name. A
+//   repository and base without a rule merge after both reviews.
+// - `saveMergeRule`: `PUT /v1/orgs/{org}/merge-rules` - one whole rule (an admin); the answer is the setting after it.
+import { isRecord } from '../registry';
+import type { TasksContext } from '../tasks/pull';
+import { OverviewError } from './overview';
+
+export const MERGE_AFTER = ['review1', 'both'] as const;
+export type MergeAfter = (typeof MERGE_AFTER)[number];
+export const PULLS = ['all', 'admins'] as const;
+export type Pulls = (typeof PULLS)[number];
+
+export interface MergeRule {
+  /** `owner/name` in lower case. */
+  readonly repo: string;
+  readonly base: string;
+  readonly mergeAfter: MergeAfter;
+  /** For whose pull requests `review1` holds; `all` with `both`. */
+  readonly pulls: Pulls;
+}
+
+export interface StoredRule extends MergeRule {
+  readonly setAt: string;
+}
+
+export interface MergeRules {
+  readonly rules: readonly StoredRule[];
+  /** The repositories a rule may name. */
+  readonly repos: readonly string[];
+}
+
+const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/merge-rules`;
+
+function invalid(): never {
+  throw new OverviewError('response_invalid');
+}
+
+const one = <T extends string>(values: readonly T[], value: unknown): T =>
+  values.find((item) => item === value) ?? invalid();
+
+function rule(value: unknown): StoredRule {
+  if (
+    !isRecord(value) ||
+    typeof value.repo !== 'string' ||
+    typeof value.base !== 'string' ||
+    typeof value.set_at !== 'string'
+  )
+    invalid();
+  return {
+    repo: value.repo,
+    base: value.base,
+    mergeAfter: one(MERGE_AFTER, value.merge_after),
+    pulls: one(PULLS, value.pulls),
+    setAt: value.set_at,
+  };
+}
+
+function answer(value: unknown): MergeRules {
+  if (!isRecord(value) || !Array.isArray(value.rules) || !Array.isArray(value.repos)) invalid();
+  if (!value.repos.every((repo) => typeof repo === 'string')) invalid();
+  return { rules: value.rules.map(rule), repos: value.repos as string[] };
+}
+
+/** The organization's rules (module comment). */
+export async function loadMergeRules(context: TasksContext, org: string): Promise<MergeRules> {
+  return answer(await context.client.request('GET', path(org)));
+}
+
+/** Saves one rule (an admin); the rules as the hub stored them. */
+export async function saveMergeRule(context: TasksContext, org: string, value: MergeRule): Promise<MergeRules> {
+  const body = { repo: value.repo, base: value.base, merge_after: value.mergeAfter, pulls: value.pulls };
+  return answer(await context.client.request('PUT', path(org), { body }));
+}

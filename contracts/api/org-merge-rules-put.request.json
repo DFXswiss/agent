@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-rules-put.request.json",
+  "title": "PUT /v1/orgs/{org}/merge-rules request",
+  "description": "Set one rule (org:admin, never a session: 403 mode_needs_instruction). 400 params_invalid at /repo for a repository that is no listed, coordinated core repository of the organization, at /base for the release branches staging and main, at /pulls for admins together with both; an unchanged rule writes nothing.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "description": "owner/name in any case",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "merge_after": {
+      "type": "string",
+      "enum": [
+        "review1",
+        "both"
+      ]
+    },
+    "pulls": {
+      "type": "string",
+      "enum": [
+        "all",
+        "admins"
+      ]
+    }
+  },
+  "required": [
+    "repo",
+    "base",
+    "merge_after",
+    "pulls"
+  ],
+  "additionalProperties": false
+}

@@ -1234,6 +1234,44 @@
       "owner": "KOR-48"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "name": "org-merge-rules",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-merge-rules.request.json",
+      "response": "api/org-merge-rules.response.json",
+      "read_resource": "org.merge_rules",
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "name": "org-merge-rules-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-rules-put.request.json",
+      "response": "api/org-merge-rules-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
       "name": "workgroup-pr-link-auto-merge-put",

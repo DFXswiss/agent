@@ -140,7 +140,8 @@
       "/o/:org/billing",
       "/o/:org/skills",
       "/o/:org/settings/task-handling",
-      "/o/:org/settings/pull-overview"
+      "/o/:org/settings/pull-overview",
+      "/o/:org/settings/merge-rules"
     ],
     "platform-invites": ["/platform/invites"],
     "platform-fleet": [

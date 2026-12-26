@@ -1,0 +1,5 @@
+{
+  "repo": "example-org/app",
+  "merge_after": "review1",
+  "pulls": "admins"
+}

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-rules-put.response.json",
+  "title": "PUT /v1/orgs/{org}/merge-rules response",
+  "description": "ADR-1153, amendment of 2026-12-26: when the hub merges a finished pull request, the organization's setting per repository and base. The answer of GET after the change.",
+  "type": "object",
+  "properties": {
+    "rules": {
+      "description": "The stored rules by repository and base; a repository and base without one merges after both reviews.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "merge_after": {
+            "description": "review1: the hub merges after a clean Review 1 and Review 2 follows the merge; both: after both reviews, the stored form of the default",
+            "type": "string",
+            "enum": [
+              "review1",
+              "both"
+            ]
+          },
+          "pulls": {
+            "description": "for whose pull requests review1 holds: all, or admins, those whose creating task belongs to an admin of the organization; all with both",
+            "type": "string",
+            "enum": [
+              "all",
+              "admins"
+            ]
+          },
+          "set_by": {
+            "description": "the admin of the newest change, null for a rule a release brought",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "repo",
+          "base",
+          "merge_after",
+          "pulls",
+          "set_by",
+          "set_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "repos": {
+      "description": "The listed, coordinated core repositories of the organization in lower case, which a rule may name.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+      }
+    }
+  },
+  "required": [
+    "rules",
+    "repos"
+  ],
+  "additionalProperties": false
+}
