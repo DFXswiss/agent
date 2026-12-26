@@ -80,7 +80,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, linked, tasks
+from agent_hub.pulls import derive, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -827,6 +827,11 @@ THROTTLE = CheckThrottle()
 """The throttle of the hub process's check reads."""
 
 
+TOLD_REASONS = frozenset({"pull_request", "review", "comment", "check", "push"})
+"""The reasons of a pull request's read that name a change of its own (`queue.REASONS`). A push to its base
+(`base_moved`) changed the merge state of every pull request of the base, so none of them comes first."""
+
+
 def enqueue(
     reads: Sequence[Read],
     queue: DirtyQueue | None = None,
@@ -835,7 +840,8 @@ def enqueue(
 ) -> int:
     """Put `reads` into the dirty queue (`QUEUE` unless one is given) after the commit; the number the queue took (a
     full queue refuses new keys, the reconciliation reads them). Then the live frames the hand-off queued with them
-    (`Reads.frames`) are sent."""
+    (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
+    read is throttled (`agent_hub.pulls.told`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
@@ -844,4 +850,10 @@ def enqueue(
         taken += target.enqueue(read.key, read.reason, delay=delay)
     if isinstance(reads, Reads):
         reads.frames.flush()
+    if any(read.key.kind == "pull" for read in reads):
+        told.announce(
+            (read.key.repo_id, read.key.number)
+            for read in reads
+            if read.key.kind == "pull" and read.reason in TOLD_REASONS
+        )
     return taken
