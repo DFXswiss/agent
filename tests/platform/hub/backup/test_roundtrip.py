@@ -66,6 +66,26 @@ OPEN_NUMBERS = (
     " ORDER BY 1, 2"
 )
 
+SUMMED_FIGURES = ("session_figure", "session_figure_delta")
+"""The figures per session, summed again from the restored sessions, counters, charges and operations by their triggers
+(migration `20261226123000_session_figures`); compared as the sum of both tables."""
+_FIGURES = (
+    *("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_micro_usd"),
+    *("charged_micro_usd", "ended_ms", "operations", "failed_operations"),
+)
+FIGURE_SUMS = (
+    "SELECT f.session_id::text, f.wg_id::text, f.task_id::text, f.started_at, "
+    + ", ".join(f"(f.{name} + coalesce(sum(d.{name}), 0))::bigint" for name in _FIGURES)
+    + " FROM hub.session_figure f LEFT JOIN hub.session_figure_delta d ON d.session_id = f.session_id"
+    " GROUP BY f.session_id ORDER BY 1"
+)
+
+
+def figure_sums(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The figures of every session of `database` (`FIGURE_SUMS`)."""
+    with database.admin() as connection:
+        return connection.execute(FIGURE_SUMS).fetchall()
+
 
 def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
     """The open sessions per workgroup and VM of `database` (`OPEN_NUMBERS`)."""
@@ -75,9 +95,14 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
 
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
-    the estate has open sessions, one of them on a VM), the source's rows for a refilled table (non-empty: the estate
+    the estate has open sessions, one of them on a VM), the source's figures
+    per session (non-empty as well), the source's rows for a refilled table (non-empty: the estate
     has a stored subscription address and a row of token use), else the seeded rows."""
-    if table in RECOUNTED_EXCLUDED:
+    if table in SUMMED_FIGURES:
+        figures = figure_sums(source)
+        assert any(any(row[4:]) for row in figures), table
+        assert figure_sums(target) == figures, table
+    elif table in RECOUNTED_EXCLUDED:
         expected = open_numbers(source)
         assert any(row[1] != "" for row in expected), table
         assert open_numbers(target) == expected, table

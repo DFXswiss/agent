@@ -14,7 +14,7 @@ import pytest
 from agent_hub.capacity import balance, marks, room
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler.core import Capacity
-from tests.platform.hub.capacity.test_moves import ROOM, WARNING, Moves, moves
+from tests.platform.hub.capacity.test_moves import ROOM, Moves, moves
 from tests.platform.hub.placement.test_placement import operator_choice
 
 __all__ = ["moves"]
@@ -197,7 +197,7 @@ def test_a_balanced_fleet_moves_nothing(moves: Moves) -> None:
 def test_a_target_without_room_or_capacity_move_takes_nothing(moves: Moves) -> None:
     found = tasks(moves, 3)
     calm(moves)
-    moves.desk.online(moves.room, {**ROOM, **WARNING})  # its capacity warning is on: no room
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 0})  # no free RAM: no room
     assert moves.run() == 0
     moves.desk.online(moves.room, ROOM)
     moves.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["log.trust"], moves.room.id)

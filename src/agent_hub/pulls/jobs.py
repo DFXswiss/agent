@@ -5,6 +5,7 @@ ADR-1137 sections 2 and 3 finds the list before the first request) and every 10 
 `pulls.sync_overview` writes that list every second once it lags the overview setting of the core organization
 (ADR-1516 section 2, `agent_hub.pulls.sync.sync_overview`): the save of the setting no longer writes it (ADR-1191 V51).
 `pulls.read` is the pull reader (ADR-1137 sections 2 and 3, `agent_hub.pulls.reader`): one pass every second.
+`pulls.ready` builds the facts a merge waits for beside it, at once by the event (ADR-2939, `agent_hub.pulls.ready`).
 
 `pulls.merge_obligations` reads every minute the merges of core pull requests the hub recorded and the core pull
 requests whose merge obligation is open, and opens, updates and closes their obligations from the hub's own review
@@ -25,7 +26,7 @@ GitHub itself, from the noted `pull_request` deliveries, every `page_link.INTERV
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import history, linked, page_link
+from agent_hub.pulls import history, linked, page_link, ready
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
 from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
@@ -44,6 +45,7 @@ JOBS = (
         at_start=True,
     ),
     Job("pulls.read", PASS_SECONDS, read_pulls, initial_delay_seconds=PASS_SECONDS),
+    ready.JOB,
     Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job),
     Job(
         "pulls.sync_overview",

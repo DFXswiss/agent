@@ -92,6 +92,8 @@ OTHER_BRACES = {
     # the closed forms of an image's commit and digest and the routes of the images in the check of the waiting audit
     # rows (ADR-2020 D-2020-8, ML-05)
     "20261223114500_vm_images": "'/v1/device/image-builds/{id}/report'",
+    # the same check widened again for the work start and the report and cancel of a placed test run (ADR-1191 V23, V66)
+    "20261226103900_audit_wait_work_start": "'/v1/device/image-builds/{id}/report'",
     # later braces no entry listed, so the test failed on develop: the event of a moved target branch named in a comment
     # (ADR-1316 P9b), the quantifiers of the hook ledger and of the redelivery identity (ADR-2032 S1, S1c), routes named
     # in comments, and the JSON of a queue entry named in a comment (#2046)
