@@ -20,6 +20,7 @@ import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
 import { taskWorld, type TaskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
+import { explained } from '../explained';
 
 afterEach(cleanup);
 
@@ -161,7 +162,10 @@ describe('the settings of a topic', () => {
     expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent('the built-in workflow');
     expect(screen.getByTestId('topicconfig.key.state')).toHaveAttribute('data-key', 'none');
     expect(screen.getByTestId('topicconfig.key.numbers')).toHaveTextContent('not started yet');
-    expect(screen.getByTestId('topicconfig.types.intro')).toHaveTextContent('no list of its own yet');
+    expect(explained('topicconfig.key.info')).toContain('for example PAY-1');
+    expect(screen.getByTestId('topicconfig.types.default')).toHaveTextContent('no list of its own yet');
+    expect(explained('topicconfig.types.info')).toContain('starts its own list');
+    expect(screen.queryByTestId('topicconfig.types.fallback')).toBeNull();
     // the five built-in types and the six live own types: ten shown, the rest behind "Show all"
     expect(screen.getAllByTestId('topicconfig.types.list.item')).toHaveLength(10);
     expect(screen.getByTestId('topicconfig.types.overview.show-all')).toHaveTextContent('Show all 11');
@@ -186,7 +190,9 @@ describe('the settings of a topic', () => {
     expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent(
       'Dieses Thema nutzt den Workflow Delivery (Status: 6, Übergänge: 9).',
     );
-    expect(screen.getByTestId('topicconfig.key.state')).toHaveTextContent('PAY-1, PAY-2');
+    expect(screen.getByTestId('topicconfig.key.state')).toHaveTextContent(
+      /^Das Schlüsselpräfix dieses Themas ist PAY\.$/,
+    );
     expect(screen.getByTestId('topicconfig.key.former')).toHaveTextContent('BILL');
     expect(screen.getByTestId('topicconfig.start.at')).toBeInTheDocument();
     expect(screen.getByTestId('topicconfig.key.edit')).toHaveTextContent('Präfix ändern');
@@ -240,10 +246,15 @@ describe('the settings of a topic', () => {
     fireEvent.click(screen.getByTestId('topicconfig.key.edit'));
     const dialog = await screen.findByTestId('topicconfig.key.dialog');
     const field = within(dialog).getByTestId('topicconfig.key.field');
+    // the rule stands behind the (i) until a prefix breaks it
+    expect(explained('topicconfig.key.prefix.info')).toContain('A capital letter');
+    expect(within(dialog).queryByTestId('topicconfig.key.rule')).toBeNull();
+    expect(field).not.toHaveAttribute('aria-describedby');
     fireEvent.change(field, { target: { value: '2pay' } });
     fireEvent.click(within(dialog).getByTestId('topicconfig.key.save'));
     expect(within(dialog).getByTestId('topicconfig.key.rule')).toHaveAttribute('data-problem', 'invalid');
     expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveAccessibleDescription(/^A capital letter/);
     // a former prefix of another topic is taken too: a key would lead to two topics
     fireEvent.change(field, { target: { value: 'old' } });
     fireEvent.submit(within(dialog).getByTestId('topicconfig.key.form'));
@@ -449,9 +460,12 @@ describe('the settings of a topic', () => {
     });
     mount(u, settings(u));
     await read();
-    expect(screen.getByTestId('topicconfig.types.intro')).toHaveTextContent(
-      'offers only own types that are archived, so it offers the five built-in types and every live own type',
+    // a list that offers nothing usable is said on the page with what to do; what a list does stands behind the (i)
+    expect(screen.getByTestId('topicconfig.types.fallback')).toHaveTextContent(
+      'offers only archived types, so all built-in and live own types are offered. Offer a type that is not archived',
     );
+    expect(screen.queryByTestId('topicconfig.types.default')).toBeNull();
+    expect(explained('topicconfig.types.info')).toContain('in this order');
   });
 
   it('applies an action to the list the hub holds right before the write, never to the read of the page', async () => {

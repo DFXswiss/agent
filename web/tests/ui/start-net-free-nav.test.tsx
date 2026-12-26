@@ -33,6 +33,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
 
 const SUMMARY = {
   needs_decision: 2,
@@ -380,7 +381,9 @@ describe('the landing page of the tasks', () => {
     // no task yet: how to create one, and the way to the composer of the default workgroup
     const empty = await screen.findByTestId('tasks.empty');
     // one word for the workgroup in both texts of the empty state, as the button's fallback names it
-    expect(empty).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    const how = explained('tasks.overview.info');
+    expect(how).toContain('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(how).not.toContain('Workgroup');
     expect(empty).not.toHaveTextContent('Workgroup');
     const create = screen.getByTestId('tasks.overview.create');
     expect(create).toHaveTextContent('Task in Default anlegen');
@@ -402,7 +405,7 @@ describe('the landing page of the tasks', () => {
     expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(
       /^Task in Standard-Arbeitsgruppe anlegen$/,
     );
-    expect(screen.getByTestId('tasks.empty')).toHaveTextContent('auf der Seite einer Arbeitsgruppe');
+    expect(explained('tasks.overview.info')).toContain('auf der Seite einer Arbeitsgruppe');
     // any other workgroup without a name: the word of the start page's composer
     const state = t.store.getState().orgs.byId[t.org]!.log!.state;
     expect(workgroupLabel(createI18n('de').t, EMPTY_DIRECTORY, state, 'another')).toBe('Arbeitsgruppe');
@@ -439,7 +442,8 @@ describe('the landing page of the tasks', () => {
     const router = mount(t, `/o/${t.org}/tasks`);
     const empty = await screen.findByTestId('tasks.empty');
     expect(screen.queryByTestId('tasks.start-views')).toBeNull();
-    expect(empty).toHaveTextContent('To create a task, open Home');
+    expect(empty).toHaveTextContent(/^There are no tasks yet\.Create a task on Home$/);
+    expect(explained('tasks.overview.info')).toContain('To create a task, open Home');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task on Home$/);
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
@@ -458,9 +462,12 @@ describe('the full list of the tasks without a task', () => {
     const t = await world(true);
     const router = mount(t, `/o/${t.org}/tasks/all`);
     const empty = await screen.findByTestId('tasks.empty');
-    expect(empty).toHaveTextContent(
-      /^There are no tasks yet\.To create a task, open New task on the page of a workgroup, describe what the agent should do and press Send\. Every request becomes a task\.Create a task in Default$/,
+    expect(empty).toHaveTextContent(/^There are no tasks yet\.Create a task in Default$/);
+    const how = explained('tasks.overview.info');
+    expect(how).toBe(
+      'To create a task, open New task on the page of a workgroup, describe what the agent should do and press Send.',
     );
+    expect(how).not.toContain('Home');
     expect(empty).not.toHaveTextContent('Home');
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}`));
@@ -468,8 +475,10 @@ describe('the full list of the tasks without a task', () => {
     cleanup();
     mount(t, `/o/${t.org}/tasks/all`, 'de');
     const german = await screen.findByTestId('tasks.empty');
-    expect(german).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
     expect(german).not.toHaveTextContent('Start');
+    const germanHow = explained('tasks.overview.info');
+    expect(germanHow).toContain('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(germanHow).not.toContain('Start');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task in Default anlegen$/);
   });
 
@@ -485,13 +494,15 @@ describe('the full list of the tasks without a task', () => {
   it('is the empty state of before while the switch is off, in German too', async () => {
     const t = await world(false);
     const router = mount(t, `/o/${t.org}/tasks/all`);
-    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('To create a task, open Home');
+    expect(await screen.findByTestId('tasks.empty')).toBeInTheDocument();
+    expect(explained('tasks.overview.info')).toContain('To create a task, open Home');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task on Home$/);
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
     cleanup();
     mount(t, `/o/${t.org}/tasks/all`, 'de');
-    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('Öffne „Start“');
+    expect(await screen.findByTestId('tasks.empty')).toBeInTheDocument();
+    expect(explained('tasks.overview.info')).toContain('Öffne „Start“');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task auf der Startseite anlegen$/);
   });
 });

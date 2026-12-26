@@ -15,9 +15,9 @@ as `doctor status` does: the fact `runner.pool.decisions missing=<field>`, `size
 (`vm.pool.WARM_POOL_KEY` in `runner.sync_state`;
 `unknown` before the daemon saw a device state; `unreadable` for a value that is no boolean, kept off). `refill` is
 `disabled` (held empty), `off` (the hub's switch is off or unreadable: VMs only on demand), `held` (the switch is
-not known yet), `no_golden` (no ready golden), `full` (pool complete), `no_capacity` (no free slot) or `pending` (the
-daemon will add VMs). The command reads the store like `image list` (a stopped cluster is started for the command) and
-needs no hub configuration.
+not known yet), `no_golden` (no ready golden), `full` (pool complete), `no_capacity` (no free RAM for one more)
+or `pending` (the daemon will add VMs). The command reads the store like `image list` (a stopped cluster is started
+for the command) and needs no hub configuration.
 """
 
 from __future__ import annotations
@@ -43,10 +43,10 @@ def register(subparsers: Any) -> None:
     status.set_defaults(handler=cmd_status)
 
 
-def refill_state(size: int, ready: int, golden_version: str | None, slots_free: int, warm: str = "on") -> str:
+def refill_state(size: int, ready: int, golden_version: str | None, fits: bool, warm: str = "on") -> str:
     """The refill state of the module docstring; `size` is the device's pool size (the hub's
-    `decisions.pool.session`, 0 without it), `warm` the recorded state of the
-    hub's switch (ADR-1824)."""
+    `decisions.pool.session`, 0 without it), `fits` whether the free RAM holds one more pool VM, `warm` the
+    recorded state of the hub's switch (ADR-1824)."""
     if size == 0:
         return "disabled"
     if warm != "on":
@@ -55,7 +55,7 @@ def refill_state(size: int, ready: int, golden_version: str | None, slots_free: 
         return "no_golden"
     if ready >= size:
         return "full"
-    return "pending" if slots_free > 0 else "no_capacity"
+    return "pending" if fits else "no_capacity"
 
 
 def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
@@ -107,13 +107,14 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         vms=slots,
     )
     version = None if ready is None else ready.version
+    fits = capacity.fits(capacity_module.vm_footprint_mib(vm_memory_mib or 0), now=True)
     ctx.out.fact(
         "pool",
         {
             "size": warm_pool_size(pool_size, warm),
             "ready": len(rows),
             "golden": version or "none",
-            "refill": refill_state(pool_size, len(rows), version, capacity.slots_free, warm),
+            "refill": refill_state(pool_size, len(rows), version, fits, warm),
             "warm": warm,
         },
     )
