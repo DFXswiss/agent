@@ -28,7 +28,7 @@
 // Not offered here, and said where it matters: the archive and restore of a board and the change of a Scrum board to
 // Kanban (hub-call inventory `V31`, `V40`), which stay with the agent tool (`board archive`, `board unarchive`,
 // `board save --mode`).
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { uuid7 } from '../../../core/encoding/ids';
 import { HubError } from '../../../core/net/signedFetch';
 import { isRecord } from '../../../core/registry';
@@ -268,12 +268,11 @@ export function BoardsSection({ org, topic }: { readonly org: string; readonly t
   );
   return (
     <section className={SECTION} aria-labelledby="topicconfig-boards" data-testid="topicconfig.boards">
-      {value !== null && (computedOnly || page.admin) ? (
+      {computedOnly ? (
         <InfoRow
           info={
             <Info topic={t('topicconfig.boards.title')} testId="topicconfig.boards.info">
-              {computedOnly && t('topicconfig.boards.computed.info')}
-              {page.admin && t('topicconfig.boards.elsewhere')}
+              {t('topicconfig.boards.computed.info')}
             </Info>
           }
         >
@@ -324,6 +323,11 @@ export function BoardsSection({ org, topic }: { readonly org: string; readonly t
             >
               {t('topicconfig.boards.add')}
             </button>
+          )}
+          {page.admin && (
+            <p className="text-xs text-theme-text-muted" data-testid="topicconfig.boards.elsewhere">
+              {t('topicconfig.boards.elsewhere')}
+            </p>
           )}
         </>
       )}
@@ -381,7 +385,7 @@ function Failure({
   );
 }
 
-/** A choice of a closed list as a native select, with the (i) that explains it (`info`). */
+/** A choice of a closed list as a native select. */
 function Choice<T extends string>({
   id,
   label,
@@ -391,7 +395,6 @@ function Choice<T extends string>({
   disabled,
   locked,
   onChange,
-  info,
   testId,
 }: {
   readonly id: string;
@@ -403,10 +406,9 @@ function Choice<T extends string>({
   /** No change while a save runs. */
   readonly locked: boolean;
   readonly onChange: (value: T) => void;
-  readonly info?: ReactNode;
   readonly testId: string;
 }) {
-  const field = (
+  return (
     <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="text-sm font-medium text-theme-text">
         {label}
@@ -427,7 +429,6 @@ function Choice<T extends string>({
       </select>
     </div>
   );
-  return info === undefined ? field : <InfoField info={info}>{field}</InfoField>;
 }
 
 /** The dialog of a new board, or of a board's name, mode, swimlanes and unit. */
@@ -621,15 +622,13 @@ function SettingsDialog({
           disabled={(item) => board?.mode === 'scrum' && item === 'kanban'}
           locked={busy}
           onChange={setMode}
-          info={
-            board?.mode === 'scrum' ? (
-              <Info topic={t('topicconfig.boards.mode')} testId="topicconfig.board.scrum">
-                {t('topicconfig.boards.scrum-stays')}
-              </Info>
-            ) : undefined
-          }
           testId="topicconfig.board.mode"
         />
+        {board?.mode === 'scrum' && (
+          <p className="text-xs text-theme-text-muted" data-testid="topicconfig.board.scrum">
+            {t('topicconfig.boards.scrum-stays')}
+          </p>
+        )}
         <Choice
           id={`${prefix}-swimlane`}
           label={t('topicconfig.boards.swimlane')}
@@ -838,6 +837,9 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
             {t(problem.problem === 'wip' ? 'topicconfig.boards.wip-rule' : 'topicconfig.boards.name-rule')}
           </p>
         )}
+        <p className="text-xs text-theme-text-muted" data-testid="topicconfig.columns.removed">
+          {t('topicconfig.boards.column-removed')}
+        </p>
         {draft.columns.length < LIVE_COLUMNS && (
           <button
             type="button"
@@ -849,23 +851,8 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
             {t('topicconfig.boards.column-add')}
           </button>
         )}
-        <div
-          role="group"
-          aria-labelledby={`placement-${board.id}`}
-          className="flex min-w-0 flex-col gap-2"
-          data-testid="topicconfig.columns.statuses"
-        >
-          <InfoRow
-            info={
-              <Info topic={t('topicconfig.boards.statuses')} testId="topicconfig.columns.removed">
-                {t('topicconfig.boards.column-removed')}
-              </Info>
-            }
-          >
-            <span id={`placement-${board.id}`} className="text-sm font-medium text-theme-text">
-              {t('topicconfig.boards.statuses')}
-            </span>
-          </InfoRow>
+        <fieldset className="flex min-w-0 flex-col gap-2" data-testid="topicconfig.columns.statuses">
+          <legend className="text-sm font-medium text-theme-text">{t('topicconfig.boards.statuses')}</legend>
           <ul className="flex min-w-0 flex-col gap-2" aria-label={t('topicconfig.boards.statuses')}>
             {keys.map((key) => (
               <li
@@ -895,7 +882,7 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
               </li>
             ))}
           </ul>
-        </div>
+        </fieldset>
         {busy && (
           <p className="text-sm text-theme-text-body" role="status" data-testid="topicconfig.columns.saving">
             {t('topicconfig.boards.saving')}

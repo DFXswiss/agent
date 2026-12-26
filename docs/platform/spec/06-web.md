@@ -5776,7 +5776,7 @@ The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/
 - **What they show.**
   The issue types: the five built-in types with their icons and levels, and the first ten live own types by name, each
   with its icon in its colour, its level and its colour in words.
-  The resolutions: the built-in resolution "Done" behind the (i) of their heading and the first ten live resolutions in the hub's order
+  The resolutions: the sentence of the built-in resolution "Done", which is not in the list, and the first ten live resolutions in the hub's order
   (position, then ID) with their places.
   Each landing page links "Show all {n}" with more than ten live ones and "Show the archived … ({n})" when the
   organization has archived ones; the full list shows every row, the archived ones marked "Archived", with a search over

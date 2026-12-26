@@ -29,7 +29,7 @@ import {
 } from '../../../core/work/config';
 import { RESOLUTION_KIND } from '../../../core/work/names';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { Info, InfoRow } from '../../calm/Info';
+import { Info } from '../../calm/Info';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -404,17 +404,12 @@ export function ResolutionsScreen() {
             aria-labelledby="workconfig-resolutions"
             data-testid="workconfig.resolutions.live"
           >
-            <InfoRow
-              info={
-                <Info topic={t('workconfig.resolutions.live')} testId="workconfig.resolutions.built-in">
-                  {t('workconfig.resolutions.built-in')}
-                </Info>
-              }
-            >
-              <h2 id="workconfig-resolutions" className={SECTION_TITLE}>
-                {t('workconfig.resolutions.live')}
-              </h2>
-            </InfoRow>
+            <h2 id="workconfig-resolutions" className={SECTION_TITLE}>
+              {t('workconfig.resolutions.live')}
+            </h2>
+            <p className="text-sm text-theme-text-body" data-testid="workconfig.resolutions.built-in">
+              {t('workconfig.resolutions.built-in')}
+            </p>
             <Overview
               total={shown.length}
               allTo={allPath(org)}

@@ -187,8 +187,8 @@ function TopicBacklog() {
           }
           info={
             board === null || scrumBoard(board) ? undefined : (
-              <Info topic={t('backlog.title', { board: boardName, topic: name })} testId="backlog.kanban">
-                {t(board.computed ? 'backlog.kanban.computed' : 'backlog.kanban')}
+              <Info topic={t('backlog.title', { board: boardName, topic: name })} testId="backlog.kanban.info">
+                {t('backlog.kanban.info')}
               </Info>
             )
           }
@@ -296,6 +296,11 @@ function BacklogBody({ board, boards }: { readonly board: Board; readonly boards
       {planner && active !== null && sprints.some((item) => item.sprint.state === 'planned') && (
         <p id={START_ACTIVE} className="text-sm text-theme-text-muted" data-testid="backlog.start.active">
           {t('backlog.sprint.start.active')}
+        </p>
+      )}
+      {!scrum && (
+        <p className="text-sm text-theme-text-muted" data-testid="backlog.kanban">
+          {t(board.computed ? 'backlog.kanban.computed' : 'backlog.kanban')}
         </p>
       )}
       <p className="text-sm text-theme-text" role="status" data-testid="backlog.done">

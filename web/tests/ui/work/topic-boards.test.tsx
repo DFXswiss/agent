@@ -185,10 +185,9 @@ describe('the boards of a topic in its settings', () => {
       'Kanban, counts in tasks, swimlanes: none',
     );
     expect(screen.getByTestId('topicconfig.boards.intro')).toHaveTextContent('no board of its own yet');
-    // the (i) of the heading says what the default board is, and to a member nothing of what only an admin does
-    const about = explained('topicconfig.boards.info');
-    expect(about).toContain('the default board with one column per status');
-    expect(about).not.toContain('agent tool');
+    // the (i) of the heading says what the default board is; what only an admin does is not said to a member
+    expect(explained('topicconfig.boards.info')).toContain('the default board with one column per status');
+    expect(screen.queryByTestId('topicconfig.boards.elsewhere')).toBeNull();
     expect(screen.queryByTestId('topicconfig.board.menu')).toBeNull();
     expect(screen.queryByTestId('topicconfig.boards.add')).toBeNull();
   });
@@ -635,19 +634,12 @@ describe('the boards of a topic in its settings', () => {
     for (const word of Object.values(de)) expect(word).not.toContain('\u00df');
   });
 
-  it('says to an admin with a board what the agent tool does, and shows a member with a board no symbol', async () => {
+  it('explains the default board only while it is shown, and says to an admin what the agent tool does', async () => {
     const t = await world();
     boards(t, [board()]);
     mount(t);
     await listed();
-    const about = explained('topicconfig.boards.info');
-    expect(about).toContain('With the agent tool');
-    expect(about).not.toContain('the default board');
-    cleanup();
-    const member = await world({ member: true });
-    boards(member, [board()]);
-    mount(member);
-    await listed();
+    expect(screen.getByTestId('topicconfig.boards.elsewhere')).toHaveTextContent('With the agent tool');
     expect(screen.queryByTestId('topicconfig.boards.info')).toBeNull();
   });
 
@@ -672,7 +664,7 @@ describe('the boards of a topic in its settings', () => {
     const dialog = await screen.findByTestId('topicconfig.board.dialog');
     const kanban = within(dialog).getByTestId('topicconfig.board.mode').querySelector('option[value="kanban"]');
     expect(kanban).toBeDisabled();
-    expect(explained('topicconfig.board.scrum')).toContain('with the agent tool');
+    expect(within(dialog).getByTestId('topicconfig.board.scrum')).toHaveTextContent('with the agent tool');
     // no rule beside a name that fits, and nothing about a new board
     expect(within(dialog).queryByTestId('topicconfig.board.name-rule')).toBeNull();
     expect(within(dialog).queryByTestId('topicconfig.board.start')).toBeNull();
@@ -729,7 +721,7 @@ describe('the boards of a topic in its settings', () => {
     expect(within(columns[0]!).getByTestId('topicconfig.column.name')).toHaveValue('Open');
     expect(within(columns[1]!).getByTestId('topicconfig.column.wip')).toHaveValue('4');
     expect(within(dialog).getByRole('group', { name: 'Column of each status' })).toBeInTheDocument();
-    expect(explained('topicconfig.columns.removed')).toContain('it is archived');
+    expect(within(dialog).getByTestId('topicconfig.columns.removed')).toHaveTextContent('is archived');
     const statuses = within(dialog).getAllByTestId('topicconfig.status');
     expect(statuses.map((item) => item.textContent?.split('No column')[0])).toEqual([
       'To do',

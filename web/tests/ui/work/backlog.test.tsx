@@ -736,7 +736,8 @@ describe('a board without sprints', () => {
     const w = await backlogWorld();
     w.mode = 'kanban';
     await opened(w);
-    expect(explained('backlog.kanban')).toContain('A Kanban board has no sprints');
+    expect(screen.getByTestId('backlog.kanban')).toHaveTextContent('has no sprints');
+    expect(explained('backlog.kanban.info')).toBe('The backlog shows the tasks not yet begun.');
     expect(screen.getAllByTestId('backlog.part').map((entry) => entry.dataset.part)).toEqual(['backlog']);
     expect(screen.queryByTestId('backlog.create')).toBeNull();
     expect(within(item(B)).queryByTestId('backlog.task.handle')).toBeNull();

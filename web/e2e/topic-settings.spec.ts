@@ -299,7 +299,7 @@ test('the boards of a topic: the default board, a board added, its settings, col
   await act(rows.nth(0), 'topicconfig.board.edit');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId('topicconfig.board.name-field')).toHaveValue('Delivery board');
-  expect(await explained(page, 'topicconfig.board.scrum')).toContain('with the agent tool');
+  await expect(dialog.getByTestId('topicconfig.board.scrum')).toContainText('with the agent tool');
   await dialog.getByTestId('topicconfig.board.swimlane').selectOption('epic');
   await checks(page);
   await picture(page, info, '08-board-settings');

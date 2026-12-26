@@ -163,7 +163,8 @@ describe('the settings of a topic', () => {
     expect(screen.getByTestId('topicconfig.key.state')).toHaveAttribute('data-key', 'none');
     expect(screen.getByTestId('topicconfig.key.numbers')).toHaveTextContent('not started yet');
     expect(explained('topicconfig.key.info')).toContain('for example PAY-1');
-    expect(explained('topicconfig.types.info')).toContain('no list of its own yet');
+    expect(screen.getByTestId('topicconfig.types.default')).toHaveTextContent('no list of its own yet');
+    expect(explained('topicconfig.types.info')).toContain('starts its own list');
     expect(screen.queryByTestId('topicconfig.types.fallback')).toBeNull();
     // the five built-in types and the six live own types: ten shown, the rest behind "Show all"
     expect(screen.getAllByTestId('topicconfig.types.list.item')).toHaveLength(10);
@@ -463,6 +464,7 @@ describe('the settings of a topic', () => {
     expect(screen.getByTestId('topicconfig.types.fallback')).toHaveTextContent(
       'offers only archived types, so all built-in and live own types are offered. Offer a type that is not archived',
     );
+    expect(screen.queryByTestId('topicconfig.types.default')).toBeNull();
     expect(explained('topicconfig.types.info')).toContain('in this order');
   });
 

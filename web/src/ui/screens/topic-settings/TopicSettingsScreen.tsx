@@ -552,7 +552,7 @@ export function TopicSettingsScreen() {
             <InfoRow
               info={
                 <Info topic={t('topicconfig.types.title')} testId="topicconfig.types.info">
-                  {t(value.types.listed ? 'topicconfig.types.listed' : 'topicconfig.types.default')}
+                  {t(value.types.listed ? 'topicconfig.types.listed' : 'topicconfig.types.default.info')}
                 </Info>
               }
             >
@@ -560,7 +560,12 @@ export function TopicSettingsScreen() {
                 {t('topicconfig.types.title')}
               </h2>
             </InfoRow>
-            {/* a list that offers nothing usable is a state to act on: it stays on the page */}
+            {/* that there is no list yet, or one that offers nothing usable, is a state: it stays on the page */}
+            {!value.types.listed && (
+              <p className="text-sm text-theme-text-body" data-testid="topicconfig.types.default">
+                {t('topicconfig.types.default')}
+              </p>
+            )}
             {value.types.listed && offersLikeNoList(value.types, own) && (
               <p className="text-sm text-theme-text-body" data-testid="topicconfig.types.fallback">
                 {t('topicconfig.types.fallback')}

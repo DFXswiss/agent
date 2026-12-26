@@ -1259,7 +1259,8 @@ describe('the page of a rule', () => {
     mount(t, rulePage(t));
     await ready('automation.rule.page');
     expect(screen.getByTestId('automation.rule.head')).toHaveTextContent('Busy work');
-    expect(explained('automation.rule.edit-later')).toContain('with the agent tool');
+    expect(screen.getByTestId('automation.rule.edit-later')).toHaveTextContent('with the agent tool');
+    expect(screen.getByTestId('automation.runs.scope')).toHaveTextContent('a workgroup you read');
     expect(explained('automation.runs.info')).toContain('Every run is recorded');
     expect(screen.getByTestId('automation.rule.description')).toHaveTextContent('Line one');
     expect(screen.getByTestId('automation.rule.scope')).toHaveTextContent('The topic Payments');
