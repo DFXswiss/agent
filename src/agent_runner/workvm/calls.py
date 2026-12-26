@@ -27,9 +27,9 @@ source end the hub refuses `busy` (the socket's places are taken) is opened agai
 `BUSY_TRIES` times; anything else that breaks the stream is the `LinkBroken` of `RemoteShell`, which repeats its open
 calls under their IDs on a new stream, each run once by the target.
 
-The daemon's wiring is `placed_source` (the source's `Deps.shell_for`) and `placed_target` (the hint handler and the
-target's placements of its desired state). No hub places a work VM before a runner announces `work.placed`, so until
-then neither calls anything here.
+The daemon's wiring is `placed_source` on the source (`Deps.shell_for`), and `placed_target` (the placements of the
+desired state) and `hints` (the hint `work.call`) on the target. No hub places a work VM before a runner announces
+`work.placed`, so until then none of them calls anything here.
 """
 
 from __future__ import annotations
