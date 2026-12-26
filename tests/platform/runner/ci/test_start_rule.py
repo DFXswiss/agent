@@ -85,8 +85,8 @@ def test_a_draft_without_the_label_starts_nothing(tmp_path: Path) -> None:
 
 
 def test_a_clean_review_1_record_starts_the_light_checks_of_a_draft(tmp_path: Path) -> None:
-    """DFXswiss/backend#6068 at b1da9ed7 (2026-12-26): where the review records decide nobody sets the label `ci`, and
-    the draft leaves draft only once these checks passed, so the record alone starts them - never a heavy one."""
+    """Where the review records decide nobody sets the label `ci`, and the draft leaves draft only once these checks
+    passed, so the record alone starts them - never a heavy one."""
     control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
     link.records = True
     github.open = [Pull(7, SHA, "develop", draft=True)]
@@ -115,6 +115,41 @@ def test_a_clean_review_1_record_starts_the_light_checks_of_a_draft(tmp_path: Pa
     github.open = [Pull(7, NEW, "develop", draft=True)]
     _tick(control)
     assert _started(link) == [(7, SHA, "lint")]
+
+
+@pytest.mark.parametrize("labels", [(), ("ci",)])
+def test_a_record_older_than_the_label_and_the_controller_starts_the_light_checks(
+    tmp_path: Path, labels: tuple[str, ...]
+) -> None:
+    """No order of events matters: every poll judges every open pull request anew, so a record that was there before the
+    controller's first poll starts the light checks, and one older than the label does as well."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    link.records = True
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=labels)]
+    github.fail["open_pulls"] = ["rate_limited"] * 2
+    _tick(control)
+    _tick(control)
+    assert _started(link) == []  # GitHub's quota is used up: no list of the open pull requests
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+@pytest.mark.parametrize("labels", [(), ("ci",)])
+def test_a_record_or_the_label_starts_nothing_for_a_pull_request_no_session_created(
+    tmp_path: Path, labels: tuple[str, ...]
+) -> None:
+    """DFXswiss/backend#6068 at b1da9ed7 (2026-12-26): a person opened it before the platform existed, so D-12 refuses
+    its head, with a clean Review 1 record as well as with the label `ci`; the refusal is audited once."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    link.records = True
+    github.open = [Pull(9, SHA, "develop", draft=True, labels=labels)]
+    _tick(control)
+    _tick(control)
+    assert (link.ops("check"), github.statuses, control.heads) == ([], [], {})
+    assert [(audit["result"], audit["detail"]["reason"]) for audit in link.audits] == [
+        ("denied", "pull_request_not_from_agent")
+    ]
+    assert logs.count("ci.head_refused number=9 reason=pull_request_not_from_agent") == 1
 
 
 def test_a_draft_labelled_first_keeps_its_checks_once_its_record_counts(tmp_path: Path) -> None:
