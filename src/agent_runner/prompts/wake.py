@@ -13,7 +13,8 @@
   `idle` once its resumed agent is ready (`records.WAKE_REASONS`, `sessions.journal`) - before, it stayed `resuming`
   until the hub's watchdog failed it `stalled` (ADR-1495 section 7). It resumes through `Resumer.wake`: a resume that
   must be tried again (`retry`) before any request went to a guest puts the session back to `suspended`
-  (`Resumer.put_back`), where the next round of its caller resumes it again, instead of leaving it `resuming` until the watchdog.
+  (`Resumer.wake`), where the next round of its caller resumes it again, instead of leaving it `resuming` until the
+  watchdog.
 - `wake_aside(deliverer, session)`: the same resume of a `suspended` session for a notice whose caller does not hold the
   session's lock, so an instruction never waits for the VM's start (`github.watch`, `contexts.obligations`); True when
   it resumed. The notice itself is handed in a later round, once the session is `idle`: the callers hand nothing to a
@@ -81,5 +82,6 @@ async def wake_vm(deliverer: Any, session_id: str) -> Any:
 
 async def wake_aside(deliverer: Any, session: LocalSession) -> bool:
     """Resume the `suspended` session for a notice of the platform without its lock (module docstring); True when it
-    resumed. Another caller may resume it at the same moment: `Resumer.put_back` never undoes that one's resume."""
+    resumed or came back meanwhile. Another caller may resume it at the same moment: `Resumer.resume` runs one attempt
+    at a time, and a failed one never undoes another one's success."""
     return bool(await deliverer.resumer.wake(session, reason=records.PLATFORM_WAKE) == RESUMED)

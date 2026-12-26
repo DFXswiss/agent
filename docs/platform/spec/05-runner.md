@@ -4665,7 +4665,7 @@ The session must run on this device with its pane (`agent_starting`, `prompt_del
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
 `prompts.resume.Resumer.wake` (a wake to be tried again puts the session back to `suspended`, but only when the runner
-moved it to `resuming`, no request went to a guest since and no other resume of it runs), its `resuming`
+moved it to `resuming` and no request went to a guest since; one resume of a session runs at a time), its `resuming`
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's

@@ -162,15 +162,16 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
   - `agent-platform diagnose` judged a `resuming` session only by a prompt waiting in the hub's queue, and a runner's notice is in no queue, so it answered `task_running`.
 - **Fix** (runner, a bug fix of existing behaviour, no new coordination, E-78): these four resume with the reason `platform_wake`, so the journal makes the session `idle` once its agent is ready, and the next round hands the notice over.
   - The watch and the obligation resume without the session's lock, so an instruction never waits for a VM start; `prompts.wake.wake_aside` does that.
-  - Because of that, two resumes of one session can run at once.
-    `Resumer.put_back` (it replaces `_suspended_again`) therefore puts a session back to `suspended` only when this process moved it to `resuming`, no attempt sent a request to a guest since, and no other attempt runs: a failed resume never undoes one that succeeded.
+  - Because of that, two callers can resume one session at once.
+    `Resumer.resume` therefore runs one attempt per session at a time and leaves a session that came back meanwhile alone.
+    A failed resume puts the session back to `suspended` only when this process moved it to `resuming` and no request went to a guest since, so it never undoes one that succeeded.
   - `model.retry` keeps its continuation due while the session is `resuming`.
   - Unchanged: the prompt queue's resume and the continuations of a credit or model pause (`billing.pause`, `model.fallback`), which take a `resuming` session again in their next round.
     One case stays open there: a person's prompt that the guest refuses, or that is withdrawn, after the queue resumed the session for it leaves the session `resuming` until the bound below.
 - **The bound stays** the watchdog's `MAX_SECONDS['resuming']` (1200 s): a resume that does not end is failed `stalled`, and the automatic next attempt takes an instruction that is still open.
   A notice is in no queue; a next attempt gets it only when the hub's own state of the pull request or obligation orders it again.
 - **`diagnose`** names a session that is `resuming` for more than 600 s `session_resume_stuck`, which is not healthy, also when no prompt waits.
-- **Tests**: `tests/platform/runner/prompts/test_platform_turns.py::test_a_session_resumed_for_a_notice_leaves_resuming_and_takes_it` (the real resume and the real journal, for the watch and the obligation), `::test_a_notice_whose_resume_reached_no_guest_is_tried_again`, `::test_a_failed_resume_never_undoes_another_one` and `::test_the_last_of_two_failed_resumes_puts_the_session_back`;
+- **Tests**: `tests/platform/runner/prompts/test_platform_turns.py::test_a_session_resumed_for_a_notice_leaves_resuming_and_takes_it` (the real resume and the real journal, for the watch and the obligation), `::test_a_notice_whose_resume_reached_no_guest_is_tried_again`, `::test_two_resumes_of_a_session_never_undo_each_other` and `::test_a_delayed_resume_leaves_a_session_that_came_back_alone`;
   `tests/platform/runner/model/test_retry.py::test_a_continuation_that_failed_after_the_resume_is_handed_once_the_session_is_idle`;
   `tests/platform/tool/test_setup.py::test_diagnose_a_session_that_does_not_come_back`.
 - **Runner version** (E-89): not raised, for the reason given above.
