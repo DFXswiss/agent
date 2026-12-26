@@ -3,8 +3,10 @@ D-2020-13; the stream itself is `agent_hub.runplace.stream`, its phase `calls`).
 
 The calls of a work VM the hub placed on another device - `workvm_exec`, `workvm_output`, `workvm_sync` both ways and
 every other call the session's device makes through its shell - travel as sealed records over the two devices' own
-sockets `GET /v1/device/ws`, in the phase `calls` of the frames `run.*`. The hub checks an end once, when it opens
-(`admitted`), and then hands the fragments on in memory like those of a placed run; it keeps none.
+sockets `GET /v1/device/ws`, in the phase `calls` of the frames `run.*`. The hub checks an end when it opens
+(`admitted`), and then hands the fragments on in memory like those of a placed run; it keeps none. While the stream is
+open it repeats the check of the target's end every hour, so a stream lasts as long as its placement runs
+(`agent_hub.runplace.stream`, "The phase `calls`").
 
 **Who may join.** The source of the placement in the role `source`, its target in the role `target` (one device that
 is both may join as either, each role once), while the placement runs (`running`: its VM booted) and its lease lives.
@@ -22,7 +24,7 @@ fail, and its placement is ended by the existing paths (`POST /v1/device/work-pl
 stop or of the session's end, `source_gone`, or the lease), while the report and cancel routes keep serving it.
 
 ADR-1191: one statement over the primary key of `hub.work_placement`, in a worker thread of the socket that opened the
-end; no statement per fragment.
+end, and once an hour for an open stream; no statement per fragment.
 """
 
 from __future__ import annotations

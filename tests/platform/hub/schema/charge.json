@@ -22,6 +22,9 @@
   "unique": [
     "device_id, origin_seq, part"
   ],
+  "triggers": [
+    ["charge_figure", "A", ["insert"], "session_figure_charge"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {
