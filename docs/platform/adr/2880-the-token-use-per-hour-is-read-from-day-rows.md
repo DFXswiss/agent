@@ -28,7 +28,10 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
    The job `subscriptions.sum_usage_days` alone writes them, every second: each UTC hour that ended, one per transaction, and before that the past.
    `usage_day_fill` names per source the hours that are summed, and moves in the same transaction.
    The past, back to the oldest stored slot, is summed by the job's first pass before the hub serves a request (`at_start`), as `subscriptions.fill_usage_hours` does ([ADR-103](103-subscription-usage-per-person.md) §6): six hours per transaction, without a pause.
-   That pass ends after 30 seconds at the latest (`DAY_START_SECONDS`); what is left then follows in the passes beside the requests.
+   Every later start does the same with what is not summed then: the hours that ended while the hub or its former code did not sum, or what a start that was cut off left.
+   That pass takes no new step after 30 seconds (`DAY_START_SECONDS`); what is left then follows in the passes beside the requests or at the next start.
+   Both sources take turns, each from its newest hours back, so the newest hours of both are summed first.
+   The limit follows from the deploy: its health check gives up on a new hub about 65 seconds after the container started, so the rest of the start keeps about 35 seconds.
 3. **Late rows.**
    A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer, also the previous hub code; the job moves these rows into the day rows.
 4. **No row twice, none left out.**
@@ -52,7 +55,9 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 - **A covering index**: the read still grows with every session.
 - **Summing the past in the migration**: its transaction would hold the writers of three tables for as long as the sums take.
 - **Summing the past beside the requests**, as this decision first had it: at 259,200 rows it took 144 s on the measured machine, and until 140 s of it had passed a request over 90 days took up to 826 ms.
-- **No end of the first pass**: a hub with far more rows than measured would not serve for an unknown time.
+- **No end of the first pass**: a hub with far more rows than measured would not serve for an unknown time, and the deploy would take it for a failed one.
+- **Holding up a start only for the hours a request can name** (92 days back): a request may name any end of its span, so older hours count as well.
+- **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still take about as long as without this change.
 - **A shorter span, a timeout or an answer in parts**: the owner's order rules them out.
 
 ## Consequences

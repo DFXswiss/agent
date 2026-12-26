@@ -2,7 +2,7 @@
 """The slowest single request and statement of the two bar charts "Token use per hour" (ADR-2880, ADR-1191 section 2).
 
     AGENT_HUB_TEST_POSTGRES=postgresql://postgres:...@127.0.0.1:5432/postgres \\
-        python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file]
+        python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [start]]
 
 90 days of 40 people on 40 subscriptions of the caller, `sessions` at a time: 10 give 259,200 five-minute rows per
 source, 49 give 1,270,080. The hub is served by its own server (`HubServer`) with the served pool; the client is a
@@ -13,9 +13,9 @@ In this order: the migration on the stored rows beside a writer; both routes wit
 state: it is the comparison); a first pass that is cut off after `CUT_SECONDS`, as `DAY_START_SECONDS` cuts it at more
 rows: both routes then, and while the passes beside the requests sum the rest, and the next start after such a pass; the
 job's whole first pass, which runs before the hub serves, and every job of a start; both routes after it, with late
-rows, and beside the job's passes and a writer of late rows, for 24 hours, 7, 30 and 90 days with one reader and with six
-at once; the same answers byte for byte without and with the day rows; a push with and without the triggers, one and
-eight writers at once; the deletion of a subscription.
+rows, and beside the job's passes and a writer of late rows, for 24 hours, 7, 30 and 90 days with one reader and with
+six at once; the same answers byte for byte without and with the day rows; a push with and without the triggers, one and
+eight writers at once; the deletion of a subscription. With `start` it ends after the jobs of a start.
 """
 
 # ruff: noqa: PLC0415
@@ -486,6 +486,9 @@ def main() -> None:
             cut_off(bench)
             fill(bench)
             starts(bench)
+            if sys.argv[3:] == ["start"]:
+                say(f"answers equal in every state so far: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)")
+                return
             quiet(bench.database, *OLD, *NEW)
             bench.cases("after", 30, 10)
             for table in (*OLD[:2], *NEW):

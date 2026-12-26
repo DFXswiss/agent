@@ -57,9 +57,10 @@ DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
 summed (ADR-2880). A pass without work reads its two marks and the late rows."""
 DAY_START_SECONDS = 30.0
-"""How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for 1.27
-million five-minute rows of each source, ADR-2880). The release judges a new hub by its health check, which gives up
-about 65 s after the container started, so the rest of the start keeps the other half; raise it only with that check."""
+"""How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
+1.27 million five-minute rows of each source, ADR-2880). The release judges a new hub by its health check, which gives
+up about 65 s after the container started, so the rest of the start keeps the other half; raise it only with that
+check."""
 DAY_STEPS = 100
 """The steps per source of one pass of `sum_usage_days`, so a pass ends before the hub's stop gives up on it
 (`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
