@@ -5210,7 +5210,7 @@ A record whose person no longer reads the workgroup is neither listed nor counte
   - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
 
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
-Not built yet (ADR-849 step 7): the agent tool's `deploy pending` and `deploy sign`.
+The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
 
 ## 5. Browser live channel
 
@@ -5709,6 +5709,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
+    A ticket of the kind `work` answers `closed` once its session is neither working, idle, being prompted nor resuming; while the asking device runs a `test.run` of the session, only once the session stops, stopped or failed.
     A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
     The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
     A session with an accepted or executing `test.run` of the asking device does not get it: the rule does not cap the test VM.
@@ -5747,6 +5748,16 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/run-placements/cancel` **(ADR-1776)**
   - Right: device, `device` (the attempt's source, else `404 not_found`); only while `placed_test_runs` is on
   - Request → Response: body `{placement_id, reason}` (`operation_ended`, `session_ended`, `task_closed`, `credit_exhausted`, `restart`) → `{state}`: a live attempt ends `cancelled` and its ticket closes; an ended one keeps its state.
+- Endpoint: `GET /v1/device/release-update` **(ADR-1821)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: no query → `{update}`: the open update a production rollout ordered for the calling device ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), or null.
+    An update is `{device_id, request, commit, text, signatures}`: the request ID, the release commit, the release text and at most 16 approvals exactly as the persons signed them; the device proves all of it itself.
+    The answer for one update stays the same while it is open; one not started within 13 minutes, or whose device a person took over before it started, is not answered any more (read resource `device.release_update`).
+- Endpoint: `POST /v1/device/release-update/report` **(ADR-1821)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: body `{request, state, reason, exit, runner}` (`state` `started`, `done` or `failed`; `reason` exactly with `failed`, `exit` the exit code of the update, `runner` the release the runner runs after a done one) → `{}`.
+    It moves the calling device's own update forward and writes `pr.release_approval` (`update_started`, `update_done`, `update_failed`, actor the device); a repeated report, or one after the end, changes nothing.
+    No update of that request for this device is `404 not_found`.
 - Endpoint: `GET /v1/device/launcher/orders` **(ML-03)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `vm_launcher` is on, else no route (`404`)
   - Request → Response: no query → `{orders:[order], report_s}`: the minimal VM launcher of the calling runner device fetches the hub's queued orders whose `expires_at` has not passed, oldest first, at most 32 (`contracts/launcher/objects.json` `order`, [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) section 4).
