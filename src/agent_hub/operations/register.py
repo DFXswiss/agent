@@ -210,7 +210,8 @@ registration runs in one transaction:
 5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
    (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in
    another device's stock, or whose booking still waits for the `mac.request` that created it, is `rejected`
-   (`workvm_unavailable`, asked again) before the decision is written; otherwise the accepted
+   (`workvm_unavailable`, asked again) before the decision is written, and the answer names which refusal it is
+   (`mac_booking_refused`, `pending` or `elsewhere`) to a device that announced `mac.refusal`; otherwise the accepted
    operation books the workgroup's Mac, takes it for the session or releases the session's hold, and the answer names
    the order (`mac_booking`), also on a repetition.
 
@@ -251,6 +252,7 @@ from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIM
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device import decisions
 from agent_hub.device.features import (
+    MAC_REFUSAL,
     MODEL_ACCESS_ORDER,
     ORCHESTRATOR_LOOKUPS,
     PROFILE_TOOLS,
@@ -1746,19 +1748,22 @@ def _mac_decision(
     decision: tuple[str, str | None],
     switches: Switches,
     now: datetime,
-) -> tuple[str, str | None, mac_store.Session | None]:
+) -> tuple[str, str | None, mac_store.Session | None, str | None]:
     """Step 5c (ADR-1106, `agent_hub.macbooking.registration`): the decision, refused `workvm_unavailable` for a
     `mac.request` whose workgroup's booked box is in another device's stock or whose booking is pending on the request
-    that created it (`registration.refusal`), with the session whose registration
-    decides a booking (`registration.applies`); None for every other registration and every refused one."""
+    that created it (`registration.refusal`), with the session whose registration decides a booking
+    (`registration.applies`), None for every other registration and every refused one, and the reason of such a
+    refusal (`elsewhere` or `pending`, else None), which the answer names (`registration.refused_field`)."""
     state, error_code = decision
     if state != "accepted" or not mac_registration.applies(connection, request.type, device, switches):
-        return state, error_code, None
+        return state, error_code, None, None
     session = mac_store.Session(
         id=UUID(request.session_id), task_id=task.id, wg_id=task.wg_id, org_id=task.org_id, device_id=device
     )
     refused = mac_registration.refusal(connection, session, request.type, now)
-    return ("rejected", refused, None) if refused is not None else (state, error_code, session)
+    if refused is None:
+        return state, error_code, session, None
+    return "rejected", mac_registration.CODES[refused], None, refused
 
 
 @dataclass(frozen=True)
@@ -2155,7 +2160,7 @@ def register(
     if ended:
         error_code = reviews.ENDED_CODE
     duplicate_of = None if held is None else held.operation_id
-    state, error_code, booking = _mac_decision(
+    state, error_code, booking, mac_refused = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
     state, error_code, device_of_child = _child_placement(
@@ -2239,6 +2244,10 @@ def register(
         executor=executor,
         refused=(dispatched, readied, record_outcome),
         ended=ended,
+    )
+    # step 5c: which of the two refusals of the code `workvm_unavailable`, only to a device whose parser takes the field
+    outcome.body.update(
+        mac_registration.refused_field(mac_refused, (state, error_code), announced=MAC_REFUSAL in announced_now)
     )
     _answer_work(
         connection,
