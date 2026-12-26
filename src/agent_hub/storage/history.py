@@ -323,6 +323,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
+                excluded=("record_digest",),
                 when="OLD.kind = 'personal_rules'",
                 suffix="history_rules",
                 timing="BEFORE",
@@ -330,7 +331,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct",),
+                excluded=("ct", "record_digest"),
                 when="OLD.kind <> 'personal_rules'",
                 timing="BEFORE",
             ),
@@ -774,6 +775,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
         "release_canary": (Kept(WG, ("task_id",), bumped=("read_at", "error_at")),),
+        # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
+        # the entry's next target once its target is closed or merged, never deleted
+        "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1002,6 +1006,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "access_candidate": (
+            "3c",
+            "derived from the records, uses and logs (ADR-1963, job access.candidate_rows): a rebuild overwrites a"
+            " row and removes the row of a release that no longer exists, owner's decision of 2026-12-22 (migration"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "3c",
+            "the versions of a prepared candidate list, overwritten by its rebuild (ADR-1963, migration"
+            " 20261222133005_access_candidate)",
+        ),
         "device_decision_carry": (
             "additive",
             "one row per device that reported a former operator root; the job only sets decided_at once, the decision"
@@ -1013,6 +1028,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the current row of subscription_address per record and organization, replaced only by the insert trigger"
             " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
             " 20261224090137_subscription_address_head)",
+        ),
+        "subscription_usage_hour": (
+            "3c",
+            "the sums of subscription_usage per UTC hour, kept by its trigger and its back-fill; the rows they sum keep"
+            " their own history (20261225031248_subscription_usage_hour)",
         ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -1249,6 +1269,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
             " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
             " keeps the seeded row and the hub fills again",
+        ),
+        "subscription_usage_hour_fill": (
+            "cursor",
+            "one row, the mark of the one-time back-fill of subscription_usage_hour, written by the job's first pass"
+            " and moved by each hour (subscriptions.fill_usage_hours, 20261225031248_subscription_usage_hour); no row:"
+            " it has not started; not exported, so a restored hub fills again",
         ),
         "audit_verify": (
             "cursor",

@@ -128,6 +128,14 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " ends that hold, so it stays a draft; draft changes of the account this operation acts as, and of bots and"
         " apps, hold nothing."
     ),
+    "waits_for": (
+        "The pull request carries a label waits-for:<login>, so it waits for that person and stays a draft; the wait"
+        " ends when the label is removed."
+    ),
+    "earlier_open": (
+        "The line Merge order of the pull request's text names an earlier pull request that is still open, so it stays"
+        " a draft; it is free once the earlier one is merged or closed, or the text no longer names it."
+    ),
     "review_unreadable": (
         "The approval policy did not load when the hub read this head, so the model Review 2 must name is not decided;"
         " the pull request stays a draft until the hub reads it again."

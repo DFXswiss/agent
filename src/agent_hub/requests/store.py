@@ -96,7 +96,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
 from agent_hub.config import LIMITS
-from agent_hub.credentials.eligibility import eligible_device_ids, holds, is_eligible
+from agent_hub.credentials.eligibility import eligible_device_ids, eligible_users, holds, is_eligible, org_owners_held
 from agent_hub.credentials.records import (
     MAX_SUBSCRIPTIONS,
     ORG_PRIMARY_KINDS,
@@ -850,11 +850,14 @@ def responses(connection: Connection, request_id: UUID) -> list[dict[str, Any]]:
 def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
     """`GET /v1/device-requests/{id}` for its user (`404 not_found` for anybody else); `org_id` the organization the
     request names (a company identity, or ADR-1892 the organization's subscription), null for a user's own, so a client
-    follows such a request, its follow-ups and its screen with the device of the organization's key."""
+    follows such a request, its follow-ups and its screen with the device of the organization's key. A `program.login`
+    also names the record it wrote (`subscription_id`, `bound_record`; null before its first stored write), so the
+    admin's client that followed it compares exactly that one with the organization's others (ADR-1882 point 8)."""
     row = load(connection, request_id)
     if row is None or row.user_id != user_id:
         raise HubError("not_found")
     org = request_org(connection, row.id)
+    bound = bound_record(connection, row.id) if row.kind == PROGRAM_LOGIN else None
     return {
         "request_id": str(row.id),
         "kind": row.kind,
@@ -865,6 +868,7 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
         "expires_at": format_time(row.expires_at),
         "responses": responses(connection, row.id),
         "picture": picture(connection, row, now),
+        **({"subscription_id": None if bound is None else str(bound)} if row.kind == PROGRAM_LOGIN else {}),
     }
 
 
@@ -1012,10 +1016,19 @@ def add_response(
     return Responded(user_id=row.user_id, seq=seq, stored=True)
 
 
+_ORG_REQUESTS = (
+    "SELECT r.id, r.org_id, EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = r.org_id"
+    " AND m.principal_id = r.user_id AND m.removed_seq IS NULL AND m.role = 'admin')"
+    " FROM hub.device_request r WHERE r.id = ANY(%s::uuid[]) AND r.org_id IS NOT NULL"
+)
+"""`request_org` and the right `org:admin` of the sender there, of many requests (`active_for_device`)."""
+
+
 def active_for_device(
     connection: Connection, device_id: UUID, now: datetime, root_key: bytes = b""
 ) -> list[dict[str, str]]:
-    """The active requests addressed to the device (oldest first) that it still serves (`serves`)."""
+    """The active requests addressed to the device (oldest first) that it still serves: `serves` for all of them at
+    once (ADR-1191: one to six statements per request before), read in the device state's repeatable-read snapshot."""
     rows = [
         _row(record)
         for record in connection.execute(
@@ -1024,7 +1037,23 @@ def active_for_device(
             (device_id, now),
         )
     ]
-    return [{"request_id": str(row.id)} for row in rows if serves(connection, device_id, row, root_key)]
+    if not rows:
+        return []
+    named = [row.id for row in rows if row.kind in ORG_KINDS]
+    # request -> (organization, its sender is an active admin of it), only for those that name an organization
+    orgs = {found[0]: (found[1], found[2]) for found in connection.execute(_ORG_REQUESTS, (named,))} if named else {}
+    held = (
+        org_owners_held(connection, device_id, {org for org, _admin in orgs.values()}, root_key)[1] if orgs else set()
+    )
+    users = eligible_users(connection, device_id)
+
+    def served(row: RequestRow) -> bool:
+        if row.id in orgs:
+            org, admin = orgs[row.id]
+            return bool(admin) and org in held
+        return row.user_id in users
+
+    return [{"request_id": str(row.id)} for row in rows if served(row)]
 
 
 def authorizes_write(

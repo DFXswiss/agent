@@ -455,6 +455,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
+    # who repairs an ignored entry of a repository's lists, one target per entry of the org's repositories (ADR-2778)
+    TableRule("entry_repair", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -809,6 +811,15 @@ EXCLUDED: Mapping[str, str] = {
         " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
     ),
+    "subscription_usage_hour": (
+        "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
+        " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "subscription_usage_hour_fill": (
+        "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
+        " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
+        " back-fill has not started), so a restore starts without one and the restored hub fills again"
+    ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
@@ -944,6 +955,16 @@ EXCLUDED: Mapping[str, str] = {
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
+    ),
+    "access_candidate": (
+        "the prepared candidate lists of the access decision (ADR-1963, migration 20261222133005_access_candidate),"
+        " derived from the records, uses and logs, their verdicts under a MAC of the hub's own key: a restored hub's"
+        " job access.candidate_rows builds them again, and until then the decision judges every candidate in the"
+        " request"
+    ),
+    "access_candidate_list": (
+        "the versions of the prepared candidate lists (ADR-1963, migration 20261222133005_access_candidate), derived"
+        " like access_candidate and built again with it"
     ),
     "device_decision_carry": (
         "runtime state: the carries of a former operator root the devices asked for in their outbox pushes (migration"

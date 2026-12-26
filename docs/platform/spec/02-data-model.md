@@ -322,7 +322,7 @@ Size limits from `04-crypto.md` E8.
   - Partial index `session_remote_child` (`parent_device_id`, `ended_at`) WHERE `parent_device_id` IS NOT NULL AND `parent_device_id` IS DISTINCT FROM `device_id`: the children that run on another device than their parent, by the parent's device and their end (NULL while they run).
     It serves `remote_children` of the device state (`agent_hub.operations.remote.LISTING_SQL`): the device's remote children without an end and those that ended within the hour as two ranges, each parent probed by its primary key, never the sessions the device ran before nor the other devices' children (ADR-1191); built concurrently, hub migration `20261224133001_session_remote_child`.
   - Partial index `session_device_open` (`device_id`, `created_at`, `id`) WHERE `state` NOT IN ('stopped', 'failed'): the device's sessions that have not ended, in the order of their age.
-    It serves the reads of the device state that start from the device's live sessions (`agent_hub.sessions.device_state.LIVE_SQL`, the profiles and the failovers), which probed every live session of the hub without it (ADR-1191); built concurrently, hub migration `20261221143853_session_device_open`.
+    It serves the reads of the device state that start from the device's live sessions (`agent_hub.device.state.LIVE_SQL`, the profiles and the failovers), which probed every live session of the hub without it (ADR-1191); built concurrently, hub migration `20261221143853_session_device_open`.
   - Partial index `session_overflowed` (`task_id`, `created_at` DESC, `id` DESC) WHERE `state` = `failed` AND `state_reason` = `context_overflow`: a task's sessions that failed for an overflowed context, newest first.
     It serves `overflowed_sessions` of the device state (`agent_hub.contexts.start_failures.OVERFLOWED_OF_SQL`, which names the state and the reason as constants), read from the index alone and never through the task's other sessions (V1, ADR-1191); built concurrently, hub migration `20261223025214_session_overflowed`.
   - The sequence `placement_turn` (writer USAGE, hub migration `20261217120940_placement_turn`): the round of every placement decision, the tie key of equal devices (`agent_hub.scheduler.occupancy.next_turn`); it only grows.
@@ -743,8 +743,8 @@ The task row names
 `outcome` is not `closed`; the task list shows "No PR" from that time on.
 
 Agreements with people ([ADR-351](../adr/351-agreements-with-people-on-the-platform.md), migration
-`0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request` that captured the task, unique
-where set; its session is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:
+`0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request`, or `task.capture` of ADR-2778, that captured the task, unique
+where set; the session of a `person.request` is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:
 the person a `todo` task captured for another person than its owner waits for), the notification kind `task.reply`.
 
 Device failure (KOR-58, ADR-087, migration `0031_device_failure`): `device.offline_since` (hub time the device went
@@ -1532,6 +1532,11 @@ The backup exports none of them: a restored hub projects its audit again.
     The hub claims under an advisory lock of pull request, head and kind, and also refuses a claim of the same result next to a live row of an unknown model, or of an unknown model next to a live row of any model.
     A live row with `model_read` false holds every model while its operation is not `succeeded` and always holds a review of an unknown model; it stops holding a Review 2 of a known model once its operation succeeded at least `reviews.SETTLED` (15 minutes) ago, and the posted reviews then decide.
     A row is released when its operation fails or expires (`released_at`, set once, `agent_hub.operations.reviews.release`) and never deleted (E-66).
+- Table: `entry_repair` (migration `20261225111114_entry_repair`, [ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
+  - Columns: (`repo_id` uuid FK `core_repo`,`list` text `test-results`/`response-times`,`entry` text 1-200) PK, `org_id` uuid, `task_id` uuid NULL, `number` integer NULL, `asking_task_id` uuid, `operation_id` uuid, `assigned_at` timestamptz
+  - Notes: who repairs an ignored entry of a core repository's list, assigned by a session with `task.capture`, one target per entry for the whole organization: exactly one of `task_id` and `number` (a pull request of the same repository); the names are in the clear (04-crypto.md §7).
+    Whether the target is open is read from `task.state` and `core_pull.state` and never kept here; the row passes to another target only once its own is closed or merged; `row_history` keeps the old row (E-66).
+    `asking_task_id` is the task whose session assigned it (index `entry_repair_asking`): at most 50 of its assignments have an open target; `operation_id` is the operation, so its repetition answers the same.
 
 ### 2.6 Whiteboards and notifications
 
@@ -2402,6 +2407,13 @@ The backup exports none of them: a restored hub projects its audit again.
     Read per session as well (ADR-103 §5): `GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption` and `by_session` of `GET /v1/me/subscriptions/usage` sum the rows of a session per record;
     the runner names the record of a pool session also after its binding was dropped (the stored `model_label`/`model_key`, runner migration `0068_session_model_label`), so its last requests are kept too
     For a session of an admin's private organization, while the switch `admin_private_accesses` is on, a use of a record released to an organization its owner is an active admin of is kept as well, with `org_id` the session's own organization (ADR-1907).
+- Table: `subscription_usage_hour`
+  - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `hour`, `user_id`, `session_id`) PK, `last_slot`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); index (`user_id`, `credential_id`, `hour`)
+  - Notes: the sums of `subscription_usage` per UTC hour (ADR-103 §6, hub migration `20261225031248_subscription_usage_hour`), added by a trigger of that table with every insert and update;
+    read for the running windows of `shared` of `GET /v1/me/subscriptions`.
+- Table: `subscription_usage_hour_fill`
+  - Columns: `id` PK (1), `filled_from`, `filled_to`
+  - Notes: one row, from which hour on the sums are complete, moved by the job `subscriptions.fill_usage_hours`; no row: it has not started, and every hour is read from the five-minute rows.
 - Table: `token_usage`
   - Columns: (`slot`,`session_id`,`user_id`,`access`,`model_id`) PK; `slot` timestamptz (a five-minute slot), `session_id`, `org_id`, `user_id` uuid, `access` CHECK in (`pool`,`shared`,`own_subscription`,`own_key`,`platform`,`unknown`), `model_id` text (≤ 200, `''`: none known), `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd` (bigint ≥ 0);
     index (`org_id`,`slot`)
@@ -2835,6 +2847,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: derived at runtime, the information is elsewhere
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
+  - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)

@@ -54,6 +54,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.test_admin_private_access_timing import BOUND
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_after_answer_timing import ROOM
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 pytestmark = pytest.mark.timing
@@ -138,16 +139,15 @@ def _scene(desk: Desk, database: HubDatabase) -> list[tuple[str, str]]:
     for _task, session in started:
         desk.walk(session, "vm_assigning")
     desk.online(desk.scene.other_device, ROOM)
-    desk.execute(
-        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, state_reason,"
-        " agent_kind, created_at, ended_at) SELECT gen_random_uuid(), s.task_id, s.org_id, s.wg_id, s.owner_id,"
-        " s.device_id, 0, 'failed', CASE WHEN n %% 2 = 0 THEN %s ELSE 'agent_exited' END, s.agent_kind,"
-        " s.created_at - make_interval(secs => n), s.created_at - make_interval(secs => n)"
-        " FROM hub.session s CROSS JOIN generate_series(1, %s) n WHERE s.id = ANY(%s::uuid[])",
-        model_retry.REASON,
-        HISTORY,
-        uuid_array(sessions),
-    )
+    with seeding(desk.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, state_reason,"
+            " agent_kind, created_at, ended_at) SELECT gen_random_uuid(), s.task_id, s.org_id, s.wg_id, s.owner_id,"
+            " s.device_id, 0, 'failed', CASE WHEN n %% 2 = 0 THEN %s ELSE 'agent_exited' END, s.agent_kind,"
+            " s.created_at - make_interval(secs => n), s.created_at - make_interval(secs => n)"
+            " FROM hub.session s CROSS JOIN generate_series(1, %s) n WHERE s.id = ANY(%s::uuid[])",
+            (model_retry.REASON, HISTORY, uuid_array(sessions)),
+        )
     desk.execute(
         "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = ANY(%s::uuid[])",
         model_retry.REASON,

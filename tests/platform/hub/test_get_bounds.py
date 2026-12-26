@@ -92,6 +92,8 @@ BOUNDS: dict[str, str] = {
     # the to-dos of a pull request and of a task: a page of `records.lists.PAGE` (50) to-dos with its `next`
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
     "/v1/tasks/{task}/todos": "capped:50",
+    # ADR-2778: a page of the open assignments of a repository's ignored entries (`tasks.repairs.PAGE`) with its `next`
+    "/v1/orgs/{org}/repairs/{owner}/{name}": "capped:200",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting

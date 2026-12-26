@@ -7,6 +7,7 @@ It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-ligh
 It amends [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md): `DFXswiss/agent` never gets the controller entry that starts heavy checks by itself.
 It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the release suites and their statuses on the release pull request are gone, and a dispatched run posts the status `heavy results check`.
 Its points 4 to 9 are amended by [ADR-2663](2663-one-row-per-heavy-test-run.md): the result file holds one row per heavy test run, no longer one per test.
+Amended by [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md): a row that is ignored until a time holds no release back until then.
 Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
@@ -77,6 +78,7 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 ### `staging` -> `main`: automatic
 
 13. The check is the item `heavy results` of the existing `release gate`, in place of its items per heavy suite.
+    The item `response times` beside it judges the measurements of the endpoints the same way.
     The gate judges on the events it already had and on its schedule, so no workflow, no new status and no minute of the CI budget is added.
 14. A green gate turns to `failure` on the first judgement after the 72 hours ended.
     The gate judges when the release pull request `staging` -> `main` is opened, reopened, edited, marked ready or gets a new head, on a comment with a release record, on a run of a light workflow on `staging` (not the first attempt of a push run), on a dispatch on `main` and on its schedule.
@@ -178,5 +180,4 @@ What serves the rule here:
 - `platform-pr-check` compares the rows with what a pull request touches: `scripts/due_tests.py check` those of the heavy test runs, `scripts/response_times_touched.py` those of the endpoints.
 - `scripts/due_tests.py list` names what is due, and `scripts/due_tests.py run` starts one run by itself and enters its row; `heavy-results.yml` still runs all suites in one run, their jobs one after the other.
 - The rows of the three runs that are a job of `platform-web` come from their own commands or from the list of jobs of a run of `heavy-results` ([ADR-2663](2663-one-row-per-heavy-test-run.md) point 7).
-
-Not built yet: the release gate does not judge the response times.
+- The release gate judges the rows of both lists: `scripts/heavy_results_check.py` and `scripts/response_times_check.py`.

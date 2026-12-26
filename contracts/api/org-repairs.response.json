@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-repairs.response.json",
+  "title": "GET /v1/orgs/{org}/repairs/{owner}/{name} response",
+  "description": "Who repairs the ignored entries of a core repository's lists (ADR-2778): the open assignments by list and entry, members of the organization only. An entry without one is assigned to nobody, also when its last target is closed or merged. next names the last entry the page read while there are more, so a page may hold fewer rows than its limit, or none, and still name one.",
+  "type": "object",
+  "properties": {
+    "repairs": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "$ref": "../ops/objects.json#/$defs/ignored_list"
+          },
+          "entry": {
+            "$ref": "../ops/objects.json#/$defs/ignored_entry"
+          },
+          "target": {
+            "$ref": "../ops/objects.json#/$defs/repair_target"
+          },
+          "assigned_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "list",
+          "entry",
+          "target",
+          "assigned_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "next": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(test-results|response-times),[!-~]([ -~]{0,198}[!-~])?$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "repairs",
+    "next"
+  ],
+  "additionalProperties": false
+}

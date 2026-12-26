@@ -291,6 +291,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
         ),
+        "subscription_usage_hour_fill": (
+            "latest",
+            "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -777,6 +781,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per occasion, subject and trigger: an owner, a task, a session, an access key or a credential record,"
             " made open again by the next change (models.pending, 20261218193348_access_pending)",
         ),
+        "access_candidate": (
+            "entity",
+            "one per organization, mode and released further subscription, removed when the release ends (ADR-1963,"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "entity",
+            "one per organization and mode whose access decision was prepared (ADR-1963)",
+        ),
         "wg_merge_constraints": (
             "latest",
             "one per workgroup: the merge constraints of its newest settings event (ADR-1316 D-7)",
@@ -800,6 +813,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per approval given again after its merge was refused, append-only (ADR-1821 section 7)",
         ),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
+        "entry_repair": (
+            "entity",
+            "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
+        ),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
@@ -884,6 +901,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " changed or deleted (ADR-538 section 4c, 20261216134418_central_builds)",
         ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
+        "subscription_usage_hour": (
+            "record",
+            "the sums of subscription_usage per UTC hour, person and session, at most a row per row of it"
+            " (20261225031248_subscription_usage_hour)",
+        ),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
         "audit": (

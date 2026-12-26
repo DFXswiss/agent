@@ -911,6 +911,10 @@ Every other spec runs in `ci` only.
   Another host, a write, an unlisted path, a WebSocket, an event stream or a connection of the test code is blocked, logged and fails the test.
   The browser runs behind a local proxy that refuses everything, so a request that bypasses the guard, for example of a worker, ends there and fails the test too.
   WebRTC and WebTransport, which such a proxy does not carry, are switched off in every page; a page that opens one fails the test.
+- **Its pace**: a run sends at most 20 API requests (`/v1/`) in any 60 s, below the hub's limit of 30 a minute for an anonymous source; in `ci` it has no pace.
+  It waits before a test only, until there is room for the API requests the test may send: 3, or the number its `topic(...)` names; one more is blocked and fails the test.
+  The wait is in `waited_ms` of the `test` record, not in its `duration_ms`, not in a request's times and not in the timeout of the test.
+  Each further 20 requests take a minute, so all shared specs together send at most 45.
 - **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
   Each request has its waiting time (`wait_ms`); values that may be secret are removed.
   The log is all a run keeps: no trace, no screenshot, no page of a failed test and nothing a test prints.
@@ -992,7 +996,7 @@ the release pull requests and the pushes of `develop`, `staging` and `main` run 
 this repository takes both from the push run of its head's commit, which runs on every commit of `develop` and `staging`, also while the pull request is a draft or has a merge conflict, since the light jobs check no draft and no label ([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).
 A pull request becomes ready on the light checks alone.
 Before every merge of the release pull request `staging` ->
-`main` the heavy tests have fresh results in the result file at its head, together with a release review and the Cloudflare security review
+`main` the heavy tests have fresh results and every endpoint a fresh response time in the two lists at its head, together with a release review and the Cloudflare security review
 (the A38 test and review protocol, `docs/a38.md`, [ADR-1065](../adr/1065-a38-test-and-review-protocol.md), [ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The heavy
 suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, `platform-hub-volume`) run only on an
@@ -1115,7 +1119,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     and posts the commit status `heavy results check` on that head, which no ruleset requires; the release gate ends a green one on its first judgement after the time in its text
 - Workflow: `platform-release-gate.yml` (`release gate`)
   - Trigger: the release pull request `staging` -> `main`, a release record comment, a run of a light workflow on `staging`, a schedule (cron line four times an hour, in fact far less often), and a manual run on `main`
-  - Jobs: `gate` judges the light checks, the item `heavy results` (the same script at the head of that pull request) and the two review records, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`; it starts no suite
+  - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`; it starts no suite and no measurement
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)

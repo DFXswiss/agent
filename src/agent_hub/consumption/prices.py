@@ -30,7 +30,7 @@ or the model catalog's list price, one source of truth with the comparison value
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -206,10 +206,20 @@ MARKET = (
 
 def market(connection: Connection, start: datetime, end: datetime) -> Market:
     """The entries of every resource that are in force at any time from `start` to `end`, in one read (`MARKET`)."""
-    found: dict[str, list[tuple[int, datetime]]] = {}
-    for resource, price_id, valid_from in connection.execute(MARKET, {"start": start, "end": end}):
-        found.setdefault(str(resource), []).append((int(price_id), valid_from))
-    return found
+    return market_sent(connection, start, end)()
+
+
+def market_sent(connection: Connection, start: datetime, end: datetime) -> Callable[[], Market]:
+    """`market` with its answer read by the returned call, for a statement that goes out in a pipeline."""
+    asked = connection.execute(MARKET, {"start": start, "end": end})
+
+    def read() -> Market:
+        found: dict[str, list[tuple[int, datetime]]] = {}
+        for resource, price_id, valid_from in asked.fetchall():
+            found.setdefault(str(resource), []).append((int(price_id), valid_from))
+        return found
+
+    return read
 
 
 def in_force(known: Market, resource: str, start: datetime, end: datetime) -> list[tuple[int, datetime, datetime]]:

@@ -24,6 +24,8 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
   (`IN_FLIGHT`);
 - `not_open`, `stale_head`: the pull request is closed, or the session asks for another head than the row keeps;
 - `draft_hold`: a person's `convert_to_draft` newer than a person's Ready;
+- `waits_for`, `earlier_open`: the pull request carries a label `waits-for:<login>`, or the line `Merge order` of its
+  text names an earlier pull request the hub keeps as open (`agent_hub.automerge.holds`);
 - `review1_missing`: no Review 1 record of the row's head without a merge blocker;
 - `review2_defects`, `review2_missing`: the Review 2 record of the head names a merge blocker, or there is none; the
   Review 2 model is no condition, since the hub reads no approval policy outside the list;
@@ -51,6 +53,7 @@ from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
+from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.records import outside, outside_read
 
@@ -75,13 +78,13 @@ _COLUMNS: LiteralString = (
     " AND r.kind = 'review' AND r.run = 1),"
     " (SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
     " AND r.kind = 'review' AND r.run = 2),"
-    " p.ready_head, p.ready_operation, p.ready_actor, p.ready_outcome, p.ready_at, p.org_id, p.repo, p.number"
-    " FROM hub.pull_record_pull p"
+    " p.ready_head, p.ready_operation, p.ready_actor, p.ready_outcome, p.ready_at, p.org_id, p.repo, p.number,"
+    " " + holds.OUTSIDE + " FROM hub.pull_record_pull p"
 )
 READY: LiteralString = _COLUMNS + " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 """The row of the pull request (`pull_record_pull_key`) with its head, task, open merge blockers and the hub's read, the
 merge blockers of its Review 1 and Review 2 record of that head (each one probe of `pull_record_outside_review`; null
-without a record) and its Ready."""
+without a record), its Ready and whether an earlier pull request its text names is open (`holds.OUTSIDE`)."""
 HELD: LiteralString = _COLUMNS + " WHERE p.id = %s FOR NO KEY UPDATE OF p SKIP LOCKED"
 """`READY` of one row by its primary key, held to the end of the writer's claim; none while another process holds it
 (`agent_hub.records.outside_write`)."""
@@ -110,6 +113,8 @@ READ_DECIDES = frozenset(
         "guard_sets_ready",
         "not_open",
         "draft_hold",
+        holds.WAITS_FOR,
+        holds.EARLIER_OPEN,
         NO_CHECKS,
         "checks_not_green",
         "conflict",
@@ -141,6 +146,7 @@ class Kept:
     org_id: UUID
     repo: str
     number: int
+    earlier_open: bool
 
 
 def kept_of(row: Any) -> Kept:
@@ -163,6 +169,7 @@ def kept_of(row: Any) -> Kept:
         org_id=UUID(str(row[14])),
         repo=str(row[15]),
         number=int(row[16]),
+        earlier_open=row[17] is True,
     )
 
 
@@ -221,6 +228,7 @@ def reason(row: Kept, *, head_sha: str, task: UUID, own: int | None, now: dateti
     return (
         _moved(row, head_sha, facts)
         or _hold_reason(facts, own)
+        or _wait_reason(row, facts)
         or _review_reason(row.review1, row.review2)
         or _merge_reason(row.blockers, facts)
     )
@@ -247,6 +255,12 @@ def _hold_reason(facts: Mapping[str, Any], own: int | None) -> str | None:
     if held == "held":
         return "draft_hold"
     return None if held == "none" else FACTS_UNAVAILABLE
+
+
+def _wait_reason(row: Kept, facts: Mapping[str, Any]) -> str | None:
+    if facts.get(holds.WAITS_FOR) is True:
+        return holds.WAITS_FOR
+    return holds.EARLIER_OPEN if row.earlier_open else None
 
 
 def _review_reason(review1: int | None, review2: int | None) -> str | None:

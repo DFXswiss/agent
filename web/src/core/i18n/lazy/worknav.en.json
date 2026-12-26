@@ -2,6 +2,7 @@
   "views.label": "Views of the topic {topic}",
   "view.summary": "Summary",
   "view.board": "Board",
+  "view.backlog": "Backlog",
   "view.timeline": "Timeline",
   "view.automation": "Automation",
   "view.settings": "Settings",

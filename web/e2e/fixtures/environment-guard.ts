@@ -9,6 +9,8 @@
 // - The browser has a proxy that refuses everything: what does not pass the guard's route (a shared worker, a WebSocket
 //   of a worker) ends there. WebRTC, which no such proxy carries, is switched off in every page and may send no UDP. The
 //   test code starts no browser of its own.
+// - A run keeps its pace over the API requests (`environment-pace.ts`): it waits before a test, and a test sends no more
+//   of them than its topic names.
 // - Every context starts empty, without a stored session and with service workers blocked.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -25,6 +27,7 @@ import {
 } from '@playwright/test';
 import { listenForCspViolations, type CspViolation } from './csp-listener.ts';
 import { closeNetwork, passOn, Refused, TimedOut } from './environment-client.ts';
+import { isApiRequest, waitForRoom } from './environment-pace.ts';
 import {
   ENVIRONMENT_LOG,
   redactText,
@@ -36,6 +39,7 @@ import {
   type LogRecord,
   type RequestFields,
 } from './test-environments.ts';
+import { apiRequestsOf } from './topics.ts';
 
 if (process.env.E2E_ENVIRONMENT_CONFIG !== '1')
   throw new Error('E2E_RUN_ENVIRONMENT is set: start the run with playwright.environments.config.ts');
@@ -71,7 +75,19 @@ async function withRefusingProxy(use: (server: string) => Promise<void>): Promis
 class TestLog {
   readonly records: LogRecord[] = [];
   readonly violations: string[] = [];
+  private readonly apiLimit: number;
+  private apiRequests = 0;
   private readonly open = new Map<Promise<unknown>, Pick<RequestFields, 'source' | 'method' | 'url'>>();
+
+  constructor(apiLimit: number) {
+    this.apiLimit = apiLimit;
+  }
+
+  /** Counts a request to send; one API request more than the test names is refused, since the run waited for no more. */
+  count(url: string): void {
+    if (URL.canParse(url) && isApiRequest(url) && ++this.apiRequests > this.apiLimit)
+      throw new Refused(`more than the ${this.apiLimit} API requests the topic of the test names`);
+  }
 
   add(fields: RequestFields): void {
     this.records.push(requestRecord(fields));
@@ -123,6 +139,7 @@ async function read(
     let answer: Answer;
     try {
       if (hop > MAX_REDIRECTS) throw new Refused(`more than ${MAX_REDIRECTS} redirects`);
+      log.count(url);
       answer = await passOn(run, method, url, headers);
     } catch (error) {
       const outcome = error instanceof Refused ? 'blocked' : error instanceof TimedOut ? 'timed_out' : 'failed';
@@ -296,7 +313,9 @@ export const test = base.extend<Fixtures, { refusedAfterTests: void }>({
   ],
   environmentLog: [
     async ({ baseURL: _baseURL }, use, info) => {
-      const log = (current = new TestLog());
+      const apiRequests = apiRequestsOf(info);
+      const waited = await waitForRoom(run, apiRequests);
+      const log = (current = new TestLog(apiRequests));
       log.takeRefusedConnections();
       await use(log);
       await log.settle();
@@ -306,11 +325,11 @@ export const test = base.extend<Fixtures, { refusedAfterTests: void }>({
       guarded.clear();
       log.takeRefusedConnections();
       const { records, violations } = log;
-      const body = JSON.stringify({ records, violations });
+      const body = JSON.stringify({ records, violations, waited });
       await info.attach(ENVIRONMENT_LOG, { body, contentType: 'application/json' });
       expect(violations, 'requests stopped by the request guard').toEqual([]);
     },
-    { auto: true, timeout: SETTLE_LIMIT_MS + 15_000 },
+    { auto: true, timeout: SETTLE_LIMIT_MS + 15_000 + (run.pace?.windowMs ?? 0) },
   ],
   cspViolations: async ({ baseURL: _baseURL }, use) => {
     const violations: CspViolation[] = [];

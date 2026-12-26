@@ -328,7 +328,8 @@ def test_guest_versions() -> None:
     assert not session_request.knows_profiles("0.3.9")
     assert not session_request.knows_profiles("0.4")
     assert not session_request.knows_profiles(None)
-    assert session_request.harness_line(model.Profile("none", frozenset(), "task"), 0).count("none") == 2
+    line = session_request.harness_line(model.Profile("none", frozenset(), "task"), 0)
+    assert line.startswith("Rights profile: none. Operation types this session may request: none. Reads: task. ")
 
 
 def test_the_harness_line_names_a_right_apart_from_the_types() -> None:

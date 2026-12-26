@@ -744,6 +744,11 @@
   "src/agent_hub/device/pull.py": {
    "PAGE_MAX": "time"
   },
+  "src/agent_hub/device/rehearsal.py": {
+   "LIMIT_SECONDS": "time",
+   "PREPARED_MAX": "rate",
+   "limit_reached": "time"
+  },
   "src/agent_hub/device/routes.py": {
    "LIST_LIMIT_RE": "page",
    "LOG_LIMIT_RE": "page",
@@ -1017,6 +1022,9 @@
    "LIST_MAX": "page",
    "SESSIONS_MAX": "open",
    "RANK_CURSOR_MAX": "size"
+  },
+  "src/agent_hub/tasks/repairs.py": {
+   "MAX_OPEN": "open"
   },
   "src/agent_hub/tasks/routes.py": {
    "EXCLUDED_MAX": "answer",
@@ -2617,6 +2625,10 @@
    "MAX_GIVEN_FINDINGS": "answer",
    "MAX_GIVEN_COUNT": "answer"
   },
+  "src/agent_hub/automerge/holds.py": {
+   "ANSWER_MAX": "size",
+   "NUMBERS_MAX": "size"
+  },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",
@@ -3180,6 +3192,10 @@
   }
  },
  "sql": {
+  "src/agent_hub/device/rehearsal.py": {
+   "LIMIT 21": "answer",
+   "LIMIT 50": "answer"
+  },
   "src/agent_hub/merging/conditions.py": {
    "LIMIT 10": "answer"
   },
@@ -5993,6 +6009,9 @@
   },
   "contracts/api/org-pull-todos.response.json": {
    "/properties/todos/maxItems": "page"
+  },
+  "contracts/api/org-repairs.response.json": {
+   "/properties/repairs/maxItems": "page"
   },
   "contracts/api/task-todo-done.response.json": {
    "/properties/open_todos/maximum": "open"

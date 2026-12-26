@@ -110,7 +110,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
@@ -1275,14 +1275,20 @@ def _granted(connection: Connection, user: UUID, platform: PlatformState | None)
 
 
 def _records(
-    connection: Connection, user: UUID, query: Query, now: datetime, platform: PlatformState | None
+    connection: Connection,
+    user: UUID,
+    query: Query,
+    now: datetime,
+    platform: PlatformState | None,
+    *,
+    stored: list[Identity] | None = None,
 ) -> list[Row]:
     shared = {
         str(row[0])
         for row in connection.execute("SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s", (user,))
     }
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
-    stored = owner_records(connection, user)
+    stored = owner_records(connection, user) if stored is None else stored
     verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
     # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
     # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
@@ -1406,32 +1412,38 @@ def shared_rows(
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
-    rows = []
-    for shared in usable:
-        reading = readings.get(shared.id)
-        windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
-        verdict = verdicts[shared.id]
-        known = verdict == VERIFIED
-        state, fable_state = (further_state(windows, now, limit, fable=fable) for fable in (False, True))
-        if not shared.opened:
-            state, fable_state = unopened(state), unopened(fable_state)
-        rows.append(
-            Row(
-                key=str(shared.id),
-                source="shared",
-                category=WORKSPACE,
-                verdict=verdict,
-                reading=reading_of(reading),
-                usage=usage_of(state) if known else None,
-                fable_usage=usage_of(fable_state, fable=True) if known else None,
-                fable_windows=None,
-                name=None,
-                entry=None,
-                blocked=_blocked(limit),
-                provider=shared.family or PROVIDER,
-            )
-        )
-    return rows
+    return [
+        shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now)
+        for shared in usable
+    ]
+
+
+def shared_row(
+    shared: Shared, verdict: str, reading: dict[str, Any] | None, limit: limits.Limit | None, now: datetime
+) -> Row:
+    """The row of one subscription of another owner (`shared_rows`): its verdict, newest reading (`readings_of`) and
+    the limit the hub keeps for it (`limits.states`); a further record no device of the organization runs sessions on
+    is not usable (`Shared.opened`, `quotas.unopened`). The access decision makes it only for the log of a candidate it
+    excludes (`agent_hub.models.access._figure`)."""
+    windows = None if reading is None else reading["windows"]
+    known = verdict == VERIFIED
+    state, fable_state = (further_state(windows, now, limit, fable=fable) for fable in (False, True))
+    if not shared.opened:
+        state, fable_state = unopened(state), unopened(fable_state)
+    return Row(
+        key=str(shared.id),
+        source="shared",
+        category=WORKSPACE,
+        verdict=verdict,
+        reading=reading_of(reading),
+        usage=usage_of(state) if known else None,
+        fable_usage=usage_of(fable_state, fable=True) if known else None,
+        fable_windows=None,
+        name=None,
+        entry=None,
+        blocked=_blocked(limit),
+        provider=shared.family or PROVIDER,
+    )
 
 
 def _files(connection: Connection, orgs: Sequence[UUID], now: datetime) -> list[dict[str, Any]]:
@@ -1666,17 +1678,24 @@ def owner_requests(
     return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 
-def org_owner_keys(connection: Connection, org: UUID, platform: PlatformState | None, now: datetime) -> list[str]:
+def org_owner_keys(
+    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+) -> list[str]:
     """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
-    organization's records (`_records` with the organization as owner) - the rule of the tile (`org_requests`) and of
+    organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
+    those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
     `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
-    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), []))
+    stored = orgowned.asked_records(connection, org, programs=programs)
+    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored), []))
 
 
-def org_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
+def org_requests(
+    connection: Connection, user: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+) -> int:
     """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
     every admin sees the cases of the organization's subscriptions waiting for a login or check (`org_owner_keys`)."""
-    return sum(len(org_owner_keys(connection, org, platform, now)) for org in orgowned.admin_orgs(connection, user))
+    orgs = orgowned.admin_orgs(connection, user)
+    return sum(len(org_owner_keys(connection, org, platform, now, programs=programs)) for org in orgs)
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:

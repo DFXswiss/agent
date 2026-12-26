@@ -84,6 +84,17 @@
           "type": "null"
         }
       ]
+    },
+    "subscription_id": {
+      "description": "only for program.login: the subscription record the login wrote, null before its first stored write (ADR-1882, amendment of 2026-12-25). An older hub sends none: treated as null.",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

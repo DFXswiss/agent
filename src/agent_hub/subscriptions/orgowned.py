@@ -19,9 +19,11 @@ another user's record.
   the new owner's current epoch and stores it item by item (`put_item`), each in one short transaction; the record
   keeps its ID, so its readings, limits, usage and history stay attached, and the mirrors that name the owner
   (`MIRRORS`) follow it. A job also moves the caller's one primary subscription login of the second agent program's
-  family (`PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) to the organization's one primary record of the kind and
-  back, by the same steps: the record is updated in place, so there is never a second live copy of the login, and a
-  renewal stored meanwhile is a newer version the item's write refuses (`version_conflict`) until the client sealed it.
+  family (`PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) to the organization and back, by the same steps: the
+  organization's primary record of the kind while it holds none, else a further one (amendment of 2026-12-25, only with
+  the switch `org_program_subscriptions`); back at the person it is the primary one again, whichever it was. The record
+  is updated in place, so there is never a second live copy of the login, and a renewal stored meanwhile is a newer
+  version the item's write refuses (`version_conflict`) until the client sealed it.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
   admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
   (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
@@ -110,6 +112,15 @@ def org_records(connection: Connection, org: UUID) -> list[records.Identity]:
     return [records.identity_of(row) for row in rows]
 
 
+def asked_records(connection: Connection, org: UUID, *, programs: bool) -> list[records.Identity]:
+    """The organization's subscription records that can ask its admins for a login or a check: those of both programs
+    (`org_records`) while the switch `multi_agent` is on (`programs`), else the first program's alone - no login of the
+    second one can be started then, so nothing of it asks. The one set of the list of the organization
+    (`summary.org_owner_keys`), the tile (`summary.org_requests`) and the health check
+    (`agent_hub.health.subscriptions.scope_waiting`); one statement."""
+    return [identity for identity in org_records(connection, org) if programs or identity.kind == KIND]
+
+
 def program_rows(
     found: Sequence[records.Identity], rows: Sequence[Mapping[str, Any]]
 ) -> tuple[list[Mapping[str, Any]], list[dict[str, Any]]]:
@@ -189,8 +200,8 @@ record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
 second agent program's family, which a person holds as its one primary record of the kind and an organization holds as
-its one primary record of the kind (`records.ORG_PRIMARY_KINDS`), moved without a new login like the further
-subscriptions of the first program - one record, so never two live copies of one login."""
+its primary record of the kind or as a further one (`records.ORG_PRIMARY_KINDS`), moved without a new login like the
+further subscriptions of the first program - one record, so never two live copies of one login."""
 MOVABLE = (KIND, *sorted(PROGRAM_KINDS))
 _OWNERS = (
     "SELECT id, owner_id, owner_kind, is_primary, kind FROM hub.credential WHERE id = ANY(%s::uuid[])"
@@ -198,30 +209,44 @@ _OWNERS = (
 )
 _PRIMARY_HELD = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s::text[]) AND is_primary"
 """The kinds of `PROGRAM_KINDS` the new owner holds a primary record of already (one probe of the unique index
-`credential_owner_primary` per kind): such a record is no target, as two primary records of one kind cannot exist."""
+`credential_owner_primary` per kind): a person holds one login of the kind, so it takes no other (`_becomes_further`);
+an organization takes it as a further one."""
 
 
 @dataclass(frozen=True)
 class Moved:
-    """One record of a new job (`_item_owners`): its ID, kind, former and new owner."""
+    """One record of a new job (`_item_owners`): its ID, kind, former and new owner, and whether it is a further
+    subscription of its new owner, which counts against the bound of its program."""
 
     record_id: UUID
     kind: str
     source: UUID
     target: UUID
+    further: bool
 
 
 def movable(kind: str, primary: bool) -> bool:
-    """A record a job moves (module docstring): a further subscription of the first program (never a primary one), or
-    the primary subscription login of the second program's family (`PROGRAM_KINDS`)."""
-    return (kind == KIND and not primary) or (kind in PROGRAM_KINDS and primary)
+    """A record a job moves (module docstring): a further subscription of the first program (never a primary one), or a
+    subscription login of the second program's family (`PROGRAM_KINDS`), primary or further."""
+    return kind in PROGRAM_KINDS or (kind == KIND and not primary)
 
 
-def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, wanted: Sequence[UUID]) -> list[Moved]:
+def _becomes_further(held: bool, direction: str, create_further: bool) -> bool:
+    """Whether a login of `PROGRAM_KINDS` becomes a further one of its new owner, which holds a primary one already
+    (`held`); `409 conflict` with the reason `exists` for a person, who holds one login of the kind alone, and for an
+    organization while `create_further`, the switch `org_program_subscriptions`, is off."""
+    if held and (direction != TO_ORG or not create_further):
+        raise HubError("conflict", detail={"reason": "exists"})
+    return held
+
+
+def _item_owners(
+    connection: Connection, org: UUID, user: UUID, direction: str, wanted: Sequence[UUID], *, create_further: bool
+) -> list[Moved]:
     """Every record of a new job, in at most three statements for up to `MAX_ITEMS` records (ADR-1191);
     `request_invalid` (pointer `/subscriptions`) when one of them is a record the caller may not move in that
-    direction, `409 conflict` with the reason `exists` when the new owner holds a primary record of a moved kind
-    of `PROGRAM_KINDS` already."""
+    direction, `409 conflict` with the reason `exists` when the new owner takes no other login of a moved kind of
+    `PROGRAM_KINDS` (`_becomes_further`), also when a job names two of them for one person."""
     found = {
         UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), bool(row[3]), str(row[4]))
         for row in connection.execute(_OWNERS, ([str(item) for item in wanted], list(MOVABLE)))
@@ -232,15 +257,22 @@ def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, 
         moved = {UUID(str(row[0])) for row in rows}
     expected = records.Owner(user, records.USER) if direction == TO_ORG else records.Owner(org, records.ORG)
     source, target = (user, org) if direction == TO_ORG else (org, user)
-    owners = []
+    kinds: list[tuple[UUID, str]] = []
     for record_id in wanted:
         owner, primary, kind = found.get(record_id, (None, True, KIND))
         if not movable(kind, primary) or owner != expected or (direction != TO_ORG and record_id not in moved):
             raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
-        owners.append(Moved(record_id, kind, source, target))
-    kinds = sorted({item.kind for item in owners if item.kind in PROGRAM_KINDS})
-    if kinds and connection.execute(_PRIMARY_HELD, (target, kinds)).fetchone() is not None:
-        raise HubError("conflict", detail={"reason": "exists"})
+        kinds.append((record_id, kind))
+    programs = sorted({kind for _record_id, kind in kinds if kind in PROGRAM_KINDS})
+    held: set[str] = set()
+    if programs:
+        held = {str(row[0]) for row in connection.execute(_PRIMARY_HELD, (target, programs))}
+    owners = []
+    for record_id, kind in kinds:
+        further = kind == KIND or _becomes_further(kind in held, direction, create_further)
+        if kind in PROGRAM_KINDS:
+            held.add(kind)  # the next login of the kind finds this one
+        owners.append(Moved(record_id, kind, source, target, further))
     return owners
 
 
@@ -250,11 +282,10 @@ _PENDING_FURTHER = (
 )
 """The pending items of further subscriptions of one program towards an owner (`start_transfer`'s bound), by the partial
 index `subscription_transfer_item_further_kind_pending` (the migration `20261224204425_transfer_item_program`), no join:
-an item is marked `further` with its program (`further_kind`) when it is inserted, and a deleted record ends its pending
-items (the trigger `credential_ends_transfer_items`), so every row read counts, and a start keeps their number within
-`MAX_ITEMS`. A pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store
-would mark one of an organization's further record of the kind, which no job moves (`movable`), and it would count
-against the second program alone."""
+an item is marked `further` with its program (`further_kind`) when it is inserted, by what the record becomes at its new
+owner (`Moved.further`), and a deleted record ends its pending items (the trigger `credential_ends_transfer_items`), so
+every row read counts, and a start keeps their number within `MAX_ITEMS`. A pending item of a login of `PROGRAM_KINDS`
+that becomes the new owner's primary record is no further subscription and is not read."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
@@ -377,9 +408,12 @@ def start_transfer(
     filter_text: str,
     subscriptions: Sequence[UUID],
     now: datetime,
+    create_further: bool = False,
 ) -> dict[str, Any]:
     """Record a job (module docstring); an identical repeat of a stored job is answered with it, also one that ran at
-    the same time (`_repeat` again after the owners' locks; the insert's `ON CONFLICT` for a job of other records)."""
+    the same time (`_repeat` again after the owners' locks; the insert's `ON CONFLICT` for a job of other records).
+    `create_further`: the switch `org_program_subscriptions`, under which a login of the second program becomes a
+    further one of an organization that holds a primary one (`_becomes_further`)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     wanted = sorted(set(subscriptions), key=str)
     if direction not in DIRECTIONS or not 1 <= len(wanted) <= MAX_ITEMS or len(wanted) != len(subscriptions):
@@ -392,21 +426,21 @@ def start_transfer(
     _lock_owners(connection, user, org)
     if (answer := _repeat(connection, org, transfer_id, asked)) is not None:
         return answer
-    owners = _item_owners(connection, org, user, direction, wanted)
+    owners = _item_owners(connection, org, user, direction, wanted, create_further=create_further)
     # at most one outstanding item per record, a program login's and a further subscription's alike (the unique index
     # `subscription_transfer_item_one_pending`): a deletion of a record then ends at most one item and one job (the
     # trigger `credential_ends_transfer_items`), whatever jobs and targets named it
     _reserve_program(connection, org=org, user=user, logins=[item.record_id for item in owners], now=now)
     # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions of a program: its own and those of its
-    # pending items (ADR-1892), each program by itself (ADR-1882, the owner decision of 2026-12-24); a primary record of
-    # `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither as an item of this job nor as a
-    # pending item of another one, and the further ones a job moves are the first program's (`movable`)
+    # pending items (ADR-1892), each program by itself (ADR-1882, the owner decision of 2026-12-24); a login of
+    # `PROGRAM_KINDS` that becomes the primary record is no further subscription and counts in no such bound, neither as
+    # an item of this job nor as a pending item of another one
     target = owners[0].target
-    further = sum(1 for item in owners if item.kind == KIND)
-    if further:
-        pending = int(cast(tuple[int], connection.execute(_PENDING_FURTHER, (target, KIND)).fetchone())[0])
-        if records.held_subscriptions(connection, target, KIND) + pending + further > MAX_ITEMS:
-            raise records.program_full(KIND)
+    for kind in sorted({item.kind for item in owners if item.further}):  # one program each, at most two
+        further = sum(1 for item in owners if item.further and item.kind == kind)
+        pending = int(cast(tuple[int], connection.execute(_PENDING_FURTHER, (target, kind)).fetchone())[0])
+        if records.held_subscriptions(connection, target, kind) + pending + further > MAX_ITEMS:
+            raise records.program_full(kind)
     inserted = connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
         " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
@@ -418,8 +452,19 @@ def start_transfer(
     with connection.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
-            " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
-            [(transfer_id, item.record_id, item.source, item.target, now) for item in owners],
+            " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', %s, %s, %s)",
+            [
+                (
+                    transfer_id,
+                    item.record_id,
+                    item.source,
+                    item.target,
+                    now,
+                    item.further,
+                    item.kind if item.further else None,
+                )
+                for item in owners
+            ],
         )
     _audit(
         connection,
@@ -553,10 +598,12 @@ def put_item(
     author: records.Author,
     now: datetime,
     root_key: bytes,
+    create_further: bool = False,
 ) -> records.Change:
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
-    and the next version. A done item answers its stored version again (an idempotent retry)."""
+    and the next version. A done item answers its stored version again (an idempotent retry). What a login of the second
+    program becomes is judged here again, by what the new owner holds now (`create_further`, `start_transfer`)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     _lock_owners(connection, user, org)  # the owners first, then the job, the item and the record
     job = _job(connection, org, transfer_id, lock=True)
@@ -579,10 +626,12 @@ def put_item(
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})
-    if kind == KIND and records.held_subscriptions(connection, target, KIND) >= MAX_ITEMS:
-        raise records.program_full(KIND)
-    if kind in PROGRAM_KINDS and connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None:
-        raise HubError("conflict", detail={"reason": "exists"})
+    further = kind == KIND
+    if kind in PROGRAM_KINDS:
+        held = connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None
+        further = _becomes_further(held, str(job[3]), create_further)
+    if further and records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
+        raise records.program_full(kind)
     # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client
     # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind
     if expected_version != stored.version:
@@ -595,7 +644,7 @@ def put_item(
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
     connection.execute(
         "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
-        " ct = %s, sig = %s, updated_at = %s WHERE id = %s",
+        " ct = %s, sig = %s, updated_at = %s, is_primary = %s WHERE id = %s",
         (
             target,
             target_kind,
@@ -605,6 +654,7 @@ def put_item(
             found.ct,
             found.sig,
             now,
+            not further,
             record_id,
         ),
     )
@@ -636,8 +686,8 @@ def put_item(
 
 
 def moved_record(connection: Connection, record_id: UUID) -> records.Identity:
-    """The record of a job's item after its write (`put_item` stored or found it): a further subscription or a primary
-    record of `PROGRAM_KINDS`, one probe of the primary key."""
+    """The record of a job's item after its write (`put_item` stored or found it): a further subscription or a record of
+    `PROGRAM_KINDS`, one probe of the primary key."""
     row = connection.execute(
         f"SELECT {records.IDENTITY_COLUMNS} FROM hub.credential WHERE id = %s AND kind = ANY(%s::text[])",
         (record_id, list(MOVABLE)),

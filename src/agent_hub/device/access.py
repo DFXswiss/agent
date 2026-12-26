@@ -99,8 +99,9 @@ def device_view_read(connection: Connection, device_id: UUID | str, root_key: by
 def _view(connection: Connection, device: str, platform: Any, orgs: list[logs.OrgRow]) -> DeviceView:
     """The view of `device` in its organizations `orgs` under the verified platform state `platform`."""
     found: list[OrgView] = []
+    verified = logs.verified_logs(connection, orgs, platform)
     for org in orgs:
-        log = logs.verified_log(connection, org, platform)
+        log = verified[org.id]
         excluded = frozenset() if platform is None else platform.excluded(log.state)
         if log.state.member(device) is None or device in excluded:
             continue
