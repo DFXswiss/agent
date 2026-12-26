@@ -1,0 +1,163 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "state": "active",
+      "owner_org": null,
+      "org_ids": [],
+      "online": false,
+      "last_seen_at": "2026-12-01T21:22:00.000Z",
+      "agent_version": "0.1.0",
+      "pause": {
+        "at": "2026-12-01T20:00:00.000Z",
+        "by": "01930003-0000-7000-8000-000000000002",
+        "reason": "Hardware maintenance until Friday"
+      },
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 16384,
+        "vm_slots_total": 8,
+        "vm_slots_free": 6,
+        "pool_ready": 0,
+        "cpus": 24
+      },
+      "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 16384,
+        "budget_mib": 65536,
+        "share": 0.25,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "load": null,
+      "session_limit": null,
+      "latest": null,
+      "stale": true,
+      "cpu_share": null,
+      "status": {
+        "state": "offline",
+        "reasons": [
+          {
+            "code": "offline",
+            "since": "2026-12-01T21:22:00.000Z"
+          },
+          {
+            "code": "paused",
+            "since": "2026-12-01T20:00:00.000Z"
+          }
+        ]
+      },
+      "load_use": null,
+      "group_counts": {
+        "agent": 0,
+        "pool": 0,
+        "work": 0,
+        "ci": 0,
+        "test_run": 0,
+        "stopped": 0,
+        "broken": 0
+      },
+      "active": {
+        "sessions": 0,
+        "vms": 0,
+        "tests": 0
+      }
+    },
+    {
+      "device_id": "01930014-0000-7000-8000-000000000015",
+      "kind": "platform",
+      "state": "active",
+      "owner_org": null,
+      "org_ids": [],
+      "online": true,
+      "last_seen_at": "2026-12-01T21:22:00.000Z",
+      "agent_version": "0.1.0",
+      "pause": null,
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 62000,
+        "vm_slots_total": 8,
+        "vm_slots_free": 0,
+        "pool_ready": 0,
+        "cpus": 12,
+        "memory_free_mib": 3536
+      },
+      "capacity_low": true,
+      "capacity_reasons": [
+        "memory"
+      ],
+      "memory_use": {
+        "used_mib": 62000,
+        "budget_mib": 65536,
+        "share": 0.946044921875,
+        "short": true,
+        "low_below_mib": 6553.6
+      },
+      "load": {
+        "score_pct": 93,
+        "cpu_pct": 40,
+        "memory_pct": 93,
+        "measured_at": "2026-12-01T21:21:55.000Z",
+        "fresh": true,
+        "free": 0.07,
+        "free_binding": "memory",
+        "free_shares": {
+          "cpu": 0.6,
+          "memory": 0.07,
+          "disk": 0.45
+        }
+      },
+      "session_limit": null,
+      "latest": null,
+      "stale": true,
+      "cpu_share": null,
+      "status": {
+        "state": "restricted",
+        "reasons": [
+          {
+            "code": "capacity_low"
+          }
+        ]
+      },
+      "load_use": {
+        "pct": 93,
+        "binding": "memory",
+        "measured_at": "2026-12-01T21:21:55.000Z",
+        "fresh": true
+      },
+      "group_counts": {
+        "agent": 0,
+        "pool": 0,
+        "work": 0,
+        "ci": 0,
+        "test_run": 0,
+        "stopped": 0,
+        "broken": 0
+      },
+      "active": {
+        "sessions": 0,
+        "vms": 0,
+        "tests": 0
+      }
+    }
+  ],
+  "vms": [],
+  "orgs": [],
+  "summary": {
+    "devices": 2,
+    "online": 1,
+    "paused": 1,
+    "states": {
+      "online": 0,
+      "paused": 0,
+      "restricted": 1,
+      "offline": 1
+    },
+    "vms": 0,
+    "memory_alarms": 0,
+    "active_vms": 0,
+    "active_sessions": 0
+  }
+}

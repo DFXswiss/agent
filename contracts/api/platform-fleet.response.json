@@ -167,6 +167,21 @@
             ],
             "description": "contracts/changes/FLEET-HARDWARE.md: the free space of the volume the device's VMs write to, disk_limit_bytes less disk_used_bytes of the newest device sample (agent_hub.platform.fleet.disk_free); null without both, without a positive limit or when the used value exceeds it - exactly when latest.disk_share is null; absent from an older hub"
           },
+          "status": {
+            "$ref": "#/$defs/device_status",
+            "description": "contracts/changes/FLEET-STATE.md: the one state of the device the hub computed (agent_hub.platform.fleet_state.status_of) with every reason that applies; absent from an older hub"
+          },
+          "load_use": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/load_use"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "contracts/changes/FLEET-STATE.md: the one load figure of the device (agent_hub.scheduler.load.load_use_json): 100 less the free figure the hub stored with the newest load measurement (load.free), so the use of the tightest of CPU, memory and disk; null while the device never reported a measurement or its newest measurement has no free figure (no disk figures or no container size reported); absent from an older hub"
+          },
           "group_counts": {
             "type": "object",
             "description": "the listed VMs of the device per group (the group of each VM)",
@@ -628,6 +643,10 @@
           "$ref": "../common.json#/$defs/count",
           "description": "devices closed for new sessions (pause set), online or not"
         },
+        "states": {
+          "$ref": "#/$defs/state_counts",
+          "description": "contracts/changes/FLEET-STATE.md: the devices per state of their status, each device in exactly one, so the four add up to devices; absent from an older hub"
+        },
         "vms": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -1058,6 +1077,117 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "device_status": {
+      "type": "object",
+      "description": "FLEET-STATE: exactly one state, by the precedence offline > paused > restricted > online: offline while the device is not online; paused while a platform operator or a release closed it for new sessions (pause set); restricted while it is online and not paused but limited by a reason the hub finds; online otherwise. reasons names every reason that applies, also those a state of higher precedence hides, in the order of that precedence",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "offline",
+            "paused",
+            "restricted",
+            "online"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/status_reason"
+          },
+          "maxItems": 7,
+          "description": "empty exactly while the state is online"
+        }
+      },
+      "required": [
+        "state",
+        "reasons"
+      ],
+      "additionalProperties": false
+    },
+    "status_reason": {
+      "type": "object",
+      "description": "FLEET-STATE: one reason of a device's state: offline (not online; since its last contact), paused (closed for new sessions; since the pause), capacity_low (the capacity warning, capacity_reasons), below_minimum_version (its runner is below the minimum version and gets no work, runner_version), start_failures (its start failures take it out of the placement, start_failures.failing), not_active (its device state is not active), not_reachable (its newest sample says it is not reachable; since that sample)",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "offline",
+            "paused",
+            "capacity_low",
+            "below_minimum_version",
+            "start_failures",
+            "not_active",
+            "not_reachable"
+          ]
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "since when it applies, present only where the hub knows it"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "load_use": {
+      "type": "object",
+      "description": "FLEET-STATE: the one load figure of a device: pct = 100 - free (load.free in percent), rounded up to a whole percent, so the use of the resource that binds the free figure (binding: cpu, memory or disk); measured_at and fresh of that measurement as load gives them",
+      "properties": {
+        "pct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "binding": {
+          "type": "string",
+          "enum": [
+            "cpu",
+            "memory",
+            "disk"
+          ]
+        },
+        "measured_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "fresh": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pct",
+        "binding",
+        "measured_at",
+        "fresh"
+      ],
+      "additionalProperties": false
+    },
+    "state_counts": {
+      "type": "object",
+      "description": "FLEET-STATE: devices per state of their status; online + paused + restricted + offline = summary.devices",
+      "properties": {
+        "online": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "paused": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "restricted": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "offline": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "online",
+        "paused",
+        "restricted",
+        "offline"
+      ],
+      "additionalProperties": false
+    },
     "test_counts": {
       "type": "object",
       "description": "ADR-1836: test VMs per kind - ci (Test-VM · CI, the VM of one CI check) and test_run (Test-VM · Testlauf, the test VM of one test.run)",

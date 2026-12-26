@@ -5139,6 +5139,42 @@
       "owner": "FLEET"
     },
     {
+      "method": "GET",
+      "path": "/v1/platform/fleet/series",
+      "name": "platform-fleet-series",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-fleet-series.request.json",
+      "response": "api/platform-fleet-series.response.json",
+      "read_resource": "platform.fleet_series",
+      "streaming": false,
+      "owner": "FLEET"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/fleet/{device}/series",
+      "name": "platform-fleet-device-series",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {
+        "device": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/platform-fleet-device-series.request.json",
+      "response": "api/platform-fleet-device-series.response.json",
+      "read_resource": "platform.fleet_device_series",
+      "streaming": false,
+      "owner": "FLEET"
+    },
+    {
       "method": "PUT",
       "path": "/v1/platform/devices/{device}/pause",
       "name": "platform-device-pause",
