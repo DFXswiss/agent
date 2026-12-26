@@ -21,8 +21,16 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   The code-bearing answers fixed by their own SHAs - a commit and a comparison of two commits - stay across passes
   without any patch (`SETTLED`): before, every rebuild of facts that merely aged read them again as counted reads of
   the REST budget, since none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move
-  costs none of them. The files of a pull request are read from GitHub by every build, one counted read per rebuild:
-  no path names the head GitHub lists them at, and a kept list could serve another head (three reviews of #2617).
+  costs none of them. The files of a pull request come from the comparison of its base's and its head's SHA, whose
+  paths, states and counts stay without any code (`AppRead._pull_files`): GitHub's own list names no head in its path,
+  so a kept one could serve another head (three reviews of #2617), and it is read only where the comparison does not
+  give the figures GitHub names for the pull request.
+- **A file a repository does not have** (`AppRead._file`): GitHub's `404` carries no ETag, so it cost each rebuild one
+  counted read per missing file; now it is kept, for good at a commit's SHA and confirmed by the free listing of its
+  directory at a branch.
+- **Checks of a draft** (`heldchecks`, `HELD`): the check runs, statuses and workflow runs of a draft's head come from
+  the hub's own rows of the webhooks while these are current by that module's rules; the lists of every pull request a
+  merge may follow for, and of GitHub's merge commit, are read from GitHub.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -144,6 +152,7 @@ from agent_hub.automerge import (
     admins,
     check_details,
     declared,
+    heldchecks,
     holds,
     release_hold,
     review_columns,
@@ -151,12 +160,13 @@ from agent_hub.automerge import (
     visual_carry,
 )
 from agent_hub.automerge.conditions import Conditions, Facts
-from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
+from agent_hub.automerge.rules import checks, guard_config, methods, migrations, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.features import FINDING_CLASSES
+from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
@@ -268,11 +278,12 @@ SETTLED = KeptAnswers()
 its commit and the comparisons of two commits (H-35, H-37, H-38, H-41, H-48, H-51, H-54) -, kept across the passes of
 the process without any patch (`_without_code`), so no code stays beyond its caller (E-67) and a rebuild of facts that
 merely aged reads none of them again. Each of them is a counted read of the REST budget, also when nothing changed
-(`github_app.carries_code`: no ETag). The files of a pull request (H-16, H-33, H-46) are never kept here: GitHub lists
-them at whatever head it holds when asked, which no path names, and three reviews of #2617 found three ways a kept
-list of one head served another (a push during the build, a push away and back within it, a file named after the
-head's SHA); every build asks GitHub for them, one counted read per rebuild. The first slot of an entry is the time it
-was kept (ISO); a reader of another thread takes `_SETTLED_LOCK`."""
+(`github_app.carries_code`: no ETag). GitHub's own list of the files of a pull request (H-16, H-33, H-46) is never kept
+here: GitHub lists them at whatever head it holds when asked, which no path names, and three reviews of #2617 found
+three ways a kept list of one head served another (a push during the build, a push away and back within it, a file
+named after the head's SHA). Kept instead is what the comparison of the base's and the head's SHA says of the files
+(`AppRead._pull_files`), an answer those two SHAs fix, as paths, states, SHAs and counts alone. The first slot of an
+entry is the time it was kept (ISO); a reader of another thread takes `_SETTLED_LOCK`."""
 _SETTLED_LOCK = threading.Lock()
 
 
@@ -284,6 +295,37 @@ def _without_code(value: Any) -> Any:
     if isinstance(value, dict):
         return {name: _without_code(item) for name, item in value.items() if name != "patch"}
     return value
+
+
+_PULL_FILES_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0-9]+)/files")
+COMPARE_FILES = 300
+"""The files GitHub names in a comparison at most, all on its first page; a pull request with more is listed page by
+page (`AppRead._pull_files`)."""
+_CONTENTS_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/contents/(.+)")
+LISTING_MAX = 1000
+"""GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
+FILE_FACTS = ("filename", "previous_filename", "status", "sha", "additions", "deletions", "changes")
+"""What is kept of a changed file, beside whether it changes only `-- requires:` lines (`_file_facts`)."""
+
+
+def _file_facts(files: object, pull: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The files of a comparison without any code (`FILE_FACTS`, `migrations.REQUIREMENTS_ONLY`); None unless they are
+    the files of `pull` by GitHub's own figures of the same head: as many files, added and deleted lines."""
+    if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
+        return None
+    counted = [sum(item[name] for item in files if type(item.get(name)) is int) for name in ("additions", "deletions")]
+    if [len(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
+        return None
+    return [
+        {name: item[name] for name in FILE_FACTS if name in item}
+        | {migrations.REQUIREMENTS_ONLY: migrations.requirements_only(item)}
+        for item in files
+    ]
+
+
+HELD: contextvars.ContextVar[heldchecks.Head | None] = contextvars.ContextVar("hubfacts_held", default=None)
+"""The checks of the draft whose facts this context builds, as the hub's own rows hold them (`heldchecks`); None: every
+list is read from GitHub."""
 
 
 class AppRead:
@@ -308,6 +350,8 @@ class AppRead:
         none, every read as before."""
         self.settled = 0
         """The code-bearing answers given from `SETTLED` instead of a counted request, for the measurement of a pass."""
+        self.held = 0
+        """The lists of a draft's checks given from the hub's own rows (`HELD`), for the measurement of a pass."""
         self.flying: dict[tuple[str, str, tuple[tuple[str, str], ...]], asyncio.Future[Any]] = {}
         """The reads in flight by the key of `memo`: a build that asks the same while another's read is on its way
         waits for that answer instead of sending its own (hint of Review 2 of #2576)."""
@@ -337,6 +381,130 @@ class AppRead:
             cache.keep(key, (now.isoformat(), bare, link), size, SETTLED_MAX, SETTLED_MAX_BYTES)
         return answer
 
+    async def _file(self, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
+        """`ask`'s answer of a file or directory at a ref (`/contents/`), without asking again for one GitHub did not
+        find: a `404` has no ETag, so every rebuild paid for each file a repository does not have. What was missing is
+        kept in `SETTLED`. At a commit's SHA it stays missing for good, kept only once GitHub gave that commit after
+        the `404`, so no failure of the access is taken for a missing file. At a branch the listing of its directory
+        says whether it is still missing (`_missing`), a conditional request that is free while the directory stays the
+        same; a listing that names it, or may be cut, asks for the file as before."""
+        cache, match, ref = self.settled_cache, _CONTENTS_RE.fullmatch(path), dict(query).get("ref")
+        if cache is None or match is None or ref is None or len(query) != 1:
+            return await ask()
+        key, fixed = (f"missing:{path}", query), _SHA_IN.fullmatch(ref) is not None
+        with _SETTLED_LOCK:
+            known = key in cache
+            cache.move_to_end(key)
+        if known and (fixed or await self._missing(path, ref)):
+            self.settled += 1
+            raise GitHubAppError("not_found", 404)
+        try:
+            return await ask()
+        except GitHubAppError as error:
+            if error.code != "not_found":
+                raise
+            if fixed and not await self._commit(f"{match.group(1)}/commits/{ref}"):
+                raise
+            with _SETTLED_LOCK:
+                cache.keep(key, (self.clock().isoformat(), None, ""), 1, SETTLED_MAX, SETTLED_MAX_BYTES)
+            raise
+
+    async def _missing(self, path: str, ref: str) -> bool:
+        """Whether the listing of its directory at the branch says that `path` does not exist (`_file`)."""
+        directory, _, name = path.rpartition("/")
+        try:
+            listing = (await self._rest(directory, {"ref": ref})).data
+        except GitHubAppError as error:
+            _swallow(error)
+            return error.code == "not_found"
+        if not isinstance(listing, list) or len(listing) >= LISTING_MAX:
+            return False
+        names = [_obj(entry).get("name") for entry in listing]
+        return all(isinstance(found, str) for found in names) and name not in names
+
+    async def _commit(self, path: str) -> bool:
+        """Whether GitHub gives the commit now, asked whatever was read before; its answer is kept (`SETTLED`)."""
+        cache = self.settled_cache
+        with _SETTLED_LOCK:
+            if cache is not None:
+                cache.drop((f"one:{path}", ()))
+        try:
+            await self._settled("one", path, (), lambda: self._ask(path))
+        except GitHubAppError as error:
+            _swallow(error)
+            return False
+        return True
+
+    def _held(self, path: str, query: tuple[tuple[str, str], ...]) -> Any:
+        """The hub's own answer of a list of the checks of the draft this context builds (`HELD`), None for any other
+        read; only while GitHub's answer of the pull request, which the build read before, says draft and names the same
+        head."""
+        head = HELD.get()
+        found = None if head is None else head.answer(path, query)
+        if head is None or found is None:
+            return None
+        pull = _obj(self.known(f"/repos/{head.repo}/pulls/{head.number}"))
+        if pull.get("draft") is not True or _obj(pull.get("head")).get("sha") != head.sha:
+            return None
+        self.held += 1
+        return found
+
+    def _pair(self, path: str, max_pages: int) -> tuple[str, dict[str, Any]] | None:
+        """The comparison of the base's and the head's SHA of the pull request whose file list `path` names, with the
+        build's newest answer of that pull request; None for another path, a fork, more files than a comparison or the
+        asked pages hold and a pull request not read yet."""
+        match = _PULL_FILES_RE.fullmatch(path)
+        if match is None:
+            return None
+        pull = _obj(self.known(path.removesuffix("/files")))
+        base, head, count = _obj(pull.get("base")), _obj(pull.get("head")), pull.get("changed_files")
+        own = _obj(base.get("repo")).get("full_name")
+        compare = f"{match.group(1)}/compare/{base.get('sha')}...{head.get('sha')}"
+        if own is None or own != _obj(head.get("repo")).get("full_name") or _SETTLED_RE.fullmatch(compare) is None:
+            return None
+        return (compare, pull) if type(count) is int and count <= min(COMPARE_FILES, max_pages * PAGE) else None
+
+    async def _pull_files(self, path: str, max_pages: int, ask: Callable[[], Any]) -> Any:
+        """The files of a pull request (`GET /pulls/{n}/files`) as the comparison of its base's and its head's SHA names
+        them, read once per pair and then given from `SETTLED` without a request. `ask`'s list, as before, where there
+        is no such pair (`_pair`), where GitHub's figures of the pull request differ (`_file_facts`) and where the
+        comparison does not read. A pair that did not fit is kept as such, so it costs no second comparison."""
+        cache, pair = self.settled_cache, self._pair(path, max_pages)
+        if cache is None or pair is None:
+            return await ask()
+        compare, pull = pair
+        key = (f"files:{compare}", ())
+        with _SETTLED_LOCK:
+            kept = cache.get(key)
+            if kept is not None:
+                cache.move_to_end(key)
+        if kept is None:
+            try:
+                found = await self._compared(compare, pull)
+            except GitHubAppError as error:
+                _swallow(error)
+                return await ask()
+            size = len(json.dumps(found, separators=(",", ":")))
+            with _SETTLED_LOCK:
+                cache.keep(key, (self.clock().isoformat(), found, ""), size, SETTLED_MAX, SETTLED_MAX_BYTES)
+        else:
+            found = kept[1]
+            self.settled += found is not None
+        return await ask() if found is None else copy.deepcopy(found)
+
+    async def _compared(self, compare: str, pull: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+        """The files the comparison names (`_file_facts`), None where it does not fit the pull request, GitHub knows no
+        such pair or its answer is out of form; any other failure is raised."""
+        try:
+            answer = await self._settled("one", compare, (), lambda: self._ask(compare))
+            if answer.cached:  # kept without its patches, which tell a change of `-- requires:` lines alone
+                answer = await self._ask(compare)
+        except GitHubAppError as error:
+            if error.code in ("not_found", "invalid_answer"):
+                return None
+            raise
+        return _file_facts(_obj(answer.data).get("files"), pull)
+
     async def _rest(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
         """GitHub's answer of `path` and `params`, or the one read in the last `MEMO_S` (module docstring, "Read");
         a copy, so no caller sees another's changes. An answer read without `keep` (a git blob) is never kept here
@@ -344,8 +512,12 @@ class AppRead:
         if not keep:
             return await self._ask(path, params, keep=False)
         query = _query(params)
+        held = self._held(path, query)
+        if held is not None:
+            return RestAnswer(held, "", cached=True)
         return await self._kept(
-            ("one", path, query), lambda: self._settled("one", path, query, lambda: self._ask(path, params))
+            ("one", path, query),
+            lambda: self._file(path, query, lambda: self._settled("one", path, query, lambda: self._ask(path, params))),
         )
 
     async def _ask(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
@@ -412,13 +584,17 @@ class AppRead:
         page: pages kept apart would run out apart, and a fresh page 1 beside an older page 2 of a list GitHub gives
         newest first (statuses, workflow runs) loses the item that moved between them (Review 1 of #2076)."""
         _note(Ask("list", path, _asked(params), key, max_pages))
+        held = self._held(path, _query(params))
+        if held is not None:
+            return cast(list[Any], held)
         query = (*_query(params), ("key", str(key)), ("max_pages", str(max_pages)))
+
+        async def ask() -> Any:
+            return await self._settled("list", path, query, lambda: self._pages(path, key, params, max_pages))
+
         return cast(
             list[Any],
-            await self._kept(
-                ("list", path, query),
-                lambda: self._settled("list", path, query, lambda: self._pages(path, key, params, max_pages)),
-            ),
+            await self._kept(("list", path, query), lambda: self._pull_files(path, max_pages, ask)),
         )
 
     async def _pages(self, path: str, key: str | None, params: Params | None, max_pages: int) -> list[Any]:
@@ -1825,13 +2001,14 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         hubdecide.decide_finished(context.pool, context.clock, pulls=state.finished)
     if state.kept:
         LOG.info(
-            "pulls.facts built=%d urgent=%s slow=%s at_once=%d requests=%d settled=%d seconds=%.1f",
+            "pulls.facts built=%d urgent=%s slow=%s at_once=%d requests=%d settled=%d held=%d seconds=%.1f",
             state.kept,
             urgent,
             held_back,
             state.most,
             read.asked,
             read.settled,
+            read.held,
             _monotonic() - state.began,
         )
     if state.stop is not None:
@@ -1848,6 +2025,8 @@ class _Job:
     fell_back: bool
     visual: tuple[Any, ...]
     at: datetime
+    held: heldchecks.Head | None = None
+    """The checks of a draft's head from the hub's own rows, where they are current (`heldchecks.head_of`)."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()
@@ -1904,7 +2083,10 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
         pull_metrics.FACTS.taken(lag, late=lag > LATE_S)
         if lag > LATE_S:
             LOG.error("pulls.facts late: %s#%d built %.0f s after its change", pull.full_name, pull.number, lag)
-    return _Job(pull, org_id, fell_back, tuple(visual), now)
+    switches = context.config.features
+    mirrored = switches is not None and mirror_checks.enabled_in(switches)
+    held = heldchecks.head_of(connection, pull.repo_id, pull.number, now, enabled=mirrored)
+    return _Job(pull, org_id, fell_back, tuple(visual), now, held)
 
 
 def _unread(built: Built) -> bool:
@@ -1930,7 +2112,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     built: Built | None = None
     failure: str | None = None
     asks: dict[Ask, None] = {}
-    noted = ASKS.set(asks)
+    noted, holding = ASKS.set(asks), HELD.set(job.held)
     try:
         built = await build(
             read,
@@ -1958,6 +2140,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     except Moved:
         failure = "moved"
     finally:
+        HELD.reset(holding)
         ASKS.reset(noted)
     if built is not None and asks:
         # the build's own read of it, never a request: a failure here would lose the finished build
@@ -2066,7 +2249,11 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
         state.now_at.add(key)
         _IN_LANE.add(key)
         try:
-            await warm(read, job.pull.full_name, job.pull.number)
+            holding = HELD.set(job.held)
+            try:
+                await warm(read, job.pull.full_name, job.pull.number)
+            finally:
+                HELD.reset(holding)
             before = state.kept
             await _build_one(context, read, org_of, state, job, records=review_columns.records())
             TOLD.served(key, state.knew[key])
