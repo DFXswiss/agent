@@ -278,7 +278,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The orchestration now plans and carries out that approval itself: the intent `ci_approve`, once per head and open cycle, for an open fork pull request on the ordinary route whose assessment of exactly the head allows it (`Assessment.fork_approval_allowed`) and holds nothing; never for a head of the repository itself.
 - The assessor decides it from the hub's own facts only (`agent_hub.prflow.facts`), fail closed: the head is an open fork's into a base the guard enforces as the trusted file's A38 scope decides it (`evaluate_a38_scope`, enforce without the file), and the trusted file enables `workflow_approval`.
 - The report gate holds as the guard decides it for a public repository with `public_ci_on_github`, and the head changes no workflow, no action and not `.github/pr-guard.json`, whose change the guard refuses without a maintainer's approval (`check_pr_guard_config_migration`); a rename to or from these paths counts as a change.
-- Review 1 and Review 2 of the head are clean, or Review 1 is for an opener of `one_review_authors`.
+- Review 1 and Review 2 of exactly the head are clean, for every fork (amended by #2801, before: Review 1 alone was enough for an opener of `one_review_authors`).
 - The build of a fork's head adds those flags to its facts (`fork_approval`, `hubfacts.FORK_APPROVAL`), so the assessor reads nothing from GitHub; an accepted local report of a private repository, the author's write access and the owner's Review 2 waiver are not facts of the hub and allow no approval.
 - `prflow.live` asks the assessor again right before the write.
 - The writer reads nothing from GitHub (amended by #2801); the kept pull request must be open at exactly the write's head, branch and base, and the only open pull request of its fork's branch (`head_moved`, `base_moved`, `head_shared` otherwise).
@@ -290,7 +290,9 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The approval is a write of production only: under the owner's rule of 2026-12-19 DEV and STG have no real access to the DFX repositories, so it has no DEV or STG rollout or parity; it has not run in any environment yet.
 - GitHub answers `403` to the approval of a run that no longer waits; since #2801 the writer records it as `refused:github_403` and reads nothing after it (E-93).
 - The held-run drain and the environment approval stay with the guard: no core repository enables them (verified 2026-12-19: `held_run_drain` and `environment_approval` disabled or absent in agent, app, wallet-api, front-api, packages and docs).
-- In a repository the approval policy's `a38.guard_removed` names, the approval gate's `release_held_runs` releases held runs today on its own reading of the same report gate and review rule.
+- In a repository the approval policy's `a38.guard_removed` names, the approval gate's `release_held_runs` may release held runs on its own reading of the same report gate and review rule (corrected by #2801, before: it releases them today).
+  The gate runs only where the environment's switch in `src/agent_runner/github/approval-policy.json` and the device's `AGENT_RUNNER_APPROVAL_GATE` are on; without them it releases nothing.
+  No workflow on the default branches of agent, app, wallet-api, front-api, packages and docs runs the A38 guard or approves runs (read on 2026-12-26), so without the gate and `ci_approve` only a person releases such a run.
   While both run, whichever approves first releases the run; the hub then finds it no longer held in the mirror, or GitHub answers its second approval with `403`, which is recorded as a refusal and changes nothing.
 - The hub migration `20261219092435_core_pull_intent_approve` widens the CHECK of `hub.core_pull_intent.kind` to `ci_approve`; no new statement, credential, configuration key, environment variable or App.
 
@@ -303,12 +305,27 @@ The second review of this ADR's first pull request found seven defects, and the 
 - No write reads GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)): the node ID is `hub.core_pull.node_id`, and the runs are those of `hub.gh_workflow_run` (`agent_hub.ghmirror.runs`).
   The hub migration `20261226095416_github_mirror_run_origin` keeps each run's event, branch, head repository and linked commits.
   While the mirror is off, behind or without the row, the write is deferred until its hour is over.
-- A cancellation and a re-run touch only runs that belong to the pull request (`agent_hub.prflow.runs`), and a re-run only red runs of light workflows at their first attempt.
+- A cancellation and a re-run touch only runs of the repository's light workflows that belong to the pull request (`agent_hub.prflow.runs`).
+  The light workflows are those of the trusted `lifecycle.light_workflows` the hub keeps, else those of `coordinator.light.LIGHT`; without either the write is held without a record, counted as `held:no_light_workflows`.
+  - A cancellation takes only runs of the pull request's own branch and head repository; a heavy suite, a visual update or another run a person started keeps going.
+    While another open pull request has that branch or is at the same commit, nothing is cancelled (`refused:head_shared`), since the runs are its checks as well.
+    A light workflow a person started by hand on the left head is cancelled too: the mirror does not keep who started a run.
+  - A re-run takes only runs whose newest attempt in the mirror is the first and red, read in the claim right before the call, so one red attempt is started again at most once, also beside the coordinator's job `rerun`.
 - An approval fails closed: a held run is approved only when the kept data proves every condition of the addendum above.
   Otherwise the outcome names the reason: `no_head_repo`, `head_shared`, `run_unread`, `run_event`, `run_branch`, `run_fork`, `run_attempt`, `run_before_pull`, `run_link`, `run_before_cycle` or `base_history`; a head or base that differs between the mirror and the reader defers the write.
   `hub.core_branch.linear_since` (hub migration `20261226095417_core_branch_linear`) is since when every delivered push to the base followed the one before it without force; it is empty until the first push delivered after the migration, so an older unlinked run is refused `base_history`.
 - Exactly one path writes Ready: `prflow.ready` in the mode `hub`, on the decision of auto-merge or of a session's request, with their setting `off`, the workgroup's switch, the hold and the compensation of a moved head ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)).
   The planner reads none of these, so its `ready` stays a record in the mode `shadow`.
+- A draft hold of the planner never sends back a pull request a person made ready (`live._sent_back`).
+  Right before the write a person's hold must stand as the Ready rule reads it, which only a person's Ready ends, and the timeline must name a bot or app as who took the pull request out of draft.
+  A Ready the hub wrote for the session of the account that set the draft is not undone either; while the facts do not say who made it ready, the write is deferred.
+- An approval needs a clean Review 1 and a clean Review 2 of exactly the head for every fork.
+  Neither an opener of `one_review_authors`, nor a Review 2 that follows the merge, nor a review the visual baseline carry kept from an earlier head stands for one.
+  - Why no list of script paths is added: the approved run executes the fork's code in its own tests in any case, so a list of paths would not keep that code from running.
+    Both reviews cover the exact head, and GitHub gives a `pull_request` run of a fork a read-only token and no secrets.
+  - Limits: the reviews are the only judgement of that code, which runs on a runner with network access and spends its minutes.
+    The token and secrets of such a run are settings of the repository and the organization at GitHub, which the hub does not read; a repository that sends write tokens or secrets to fork runs breaks this reasoning.
+    An approval covers the initial run alone: a new head is held again and needs its own reviews.
 - No other pair of paths writes twice:
   - `prflow.dispatch` alone carries out a start marked `records`; `prflow.live` leaves it out.
   - An unmarked start waits 120 seconds (`live.GATE_SECONDS`) for the CI gate of ADR-902 and is written only while the light checks are still missing.
@@ -318,7 +335,17 @@ The second review of this ADR's first pull request found seven defects, and the 
   - `records.outside_write` and `records.outside_light` take only pull requests outside the core list, and `prflow.live` only listed ones.
 - A writer that is registered but not ready loses no write: the shadow job leaves its new writes unrecorded, but a cancellation, and plans them again in every pass; the live job leaves a recorded one unclaimed.
 - The status `agent/hub` is bounded: while the writes are live, `assessment_pending` never replaces an explanation the head already has, and a head gets at most 100 statuses (`plan.STATUS_LIMIT`) of the 1000 GitHub allows per commit and context.
+- The writes are paced (`live.Pace`), since GitHub documents secondary limits of about 80 content-creating requests a minute and 500 an hour and does not say whether commit statuses count.
+  - The job sends at most 20 requests at once (`PACE_BURST`) and one more every 10 seconds (`PACE_SECONDS`).
+    The upper bound is 20 + 3600 / 10 = 380 requests in any hour and 20 + 60 / 10 = 26 in any minute, plus what the last write sends beyond its first request, which the next writes wait for.
+    It holds per hub process; a restart starts with the 20 again.
+    The remaining 120 of 500 an hour are left to the hub's other writes (`prflow.ready`, `prflow.dispatch`, `coordinator.writes`), which this pace does not count.
+  - A pass carries out every other kind before the statuses, and a write that finds no room keeps no record and waits.
+  - A status is posted only while it is the newest planned one of its head; an older one is `stale`.
+  - While the provider waits out a rate limit, the writes of the organization stay unclaimed and wait for a later pass.
+    The one write GitHub answered with the limit is spent, because a claimed write is never sent again.
 - When `hub_pr_live` goes off, `prflow.live` stops at once; a `live` intent that did not run expires after an hour and is never written later, and new intents are recorded `shadow`.
+  The writer is chosen at the hub's start, so a start with the switch off registers the Ready-only writer again, which refuses every other kind.
 
 ## Consequences
 

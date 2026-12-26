@@ -270,7 +270,8 @@ Notes:
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
     Before it no code bound the path of `prflow.live`; without the switch or the App `live.run_pass` still sends nothing.
-    `prflow.live` sends at most `LIVE_LIMIT` 100 intents per pass of 30 s, each once, and the planner at most `plan.STATUS_LIMIT` 100 statuses per head.
+    `prflow.live` sends each intent once, at most `PACE_BURST` 20 requests at once and one more every `PACE_SECONDS` 10 s: at most 20 + 3600 / 10 = 380 requests an hour per hub process, plus the rest of the last write.
+    That is less than 5 percent of the installation's 7,850 an hour; the planner plans at most `plan.STATUS_LIMIT` 100 statuses per head.
     Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2).
     Amended on 2026-12-24: #2549 constructs `GitHubWriter` in `records.outside_light` for H-77 alone, over E2 with the role `coordinator`, while the switch `pull_records_outside_hub` acts.
     Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
@@ -336,6 +337,7 @@ Notes:
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `merging/jobs.py` | 10 s, 30 s | H-62 to H-66 |
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-73, H-75 to H-77, H-82 (note 11) |
+| `PACE_BURST`, `PACE_SECONDS` | `prflow/live.py` | 20, 10 s | The same rows: at most 380 requests an hour (#2801, note 11) |
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
