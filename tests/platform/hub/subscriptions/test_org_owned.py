@@ -186,6 +186,11 @@ def test_the_catch_up_offers_a_new_admin_every_epoch_of_the_organizations_key(
     monkeypatch.setattr(catchup, "ORG_CRED_MAX", 1)
     assert offered(admin) == [(2, second.id)]
     monkeypatch.undo()
+    # an epoch whose wrap for the caller comes from somebody who reads the key no more opens in no client: not offered
+    made_by = "UPDATE hub.key_wrap SET wrapped_by = %s WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s"
+    studio.execute(f"{made_by} AND epoch = 1", scene.reader.id, studio.org, admin.id)
+    assert offered(admin) == [(2, second.id)]
+    studio.execute(made_by, admin.id, studio.org, admin.id)
     # what is offered is stored, and then nothing is missing for anybody
     wraps = [studio.wrap(admin, epoch, second) for epoch in (1, 2)]
     assert admin.browser.post("/v1/wraps", json={"wraps": wraps}).json() == {"stored": 2, "ignored": 0}

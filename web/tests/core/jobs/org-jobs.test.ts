@@ -8,7 +8,14 @@ import { formatTime } from '../../../src/core/encoding/time';
 import { Secret } from '../../../src/core/crypto/secret';
 import { signWrap, unwrapKey, wrapKey } from '../../../src/core/crypto/wrap';
 import { backgroundJobs, type JobContext, type JobRun } from '../../../src/core/jobs';
-import { catchUp, credWraps, INTERVAL_MS, job as catchUpJob, ownCredentialKey } from '../../../src/core/jobs/catch-up';
+import {
+  catchUp,
+  credWraps,
+  INTERVAL_MS,
+  job as catchUpJob,
+  ownCredentialKey,
+  WRAPS_PER_REQUEST,
+} from '../../../src/core/jobs/catch-up';
 import { job as rotationJob, MAX_BATCHES, owedPlanner, rotatePending } from '../../../src/core/jobs/rotation';
 import { buildPlatformEntries, entryHash } from '../../../src/core/log/entries';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
@@ -233,6 +240,83 @@ describe('catch-up job', () => {
     blockOrg(w.store, w.org, { code: 'log_fork', stored: null, served: null, lh: 1 });
     expect(await catchUp(jobContext(w), run(w))).toBe(0);
     expect(w.client.of(offers)).toHaveLength(7);
+  });
+
+  /** ada holds the organization's key in `epochs` epochs and bob is an admin without one: the hub offers bob's slots. */
+  async function newAdmin(epochs: number) {
+    const { w, a, one } = await setup();
+    const role = async (value: 'admin' | 'member') => {
+      await w.hub.foreign(a.ada!, { type: 'role', subject: a.bob!.id, role: value });
+      await w.sync();
+    };
+    await role('admin');
+    const all = Array.from({ length: epochs }, (_, index) => index + 1);
+    for (const epoch of all) {
+      const slot = { scope: 'cred', scope_id: w.org, epoch, recipient: a.ada!.id };
+      const key = Secret.of(new Uint8Array(32).fill(epoch));
+      const wrap = await wrapKey(b64uDecode(a.ada!.identity.public().kem), slot, key);
+      const sig = await signWrap(a.ada!.identity.sig.privateKey, slot, wrap);
+      const { recipient, ...rest } = slot;
+      w.hub.stored.push({ ...rest, recipient_id: recipient, wrap, sig, wrapped_by: a.ada!.id });
+    }
+    const offers = `GET /v1/orgs/${w.org}/catch-up`;
+    const missing = all.map((epoch) => ({ scope: 'cred', scope_id: w.org, epoch, recipient_id: a.bob!.id }));
+    w.client.on(offers, () => ({ missing }));
+    const sent = () =>
+      w.client.of('POST /v1/wraps').map((call) => (call.body as { wraps: { recipient_id: string }[] }).wraps);
+    return { w, a, one, role, offers, missing, sent };
+  }
+
+  it('sends the wraps in requests of a bounded size and checks the log before each (ADR-1191)', async () => {
+    const { w, role, offers, sent } = await newAdmin(2 * WRAPS_PER_REQUEST + 1);
+    expect(await catchUp(jobContext(w), run(w))).toBe(2 * WRAPS_PER_REQUEST + 1);
+    expect(sent().map((wraps) => wraps.length)).toEqual([WRAPS_PER_REQUEST, WRAPS_PER_REQUEST, 1]);
+    expect(w.client.of(offers)).toHaveLength(1);
+    // bob is no admin any more after the first request of the next run: nothing follows it
+    w.client.on('POST /v1/wraps', async () => {
+      await role('member');
+      return { stored: WRAPS_PER_REQUEST, ignored: 0 };
+    });
+    expect(await catchUp(jobContext(w), run(w))).toBe(WRAPS_PER_REQUEST);
+    expect(sent()).toHaveLength(4);
+    expect(w.client.of(offers)).toHaveLength(3);
+  });
+
+  it('does not start again for the logs of other organizations, which count for the own CK alone', async () => {
+    const { w, a, one, offers, missing, sent } = await newAdmin(1);
+    w.hub.stored.push(await credWrap(a.ada!, 1, Secret.of(new Uint8Array(32).fill(7))));
+    // dev2 is a device of the other organizations only
+    await w.world.admitDevice(a.ada!, a.dev2!, [one]);
+    const other = (id: string) => {
+      ensureOrg(w.store, id);
+      setLog(w.store, id, w.world.log!);
+    };
+    other('first');
+    const own = { scope: 'cred', scope_id: a.ada!.id, epoch: 1, recipient_id: a.dev2!.id };
+    w.client.on(offers, () => ({ missing: [own, ...missing] }));
+    // what changes while the organization's keys are read, after the slots of the own CK were confirmed
+    let during = () => other('second');
+    w.client.on('GET /v1/wraps', (_body, target) => {
+      const owner = new URL(target, 'https://hub.example').searchParams.get('scope_id');
+      if (owner === w.org) during();
+      return { wraps: w.hub.stored.filter((item) => item.scope_id === owner && item.recipient_id === a.ada!.id) };
+    });
+    const recipients = () => sent().map((wraps) => wraps.map((item) => item.recipient_id).sort());
+    expect(await catchUp(jobContext(w), run(w))).toBe(2);
+    expect(recipients()).toEqual([[a.bob!.id, a.dev2!.id].sort()]);
+    expect(w.client.of(offers)).toHaveLength(1);
+    // no log confirms dev2 any more: only the organization's slot is sent
+    const block = (id: string) => blockOrg(w.store, id, { code: 'log_fork', stored: null, served: null, lh: 1 });
+    during = () => ['first', 'second'].forEach(block);
+    expect(await catchUp(jobContext(w), run(w))).toBe(1);
+    expect(recipients().slice(1)).toEqual([[a.bob!.id]]);
+    // and without another slot there is no request at all
+    other('third');
+    during = () => block('third');
+    w.client.on(offers, () => ({ missing: [own, { ...missing[0]!, recipient_id: a.cy!.id }] }));
+    expect(await catchUp(jobContext(w), run(w))).toBe(0);
+    expect(sent()).toHaveLength(2);
+    expect(w.client.of(offers)).toHaveLength(3);
   });
 
   it('has no CK to wrap without an own self-wrap or a readable answer', async () => {

@@ -5507,8 +5507,12 @@ The long-task monitor
    inheritance and did not create the epoch (`compatSkip`).
    An admin's browser also wraps the organization's own credential key, in every epoch it opens, for the readers of the
    verified log without one (`orgCredWraps`, ADR-1892).
-   Right before it sends, a run checks that the identity and every verified log are still the ones it confirmed the
-   wraps with; when one changed meanwhile it starts again with a new offer, at most three times, and else sends nothing.
+   The wraps go out one request after another, at most 20 each, so the hub answers each within 100 ms (ADR-1191).
+   Right before each request, a run checks that the identity, the organization's verified log and the platform log are
+   still the ones it confirmed the wraps with; when one changed meanwhile it sends no more of them and starts again with
+   a new offer, at most three runs in all.
+   The logs of the user's other organizations start no run again: they count for the user's own `cred` slots alone, which
+   are confirmed once more with the logs of that moment.
 4. **Pending rotations:** if `rotation_pending` is non-empty and the user is admin (or wg writer for wg scopes):
    build and send the rotation batch automatically and silently (no notice, ADR-058 §3).
 5. **Credential re-wrap:** when a device becomes eligible for the user's `CK` (new assignment in a workgroup where the

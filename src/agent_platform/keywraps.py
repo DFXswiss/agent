@@ -7,7 +7,8 @@ recipient is entitled now and that the user may wrap (W1/W2), with the scope key
 slots of the newest `CK` epoch for devices the verified logs entitle to it; for an admin the organization's `cred` slots
 of every epoch the actor opens, for the readers of the verified log (its admins, their agents and its assigned devices,
 ADR-1892), so an admin added later reads the organization's subscriptions and its KAS login. Recipient keys come from
-the verified log, never from the hub. The wraps go out in one `POST /v1/wraps`; nothing is sent when nothing is left.
+the verified log, never from the hub. The wraps go out one `POST /v1/wraps` after another, at most
+`WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191); nothing is sent when nothing is left.
 
 `--trust "<org name>"` (ADR-082 section 9.1 as amended, `trust.org_trust`): first the person's explicit confirmation of
 the org, by its exact verified name - the `trust` entry, only while the org waits for it because the agent that joined
@@ -36,6 +37,9 @@ from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.log.state import ORG, WG, OrgState, Roster
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, may_wrap, may_wrap_cred
+
+WRAPS_PER_REQUEST = 20
+"""The wraps of one `POST /v1/wraps` (module docstring; as `WRAPS_PER_REQUEST` of the web client's `catch-up.ts`)."""
 
 
 def offered(answer: dict[str, Any]) -> list[WrapSlot]:
@@ -130,8 +134,8 @@ def org_catch_up(account: Account, org: str) -> dict[str, Any]:
     shared = [slot for slot in slots if slot.scope == CRED and slot.scope_id == state.org]
     if shared:
         wraps += _org_cred_wraps(account, log, shared, skip)
-    if wraps:
-        account.call("POST", "/v1/wraps", {"wraps": wraps})
+    for start in range(0, len(wraps), WRAPS_PER_REQUEST):
+        account.call("POST", "/v1/wraps", {"wraps": wraps[start : start + WRAPS_PER_REQUEST]})
     return {"org_id": org, "offered": len(slots), "wrapped": len(wraps)}
 
 

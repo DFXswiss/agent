@@ -87,7 +87,8 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - **Admin added**: catch-up (04-crypto.md section 5.11) wraps every epoch of `OCK` for the new admin, from any holder; no step of a person.
   *Fixed 2026-12-26:* only a device that held `OCK` did so; the hub's `GET /v1/orgs/{org}/catch-up` did not list these slots, and the agent tool and the web client dropped them.
   So in an organization without such a device the new admin got `org_key_missing` until another admin ran `org-rotate`.
-  The hub now lists them for every admin and admin's agent that holds the epoch, and both clients deliver them: the tool with the command that promotes the member and after every later writing command, the web client after every log change and every 10 minutes.
+  The hub now lists them for every admin and admin's agent that holds the epoch through a wrap of a current reader, and both clients deliver them: the tool with the command that promotes the member and after every later writing command, the web client after every log change and every 10 minutes.
+  Both send at most 20 wraps per request, so the hub answers each within 100 ms (ADR-1191).
 - **Admin removed or demoted, member left**: the organization's `cred` scope is never in R of the membership batch (like a user's `CK`, KM-20).
   The hub marks it due: `GET /v1/orgs/{org}/subscriptions` answers `rotation_due` while a holder of the current epoch is no reader any more.
   An admin then runs `agent-platform subscriptions org-rotate --org <org>`: the tool draws `OCK_{e+1}`, wraps it for every remaining reader and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing).

@@ -10,9 +10,9 @@ wrap and that the caller may create (W1/W2, `agent_hub.log.catchup`):
   workgroup in which the caller has access, 04-crypto.md section 5.2a: "the user's existing CK is wrapped for the org's
   devices by catch-up"); other users' `cred` scopes are never listed (only their owners and eligible devices hold them);
 - the org's own `cred` scope for a caller that reads it (an active admin or an admin's agent, KM-35 as amended by
-  ADR-1892): every epoch the caller has a wrap of, for each of its readers without one, so an admin added later opens
-  every record of the organization. At most `ORG_CRED_MAX` per answer, the newest epochs when there are more; the next
-  catch-up gets the rest.
+  ADR-1892): every epoch the caller has a wrap of that a current reader made, for each of its readers without one, so
+  an admin added later opens every record of the organization. At most `ORG_CRED_MAX` per answer, the newest epochs
+  when there are more; the next catch-up gets the rest.
 
 For an own-identity agent (ADR-082) the caller is the agent and the `cred` scope is its user's (`owner`): the agent
 fills every slot its user may fill and the slots of its user's entitlement for itself (every epoch the user holds,
@@ -59,12 +59,18 @@ def _existing_cred(connection: Connection, owner: str) -> set[WrapSlot]:
 
 def _missing_org_cred(connection: Connection, state: OrgState, caller: str, excluded: Iterable[str]) -> list[WrapSlot]:
     """The slots of the org's own `cred` scope the caller may fill (module docstring): a reader wraps for every other
-    reader (W2, `may_wrap_cred`), and only an epoch it has a wrap of itself; none for anybody else."""
+    reader (W2, `may_wrap_cred`), and only an epoch it has a wrap of itself that a current reader made: every client
+    refuses another one (`check_cred_wrap`), so its slots would be offered for good. None for anybody else."""
     readers = cred_readers([state], state.org, excluded)
     if caller not in readers:
         return []
     have = _existing_cred(connection, state.org)
-    held = sorted({slot.epoch for slot in have if slot.recipient == caller}, reverse=True)
+    rows = connection.execute(
+        "SELECT epoch FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s"
+        " AND wrapped_by = ANY(%s::uuid[]) ORDER BY epoch DESC",
+        (state.org, caller, sorted(readers)),
+    )
+    held = [int(row[0]) for row in rows]
     slots = (WrapSlot(CRED, state.org, epoch, reader) for epoch in held for reader in sorted(readers))
     return list(islice((slot for slot in slots if slot not in have), ORG_CRED_MAX))
 

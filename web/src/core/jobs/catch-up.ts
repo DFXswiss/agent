@@ -14,15 +14,19 @@
 // - the organization's own `cred` slots for an admin (`orgCredWraps`, ADR-1892): every epoch of its credential key the
 //   user opens, for the readers of the verified log (its admins, their agents and its assigned devices), so an admin
 //   added later reads the organization's subscriptions and its KAS login.
-// Nothing is sent when nothing is left; a run that started before a sign-out sends nothing. Right before it sends, a run
-// checks that the identity and every verified log are still the ones it confirmed the wraps with; else it starts again
-// with a new offer, so nobody whose right ended meanwhile gets a key.
+// Nothing is sent when nothing is left; a run that started before a sign-out sends nothing. The wraps go out one request
+// after another, at most `WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191). Right before each
+// request, a run checks that the identity, the organization's verified log and the platform log are still the ones it
+// confirmed the wraps with; else it starts again with a new offer. The logs of the other organizations matter to the
+// user's own `cred` slots alone, which are confirmed once more with the logs of that moment, so the logs that arrive one
+// by one at sign-in start no run again. So nobody whose right ended meanwhile gets a key.
 import { fail } from '../crypto/errors';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { unwrapKey, verifyWrap } from '../crypto/wrap';
 import { buildWraps, catchUpWraps } from '../log/catchup';
 import { excludedFor } from '../log/platform';
+import type { OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { compareSlots, CRED, mayWrapCred, slotKey, type WrapRecord, type WrapSlot } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
@@ -36,8 +40,12 @@ import { current, type JobContext, type JobRegistration, type JobRun } from './i
 /** The periodic trigger of catch-up wrapping and pending rotations (06-web.md section 11: every 10 minutes). */
 export const INTERVAL_MS = 600_000;
 
-/** How often a run confirms an offer when a verified log changes meanwhile; the change triggers another run as well. */
+/** How often a run confirms an offer when the organization's log changes meanwhile; that change triggers another run as
+ *  well. */
 const ATTEMPTS = 3;
+
+/** The wraps of one `POST /v1/wraps` (module comment; as the agent tool's `keywraps.WRAPS_PER_REQUEST`). */
+export const WRAPS_PER_REQUEST = 20;
 
 const isSlot = (value: unknown): value is { scope: string; scope_id: string; epoch: number; recipient_id: string } =>
   isRecord(value) &&
@@ -85,6 +93,26 @@ export async function ownCredentialKey(
   return null;
 }
 
+/** The states of the user's verified, unblocked logs. */
+function verifiedStates(context: JobContext): OrgState[] {
+  return Object.values(context.store.getState().orgs.byId).flatMap((entry) =>
+    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
+  );
+}
+
+/** The slots of the user's own `cred` scope the verified logs of all the user's orgs confirm as they are now. */
+function ownCredConfirmed<T>(
+  context: JobContext,
+  userId: string,
+  items: readonly T[],
+  slotOf: (item: T) => WrapSlot,
+): T[] {
+  const states = verifiedStates(context);
+  const platform = verifiedPlatform(context.store);
+  const excluded = states.flatMap((state) => excludedFor(platform, state));
+  return items.filter((item) => mayWrapCred(states, slotOf(item), userId, slotOf(item).epoch, excluded));
+}
+
 /** The `cred` wraps of the offer that the verified logs of all the user's orgs confirm. */
 export async function credWraps(
   context: JobContext,
@@ -96,17 +124,9 @@ export async function credWraps(
   if (mine.length === 0) return [];
   const own = await ownCredentialKey(context, userId, identity);
   if (own === null) return [];
-  const { orgs } = context.store.getState();
-  const states = Object.values(orgs.byId).flatMap((entry) =>
-    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
-  );
-  const platform = verifiedPlatform(context.store);
-  const excluded = states.flatMap((state) => excludedFor(platform, state));
-  const unique = new Map(mine.map((slot) => [slotKey(slot), slot]));
-  const slots = [...unique.values()]
-    .filter((slot) => slot.epoch === own.epoch && mayWrapCred(states, slot, userId, own.epoch, excluded))
-    .sort(compareSlots);
-  return buildWraps(identity, slots, () => own.key, states);
+  const unique = new Map(mine.filter((slot) => slot.epoch === own.epoch).map((slot) => [slotKey(slot), slot]));
+  const slots = ownCredConfirmed(context, userId, [...unique.values()], (slot) => slot).sort(compareSlots);
+  return buildWraps(identity, slots, () => own.key, verifiedStates(context));
 }
 
 /** The wraps of the organization's own credential key the verified log confirms (module comment). */
@@ -130,38 +150,70 @@ export async function orgCredWraps(
   return buildWraps(identity, slots, (_scope, _scopeId, epoch) => keys.get(epoch)!, [state]);
 }
 
-/** Whether what the wraps were confirmed with still holds: the identity and every verified log (orgs and platform). */
-function unchanged(before: StoreState, now: StoreState): boolean {
+/** Whether what the wraps were confirmed with still holds: the identity, the verified log of `org` and the platform's. */
+function unchanged(before: StoreState, now: StoreState, org: string): boolean {
   if (before.me.userId !== now.me.userId || before.me.identity !== now.me.identity) return false;
   if (before.orgs.platform !== now.orgs.platform) return false;
-  return [...Object.keys(before.orgs.byId), ...Object.keys(now.orgs.byId)].every((org) => {
-    const [then, today] = [orgEntry(before.orgs, org), orgEntry(now.orgs, org)];
-    return then.log === today.log && then.blocked === today.blocked;
-  });
+  const [then, today] = [orgEntry(before.orgs, org), orgEntry(now.orgs, org)];
+  return then.log === today.log && then.blocked === today.blocked;
 }
 
-/** One run for `org`; a log that changes while the run reads keys starts it again, at most `ATTEMPTS` times. */
+/** The wraps the logs of the user's other organizations still confirm (module comment). */
+function stillConfirmed(context: JobContext, userId: string, wraps: readonly WrapRecord[]): WrapRecord[] {
+  const isOwn = (wrap: WrapRecord) => wrap.scope === CRED && wrap.scope_id === userId;
+  const own = wraps.filter(isOwn);
+  if (own.length === 0) return [...wraps];
+  const slotOf = (wrap: WrapRecord): WrapSlot => ({
+    scope: CRED,
+    scope_id: userId,
+    epoch: wrap.epoch,
+    recipient: wrap.recipient_id,
+  });
+  const confirmed = new Set(ownCredConfirmed(context, userId, own, slotOf));
+  return wraps.filter((wrap) => !isOwn(wrap) || confirmed.has(wrap));
+}
+
+/** Sends the wraps in requests of at most `WRAPS_PER_REQUEST`; `complete` is false when `still` ended it before. */
+async function sendWraps(
+  context: JobContext,
+  userId: string,
+  wraps: readonly WrapRecord[],
+  still: () => boolean,
+): Promise<{ readonly sent: number; readonly complete: boolean }> {
+  let sent = 0;
+  for (let start = 0; start < wraps.length; start += WRAPS_PER_REQUEST) {
+    if (!still()) return { sent, complete: false };
+    const part = stillConfirmed(context, userId, wraps.slice(start, start + WRAPS_PER_REQUEST));
+    if (part.length === 0) continue;
+    await context.client.request('POST', '/v1/wraps', { body: { wraps: part } });
+    sent += part.length;
+  }
+  return { sent, complete: true };
+}
+
+/** One run for `org`, the number of wraps sent; a log of it that changes while the run reads keys or sends starts it
+ *  again, at most `ATTEMPTS` times. */
 export async function catchUp(context: JobContext, run: JobRun): Promise<number> {
   const { store } = context;
+  let sent = 0;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     const before = store.getState();
     const { userId, identity } = before.me;
     const { log, blocked } = orgEntry(before.orgs, run.org);
-    if (userId === null || identity === null || log === null || blocked !== null) return 0;
+    if (userId === null || identity === null || log === null || blocked !== null) return sent;
     const offered = await fetchMissing(context, run.org);
-    if (offered.length === 0) return 0;
+    if (offered.length === 0) return sent;
     const wraps = [
       ...(await catchUpWraps(log, userId, identity, offered, keyRing(store, run.org), verifiedPlatform(store))),
       ...(await credWraps(context, userId, identity, offered)),
       ...(await orgCredWraps(context, log, userId, identity, offered)),
     ];
-    if (!current(context, run)) return 0;
-    if (!unchanged(before, store.getState())) continue;
-    if (wraps.length === 0) return 0;
-    await context.client.request('POST', '/v1/wraps', { body: { wraps } });
-    return wraps.length;
+    const still = () => current(context, run) && unchanged(before, store.getState(), run.org);
+    const done = await sendWraps(context, userId, wraps, still);
+    sent += done.sent;
+    if (!current(context, run) || (wraps.length > 0 ? done.complete : still())) return sent;
   }
-  return 0;
+  return sent;
 }
 
 export const job: JobRegistration = {
