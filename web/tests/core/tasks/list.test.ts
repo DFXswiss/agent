@@ -128,6 +128,50 @@ describe('loadTasks', () => {
     },
   );
 
+  it.each(['answered', 'failed'])(
+    'lets a refresh of more rows take the place of the running first read of few (%s)',
+    async (outcome) => {
+      const t = await taskWorld();
+      const answers: ((failed?: HubError) => void)[] = [];
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        const limit = new URL(target, 'https://hub').searchParams.get('limit')!;
+        return new Promise((resolve, reject) => {
+          answers.push((failed) =>
+            failed === undefined
+              ? resolve(page([taskRow(t, { task_id: `of ${limit}` })], `after ${limit}`))
+              : reject(failed),
+          );
+        });
+      });
+      const list = () => taskList(t.store.getState().tasks, t.wg, null);
+      const small = loadTasks(t.context, t.wg, null, false, false, 10);
+      const refresh = loadTasks(t.context, t.wg, null, false, true);
+      // a refresh of no more rows than the running read runs beside it: its failure changes nothing
+      const beside = loadTasks(t.context, t.wg, null, false, true);
+      answers[2]!(new HubError('unavailable', 503));
+      expect(await beside).toEqual([]);
+      expect(list()).toMatchObject({ ids: [], status: 'loading', code: null });
+      if (outcome === 'answered') {
+        answers[1]!();
+        expect(await refresh).toHaveLength(1);
+      } else {
+        // nobody else reads the list any more: the failure is its state, never an endless loading
+        answers[1]!(new HubError('unavailable', 503));
+        expect(await refresh).toEqual([]);
+      }
+      const settled = list();
+      expect(settled).toMatchObject(
+        outcome === 'answered'
+          ? { ids: ['of 50'], nextBefore: 'after 50', status: 'ready', code: null }
+          : { ids: [], status: 'error', code: 'unavailable' },
+      );
+      // the late answer of the few rows is dropped
+      answers[0]!();
+      expect(await small).toEqual([]);
+      expect(list()).toBe(settled);
+    },
+  );
+
   it('takes the attention record each row carries into the attention store, never into the task row', async () => {
     const t = await taskWorld();
     const other = 'o2';

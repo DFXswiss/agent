@@ -74,8 +74,8 @@ export function listTarget(
   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
 }
 
-/** The newest running read of a list that is no refresh: the rows it asked for, `Infinity` for a further page, which only
- *  a list that has its first one reads. */
+/** The newest running read of a list, without a refresh that runs beside it: the rows it asked for, `Infinity` for a
+ *  further page, which only a list that has its first one reads. */
 interface ListRead {
   readonly generation: number;
   readonly size: number;
@@ -91,6 +91,7 @@ const listReads = new WeakMap<Store, Map<string, ListRead>>();
  * failure leaves the rows as they are for the next round. `size` is the rows of the page: a page that shows only the
  * first rows of a list loads no more than these. A first page of more rows than the running read asked for is loaded at
  * once and takes that read's place, whose answer is then dropped: a list opened meanwhile never stays at the few rows.
+ * A refresh of more rows does the same and is the first load then, so its failure is the list's.
  */
 export async function loadTasks(
   context: TasksContext,
@@ -110,12 +111,14 @@ export async function loadTasks(
   const larger = !more && running !== undefined && running.generation === generation && running.size < size;
   if (!refresh && ((list.status === 'loading' && !larger) || (more && list.nextBefore === null))) return [];
   const read: ListRead = { generation, size: more ? Infinity : size };
-  if (!refresh) {
+  // a refresh runs beside the other reads, unless it takes the place of a smaller one
+  const beside = refresh && !larger;
+  if (!beside) {
     reads.set(key, read);
     listLoading(store, wg, filter);
   }
   // the answer counts while the store is the same and no newer read took this one's place
-  const counts = () => store.generation === generation && (refresh || reads.get(key) === read);
+  const counts = () => store.generation === generation && (beside || reads.get(key) === read);
   try {
     const before = more ? list.nextBefore : null;
     const body = await readWithZone(store.getState(), (tz) =>
@@ -151,7 +154,7 @@ export async function loadTasks(
     );
     return rows;
   } catch (error) {
-    if (counts() && !refresh) listFailed(store, wg, filter, sendErrorCode(error));
+    if (counts() && !beside) listFailed(store, wg, filter, sendErrorCode(error));
     return [];
   } finally {
     if (reads.get(key) === read) reads.delete(key);
