@@ -482,6 +482,8 @@ class Appointment:
             return
         wraps: list[dict[str, Any]] = []
         if kind == "admit":
+            with self.owner.hub.pool.connection() as connection:  # every runner of the org reads `admit`
+                connection.execute("UPDATE hub.device SET features = array_append(features, 'log.admit')")
             anchors = Anchors(draft.world)
             by_seq, seq = anchors.certify(admin), anchors.certify(scene.stranger)
             add_admit(draft, admin, by_seq, scene.stranger, seq, role=role)

@@ -15,7 +15,9 @@ import logging
 import secrets
 from collections import defaultdict
 from collections.abc import Callable
+from copy import copy
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -96,7 +98,7 @@ class Hub:
         self.builder = builder
         self.log = verify_log(builder.entries, v.sig_pk("alice"), platform=PLATFORM)
         self.org = self.log.state.org
-        self.others = defaultdict[str, VerifiedLog](lambda first=self.log: first)
+        self.others = defaultdict[str, VerifiedLog](partial(copy, self.log))
         """Every other organization a person names (`Person.org_log`) -> its log; as a rule one its members joined."""
         self.features: Json = dict(BOTH)
         """The switches of `GET /v1/config`: the organization's KAS login is on exactly while both are on (`on`)."""

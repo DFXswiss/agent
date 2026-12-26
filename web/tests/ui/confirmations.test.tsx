@@ -156,9 +156,7 @@ describe('the confirmations section', () => {
     const [role, invite, trust] = await screen.findAllByTestId('confirmations.item');
     for (const item of [role, invite]) {
       expect(item).toHaveTextContent(EN.t('confirmations.step.org-admin'));
-      expect(item).toHaveTextContent(
-        `${EN.t('confirmations.field.makes_admin')}${EN.t('confirmations.value.yes')}`,
-      );
+      expect(item).toHaveTextContent(`${EN.t('confirmations.field.makes_admin')}${EN.t('confirmations.value.yes')}`);
     }
     expect(role).toHaveTextContent(`${EN.t('confirmations.field.account')}${account}`);
     expect(invite).not.toHaveTextContent(EN.t('confirmations.field.account'));
