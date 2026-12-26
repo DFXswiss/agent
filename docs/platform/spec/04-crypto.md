@@ -458,7 +458,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `task.meta`
   - Scope: wg
   - Author: user or device
-  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
+  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` or `task.capture` for its task, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
 - Kind: `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2)
   - Scope: wg
   - Author: user
@@ -2311,6 +2311,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: handles, responsibility view, audit actor
 - Data: Operation type, state, decision, error code, dedupe tag, timestamps, actor; the GitHub identity (record ID) an operation acted with and the human who triggered it (ADR-078)
   - Purpose: duplicate protection, audit, limits, traceability
+- Data: Of an ignored entry of a core repository's list of test results or response times (ADR-2778, `hub.entry_repair`): the repository, the list, the entry's name (a test run or an endpoint) and who repairs it, a task ID or a pull request number; never the title or text of the task
+  - Purpose: at most one open target per entry, the page that shows who repairs what
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)

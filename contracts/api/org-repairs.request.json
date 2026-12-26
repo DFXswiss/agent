@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-repairs.request.json",
+  "title": "GET /v1/orgs/{org}/repairs/{owner}/{name} request",
+  "description": "query parameters: after, the next of the page before",
+  "type": "object",
+  "properties": {
+    "after": {
+      "type": "string",
+      "pattern": "^(test-results|response-times),[!-~]([ -~]{0,198}[!-~])?$"
+    }
+  },
+  "additionalProperties": false
+}

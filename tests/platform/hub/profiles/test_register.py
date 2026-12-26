@@ -41,8 +41,10 @@ def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     # person.request needs its request (tests/platform/hub/operations/test_person_request.py, ADR-351), a milestone
     # type its clear field and answers its work (tests/platform/hub/operations/test_milestones.py, ADR-1049), and
     # github.workflow_dispatch its `dispatch_pull`, without which the hub refuses it `params_invalid`
-    # (tests/platform/hub/operations/test_dispatch.py, ADR-1259 section 3)
+    # (tests/platform/hub/operations/test_dispatch.py, ADR-1259 section 3); task.capture needs its entry
+    # (tests/platform/hub/operations/test_task_capture.py, ADR-2778)
     asking = {SUBAGENT, "human.question", "human.approval", "person.request", "github.workflow_dispatch"}
+    asking.add("task.capture")
     # a session's merge is the hub's merge request and answers it (ADR-1905, tests/platform/hub/merging/
     # test_session_merge.py); the scene's hub keeps no pull request, so the request is refused `not_found`
     merge = {"github.merge"}
