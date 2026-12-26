@@ -41,7 +41,6 @@ from agent_hub.modes import store as modes
 from agent_hub.monitor import rules, store
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights
-from agent_hub.sessions import rows as task_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks.links import readable_task
@@ -210,16 +209,27 @@ async def put_task_monitor(
     return {"monitor": record}
 
 
-_MODES = "hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id"
-_IS_ON = "tm.mode = 'monitor' AND tm.state = 'on'"
-SWITCHED_ON = f"{_MODES} WHERE {_IS_ON}"
-"""The tasks whose mode `monitor` is on (the index `task_mode_monitor`), closed ones included."""
+SWITCHED_ON = (
+    "hub.task_mode tm CROSS JOIN LATERAL"
+    " (SELECT k.wg_id, k.state FROM hub.task k WHERE k.id = tm.task_id OFFSET 0) AS t"
+    " WHERE tm.mode = 'monitor' AND tm.state = 'on'"
+)
+"""The tasks whose mode `monitor` is on (the index `task_mode_monitor`), closed ones included. `OFFSET 0` keeps the
+planner from reading every task instead of the few it needs by their primary key."""
+ON_SQL = (
+    "WITH live AS MATERIALIZED (SELECT tm.task_id, tm.changed_at, t.wg_id, t.state = 'closed' AS closed"
+    f" FROM {SWITCHED_ON})"
+)
+"""`live`: every switched-on monitor, read once per statement, so no record asks for its mode on its own."""
 READABLE_ON = (
-    f"{_MODES} LEFT JOIN hub.monitor mo ON mo.task_id = tm.task_id WHERE {_IS_ON} AND t.wg_id = ANY(%(wgs)s::uuid[])"
+    "live LEFT JOIN LATERAL (SELECT m.task_id, m.state, m.updated_at FROM hub.monitor m"
+    " WHERE m.task_id = live.task_id OFFSET 0) AS mo ON true WHERE live.wg_id = ANY(%(wgs)s::uuid[])"
 )
 """Those of the readable workgroups, with their record while one is written (`mo`)."""
-MAY_RUN = f"EXISTS (SELECT 1 FROM {SWITCHED_ON} AND tm.task_id = mo.task_id AND t.state <> 'closed')"
-"""SQL over a record `mo`: its monitor may run (`store.ACTIVE`); every other record is a monitor that is `off`."""
+MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM live l WHERE NOT l.closed)"
+"""SQL over a record `mo`: its monitor may not run (not `store.ACTIVE`), so it is `off`."""
+STATE = "coalesce(mo.state, 'running')"
+"""The state of a monitor of `READABLE_ON` that may run (`agent_hub.sessions.rows.MONITOR_STATE`)."""
 CANDIDATES_SQL = (
     "SELECT wg_id FROM hub.wg_access WHERE user_id = %(user)s AND revoked_seq IS NULL"
     " UNION SELECT r.wg_id FROM hub.support_release r"
@@ -230,11 +240,11 @@ CANDIDATES_SQL = (
 """The workgroups the user may read: those of the user's own access and, for an active support person, the released
 ones that hold a monitor (a release without one is not asked, so no first access is recorded for it)."""
 COUNTS_SQL = (
-    f"SELECT c.state, count(*) FROM (SELECT {task_rows.MONITOR_STATE} AS state FROM {READABLE_ON}"
-    " AND t.state <> 'closed' LIMIT %(bound)s) AS c GROUP BY c.state"
+    f"{ON_SQL} SELECT c.state, count(*) FROM (SELECT {STATE} AS state FROM {READABLE_ON}"
+    " AND NOT live.closed LIMIT %(bound)s) AS c GROUP BY c.state"
     " UNION ALL SELECT 'off', count(*) FROM (SELECT 1 FROM ("
-    f"(SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = ANY(%(wgs)s::uuid[]) AND NOT {MAY_RUN} LIMIT %(bound)s)"
-    f" UNION ALL (SELECT 1 FROM {READABLE_ON} AND t.state = 'closed' AND mo.task_id IS NULL LIMIT %(bound)s)"
+    f"(SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = ANY(%(wgs)s::uuid[]) AND {MAY_NOT_RUN} LIMIT %(bound)s)"
+    f" UNION ALL (SELECT 1 FROM {READABLE_ON} AND live.closed AND mo.task_id IS NULL LIMIT %(bound)s)"
     ") AS o LIMIT %(bound)s) AS c"
 )
 """The monitors per state in two counts of at most `%(bound)s` rows: those that may run by their state, and those that
@@ -250,32 +260,40 @@ def page_sql(state: str | None, *, later: bool) -> str:
     change, else the time the mode was switched on): its time, the task (`TaskRow`) and whether it may run; `later`:
     only what follows the cursor `(%(at)s, %(id)s)`.
 
-    Without a state, and for `off`, each workgroup gives its newest records from its own range of the index
-    `monitor_wg` and the tasks without a record come from `task_mode_monitor`, each at most one page, merged. A state
-    of a monitor that may run is looked for among the tasks whose mode is on, which are few, never among the records
-    of all monitors that ever ran."""
+    Without a state, and for `off`, the records come from the ranges of the index `monitor_wg`, one per workgroup.
+    Only a workgroup whose newest record is among the newest `%(limit)s` of these can hold a record of the page, so
+    every workgroup gives one record and at most `%(limit)s` of them give a page each. The tasks without a record come
+    from `live`. A state of a monitor that may run is looked for in `live` alone, never among the records of all
+    monitors that ever ran."""
 
     def after(at: str, task: str) -> str:
         return f" AND ({at}, {task}) < (%(at)s, %(id)s)" if later else ""
 
     if state is None or state == store.OFF:
-        ended, closed = ("", "") if state is None else (f" AND NOT {MAY_RUN}", " AND t.state = 'closed'")
+        ended, closed = ("", "") if state is None else (f" AND {MAY_NOT_RUN}", " AND live.closed")
+
+        def newest(wg: str, limit: str) -> str:
+            return (
+                f"(SELECT mo.task_id, mo.updated_at AS at FROM hub.monitor mo WHERE mo.wg_id = {wg}{ended}"
+                f"{after('mo.updated_at', 'mo.task_id')} ORDER BY mo.updated_at DESC, mo.task_id DESC LIMIT {limit})"
+            )
+
         page = (
-            "(SELECT r.task_id, r.at FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL"
-            " (SELECT mo.task_id, mo.updated_at AS at FROM hub.monitor mo"
-            f" WHERE mo.wg_id = w.id{ended}{after('mo.updated_at', 'mo.task_id')}"
-            " ORDER BY mo.updated_at DESC, mo.task_id DESC LIMIT %(limit)s) AS r)"
-            f" UNION ALL (SELECT tm.task_id, tm.changed_at AS at FROM {READABLE_ON} AND mo.task_id IS NULL{closed}"
-            f"{after('tm.changed_at', 'tm.task_id')} ORDER BY tm.changed_at DESC, tm.task_id DESC LIMIT %(limit)s)"
+            "(SELECT r.task_id, r.at FROM (SELECT w.id FROM unnest(%(wgs)s::uuid[]) AS w(id)"
+            f" CROSS JOIN LATERAL {newest('w.id', '1')} AS f ORDER BY f.at DESC, f.task_id DESC LIMIT %(limit)s) AS n"
+            f" CROSS JOIN LATERAL {newest('n.id', '%(limit)s')} AS r)"
+            f" UNION ALL (SELECT live.task_id, live.changed_at AS at FROM {READABLE_ON} AND mo.task_id IS NULL{closed}"
+            f"{after('live.changed_at', 'live.task_id')}"
+            " ORDER BY live.changed_at DESC, live.task_id DESC LIMIT %(limit)s)"
         )
     else:
-        changed = "coalesce(mo.updated_at, tm.changed_at)"
+        changed = "coalesce(mo.updated_at, live.changed_at)"
         page = (
-            f"SELECT tm.task_id, {changed} AS at FROM {READABLE_ON} AND t.state <> 'closed'"
-            f" AND {task_rows.MONITOR_STATE} = %(state)s{after(changed, 'tm.task_id')}"
+            f"SELECT live.task_id, {changed} AS at FROM {READABLE_ON} AND NOT live.closed"
+            f" AND {STATE} = %(state)s{after(changed, 'live.task_id')}"
         )
     return (
-        f"SELECT p.at, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, ({store.ACTIVE})"
+        f"{ON_SQL} SELECT p.at, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, ({store.ACTIVE})"
         f" FROM (SELECT x.task_id, x.at FROM ({page}) AS x ORDER BY x.at DESC, x.task_id DESC LIMIT %(limit)s) AS p"
         " JOIN hub.task t ON t.id = p.task_id ORDER BY p.at DESC, p.task_id DESC"
     )
@@ -289,7 +307,9 @@ def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, st
     one readability rule for the items and the figures (`task:read` on the task's workgroup, `rights.readable_wgs`). A
     task with the mode on and no record yet is listed with the defaults (`read`, `store.virtual`). The number of
     statements does not grow with the list. The caller reads it in one `REPEATABLE READ` transaction, so the figures
-    and the items come from one snapshot."""
+    and the items come from one snapshot. It runs without JIT: compiling costs more than these reads take
+    (`agent_hub.monitoring.capacity._no_jit`)."""
+    connection.execute("SET LOCAL jit = off")
     found = connection.execute(CANDIDATES_SQL, {"user": user}).fetchall()
     values: dict[str, Any] = {"wgs": list(rights.readable_wgs(connection, user, [wg for (wg,) in found]))}
     by_state = dict.fromkeys(STATES, 0)

@@ -1,0 +1,108 @@
+"""The list of monitors for a user who reads very many workgroups (timing, ADR-1191): every call of `GET /v1/monitors`
+answers within 100 ms in the hub's process, on a real PostgreSQL, for a reader of `WORKGROUPS` workgroups.
+
+The estate: `TASKS` tasks spread evenly over `ALL_WORKGROUPS` workgroups, each with a monitor that ran, except every
+hundredth, whose record is not written yet; the mode is on for `ON` of them, off for the others; `RUNS` runs of the
+tasks with the newest changes. The reader's workgroups all hold monitors, so none is left out early. The rows are
+inserted as the superuser without triggers: the membership log of thousands of workgroups is not what is measured, and
+the read takes its rights from the same tables. Every measured call goes through the auto-fix timing test's timer around
+the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
+
+from __future__ import annotations
+
+import gc
+from typing import Any
+
+import pytest
+
+from agent_hub.http import limits
+from agent_hub.monitor.routes import LIST_MAX, TOTAL_MAX
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
+
+WORKGROUPS, ALL_WORKGROUPS, TASKS, ON, RUNS = 2_000, 10_000, 200_000, 5_000, 100_000
+WG = "('00000000-0000-7000-8000-' || lpad(to_hex({n}), 12, '0'))::uuid"
+TASK = "('00000000-0000-7000-9000-' || lpad(to_hex(n), 12, '0'))::uuid"
+TASK_WG = WG.format(n="1 + n %% %(all)s")
+VOLUME = f"""
+SET session_replication_role = replica;
+INSERT INTO hub.wg SELECT {WG.format(n="n")}, %(org)s, false, 1, NULL, 4 FROM generate_series(1, %(all)s) AS n;
+INSERT INTO hub.wg_access SELECT {WG.format(n="n")}, %(user)s, 'read', 1, NULL, false
+  FROM generate_series(1, %(wgs)s) AS n;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number, status,
+  status_at, rank)
+SELECT {TASK}, %(org)s, {TASK_WG}, %(owner)s, 'idle', %(now)s, %(now)s, %(now)s, 1000000 + n, 'inProgress', %(now)s,
+  lpad(to_hex(n), 20, '0') || '1' FROM generate_series(1, %(tasks)s) AS n;
+INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd, state_at,
+  created_at, updated_at)
+SELECT {TASK}, %(org)s, {TASK_WG}, 'running', 300, 6, 1000000, %(now)s, %(now)s, %(now)s - n * interval '7 second'
+  FROM generate_series(1, %(tasks)s) AS n WHERE n %% 100 <> 3;
+INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)
+SELECT {TASK}, 'monitor', 1, CASE WHEN n <= %(on)s THEN 'on' ELSE 'off' END, %(owner)s, 'web',
+  %(now)s - n * interval '5 second' FROM generate_series(1, %(tasks)s) AS n;
+INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at,
+  reported_at, ended_at)
+SELECT gen_random_uuid(), {TASK}, gen_random_uuid(), gen_random_uuid(), 1, 'ok', 60, %(now)s - i * interval '5 minute',
+  %(now)s, %(now)s FROM generate_series(1, %(runs)s / 20) AS n CROSS JOIN generate_series(1, 20) AS i;
+SET session_replication_role = origin
+"""
+SEEDED = ("hub.wg", "hub.wg_access", "hub.task", "hub.monitor", "hub.task_mode", "hub.monitor_run")
+"""The tables `VOLUME` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+QUERIES: dict[str, dict[str, str]] = {
+    "whole answer": {},
+    "first page": {"limit": "10"},
+    "largest page": {"limit": str(LIST_MAX)},
+    "running": {"state": "running", "limit": "10"},
+    "off": {"state": "off", "limit": "10"},
+    "a state none has": {"state": "stale", "limit": "10"},
+}
+NEXT = "next page"
+
+
+@pytest.mark.timing
+def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    reader = ops.scene.reader
+    values = {"org": ops.scene.org, "user": reader.id, "owner": ops.scene.writer.id, "now": ops.hub.clock()} | {
+        "all": ALL_WORKGROUPS,
+        "wgs": WORKGROUPS,
+        "tasks": TASKS,
+        "on": ON,
+        "runs": RUNS,
+    }
+    with migrated_db.admin() as admin:
+        for statement in VOLUME.split(";"):
+            admin.execute(statement, {name: value for name, value in values.items() if f"%({name})s" in statement})
+    quiet(migrated_db, *SEEDED)
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+
+    def call(query: dict[str, str]) -> dict[str, Any]:
+        ops.hub.clock.advance(1)
+        response = reader.browser.get("/v1/monitors", params=query, extensions=NOT_CONTRACT)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    first = call({"limit": "10"})
+    assert (len(first["monitors"]), first["total"], first["truncated"]) == (10, TOTAL_MAX + 1, True)
+    # the tasks 1 to ON whose mode is on, spread evenly over all workgroups: the reader's share of them
+    share = sum(1 for n in range(1, ON + 1) if 1 + n % ALL_WORKGROUPS <= WORKGROUPS)
+    assert first["by_state"]["running"] == min(share, TOTAL_MAX + 1)
+    over = {}
+    for name, query in {**QUERIES, NEXT: {"limit": "10", "before": first["next_before"]}}.items():
+        for _ in range(WARM):
+            call(query)
+        gc.collect()
+        timer.seen.clear()
+        for _ in range(CALLS):
+            call(query)
+        assert len(timer.seen) == CALLS
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(timer.seen)])
+        over[name] = [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS]
+    assert not any(over.values()), over

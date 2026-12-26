@@ -13,5 +13,4 @@ Without the new parameters each read answers as before.
 - `api/support-releases.request.json`: optional `before` and `limit` (1-200).
 - `api/support-releases.response.json`: optional `total` (up to 10001) and `next_before`, only in the answer to `before` or `limit`.
 
-A hub older than the parameters refuses them with `400 request_invalid`; a client then repeats the read once without them.
 A monitor that changes while a client reads on moves to the top: the client keeps one entry per `task_id`.
