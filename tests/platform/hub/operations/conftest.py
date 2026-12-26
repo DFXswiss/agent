@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals
+from agent_hub.capacity import room as capacity_room
 from agent_hub.device.features import CAPACITY_MOVE
 from agent_hub.operations import limits, placement
 from agent_hub.scheduler import load
@@ -59,7 +60,7 @@ def op_signals() -> Iterator[list[tuple[str, dict[str, Any]]]]:
 def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     """`placement.device_for` over the given candidates without a database, with the hub switch `child_anywhere` on
     (`test_child_independent_placement.py`, rule E-92; `test_child_anywhere_switch.py` sets the switch after it): the
-    real order over the scene's candidates, room is the capacity warning off, `outdated` names the devices whose
+    real order over the scene's candidates, room is the really free RAM for a child, `outdated` names the devices whose
     runner has not announced `capacity.move`, `below` those below the minimum runner version. A module that defines
     its own `placed` (`test_child_strain.py`) overrides it."""
     monkeypatch.setitem(load._bound, "child_anywhere", True)
@@ -90,9 +91,14 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
     monkeypatch.setattr(load, "with_runtime", with_runtime)
-    # room is the capacity warning off, in the candidates' order: both branches ask `with_room` once per placement
+    # room by the hub's own formula without bookings, in the candidates' order: both branches
+    # ask `with_room` once per placement
     monkeypatch.setattr(
-        placement, "with_room", lambda _connection, items, _now: [item for item in items if not item.capacity.low]
+        placement,
+        "with_room",
+        lambda _connection, items, _now: [
+            item for item in items if capacity_room.has_room(item, placement.CHILD_MIB, 0)
+        ],
     )
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait (the task
     # is pinned to no program), and the task is below its bound of sessions that have not ended and the parent's device

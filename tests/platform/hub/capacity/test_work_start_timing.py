@@ -488,6 +488,9 @@ def _reservations(hub: Any) -> None:
             "skew": diskroom.SKEW.total_seconds(),
         }
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + diskroom.RESERVED_SQL, params))
+        ((explained,),) = connection.execute("EXPLAIN (FORMAT JSON) " + diskroom.RESERVED_SQL, params).fetchall()
+        cost = float(explained[0]["Plan"]["Total Cost"])
+        ((jit_above,),) = connection.execute("SELECT current_setting('jit_above_cost')::float8").fetchall()
         seconds, found = [], {}
         for _ in range(TRIES):
             started = time.perf_counter()
@@ -497,7 +500,9 @@ def _reservations(hub: Any) -> None:
     assert "Seq Scan on vm" not in plan, plan
     assert "vm_device_counted" in plan, plan  # the live VMs created or taken since the measurement, by their index
     assert "vm_device_stopped" in plan, plan  # the restarts by the device's stopped VMs
+    assert "session_device_awaited" in plan, plan  # the sessions placed lately without a VM, by their index
     assert "JIT" not in plan, plan  # no compilation in the request path (ADR-1191)
+    assert cost < jit_above, plan  # nor on a server built with it, where the test's server is not
     assert "Seq Scan on work_start" not in plan, plan
     assert "run_placement_target" in plan, plan  # the live attempts placed on the device, by their index (ADR-1776)
     assert "Seq Scan on run_placement" not in plan, plan
