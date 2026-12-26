@@ -54,9 +54,9 @@ Each intent is carried out at most once:
    exactly a head the pull request left or a closed pull request, is `stale` the other way round, once the pull request
    is open at that head again. A `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun` or `ci_approve` is decided on the
    assessment of the head, so the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): a
-   draft hold needs a person's hold as the Ready rule reads it, newer than the hub's own Ready (`_sent_back`), a
-   dispatch or recovery a clean Review 1
-   and missing light checks (the second start after a time limit, a recovery with the detail `reason` =
+   draft hold needs a hold and the evidence that the pull request goes back for it (`Assessment.send_back`; while the
+   facts do not say it, it waits like one without an assessment), a dispatch or recovery a clean Review 1 and missing
+   light checks (the second start after a time limit, a recovery with the detail `reason` =
    `plan.TIME_LIMIT`, needs light checks that only their time limit ended instead, `_time_limited`), a re-run failed
    light checks, the approval of a fork's held runs `fork_approval_allowed`. An assessment of exactly the head that
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
@@ -73,8 +73,9 @@ Each intent is carried out at most once:
 
 A write that provably never left the hub (`WriteRefused.unsent`: the rate guard held it, its token could not be had or
 no connection was made) is recorded `refused:unsent_<code>`. The rows are append-only (E-66), so its claim stays; it is
-released by the planner, for which that write is lost and which plans the next attempt under a new key
-(`plan.standing_key`). A timeout of the write itself is never such a failure, nor a write of which one request was sent.
+released by the planner, for which that write is lost and which plans the next attempt under a new key, however many
+there were, after a wait that grows with each (`plan.standing_key`, `plan.Done.waits`). A timeout of the write itself is
+never such a failure, nor a write of which one request was sent.
 
 An intent with a claim is never run again, whether or not its outcome was recorded: a hub that stopped after the call,
 or a second transaction that failed, leaves the claim, which counts as carried out at its time (`store.read_done`).
@@ -118,7 +119,6 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 from uuid import UUID
 
-from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -195,15 +195,16 @@ def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
     return kind == "ci_recover" and detail.get("reason") == TIME_LIMIT
 
 
-RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
-    "draft_hold": lambda assessment: bool(assessment.holds) and not assessment.hub_ready,
+RECHECK: Mapping[str, Callable[[Assessment], bool | None]] = {
+    "draft_hold": lambda assessment: assessment.send_back if assessment.holds else False,
     "ci_dispatch": _light_missing,
     "ci_recover": _light_missing,
     "ci_rerun": lambda assessment: assessment.light == "failed",
     "ci_approve": lambda assessment: assessment.fork_approval_allowed,
 }
 """The writes decided on the assessment of the head, and what the assessment must still say right before the write
-(module docstring, step 1); the second start after a time limit has a check of its own (`restarts`)."""
+(module docstring, step 1), None where it does not say it yet; the second start after a time limit has a check of its
+own (`restarts`)."""
 
 PAGES = 10
 """The most pages of `LIVE_LIMIT` pending intents one pass reads, so deferred intents never starve newer ones for a
@@ -536,24 +537,11 @@ def requests_of(write: Write) -> int:
     return max(1, len(write.workflows)) if write.kind in LIGHT_KINDS else 1
 
 
-def _sent_back(assessment: Assessment) -> bool | None:
-    """A held pull request that left draft goes back to it: a person's hold stands as the Ready rule reads it
-    (`readying.refusal_of`: only a person's Ready ends it) although a bot or app took the pull request out of draft. One
-    a person made ready is never sent back, nor one the hub made ready after the hold (`RECHECK`,
-    `Assessment.hub_ready`). None while the facts do not say who made it ready."""
-    fact = assessment.ready_hold
-    state = hold_for(fact)
-    if state == "none":
-        return False
-    ready = fact.get("ready") if isinstance(fact, Mapping) else None
-    by = ready.get("by") if isinstance(ready, Mapping) else None
-    return True if state == "held" and by in {"hub", "other"} else None
-
-
 def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: Assessor) -> bool | None:
     """The pending row may still be written: a status while it is the newest planned one of its head (`NEWEST`), a write
-    decided on the assessment while the assessment allows it (`RECHECK`, `_sent_back`), any other write always. None
-    without an assessment of exactly the head: the assessor answered none or another head, or failed."""
+    decided on the assessment while the assessment allows it (`RECHECK`), any other write always. None without an
+    assessment of exactly the head - the assessor answered none or another head, or failed - or one that does not say
+    it."""
     kind, detail = str(row[4]), dict(row[6])
     if kind == "status":
         newest = connection.execute(NEWEST, (pull.repo_id, pull.view.number, row[3], row[0])).fetchone()
@@ -570,8 +558,7 @@ def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: As
         return None
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return None
-    allowed = check(assessment)
-    return _sent_back(assessment) if allowed and kind == "draft_hold" else allowed
+    return check(assessment)
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:

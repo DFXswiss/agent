@@ -3,7 +3,8 @@ rules E-93 and E-94).
 
 `pull_runs(connection, full_name, number, head_sha, now, enabled=...)` answers one `PullRuns`: the pull request as the
 mirror keeps it - its state, head, base, head repository, creation, its newest reopening or change of base, and whether
-another open pull request has the same head branch or is at the commit asked for - and every workflow run of `head_sha`
+another open pull request has the same head branch or is at the commit asked for, or one that ended since had the same
+head branch and head - and every workflow run of `head_sha`
 at its newest attempt, with where it comes from. `agent_hub.prflow.runs` decides on it which runs a cancellation, a
 re-run or an approval names.
 
@@ -41,6 +42,10 @@ PULL = (
     "   AND o.head_repository_id IS NOT DISTINCT FROM p.head_repository_id),"
     " EXISTS (SELECT 1 FROM hub.gh_pull o WHERE o.head_sha = %s AND o.repository_id = p.repository_id"
     "   AND o.owner = p.owner AND o.id <> p.id AND o.state = 'open'),"
+    " EXISTS (SELECT 1 FROM hub.gh_pull o WHERE o.head_sha = p.head_sha AND o.repository_id = p.repository_id"
+    "   AND o.owner = p.owner AND o.id <> p.id AND o.state <> 'open' AND o.head_ref = p.head_ref"
+    "   AND o.head_repository_id IS NOT DISTINCT FROM p.head_repository_id"
+    "   AND (o.closed_at >= p.created_at) IS NOT FALSE),"
     " EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'pull' AND s.object_id = p.id AND s.owner = p.owner"
     "   AND s.closed_at IS NULL)"
     " FROM hub.gh_pull p WHERE p.repository_id = %s AND p.number = %s AND p.owner = %s"
@@ -48,7 +53,8 @@ PULL = (
 """The pull request by its repository and number; its newest reopening or change of base (an `edited` whose `detail`
 names the previous base) by `gh_pull_event_once`; another open pull request of the same head branch by
 `gh_pull_head_sha`: one branch has one head, so both rows name the same commit; another open pull request at the commit
-asked for, of whatever branch, by the same index."""
+asked for, of whatever branch, by the same index; and by it a pull request of the same head branch at the same commit
+that ended after this one was made (an unknown time counts as one)."""
 RUNS = (
     "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.status, w.conclusion, w.linked_numbers,"
     " w.created_at, w.event, w.head_branch, w.head_repository_id, w.linked_head_sha, w.linked_base_sha"
@@ -94,6 +100,9 @@ class PullRuns(NamedTuple):
     """Another open pull request has the same head branch."""
     beside: bool
     """Another open pull request, of whatever branch, is at the commit asked for."""
+    past: bool
+    """A pull request that ended since this one was made has the same head branch and head, whatever its base: a run of
+    this one's time that names none may be the other's."""
     runs: tuple[Run, ...]
 
 
@@ -118,10 +127,10 @@ def pull_runs(
     if repository is None or repository[1]:
         return None
     pull = connection.execute(PULL, (sha, repository[0], number, owner)).fetchone()
-    if pull is None or pull[10]:
+    if pull is None or pull[11]:
         return None
     rows = connection.execute(RUNS, (repository[0], sha, owner, ci.MAX_ROWS + 1)).fetchall()
     unheld = connection.execute(ci.UNHELD, (repository[0], sha, owner)).fetchone()[0]
     if unheld or len(rows) > ci.MAX_ROWS or connection.execute(ci.AGAIN).fetchone() != (False, rebuilds, seq):
         return None
-    return PullRuns._make((repository[0], *pull[:10], tuple(_run(row) for row in rows)))
+    return PullRuns._make((repository[0], *pull[:11], tuple(_run(row) for row in rows)))

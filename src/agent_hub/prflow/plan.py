@@ -25,14 +25,15 @@ them:
 - `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
   returns a pull request to draft on a blocking failure today. A recorded hold is not repeated while the view has not
   shown its draft yet (`Done.transition_shown`); once it has, a bot or app that takes the same held head out of draft
-  gets the next attempt. A person's Ready ends the hold, and the live job never writes a hold over it
-  (`live._sent_back`). None is planned while the newest Ready of the pull request is the hub's own and newer than the
-  hold (`Assessment.hub_ready`): the Ready rule had judged the hold, so the hub never takes its own Ready back for it.
+  gets the next attempt. A person's Ready ends the hold. One is planned only while the assessment says that the pull
+  request goes back (`Assessment.send_back`): a bot or app took it out of draft after the hold, or the hub did without
+  having judged the hold; never while the facts do not say who did, or miss an event.
 - `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
   from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
   returns to an earlier text is a new record, and an unchanged one none. While the hub writes it (`Done.live`), an
   explanation the head already carries is not replaced by `assessment_pending` - facts that are read again would write
-  it twice each time -, and a head gets at most `STATUS_LIMIT` statuses: GitHub keeps 1000 per commit and context.
+  it twice each time -, and a head gets at most `STATUS_LIMIT` statuses, those that never left the hub not counted:
+  GitHub keeps 1000 per commit and context.
 - `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
   ADR-1417 section 5); the session or the hub's review runner carries them out.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
@@ -77,8 +78,17 @@ them:
 
 While the hub writes (`Done.live`), the writes of `prflow.live` (`CARRIED`) have keys of their own (`standing_key`), so
 one recorded in the shadow never stands for one, and a write that was lost - it expired without a run, was `stale`, or
-never left the hub - gets the next attempt while it is still wanted: at most `TRIES` attempts, a re-run `RERUN_TRIES`,
-after which the red head is fixed. A write that was sent, or whose sending is not disproved, is never lost.
+never left the hub (`Done.unsent`) - gets the next attempt while it is still wanted. A write that was sent, or whose
+sending is not disproved, is never lost. What bounds the attempts:
+
+- An attempt that never left the hub uses up none of them, so an outage of any length loses no write; the next one of
+  the kind waits longer each time instead, `UNSENT_WAIT` doubled up to `UNSENT_WAIT_MAX` after the last (`Done.waits`):
+  about 48 records a day of one kind of a head.
+- The other lost attempts of `ci_dispatch`, `ci_recover`, `ci_cancel` and `ci_approve` end after `TRIES`, those of a
+  `ci_rerun` after `RERUN_TRIES`, after which the red head is fixed.
+- Each `status` and `draft_hold` has an attempt of its own (`Done.status_writes`, `Done.transitions`), which `TRIES`
+  does not bound: `STATUS_LIMIT` bounds the statuses of a head, and a `draft_hold` follows another only once that one
+  was shown or lost - an expired one after `LIVE_WINDOW` -, so a head never has two under way.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
@@ -137,9 +147,14 @@ WRITES: frozenset[IntentKind] = frozenset(
 CARRIED: frozenset[IntentKind] = WRITES - {"ready"}
 """The writes `prflow.live` carries out (`live.KINDS`)."""
 TRIES = 24
-"""The most attempts of one write while each one before was lost (`Done.lost`): a day of attempts that expired."""
+"""The most attempts of one write that expired or were `stale` (`Done.lost` without `Done.unsent`): a day of attempts
+that expired. Not for a `status` or a `draft_hold` (module docstring)."""
 RERUN_TRIES = 3
-"""The most attempts of a re-run that were lost before the planner orders the fix instead."""
+"""As `TRIES` for a re-run, after which the planner orders the fix instead."""
+UNSENT_WAIT = timedelta(minutes=1)
+UNSENT_WAIT_MAX = timedelta(minutes=30)
+"""How long after an attempt that never left the hub the next one of its kind and head waits: doubled with each such
+attempt in a row, at most the second (`unsent_wait`)."""
 RECORDS = "records"
 """The mark of the start of the light checks while the review records decide: a component of the attempt of
 `ci_dispatch`, `ci_recover` and the `ask` of `ci_lost`, and the detail of the two writes (module docstring)."""
@@ -201,9 +216,10 @@ class Assessment:
     review2_after: bool = False
     """Review 2 follows the merge and holds neither Ready nor the merge (`agent_hub.automerge.selfmerge`); its run and
     the fix of its findings are still ordered."""
-    hub_ready: bool = False
-    """The newest Ready of the pull request is the hub's own and newer than the person's hold that `holds` names
-    (`facts.hub_ready`): no `draft_hold` is planned or written."""
+    send_back: bool | None = True
+    """Whether a pull request out of draft goes back to it for what `holds` names (`facts.send_back`): only True plans
+    or writes a `draft_hold`; False makes a recorded one `stale`, None - the facts do not say who took the pull request
+    out of draft, or miss an event - leaves it waiting."""
     waits: str | None = None
     """What the pull request waits for, `waits_for` or `earlier_open` (`agent_hub.automerge.holds`): the hub sets no
     Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
@@ -251,6 +267,13 @@ class Done:
     lost: frozenset[str] = frozenset()
     """The keys of the writes that never reached GitHub while the hub writes (`live`): expired without a run, `stale` or
     provably not sent (`store.read_done`)."""
+    unsent: frozenset[str] = frozenset()
+    """The keys of `lost` that provably never left the hub; they use up no attempt (`standing_key`)."""
+    waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
+    """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub
+    (`unsent_wait`)."""
+    status_unsent: int = 0
+    """How many of `status_writes` never left the hub: GitHub has none of them (`STATUS_LIMIT`)."""
     records: bool = False
     """The review records decide (switch `records_decide`): the start of the light checks is planned with the mark
     `RECORDS`, and `dispatched_at` and `recovered` name only the marked dispatches (`store.read_done`)."""
@@ -287,15 +310,24 @@ def standing_key(
 ) -> str | None:
     """The key of a write as it stands: the plain one while the hub does not write (`Done.live`) or for a kind
     `prflow.live` does not carry out; else a key of the live writes alone, of the first attempt that was not lost, or
-    None once `tries` attempts were."""
+    None once `tries` attempts were, those that never left the hub (`Done.unsent`) not counted."""
     if not done.live or kind not in CARRIED:
         return intent_key(view.repo, view.number, head, kind, attempt)
-    for number in range(tries):
+    number = used = 0
+    while used < tries:
         again = f"try{number}" if number else ""
         key = intent_key(view.repo, view.number, head, kind, f"live:{attempt}{again}")
         if key not in done.lost:
             return key
+        number += 1
+        used += key not in done.unsent
     return None
+
+
+def unsent_wait(unsent: int) -> timedelta:
+    """How long the next attempt waits after `unsent` attempts in a row that never left the hub (`UNSENT_WAIT`)."""
+    doubled: int = 2 ** min(unsent - 1, 10)
+    return min(UNSENT_WAIT * doubled, UNSENT_WAIT_MAX)
 
 
 def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> str:
@@ -343,7 +375,8 @@ def plan(
         marked = detail.get(RECORDS) == "true"
         plain = intent_key(view.repo, view.number, head, kind, attempt)
         key = plain if marked else standing_key(view, head, kind, attempt, done)
-        if key is not None and key not in done.keys:
+        waits = None if marked else done.waits.get((head, kind))
+        if key is not None and key not in done.keys and (waits is None or now >= waits):
             wanted.append(Intent(kind, key, head, detail))
 
     own_branch = not view.fork and not chain.is_long_lived(view.head_ref)
@@ -373,7 +406,8 @@ def _status_wanted(explanation: str, done: Done) -> bool:
         return False
     if not done.live:
         return True
-    return done.status_writes < STATUS_LIMIT and not (explanation == PENDING and done.status is not None)
+    sent = done.status_writes - done.status_unsent
+    return sent < STATUS_LIMIT and not (explanation == PENDING and done.status is not None)
 
 
 def record_dispatch(
@@ -433,7 +467,7 @@ def _transitions(
     """The intents of an open pull request on a route whose assessment names its head."""
     if assessment.holds:
         due = done.last_transition != "draft_hold" or done.transition_shown
-        if due and not view.draft and not assessment.hub_ready:
+        if due and not view.draft and assessment.send_back is True:
             want("draft_hold", attempt=str(done.transitions), reason=",".join(sorted(assessment.holds)))
         return
     if view.conflict:

@@ -21,8 +21,12 @@ The mapping:
 - `light_timed_out`: a failed light state that only the time limit of its jobs ended (`time_limited`).
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
-- `hub_ready`: the newest Ready of the pull request is the hub's own and newer than that hold (`hub_ready`), so no
-  `draft_hold` is planned or written for it; Ready and the merge read the hold as before.
+- `send_back`: whether a pull request out of draft goes back to it for that hold (`send_back`, `FactsAssessor`): True
+  for a Ready of a bot or app newer than the hold, and for the hub's own Ready whose request had not judged the hold
+  (`_judged`); False where none holds as the Ready rule reads it, or the Ready rule had judged it (a session's own
+  draft); None - no `draft_hold` is planned, a recorded one waits - for a person's Ready and whenever the newest event
+  the timeline names is a draft although the pull request is out of draft: the Ready after it is missing, and may be a
+  person's. Ready and the merge read the hold as before.
 - `waits`: the label `waits-for:<login>` or an earlier pull request of the line `Merge order` that is still open
   (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
   from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
@@ -40,7 +44,8 @@ The mapping:
   public repository whose trusted file sets `public_ci_on_github` (its `PUBLIC_WAIVER`, `public_ci` exactly true)
   and the head changes no workflow, action or `.github/pr-guard.json`, whose change the guard refuses as a policy
   migration (`ci_unchanged` exactly true); and Review 1 and Review 2 of exactly the head are both `clean`, for every
-  fork: no review the visual baseline carry kept from an earlier head (`visual_carry.KEY`), no opener listed in
+  fork: no review the visual baseline carry kept from an earlier head (`visual_carry.KEY` of the records, and of the
+  comments `hubfacts.REVIEWS_ON_HEAD`, which must be exactly true), no opener listed in
   `one_review_authors` (the kept flag `one_review_author`, which nothing reads any more) and no Review 2 that follows
   the merge stands for one.
   Everything else - an accepted local report of a private repository, the author's write access, the owner's Review 2
@@ -54,16 +59,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.automerge import conditions, holds, hubfacts, review_columns, selfmerge, visual_carry
 from agent_hub.automerge.rules import checks, policy
+from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.automerge.rules.guard_copy import _utc
 
 from .plan import Assessment, LightState, ReviewState
-from .store import Pull
+from .store import LIVE_WINDOW, Pull
 
 _FACTS = (
     "SELECT p.head_sha, f.head_sha, "
@@ -153,24 +159,62 @@ def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> b
         or found.get("enforced") is not True
     ):
         return False
-    if found.get("public_ci") is not True or found.get("ci_unchanged") is not True:
+    if any(found.get(flag) is not True for flag in ("public_ci", "ci_unchanged", hubfacts.REVIEWS_ON_HEAD)):
         return False
     return facts.review1 == "clean" and facts.review2 == "clean" and not kept.get(visual_carry.KEY)
 
 
-def hub_ready(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
-    """The newest Ready of the kept timeline (`hubfacts.READY_HOLD`) is the hub's own and newer than the person's hold:
-    than its time where the facts keep it (`draft_held_at`; in the same second while the pull request is no draft), else
-    while the pull request is no draft, since a draft event after that Ready would have made it one. False for facts
-    that do not name both."""
+def _ready_event(fact: object) -> tuple[str, datetime] | None:
+    """Who took the pull request out of draft by the kept fact `hubfacts.READY_HOLD`, and when; None unless that Ready
+    is the newest draft or ready event the timeline names and a person's hold stands before it (`send_back`)."""
+    if not isinstance(fact, Mapping) or fact.get("newest") != "ready" or hold_for(fact) != "held":
+        return None
+    ready = fact.get("ready")
+    if not isinstance(ready, Mapping):
+        return None
+    at = _utc(str(ready.get("at")))
+    return None if at is None else (str(ready.get("by")), at)
+
+
+def send_back(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool | None:
+    """`Assessment.send_back` as far as the kept facts say it (module docstring): False without a person's hold as both
+    auto-merge and the Ready rule read it, True for a bot's or app's Ready newer than the hold, else None - a Ready of
+    the hub is `FactsAssessor._judged`'s. The order of the timeline decides, never two times."""
     fact = kept.get(hubfacts.READY_HOLD)
-    ready = fact.get("ready") if isinstance(fact, Mapping) else None
-    if not isinstance(ready, Mapping) or ready.get("by") != "hub":
+    if facts.draft_hold != "held" or hold_for(fact) == "none":
         return False
-    if facts.draft_held_at is None:
-        return facts.draft is False
-    at, held = _utc(str(ready.get("at"))), _utc(str(facts.draft_held_at))
-    return at is not None and held is not None and (at > held or (at == held and facts.draft is False))
+    event = _ready_event(fact)
+    return True if event is not None and event[0] == "other" else None
+
+
+HUB_READY = (
+    "SELECT i.detail FROM hub.core_pull_intent i"
+    " JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key AND r.outcome = 'claimed'"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.org_id = %s AND i.kind = 'ready' AND i.mode = 'hub'"
+    " AND i.recorded_at >= %s AND r.ran_at <= %s ORDER BY r.ran_at DESC LIMIT 1"
+)
+"""The hub's Ready of the pull request claimed last at or before a time, whatever its head (GitHub's event names none):
+the intents by `core_pull_intent_pull`, bounded by `LIVE_WINDOW` before that time (an intent is claimed at most that
+long after its record), then the claim by the run's key."""
+CLOCK_SKEW = timedelta(seconds=5)
+"""How far the hub's clock may be ahead of GitHub's (`prflow.ready.CLOCK_SKEW_LIMIT`)."""
+
+
+def _judged(connection: Any, pull: Pull, fact: Any, at: datetime) -> bool | None:
+    """Whether the hub's own Ready of the time `at` is taken back for the person's hold before it: False when the Ready
+    rule had judged that hold and let it pass (`readying.refusal_of`: a session's request whose own account set the
+    draft, `detail.actor`), True when it had not - the timeline did not name the hold yet when the hub set Ready, and
+    no request passes over a hold it reads -, None while the hub's records name no such Ready or the hold does not read
+    for that account."""
+    row = connection.execute(
+        HUB_READY,
+        (pull.repo_id, pull.view.number, pull.org_id, at - LIVE_WINDOW - CLOCK_SKEW, at + CLOCK_SKEW),
+    ).fetchone()
+    if row is None:
+        return None
+    actor = row[0].get("actor") if isinstance(row[0], Mapping) else None
+    held = hold_for(fact, actor if type(actor) is int else None)
+    return {"none": False, "held": True}.get(str(held))
 
 
 def assessment_of(
@@ -194,7 +238,7 @@ def assessment_of(
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
         holds=held,
-        hub_ready=bool(held) and hub_ready(facts, kept or {}),
+        send_back=send_back(facts, kept or {}),
         waits=conditions.waits(facts),
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
@@ -240,6 +284,9 @@ class FactsAssessor:
             facts = from_records(facts, row)
         after = selfmerge.review2_after(pull.full_name, pull.view.base)
         found = assessment_of(facts, now, kept.facts, review2_after=after)
+        event = _ready_event(found.ready_hold)
+        if found.holds and found.send_back is None and event is not None and event[0] == "hub":
+            found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))
         if found.light != "failed":
             return found
         limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept.facts)

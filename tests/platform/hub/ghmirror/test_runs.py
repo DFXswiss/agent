@@ -65,7 +65,7 @@ def test_the_pull_request_and_its_runs_are_read_with_every_field(writer: Connect
             BASE,
             row[2],
         )
-        assert (found.changed_at, found.shared, found.beside) == (None, False, False)
+        assert (found.changed_at, found.shared, found.beside, found.past) == (None, False, False, False)
         assert read(writer, name=REPO.upper(), head_sha=HEAD.upper()) == found
 
 
@@ -135,6 +135,32 @@ def test_another_open_pull_request_of_the_same_branch_is_named(writer: Connectio
         assert alone is not None
         assert not alone.shared
         assert not alone.beside
+
+
+def test_an_ended_pull_request_of_the_same_branch_and_head_is_named_unless_it_ended_before_this_one(
+    writer: Connection,
+) -> None:
+    """Whatever its base was: an unlinked run of this one's time may have been made for it."""
+    with writer.transaction(force_rollback=True):
+        closed = gh.pull_request(double(), pull(13, state="closed"), "closed", 2000)
+        deliver(writer, [opened(), opened(13), Sent("pull_request", closed)])
+
+        def past() -> bool:
+            found = read(writer)
+            assert found is not None
+            return found.past
+
+        assert past()
+        ended = "UPDATE hub.gh_pull o SET closed_at = p.created_at - interval '1 second' FROM hub.gh_pull p"
+        writer.execute(ended + " WHERE o.number = 13 AND p.number = 12")
+        assert not past()
+        writer.execute("UPDATE hub.gh_pull SET closed_at = NULL WHERE number = 13")
+        assert past()  # an unknown time proves nothing
+        writer.execute("UPDATE hub.gh_pull SET base_ref = 'main' WHERE number = 13")
+        assert past()
+        for changed in ("head_ref = 'other'", f"head_ref = 'feature', head_sha = '{'b' * 40}'"):
+            writer.execute(f"UPDATE hub.gh_pull SET {changed} WHERE number = 13")
+            assert not past()
 
 
 @pytest.mark.parametrize(

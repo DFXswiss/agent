@@ -266,11 +266,68 @@ def test_a_lost_rerun_is_planned_again_and_then_fixed_and_one_that_was_sent_neve
     assert kinds(view(), verdict, done=given_up) == ["fix_checks"]
 
 
+def _attempts(done: Done, times: int, *, unsent: bool) -> Done:
+    """`done` after `times` more attempts of the fork's approval that were lost, `unsent` or expired."""
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    for _ in range(times):
+        [key] = [i.key for i in plan(fork, verdict, FULL, done, now=NOW, budget=9).intents if i.kind == "ci_approve"]
+        sent = frozenset() if not unsent else frozenset({key})
+        done = replace(done, keys=done.keys | {key}, lost=done.lost | {key}, unsent=done.unsent | sent)
+    return done
+
+
+def test_attempts_that_never_left_the_hub_use_up_none() -> None:
+    """An outage of any length loses no write; the attempts that expired still end, whatever lies between them."""
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    done = _attempts(Done(live=True), 3 * planner.TRIES, unsent=True)
+    assert "ci_approve" in kinds(fork, verdict, done=done)
+    done = _attempts(_attempts(done, planner.TRIES - 1, unsent=False), 2, unsent=True)
+    assert "ci_approve" in kinds(fork, verdict, done=done)
+    assert "ci_approve" not in kinds(fork, verdict, done=_attempts(done, 1, unsent=False))
+
+
+def test_the_wait_after_attempts_that_never_left_the_hub_grows_to_its_bound() -> None:
+    minutes = [planner.unsent_wait(count) / timedelta(minutes=1) for count in (1, 2, 3, 4, 5, 6, 7, 500)]
+    assert minutes == [1, 2, 4, 8, 16, 30, 30, 30]
+
+
+@pytest.mark.parametrize(
+    ("kind", "verdict", "current"),
+    [
+        ("ci_approve", assessment(fork_approval_allowed=True, light="pending"), view(fork=True)),
+        ("status", assessment(light="pending"), view()),
+        ("draft_hold", assessment(holds=("draft_hold:held",)), view(draft=False)),
+        ("ci_rerun", assessment(light="failed", review2="missing"), view()),
+        ("ci_dispatch", assessment(light="missing", review2="missing"), view()),
+    ],
+)
+def test_a_kind_whose_last_write_never_left_the_hub_waits(kind: str, verdict: Assessment, current: View) -> None:
+    until = NOW + timedelta(minutes=2)
+    done = Done(live=True, waits={(HEAD, kind): until})
+    others = set(kinds(current, verdict, done=Done(live=True))) - {kind}
+    assert set(kinds(current, verdict, done=done)) == others  # the other kinds go on
+    assert kind in kinds(current, verdict, done=done, now=until)
+    assert kind in kinds(current, verdict, done=Done(live=True, waits={(OLD, kind): until}))
+
+
+def test_the_marked_start_of_the_light_checks_never_waits() -> None:
+    done = Done(live=True, records=True, waits={(HEAD, "ci_dispatch"): NOW + timedelta(minutes=2)})
+    assert "ci_dispatch" in kinds(view(), assessment(light="missing", review2="missing"), done=done)
+
+
+def test_a_status_that_never_left_the_hub_does_not_count_toward_the_limit_of_a_head() -> None:
+    spent = Done(live=True, status="light_failed", status_writes=planner.STATUS_LIMIT)
+    assert "status" not in kinds(view(), assessment(light="pending"), done=spent)
+    assert "status" in kinds(view(), assessment(light="pending"), done=replace(spent, status_unsent=1))
+
+
 @pytest.mark.parametrize("live", [False, True])
-def test_no_hold_is_planned_over_the_hub_s_own_newer_ready(*, live: bool) -> None:
-    held = assessment(holds=("draft_hold:held",))
-    assert "draft_hold" in kinds(view(draft=False), held, done=Done(live=live))
-    assert "draft_hold" not in kinds(view(draft=False), replace(held, hub_ready=True), done=Done(live=live))
+@pytest.mark.parametrize("send_back", [True, False, None])
+def test_a_hold_is_planned_only_while_the_assessment_sends_the_pull_request_back(
+    *, live: bool, send_back: bool | None
+) -> None:
+    held = assessment(holds=("draft_hold:held",), send_back=send_back)
+    assert ("draft_hold" in kinds(view(draft=False), held, done=Done(live=live))) is (send_back is True)
 
 
 def test_a_red_run_that_may_not_be_rerun_is_fixed_at_once() -> None:

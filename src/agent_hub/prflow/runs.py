@@ -25,8 +25,9 @@ base (`base_moved`), come from a named fork (`no_head_repo`) and be the only ope
 event `pull_request` (`run_event`), exactly the branch (`run_branch`) and the fork (`run_fork`), the initial attempt
 (`run_attempt`), made no earlier than the pull request (`run_before_pull`), and its link: it names exactly this pull
 request with its head and its base's current commit (`run_link` otherwise), or it names none - as GitHub mostly answers
-for a fork - and neither a reopening nor a change of the base followed it (`run_before_cycle`) and the base only moved
-by pushes that were not forced since (`base_history`, `hub.core_branch.linear_since`). What is not proven is not
+for a fork - and no pull request of the same branch and head ended since this one was made, whose run it may be
+(`run_other_pull`), neither a reopening nor a change of the base followed it (`run_before_cycle`) and the base only
+moved by pushes that were not forced since (`base_history`, `hub.core_branch.linear_since`). What is not proven is not
 approved, and `Selection.refused` names why: a proven run is approved all the same, and a held run of another event,
 branch or fork is another pull request's, named only when no run of this one was found.
 """
@@ -196,6 +197,8 @@ def _unproven(found: PullRuns, run: Run, target: Target, linear_since: datetime 
     if run.linked_numbers:
         named = (run.linked_numbers, run.linked_head_sha, run.linked_base_sha)
         return None if named == ((target.number,), target.head_sha, found.base_sha) else "run_link"
+    if found.past:
+        return "run_other_pull"
     made = run.created_at
     if made is None or (found.changed_at is not None and found.changed_at > made):
         return "run_before_cycle"

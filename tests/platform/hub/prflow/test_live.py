@@ -327,7 +327,6 @@ ALLOWING = Assessment(
     ready_allowed=True,
     merge_allowed=False,
     holds=("draft_hold:held",),
-    ready_hold={"state": "held", "holder": 5, "else": "none", "ready": {"by": "other", "at": "2026-11-21T10:00:00Z"}},
 )
 """An assessment that allows every write decided on it except a re-run (`light` is `missing`)."""
 
@@ -415,6 +414,7 @@ def _kept(monkeypatch: pytest.MonkeyPatch, *runs: mirror_runs.Run, **changes: An
         changed_at=None,
         shared=False,
         beside=False,
+        past=False,
         runs=runs,
     )._replace(**changes)
     monkeypatch.setattr(mirror_runs, "pull_runs", lambda *_args, **_kwargs: found)
@@ -554,7 +554,7 @@ def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
     ("kind", "refusing"),
     [
         ("draft_hold", dataclasses.replace(ALLOWING, holds=())),
-        ("draft_hold", dataclasses.replace(ALLOWING, hub_ready=True)),
+        ("draft_hold", dataclasses.replace(ALLOWING, send_back=False)),
         ("ci_dispatch", dataclasses.replace(ALLOWING, review1="defects")),
         ("ci_dispatch", dataclasses.replace(ALLOWING, light="pending")),
         ("ci_recover", dataclasses.replace(ALLOWING, review1="defects")),
@@ -1068,46 +1068,18 @@ def test_a_recorded_write_waits_unclaimed_for_its_registered_writer(
 # --- a hold never undoes a person's Ready ----------------------------------------------------------------------------
 
 
-def _ready(state: str, by: str | None, holder: int | None = 5, other: str = "none") -> dict[str, Any]:
-    """The kept fact `ready_hold` (`rules.draft_hold.ready_hold`) with who took the pull request out of draft."""
-    ready = None if by is None else {"by": by, "at": "2026-11-21T10:00:00Z"}
-    return {"state": state, "holder": holder, "else": other, "ready": ready}
-
-
-@pytest.mark.parametrize(
-    ("fact", "outcome"),
-    [
-        (_ready("held", "other"), "done"),
-        (_ready("held", "hub"), "done"),
-        (_ready("none", "person"), "stale"),  # a person's Ready ends every older hold
-        (_ready("held", "person"), "deferred"),  # the timeline is behind the reader
-        (_ready("held", None), "deferred"),
-        (_ready("unavailable", "other"), "deferred"),
-        (None, "deferred"),
-    ],
-)
-def test_a_hold_sends_back_only_what_no_person_made_ready(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, fact: Any, outcome: str
+@pytest.mark.parametrize(("send_back", "outcome"), [(True, "done"), (False, "stale"), (None, "deferred")])
+def test_a_hold_is_written_only_while_the_assessment_sends_the_pull_request_back(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, *, send_back: bool | None, outcome: str
 ) -> None:
+    """Which Ready that is, `test_facts.py` pins (`facts.send_back`): while the timeline misses an event the hold waits,
+    so a person's Ready it does not show yet is never undone."""
     repo = _seed(owner, draft=False)
     _intent(owner, repo, "draft_hold", clock())
     writer = Recording()
-    assessor = Assessing(dataclasses.replace(ALLOWING, ready_hold=fact))
+    assessor = Assessing(dataclasses.replace(ALLOWING, send_back=send_back))
     assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {outcome: 1}
     assert len(writer.writes) == (outcome == "done")
-
-
-@pytest.mark.parametrize(("newer", "outcome"), [(True, "stale"), (False, "done")])
-def test_the_hub_s_own_ready_is_undone_only_by_a_newer_hold(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, *, newer: bool, outcome: str
-) -> None:
-    """A session set its own pull request to draft and had the hub mark it ready: that draft holds nothing any more."""
-    repo = _seed(owner, draft=False)
-    _intent(owner, repo, "draft_hold", clock())
-    writer = Recording()
-    assessor = Assessing(dataclasses.replace(ALLOWING, ready_hold=_ready("held", "hub"), hub_ready=newer))
-    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {outcome: 1}
-    assert len(writer.writes) == (not newer)
 
 
 # --- the light workflows a write names --------------------------------------------------------------------------------

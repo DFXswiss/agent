@@ -68,7 +68,7 @@ from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 
 from .events import LEFT_LIMIT, View
-from .plan import CARRIED, RECORDS, TIME_LIMIT, Done, Intent, hub_starts
+from .plan import CARRIED, RECORDS, TIME_LIMIT, Done, Intent, hub_starts, unsent_wait
 
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
@@ -143,9 +143,10 @@ _DONE = (
     " CASE WHEN i.mode = 'shadow' THEN i.recorded_at"
     "   ELSE COALESCE(r.ran_at, CASE WHEN i.recorded_at <= %(expired)s::timestamptz THEN i.recorded_at END) END,"
     " i.mode = 'shadow' OR COALESCE(r.good,"
-    "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz), i.mode"
+    "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz), i.mode,"
+    " COALESCE(r.unsent, false)"
     " FROM hub.core_pull_intent i"
-    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at,"
+    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_or(x.outcome LIKE 'refused:unsent%%') AS unsent,"
     "   bool_or(x.outcome = 'claimed') AND NOT bool_or(x.outcome LIKE 'refused:unsent%%') AS good"
     "   FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
     " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = ANY(%(heads)s) AND i.org_id = %(org)s"
@@ -154,7 +155,8 @@ _DONE = (
 """What the hub recorded for the heads: per intent its time of record, the time it counts as carried out (module
 docstring) and whether it holds as a transition - a `shadow` one always, a `live` one once it was claimed (whatever
 its outcome but `UNSENT`, which says that nothing left the hub), or while it has not run and can still run; a `stale`
-one never holds. A status that does not hold is not what its head carries. Last its mode."""
+one never holds. A status that does not hold is not what its head carries. Then its mode, and last whether it provably
+never left the hub (`UNSENT`)."""
 _RECORD = (
     "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
@@ -248,6 +250,25 @@ def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
     return bool(row is not None and row[0])
 
 
+def _waits(rows: Sequence[Any]) -> dict[tuple[str, str], datetime]:
+    """`plan.Done.waits` of the rows of `_DONE`, oldest first: for each head and kind whose newest write of
+    `prflow.live` never left the hub, how long the next one waits after it (`plan.unsent_wait`); the start of the light
+    checks `prflow.dispatch` carries out has no part in it."""
+    unsent: dict[tuple[str, str], int] = {}
+    found: dict[tuple[str, str], datetime] = {}
+    for row in rows:
+        if row[7] != LIVE or row[1] not in CARRIED or row[3].get(RECORDS) == "true":
+            continue
+        place = (str(row[2]), str(row[1]))
+        if row[8]:
+            unsent[place] = unsent.get(place, 0) + 1
+            found[place] = row[5] + unsent_wait(unsent[place])
+        else:
+            unsent.pop(place, None)
+            found.pop(place, None)
+    return found
+
+
 def read_done(
     connection: Connection[Any],
     pull: Pull,
@@ -264,7 +285,9 @@ def read_done(
     start of a run that only its time limit ended is no recovery and has its own time (`plan.Done.restarted_at`).
     `live`: the pass records for the hub's writer (`plan.Done.live`): a `shadow` record of a write `prflow.live` carries
     out (`plan.CARRIED`) was never written, so it stands for nothing - its key is another one (`plan.standing_key`) -
-    and the lost writes are named (`plan.Done.lost`); the shadow `ready`, whose Ready has its own path, counts as
+    and the lost writes are named (`plan.Done.lost`), with those that never left the hub (`plan.Done.unsent`): such a
+    dispatch or recovery of the light checks starts no wait for its run, unlike one `prflow.dispatch` carries out
+    (`records`); the shadow `ready`, whose Ready has its own path, counts as
     before, and `transitions` counts every row, so an attempt's number is never used twice."""
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
@@ -290,6 +313,7 @@ def read_done(
         if row[1] in ("ci_dispatch", "ci_recover")
         and str(row[3].get("cycle", "0")) == cycle
         and (row[3].get(RECORDS) == "true") == records
+        and not (live and not records and row[8])
     ]
     restarts = [row for row in ci if row[1] == "ci_recover" and row[3].get("reason") == TIME_LIMIT]
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
@@ -314,7 +338,10 @@ def read_done(
         records=records,
         leads=leads,
         live=live,
-        lost=frozenset(str(row[0]) for row in rows if not row[6]) if live else frozenset(),
+        lost=frozenset(str(row[0]) for row in rows if live and not row[6]),
+        unsent=frozenset(str(row[0]) for row in rows if live and row[8]),
+        waits=_waits(rows) if live else {},
+        status_unsent=sum(1 for row in statuses if live and row[8]),
         restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
     )
 

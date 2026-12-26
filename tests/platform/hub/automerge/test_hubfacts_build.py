@@ -148,6 +148,8 @@ class Rules:
     wording: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
     ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
+    reading: dict[str, Any] = field(default_factory=lambda: {"carried_review": False})
+    """What the guard's reading says beyond the facts above."""
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -185,7 +187,12 @@ class Rules:
 
         async def guarded(*_: Any) -> Any:
             return SimpleNamespace(
-                draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+                draft_hold="none",
+                review1="clean",
+                review2="clean",
+                bodies=rules.bodies,
+                ready_hold=rules.ready_hold,
+                **rules.reading,
             )
 
         async def keeps(*_: Any) -> bool:
@@ -399,6 +406,7 @@ def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Ru
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert {name: value for name, value in built.facts.items() if name != hubfacts.FORK_APPROVAL} == {
         **EXPECTED,
@@ -453,8 +461,18 @@ def test_each_flag_of_the_fork_approval_fails_closed(
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert build(read).facts[hubfacts.FORK_APPROVAL] == {**expected, **flags}
+
+
+@pytest.mark.parametrize("reading", [{"carried_review": True}, {}])
+def test_a_review_an_earlier_head_was_given_allows_no_approval_of_a_fork(rules: Rules, reading: dict[str, Any]) -> None:
+    """A counted review comment the visual baseline carry keeps, or a reading that does not say whether one is."""
+    rules.config, rules.reading = dict(FORK_CONFIG), reading
+    read = world()
+    read.pulls = [_fork()]
+    assert build(read).facts[hubfacts.FORK_APPROVAL]["reviews_on_head"] is False
 
 
 @pytest.mark.parametrize(

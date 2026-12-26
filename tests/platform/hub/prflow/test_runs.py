@@ -57,6 +57,7 @@ def pull(*found: Run, **changes: Any) -> PullRuns:
         changed_at=None,
         shared=False,
         beside=False,
+        past=False,
         runs=found,
     )
     return kept._replace(**changes)
@@ -126,6 +127,14 @@ def test_an_unlinked_run_counts_only_for_an_unchanged_cycle_and_a_base_never_rew
     at = None if changed is None else MADE + timedelta(seconds=changed)
     found = runs.approved(pull(unlinked(), changed_at=at), TARGET, since)
     assert found == runs.Selection((1,) if code is None else (), code)
+
+
+def test_an_unlinked_run_beside_an_ended_pull_request_of_the_same_branch_and_head_is_refused() -> None:
+    """The held run may have been made for the pull request that ended meanwhile, for another base: only a run that
+    names this pull request is approved."""
+    assert runs.approved(pull(unlinked(), past=True), TARGET, SINCE) == runs.Selection((), "run_other_pull")
+    both = pull(unlinked(1), run(2), past=True)
+    assert runs.approved(both, TARGET, SINCE) == runs.Selection((2,), "run_other_pull")
 
 
 def test_a_pull_request_without_its_time_or_base_commit_proves_nothing() -> None:

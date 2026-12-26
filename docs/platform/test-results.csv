@@ -35,11 +35,11 @@ hub/autofix,2026-12-25T01:25:15Z,109.350,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T12:14:53Z,427.694,4,pass,
+hub/automerge,2026-12-26T15:04:38Z,349.221,4,fail,2027-01-10T00:00:00Z
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-26T12:28:21Z,408.644,4,pass,
+hub/automerge: decisions of the hub,2026-12-26T15:06:59Z,343.107,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
@@ -113,7 +113,7 @@ hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
 hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
-hub/github mirror,2026-12-26T11:11:44Z,162.319,4,pass,
+hub/github mirror,2026-12-26T14:38:46Z,385.271,4,pass,
 
 hub/guest link and host bridge,2026-12-25T02:43:10Z,98.637,4,pass,
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-25T17:41:29Z,209.841,2,pass,
 
 hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-26T11:03:47Z,236.645,2,pass,
+hub/operations: register and dispatch,2026-12-26T15:09:37Z,383.141,4,fail,2027-01-10T00:00:00Z
 
 hub/organizations,2026-12-25T08:42:53Z,256.070,2,pass,
 
@@ -181,7 +181,7 @@ hub/platform,2026-12-25T03:28:59Z,76.750,4,pass,
 
 hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
 
-hub/pull request flow,2026-12-26T11:10:00Z,126.199,4,pass,
+hub/pull request flow,2026-12-26T15:03:22Z,184.928,4,pass,
 
 hub/pulls,2026-12-26T13:33:31Z,342.854,2,fail,2027-01-10T00:00:00Z
 
