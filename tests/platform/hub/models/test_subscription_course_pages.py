@@ -1,6 +1,6 @@
 """U-HUB-subscriptions (the course of the summary in pages, ADR-2469, SUB-COURSE-PAGED;
-`agent_hub.subscriptions.coursepages`): `GET /v1/me/subscriptions/summary` with a span the step tables hold reads the
-steps of one page of subscriptions per request and sums it with the pages before. Every page's course is the one
+`agent_hub.subscriptions.coursepages`): `GET /v1/me/subscriptions/summary` with a span reads the
+prepared rows of one page of subscriptions per request and sums it with the pages before. Every page's course is the one
 function computed from every sample for the subscriptions of the pages so far (`_reference` of
 `test_subscription_step_course.py` with their number), the last page's for all of them; every subscription is read in
 exactly one page; a cursor the hub does not continue - a subscription added or removed between two pages, a cursor
@@ -208,20 +208,31 @@ def test_a_malformed_cursor_or_one_without_a_course_is_refused(scene: _Scene) ->
     assert answer.json()["detail"]["pointers"] == ["/cursor"]
 
 
-def test_a_course_the_steps_do_not_hold_comes_whole_and_none_without_a_course(keys: Keys) -> None:
-    """Before the backfill the course is computed from the samples in one answer: one page of every subscription; no
-    `history_page` without a span; a caller without subscriptions gets one empty page."""
+def test_every_page_says_whether_the_backfill_is_done_and_there_is_none_without_a_course(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`history_page.prepared` is false on every page of a pass a page of which was read before the backfill was done,
+    and true on a pass read after it; no `history_page` without a span; a caller without subscriptions gets one empty
+    page."""
+    monkeypatch.setattr(coursepages, "PAGE", 4)
     scene = _Scene(keys, 5)
     scene.first()
     params = _params(scene)
-    answer = _get(scene.writer, params)
     total = len(_countable(scene))
-    assert answer["history_page"] == {"next": None, "counted": total, "total": total, "restarted": False}
-    assert "history_page" not in _get(scene.writer, {"names": scene.query["names"]})
+    first = _get(scene.writer, params)["history_page"]
+    assert first == {**first, "counted": 4, "total": total, "restarted": False, "prepared": False}
     filled(keys.hub)
+    second = _get(scene.writer, params, first["next"])["history_page"]
+    assert second == {**second, "counted": 8, "restarted": False, "prepared": False}
+    page = _get(scene.writer, params)["history_page"]
+    while page["next"] is not None:
+        assert page["prepared"] is True
+        page = _get(scene.writer, params, page["next"])["history_page"]
+    assert page == {"next": None, "counted": total, "total": total, "restarted": False, "prepared": True}
+    assert "history_page" not in _get(scene.writer, {"names": scene.query["names"]})
     stranger = keys.bill.meter.scene.stranger
     empty = _get(stranger, {key: value for key, value in params.items() if key != "names"})
-    assert empty["history_page"] == {"next": None, "counted": 0, "total": 0, "restarted": False}
+    assert empty["history_page"] == {"next": None, "counted": 0, "total": 0, "restarted": False, "prepared": True}
 
 
 def _value(rng: random.Random) -> float:

@@ -239,6 +239,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
         ),
+        "subscription_newest": (
+            "entity",
+            "one row per record and owner of its samples: the figures of the owner's newest sample; goes with the"
+            " record, a former owner's 90 days after its sample (subscriptions.prune_history,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "entity",
+            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
+            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
+        ),
         "ceremony": (
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
@@ -299,7 +310,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables and the newest figures reached"
+            " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
         ),
         "subscription_usage_hour_fill": (
             "latest",
@@ -555,6 +567,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
+        "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
         "core_pull_facts": (

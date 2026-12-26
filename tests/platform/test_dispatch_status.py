@@ -64,25 +64,60 @@ def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
         assert list(load(name)["jobs"]) == jobs, name
 
 
-@pytest.mark.parametrize(("name", "job_name"), sorted(ds.LIGHT_CONTEXTS))
-def test_a_light_job_posts_pending_after_its_head_check_and_its_result_last(name: str, job_name: str) -> None:
-    """The first job of a light workflow posts `pending` right after its head check and before the checkout, and the
-    job of `LIGHT_CONTEXTS` posts the result last; in platform-static both are the one job `static`. Every other job
-    of the workflow, a part of platform-pr-check, starts with the same head check and posts nothing."""
+@pytest.mark.parametrize("name", LIGHT_FILES)
+def test_a_light_job_posts_pending_after_its_head_check_and_its_result_last(name: str) -> None:
+    """The first job of a light workflow posts `pending` for each of its contexts right after its head check and before
+    the checkout, in the order of `LIGHT_CONTEXTS`, and the job of each context posts its result last: in
+    platform-pr-check the job `check` the run's, the part `platform` the one of its static checks (ADR-2775). Every
+    other job of the workflow, a part of platform-pr-check, starts with the same head check and posts nothing."""
     jobs = load(name)["jobs"]
     first = jobs[ds.LIGHT_START_JOBS[name]]
-    last = jobs[job_name]
-    assert first["steps"][1] == ds.light_start(name, job_name)
-    assert last["steps"][-1] == ds.light_final(name, job_name)
+    owners = [job_name for file, job_name in ds.LIGHT_CONTEXTS if file == name]
+    starts = [ds.light_start(name, job_name) for job_name in owners]
+    assert first["steps"][1 : 1 + len(starts)] == starts
+    finals = [ds.light_final(name, job_name) for job_name in owners]
+    assert [jobs[job_name]["steps"][-1] for job_name in owners] == finals
     posted = [step for job in jobs.values() for step in status_steps(job)]
-    assert posted == [first["steps"][1], last["steps"][-1]]
-    # the checkout comes after the pending post: nothing of the head runs before it
-    assert str(first["steps"][2].get("uses") or "").startswith("actions/checkout@")
+    assert len(posted) == len(starts) + len(finals)
+    assert all(step in posted for step in starts + finals)
+    # the checkout comes after the pending posts: nothing of the head runs before it
+    assert str(first["steps"][1 + len(starts)].get("uses") or "").startswith("actions/checkout@")
     for job_id, job in jobs.items():
         assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for", job_id
-        posts = job is first or job is last
+        posts = job is first or job_id in owners
         assert job["permissions"] == (ds.LIGHT_PERMISSIONS if posts else ds.PART_PERMISSIONS), job_id
     assert load(name)["permissions"] == {"contents": "read"}
+
+
+def test_platform_static_posts_no_status_and_the_part_platform_posts_its_context() -> None:
+    """ADR-2775: the static checks run in the part `platform` of platform-pr-check, which posts their context
+    `pending` before them and their result last. platform-static keeps its triggers and its job `static` for the
+    readers of its run, posts no status and names no context, so the gate posts none for it either (its `reports`
+    finds no line `CONTEXT: <context>`); its job runs the head check and one shell step and reads nothing of the
+    head."""
+    name, job_name = ds.QUIET_LIGHT
+    data = load(name)
+    job = data["jobs"][job_name]
+    assert list(data["jobs"]) == [job_name]
+    assert status_steps(job) == []
+    # the line the gate's `reports` looks for, exactly as it reads it
+    line = f"CONTEXT: {ds.STATIC_CONTEXT}"
+    quiet = (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
+    posting = (WORKFLOWS / "platform-pr-check.yml").read_text(encoding="utf-8").splitlines()
+    assert not any(text.strip() == line for text in quiet)
+    assert sum(text.strip() == line for text in posting) == 2
+    assert job["permissions"] == ds.PART_PERMISSIONS
+    assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for"
+    assert len(job["steps"]) == 2
+    assert "uses" not in job["steps"][1]
+    assert job["steps"][1]["run"].startswith("echo ")
+    platform = load("platform-pr-check.yml")["jobs"]["platform"]["steps"]
+    static = next(index for index, step in enumerate(platform) if step.get("id") == "static")
+    assert platform[static]["run"] == (
+        "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint"
+    )
+    assert ds.light_final("platform-pr-check.yml", "platform")["env"]["RESULT"] == ds.STATIC_RESULT
+    assert ds.GATE_CONTEXTS[name] == ds.STATIC_CONTEXT
 
 
 HEAVY = [(name, job_name) for name, jobs in sorted(ds.HEAVY_STEPS.items()) for job_name in jobs]
@@ -546,7 +581,7 @@ def test_the_own_job_is_the_job_context_s_check_run_id_not_a_runner_match() -> N
     """Review 2 of #2602: a match by `runner_name` named the job by a value two jobs of an attempt could share in
     principle; the job context's `check_run_id` is this job's own ID in the jobs API (ADR-2111, amendment of
     2026-12-24), so the script reads no runner or job name at all."""
-    assert ds.light_final("platform-static.yml", "static")["env"]["OWN_JOB"] == "${{ job.check_run_id }}"
+    assert ds.light_final("platform-pr-check.yml", "platform")["env"]["OWN_JOB"] == "${{ job.check_run_id }}"
     assert 'job="${OWN_JOB:-}"\n' in ds.LIGHT_RUN
     for word in ("runner_name", "RUNNER_NAME", ".name =="):
         assert word not in ds.LIGHT_RUN, word
