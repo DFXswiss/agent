@@ -20,12 +20,17 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 
 ## Decision
 
-1. **Day rows.** Four tables hold the tokens of 24 hours in one row (`h0` to `h23`), for each of the twelve minutes an hour can begin at: `token_usage_person_day` and `token_usage_access_day` per organization and person or access kind, `subscription_usage_org_day` per subscription and organization, `subscription_usage_person_day` per person, subscription and organization (migration `20261226115432_usage_day`).
+1. **Day rows.**
+   Four tables hold the tokens of 24 hours in one row (`h0` to `h23`), for each of the twelve minutes an hour can begin at (migration `20261226115432_usage_day`).
+   They are `token_usage_person_day` and `token_usage_access_day` per organization and person or access kind, `subscription_usage_org_day` per subscription and organization, `subscription_usage_person_day` per person, subscription and organization.
    90 days of a workspace with 40 people are 3,600 rows of its people and at most 540 of its access kinds.
-2. **One writer.** The job `subscriptions.sum_usage_days` alone writes them, one finished UTC hour per transaction, forward as hours end and backward to the oldest stored slot.
+2. **One writer.**
+   The job `subscriptions.sum_usage_days` alone writes them, one finished UTC hour per transaction, forward as hours end and backward to the oldest stored slot.
    `usage_day_fill` names per source the hours that are summed, and moves in the same transaction.
-3. **Late rows.** A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer, also the previous hub code; the job moves these rows into the day rows.
-4. **No row twice, none left out.** A writer holds the shared transaction lock of its slot's hour and reads the mark after it; the job sums an hour only under the exclusive lock, which it only tries.
+3. **Late rows.**
+   A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer, also the previous hub code; the job moves these rows into the day rows.
+4. **No row twice, none left out.**
+   A writer holds the shared transaction lock of its slot's hour and reads the mark after it; the job sums an hour only under the exclusive lock, which it only tries.
    A step also leaves an hour, or the late rows, when a request holds one of their subscriptions: the job waits for nobody.
 5. **One statement reads everything**: the day rows, the five-minute rows of the hours that are not summed, the late rows, and the five-minute rows of the hour the span's end cuts.
    So the answer equals the sum of the five-minute rows before, during and after the back-fill.
