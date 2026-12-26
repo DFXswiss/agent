@@ -65,9 +65,9 @@ def requested(handling: str | None, *, captured: bool, special: bool, switches: 
 def for_new_task(
     connection: Connection, org_id: UUID, named: str | None, *, captured: bool, special: bool, switches: Switches
 ) -> str:
-    """The handling a new task is stored with (module docstring); the hosted orchestrator's task and an analysis
-    (`special`) are always `session`, and so is every task with a prompt while the feature is off (ADR-1012
-    section 6: no preselection of the organization applies then)."""
+    """The handling a new task is stored with (module docstring); the hosted orchestrator's task, an analysis and a
+    review of a release (`special`) are always `session`, and so is every task with a prompt while the feature is off
+    (ADR-1012 section 6: no preselection of the organization applies then)."""
     if named is not None:
         return named
     if captured:
