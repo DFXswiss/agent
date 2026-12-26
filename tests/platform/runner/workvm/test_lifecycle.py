@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import threading
 from collections import Counter
+from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -19,12 +21,13 @@ from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.capacity import vm_footprint_mib
+from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import RUN_OUTPUT_LIMIT, CallFailed, WorkVms
+from agent_runner.workvm.manager import POOL_PROBE_ID, RUN_OUTPUT_LIMIT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
-from .kit import CHILD, ORG, SESSION, TASK, TASK_B, World, session
+from .kit import CHILD, ORG, SESSION, TASK, TASK_B, FakeLima, World, session
 
 
 @pytest.fixture
@@ -382,6 +385,138 @@ def test_a_start_whose_image_was_retired_meanwhile_is_made_from_the_new_one(
     assert any("image_replaced" in line for line in world.logs)
 
 
+def test_a_cancelled_start_keeps_the_bases_of_its_slot_until_its_clone_ended(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clone goes on after its start was cancelled, so the slot's base lock stays held: the deletion of the
+    slot's bases waits for it."""
+    began, release, clone = threading.Event(), threading.Event(), FakeLima.clone
+
+    def held(self: FakeLima, source: str, name: str, *, sets: Sequence[str] = ()) -> None:
+        began.set()
+        assert release.wait(10)
+        clone(self, source, name, sets=sets)
+
+    async def body(vms: WorkVms) -> tuple[bool, bool]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        monkeypatch.setattr(FakeLima, "clone", held)
+        start = asyncio.create_task(vms._clone_and_start(dataclasses.replace(vm, lima_name="wp-t-wvm-cancelled")))
+        while not began.is_set():
+            await asyncio.sleep(0.01)
+        start.cancel()
+        ending = asyncio.create_task(vms._end_bases(vm.slot))
+        await asyncio.sleep(0.05)
+        waited = not ending.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        await ending
+        return waited, "wp-t-wvm-cancelled" in world.instances
+
+    assert world.run(body) == (True, True)
+
+
+def replace_the_image(monkeypatch: pytest.MonkeyPatch, *, always: bool = False) -> list[str]:
+    """The next image is registered while the first clone runs, which fails half done (every clone with `always`);
+    the sources of the clones."""
+    sources: list[str] = []
+    clone = FakeLima.clone
+
+    async def ready(_db: Any) -> str | None:
+        return "wp-t-wimg-next"
+
+    def overtaken(self: FakeLima, source: str, name: str, *, sets: Sequence[str] = ()) -> None:
+        sources.append(source)
+        clone(self, source, name, sets=sets)
+        if always or len(sources) == 1:
+            monkeypatch.setattr(records, "ready_image", ready)
+            raise LimaError("lima_failed", "clone", returncode=1)
+
+    monkeypatch.setattr(FakeLima, "clone", overtaken)
+    return sources
+
+
+def test_a_start_whose_image_is_replaced_during_its_clone_is_made_from_the_new_one(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sources = replace_the_image(monkeypatch)
+    world.bases["wp-t-wimg-1"] = 100  # larger than the VM's booked disk; the new image's base is not
+
+    async def body(vms: WorkVms) -> WorkVm | None:
+        created = await vms.request(session(), {"cpus": 4})
+        return await records.get(vms.deps.db, created["workvm_id"])
+
+    vm = world.run(body)
+    assert vm is not None
+    assert (vm.state, vm.image) == ("running", "wp-t-wimg-next")
+    assert vm.disk_gib < 100
+    assert f'.disk="{vm.disk_gib}GiB"' in world.sets[vm.lima_name]  # the row names the disk the VM really has
+    assert sources == ["wp-t-wimg-1", "wp-t-wimg-next"]
+    assert [call for call, _slot in world.calls if call in ("clone", "delete", "start")] == [
+        "clone",
+        "delete",  # what the first clone left
+        "clone",
+        "start",
+    ]
+
+
+@pytest.mark.parametrize("case", ["fails again", "cannot be deleted", "same image"])
+def test_a_failed_clone_is_made_again_only_once_and_only_from_a_new_image(
+    world: World, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    if case == "same image":
+        sources = list[str]()
+        world.fail.add("clone")
+    else:
+        sources = replace_the_image(monkeypatch, always=True)
+    if case == "cannot be deleted":
+        world.fail.add("delete")
+
+    async def body(vms: WorkVms) -> None:
+        with pytest.raises(OperationFailed):
+            await vms.request(session(), {"cpus": 4})
+
+    world.run(body)
+    assert len([call for call, _slot in world.calls if call == "clone"]) == (2 if case == "fails again" else 1)
+    assert sources[1:] == (["wp-t-wimg-next"] if case == "fails again" else [])
+    assert any("start_failed" in line and "lima_failed" in line for line in world.logs)
+
+
+def test_a_pool_entry_whose_image_is_replaced_is_left_to_the_next_refill(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(vms: WorkVms) -> list[str]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        sources = replace_the_image(monkeypatch)
+        with pytest.raises(LimaError):
+            await vms._clone_and_start(dataclasses.replace(vm, id=POOL_PROBE_ID, lima_name="wp-t-wvm-pool"))
+        return sources
+
+    assert world.run(body) == ["wp-t-wimg-1"]
+
+
+def test_the_daemon_clears_the_templates_of_every_slot_once(world: World) -> None:
+    cleared: list[tuple[int, bool]] = []
+
+    async def body(vms: WorkVms) -> None:
+        async def clear(slot: int) -> None:
+            cleared.append((slot, vms._base_lock(slot).locked()))
+            if slot == 0:
+                raise PermissionError
+
+        vms.deps.clear_templates = clear
+        await vms.reconcile()
+        await vms.reconcile()
+
+    world.run(body)
+    assert cleared == [(0, True), (1, True)]
+    assert any("step_failed step=reconcile templates slot=0" in line for line in world.logs)
+
+
 def test_a_start_without_any_image_left_fails(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         async def gone(_slot: int, image: str) -> str:
@@ -411,6 +546,29 @@ def test_the_sweep_deletes_orphan_instances_and_logs_a_failure(world: World) -> 
     assert "wp-t-wbase-0000" not in world.instances
     assert any("orphan_delete_failed" in line for line in world.logs)
     assert any("base_delete_failed" in line for line in world.logs)
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_the_sweep_of_slots_that_share_one_lima_home_keeps_the_vms_of_the_others(world: World, pooled: bool) -> None:
+    """In self mode a slot without a VM lists the VMs of every slot: only an instance without a row or pool entry is
+    an orphan."""
+    world.instances["wp-t-wvm-deadbeef"] = "Running"
+
+    async def body(vms: WorkVms) -> tuple[int, str]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        name = vm.lima_name
+        if pooled:  # the same instance as an entry of the pool
+            await records.update(vms.deps.db, vm.id, state="deleted", deleted_at=world.now)
+            entry = records.Pooled(name, vm.slot, vm.image, vm.memory_mib, "ready", world.now, vm.disk_gib)
+            await records.pool_add(vms.deps.db, entry)
+        world.slot_of.clear()  # every slot lists every instance
+        return await vms.sweep(), name
+
+    swept, name = world.run(body)
+    assert swept == 1
+    assert world.instances == {name: "Running"}
 
 
 def test_a_sweep_finds_a_row_that_changed_meanwhile(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

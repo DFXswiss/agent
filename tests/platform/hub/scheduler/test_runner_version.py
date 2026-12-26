@@ -279,6 +279,14 @@ def test_every_central_function_leaves_an_executor_below_the_minimum(
     desk.execute("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", executor.id, desk.hub.clock())
     monkeypatch.setattr(central, "executors", lambda _connection, _root: [UUID(executor.id)])
     monkeypatch.setattr(central, "is_executor", lambda _connection, _device, _root: True)
+    # the relay reads the executors with their facts (`central.executor_facts`): a certificate, its check stood in for
+    desk.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 1, %s, %s)",
+        executor.id,
+        bytes(64),
+        desk.hub.clock(),
+    )
+    monkeypatch.setattr(central, "certified_seqs", lambda _connection, _devices, _root: {UUID(executor.id): 1})
     root, now, window = desk.hub.config.platform_root_key, desk.hub.clock(), desk.hub.config.device_online_seconds
 
     def served() -> tuple[object, ...]:
