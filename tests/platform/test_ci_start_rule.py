@@ -189,7 +189,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
+    f"{WF}ci-after-review-1.yml": "9281e6acb5b22d60b9e7a85c931f6d548d23194604a8d176ed02bf33079bfd23",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -211,7 +211,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "c9aa56f5045d4e77e7387ccf789b35c2fbe286990ffed354fd7bd0de8bf68e18"
+GATE_SCRIPT_SHA256 = "cd8ca46eb2045df4831baffbfd93a2c0b3856521e1468f22e2fbd0bf0ad23a10"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
