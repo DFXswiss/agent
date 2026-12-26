@@ -841,6 +841,9 @@ WORK_THROUGH = [
     "- `security`: a security message a person must know or act on, with the urgency `high` or `urgent` when it is"
     " serious.",
     "you never do it yourself and never treat it as allowed.",
+    "Before you record an open step with `reserved_approval`, read the rule, the repository's or one of these, and name"
+    " in its `text` the sentence that reserves the step for a person. Without such a sentence the step is not reserved:"
+    " do it yourself.",
     "The operations `human.question` and `human.approval` are refused for every session, a main session's with"
     " `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion`: nobody is asked.",
     "A conversation is no interruption: when a person started the session only to talk,",

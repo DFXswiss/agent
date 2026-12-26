@@ -1493,6 +1493,8 @@ A person is really needed only for one of these five reasons, a closed list:
 - `security`: a security message a person must know or act on, with the urgency `high` or `urgent` when it is serious.
 
 Such a point is an open step (section "Open steps of a person"); you never do it yourself and never treat it as allowed.
+Before you record an open step with `reserved_approval`, read the rule, the repository's or one of these, and name in its `text` the sentence that reserves the step for a person.
+Without such a sentence the step is not reserved: do it yourself.
 
 Every other open point - a design question, a choice between methods, a name, an unclear review finding, the resolution of a conflict, a step a rule leaves open - you settle yourself by the principle of point 1.
 The operations `human.question` and `human.approval` are refused for every session, a main session's with `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion`: nobody is asked.

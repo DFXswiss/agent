@@ -38,6 +38,8 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
    Its text names what to do, why only a person can do it, and the exact link or command.
    The session finishes everything that does not depend on the step first, and hands over its steps together.
    The reason is one of a closed list: `sign_in`, `missing_access`, `reserved_approval` (also spending money and an irreversible or destructive act), `order_conflict` and `security`.
+   A named reason can be untrue, and no check reads that: before a step with `reserved_approval` the session reads the rule and names in the text the sentence that reserves the step for a person.
+   Without such a sentence the step is not reserved, and the session does it itself.
 4. **No session does the step itself or treats it as allowed.**
    Only the person closing the step says that it is done or approved; a refusal stands on its whiteboard.
    The technical protections stay as they are and do not depend on an answer in a chat:
@@ -60,7 +62,10 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 8. **Closing a step continues the session.**
    A session that rests is woken when its step is closed; an entry on the whiteboard alone wakes nobody and is listed with the session's next turn.
 9. **The coordinator.**
+   Decision 1 holds for the coordinator and for the session it gives its jobs.
    Its job `ask` no longer asks: the session repairs the cause itself.
+   A run that still works is no missing head: the coordinator does not stop with `no_push` while an operation or a subagent of the task or a check run of the head goes on.
+   After their end the session has `DELIVERY_BOUND` to push the result; the whole wait ends `CHECKS_WAIT` after the fix job.
    When the same cause comes a second time, or only a person can remove it, the session records it as an open step.
 10. **A conversation stays a conversation.**
     A session a person started only to talk answers in the chat, also with a question back, because it interrupts no work.
@@ -79,6 +84,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 The list reads one page of at most 100 records from the partial index `task_attention_step`, ordered as the page is, and its statement is keyset-paged.
 Its row stands in `docs/platform/measurements/response-times.csv`.
 No other route gains a statement.
+The coordinator's sweep, which is no request, reads the check runs of a head by the unique key of `hub.core_check` (`store.checking`, measured in `test_coordinator_timing.py`).
 
 ## Alternatives
 

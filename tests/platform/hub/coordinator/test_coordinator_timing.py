@@ -688,6 +688,10 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
         with transaction(pool) as connection:
             assert store.operated_at(connection, task_id) is not None
 
+    def checking() -> None:
+        with transaction(pool) as connection:
+            assert store.checking(connection, repo_id, HEAD) == {"checking": False, "checked_at": None}
+
     def pulls() -> None:
         with transaction(pool) as connection:
             assert connection.execute(store._PULL, (task_id,)).fetchone() is not None
@@ -697,6 +701,7 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
 
     _timed(
         (
+            ("checking", checking, unchanged),
             ("leading", leading, unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),

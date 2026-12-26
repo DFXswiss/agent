@@ -95,6 +95,7 @@ The steps, in the order of today's process:
 - Step: `fixing`
   - The hub: a review comment of the head reports defects (job `fix_review`; a Review 2 record or one a person posted), or a check of the head failed (job `fix_checks`); each counts a round.
     No new head within `FIX_WAIT` after the job asks the person (`no_push`).
+    Amended by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 9: the job `ask` asks nobody, and `no_push` waits while work on the pull request goes on.
 - Step: `checks`
   - The hub: both reviews of the head are clean and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
     The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5), taken only while auto-merge itself may decide on them (`hubfacts.fresh`).

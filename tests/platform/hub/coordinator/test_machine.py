@@ -265,6 +265,40 @@ def test_review_2_findings_in_its_comment_are_fixed_and_a_missing_push_is_asked(
     assert (pushed.step, pushed.rounds, pushed.head) == ("observe", 0, OTHER)  # a new head after asked: rounds from 0
 
 
+@pytest.mark.parametrize("leads", [False, True])
+@pytest.mark.parametrize(
+    ("work", "ended", "reason"),
+    [
+        ({"checking": True}, "checked_at", "checks_pending"),
+        ({"operating": True}, "operated_at", "work_running"),
+        ({"helpers_read": True, "helper_busy_since": NOW}, "helper_quiet_since", "work_running"),
+    ],
+    ids=["check run", "operation", "subagent"],
+)
+def test_work_on_the_pull_request_is_no_missing_head(
+    work: dict[str, object], ended: str, reason: str, leads: bool
+) -> None:
+    """A run whose result the session pushes worked longer than `FIX_WAIT` after the fix job, and the coordinator
+    stopped with "no new head came": the work goes on, `DELIVERY_BOUND` after its end is left for the push, and an end
+    that never comes is bounded by `CHECKS_WAIT`."""
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW), leads=leads)
+    fixing = delivered(step(found, State()))
+    late = machine.FIX_WAIT + timedelta(minutes=1)
+    running = step(replace(found, **work), fixing, late)  # type: ignore[arg-type]
+    assert (running.order, running.step, running.wait_reason) == (fixing.order, "fixing", reason)
+    assert step(replace(found, **work), running, machine.CHECKS_WAIT).order == fixing.order  # type: ignore[arg-type]
+    over = replace(found, **{ended: NOW + late})  # type: ignore[arg-type]
+    pushing = step(over, running, late + machine.DELIVERY_BOUND)
+    assert (pushing.order, pushing.wait_reason) == (fixing.order, "work_running")
+    for stuck in (
+        step(over, pushing, late + machine.DELIVERY_BOUND + timedelta(seconds=1)),
+        step(replace(found, **work), running, machine.CHECKS_WAIT + timedelta(seconds=1)),  # type: ignore[arg-type]
+    ):
+        assert stuck.order is not None
+        assert (stuck.order.kind, stuck.order.reason, stuck.wait_reason) == ("ask", "no_push", None)
+        assert "Ask nothing and decide yourself" in texts.text(stuck.order, REPO, 7)
+
+
 def test_review_2_names_review_1_the_label_and_the_report() -> None:
     draft = step(facts(review1=clean(1), private=True), State())
     assert draft.order is not None
