@@ -45,7 +45,8 @@
   (`room.for_moves`); a device without it is never asked to release by this module, as before.
 - **No wait for the audit lock** (ADR-1191, rule E-87; ML-14 of ADR-2020): every step of the job takes the global
   audit lock only with a try that answers at once (`audit.chain.try_audit_lock`) - `_locked` (the releases of
-  ADR-631, ADR-953 and the balancing moves), `marks.expire`, the clearing of a stale flag (`stuck.clear_stale`) and the
+  ADR-631, ADR-953 and the balancing moves; it books, so it tries the placement lock after it, `occupancy.tried`),
+  `marks.expire`, the clearing of a stale flag (`stuck.clear_stale`) and the
   once-per-cooldown read of `stuck.record` - and every task and session row `SKIP LOCKED` after it. Every audited write
   of the hub holds that lock until its commit, so a waiting take lasted as long as the slowest holder (150 ms to 2.1 s
   in production on 2026-12-22). While another transaction holds it, the step is rolled back (`AuditHeld`) and tried
@@ -63,10 +64,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import try_audit_lock
 from agent_hub.capacity import marks, room
 from agent_hub.capacity.steps import Steps
 from agent_hub.db.pool import transaction
+from agent_hub.scheduler import occupancy
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import ROW_LOCK, TaskRow
 
@@ -120,7 +121,7 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     lock is taken without waiting: `AuditHeld` while another transaction holds it (module docstring, "No wait for the
     audit lock")."""
     task_id, session_id = pair
-    try_audit_lock(connection)
+    occupancy.tried(connection)
     task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
         f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"

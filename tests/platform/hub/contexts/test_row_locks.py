@@ -449,7 +449,7 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> Steps:
     def noted(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
         # every statement that takes the audit lock: `WAIT_AUDIT_LOCK`, `TRY_AUDIT_LOCK` and `append_audit`'s own
         params = tuple(args[0] or ()) if args else ()
-        if isinstance(query, str) and "advisory_xact_lock(" in query and params == (AUDIT_LOCK,):
+        if isinstance(query, str) and "advisory_xact_lock(" in query and AUDIT_LOCK in params:
             asker = _asker()
             found.seen.append((self.info.backend_pid, asker))
             if asker.startswith(_STEPS):
@@ -607,8 +607,8 @@ AUDIT_WORDS = frozenset({"WAIT_AUDIT_LOCK", "TRY_AUDIT_LOCK", "AUDIT_LOCK"})
 """The words of a line that takes or tries the global audit lock itself."""
 AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
     ("capacity/starts.py", "_lock_owner"): (
-        "the task and the session `SKIP LOCKED` (they never wait): `dispatch` under the placement lock, which is the"
-        " audit lock (module docstring, 'Lock order'), and `workplace.store.unjudged` in a savepoint it rolls back"
+        "the task and the session `SKIP LOCKED` (they never wait): `dispatch` under the audit lock and the placement"
+        " lock (module docstring, 'Lock order'), and `workplace.store.unjudged` in a savepoint it rolls back"
         " before it takes the placement lock, so it keeps no row"
     ),
     ("contexts/outbox.py", "audit"): (
@@ -626,6 +626,10 @@ AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
     ("operations/review_records.py", "record"): (
         "the record of a registration (`_decide`, `_decide_visual`, `_decide_outside`, by reference): the registration"
         " holds the audit lock from its step 2 (`operations.register`)"
+    ),
+    ("scheduler/reschedule.py", "_end_first"): (
+        "the ending of a first child, reached through `Turn` by reference: `_turn` with `audited` took the audit lock"
+        " first (`brief_audit_lock`), and `_waiting` leaves a turn without it before (`need_audit_lock`)"
     ),
     ("workplan/task_fields.py", "after_update"): (
         "the extension point `tasks.fields.TASK_AFTER`: the fields route runs it after `lock_task` took the audit lock"

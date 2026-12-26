@@ -54,7 +54,7 @@ tasks packed there; a deadlock with a write that holds a neighbour's row and wai
 this move holds is answered the same way.
 
 **Lock order.** A move takes its rows like every writer of a task (`agent_hub.sessions.taskstate`, module docstring):
-the global audit lock first (`taskstate.WAIT_AUDIT_LOCK`), then the rows of the moved tasks and of a spread's
+the global audit lock first (`WAIT_AUDIT_LOCK`), then the rows of the moved tasks and of a spread's
 neighbours `FOR UPDATE` in the order of their IDs - without waiting (`taskstate.KEY_ROWS`): under the audit lock the
 only holder of such a row is an insert that names the task, whose `FOR KEY SHARE` waits for the audit lock next, so a
 wait there would be a deadlock. The move is then `409 conflict` with `detail.reason` `rank` (`concurrent`) and nothing

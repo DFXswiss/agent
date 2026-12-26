@@ -17,7 +17,6 @@ import os
 import threading
 import time
 import uuid
-from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -1538,9 +1537,8 @@ def test_the_work_of_each_signal_worker_has_its_owner(
 
 def test_a_retired_device_without_a_bound_context_queues_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scheduler_signals, "_context", {})
-    monkeypatch.setattr(scheduler_signals, "_pending", OrderedDict())
     scheduler_signals.on_retired("device.retired", {"device_id": uuid.uuid4()})
-    assert not scheduler_signals._pending
+    assert not scheduler_signals._WRITING.pending
 
 
 def test_the_live_bus_threads_have_their_owners(

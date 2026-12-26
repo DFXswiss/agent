@@ -74,10 +74,10 @@ batch of them per pass from where its last pass stopped, oldest first (`leftover
 also sends while the switch is on for the children older than `OVERDUE`,
 `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended, else
 with the reason `REASON` (`capacity_exhausted` of the closed list of session failure reasons: no device with room
-took it, the same code as for an overdue child). Whether a request lives is read only after the global audit lock,
-which every writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls
-between that read and the decision; the sweep only tries that lock and leaves a child for a later pass while another
-transaction holds it. It only tries a leftover's task and session rows as well
+took it, the same code as for an overdue child). Whether a request lives is read only while the
+request's row is held, or under the global audit lock (`agent_hub.scheduler.reschedule`, "Locks"), so no state change
+falls between that read and the decision; the sweep waits for neither and leaves a child for a later pass while another
+transaction holds what it needs. It only tries a leftover's task and session rows as well
 (`agent_hub.sessions.taskstate.try_lock_task`, `agent_hub.sessions.transitions.try_lock_session`) and passes over one
 whose row another transaction holds.
 """
@@ -491,9 +491,9 @@ WAITING_SQL = (
 `subagent.request` still lives, its own program (a review child of ADR-1882) and its creation (`Waiting.overdue`) - one
 statement by primary keys (`waiting`), run for every waiting session while the hub switch `child_anywhere` is on,
 and while it is off only for a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends. The
-sweep runs it after the global audit lock, taken without waiting (`agent_hub.scheduler.reschedule`), which the
-writers of an operation's state take before they change it (`agent_hub.outbox.handlers_operation.handle`,
-`agent_hub.operations.jobs`), so the liveness it reads holds until the sweep's commit."""
+sweep runs it while it holds the request's row in share mode (`agent_hub.scheduler.reschedule._request_held`), which the
+writers of an operation's state lock for their change (`agent_hub.outbox.handlers_operation.handle`,
+`agent_hub.operations.jobs`), or under the global audit lock, so the liveness it reads holds until its commit."""
 
 LEFTOVER_SQL = (
     "SELECT s.id, s.task_id, s.created_at FROM hub.session s"
@@ -568,8 +568,8 @@ class Waiting:
 def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     """The waiting child `session_id` (`Waiting`, one statement, `WAITING_SQL`); None for a session that is no child.
     Called while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, which hands its
-    `parent_device` to `place`), and while it is off only for a leftover (`leftovers`); the sweep calls it under the
-    global audit lock (`WAITING_SQL`)."""
+    `parent_device` to `place`), and while it is off only for a leftover (`leftovers`); the sweep holds the
+    child's request meanwhile (`WAITING_SQL`)."""
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
     if row is None:
         return None
@@ -604,7 +604,7 @@ def place(
     """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
     (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
     device gets `session.start` and the parent's device `reconcile`. `parent`: the parent's device as `waiting` read it
-    under the global audit lock (the switch `child_anywhere` on); None while it is off, and the parent's device of the
+    (the switch `child_anywhere` on); None while it is off, and the parent's device of the
     attempt is read here as `develop` reads it (`parent_device`)."""
     connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)

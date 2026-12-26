@@ -51,7 +51,7 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
    The placement log names on every full device what is short, the need and what is free: `full(cpu …)`, `full(memory …)` or `full(disk …)`.
 9. The runner's last check before a clone computes the same room with the same constants, and it gives unused VMs back before the reserve is used up.
    Running work is never ended.
-10. A waiting child session waits for the global audit lock for at most 80 ms, before it locks any row.
+10. The placement of a waiting child session never waits for the global audit lock (ADR-2951).
 
 ## Consequences
 

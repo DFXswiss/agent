@@ -216,8 +216,9 @@ end of a wait and move is a new choice. The same label on several devices is one
 subscription (`operator:<label>`; the newest reading wins, `summary.newest_files`). One transaction-scoped advisory
 lock (`ACCESS_LOCK`) is held from reading the candidates to the commit that records the placement, so a second start
 waits for the first and counts it; no network call and no file work happens under it. It is always taken after the
-lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the placing transactions hold for their audit
-rows, so the order of the two never differs between two transactions.
+lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the transactions that append audit rows hold, so the
+order of the two never differs between two transactions; the placement of a waiting session takes it after the placement
+lock and never the audit lock (`agent_hub.scheduler.occupancy`, "Lock order", ADR-2951).
 """
 
 from __future__ import annotations
@@ -235,7 +236,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.agents import combinations, pinning, relay
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
 from agent_hub.config import ModelCatalog
@@ -1162,11 +1163,12 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
 
 def _lock_placements(connection: Connection, shared: dict[Any, Any] | None) -> None:
     """The two advisory locks a decision among several subscriptions holds until its commit (`pool`), always in this
-    order. In a pass of `decide_again` (`shared`) the transaction holds both after its first decision: taking them again
-    would change nothing."""
+    order; the placement of a waiting session takes the second alone (`audit.chain.without_audit_lock`). In a pass of
+    `decide_again` (`shared`) the transaction holds both after its first decision: taking them again would change
+    nothing."""
     if shared is not None and shared.get("locked"):
         return
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    wait_audit_lock(connection)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ACCESS_LOCK,))
     if shared is not None:
         shared["locked"] = True

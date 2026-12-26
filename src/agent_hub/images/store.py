@@ -69,7 +69,7 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    placement's lock it reads, under the pass lock, the live builds of every device and executor (`_DEVICE_LOAD`,
    `_EXECUTOR_LOAD`: only a placement pass makes a build live, and a report or an order only lowers what they hold)
    and the plan of each build, its workgroup's candidates (`load.candidates`); then it takes the placement's lock
-   (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free and holds it only through the ranking of each
+   (`agent_hub.scheduler.occupancy.try_lock`) only when free and holds it only through the ranking of each
    plan on what holds now (the plan's devices still online candidates of the workgroup, `load.current`, and the
    occupancy, the disk reservations, the classes, the bookings and the announced feature, read again after the lock),
    the claim and the write of each of its at most `PLACE_LIMIT` builds to its
@@ -1342,7 +1342,7 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
     Phase A, under the pass lock `LOCK` and without the placement's lock: the waiting builds, the ends of those whose
     task is gone, the serving executors, what the live builds hold (`_Load.read`: only a placement pass makes a build
     live and `LOCK` is held for the whole transaction; a report or an order only lowers it) and per build its
-    workgroup's candidates (`_plans`). Phase B: the placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit
+    workgroup's candidates (`_plans`). Phase B: the placement's lock (`occupancy.try_lock`, after the audit
     lock) is only tried, never waited for, and held from there through the ranking of each plan on what is promised now
     (`ranked_device` with `found`), its claim and its write to the commit (`_place`); a pass whose plans have no
     candidate takes no lock. The pass takes no task or session row, so it holds none while it tries the audit lock and
@@ -1367,7 +1367,7 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
     load = _Load.read(connection, list(executors)) if executors else None
     plans = [] if load is None else _plans(connection, waiting, tasks, load, now=now, online_seconds=online_seconds)
     ranked = any(plan.found for plan in plans)
-    if load is None or (ranked and not _try_lock(connection, occupancy.LOCK)):
+    if load is None or (ranked and not occupancy.try_lock(connection)):
         for build in waiting:  # tried: the scan moves on to the builds behind them in the next pass
             if _claim(connection, build):
                 connection.execute(_CHECKED, (now, build.id))

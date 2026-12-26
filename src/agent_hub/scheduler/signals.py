@@ -5,8 +5,8 @@ Subscribers of `device.presence` (`device_id`, `online`) and `device.capacity` (
 for the waiting sessions of the device's workgroups, and so does `device.pause` (`device_id`: a platform operator
 opened a closed device again, `agent_hub.platform.pause`). `device.retired` (`device_id`: a platform operator retired
 the device, `agent_hub.platform.retire`, ADR-1006) first runs one pass of the device-failure sweep
-(`agent_hub.failover.sweep.sweep`: the sessions of a retired device move or end at once) and then the same
-re-scheduling, both on the one background thread. `log.appended` (`org_id`, `seq`) from the orgs area does it
+(`agent_hub.failover.sweep.sweep`: the sessions of a retired device move or end at once) and then queues the same
+re-scheduling. `log.appended` (`org_id`, `seq`) from the orgs area does it
 for the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from
 the billing area (credit used up or added, KOR-31, ADR-062). `sessions.waiting` (`wg_id`) is the signal of a request
 that left the placement of waiting sessions of that workgroup for right after its answer (`core.after_answer`,
@@ -22,15 +22,21 @@ while more remain), then places them. Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
 and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues
-the work on one background thread (the emitter may run on the event loop or in a request); failures there are logged.
-`wait` drains the queue (tests, shutdown).
+the work on a background thread (the emitter may run on the event loop or in a request); failures there are logged.
+`wait` drains the queues (tests, shutdown).
 
-The queue is bounded by what it names, not by how often it is named (Review 2 of #2046 at eb162196, finding 3): the
-emitter adds one entry `(work, restriction, parameters)` to `_pending` under `_lock` - an entry already pending is not
-added again - and schedules the one drain on the worker when none is scheduled, so a request's part is constant
-whatever the backlog. The drain takes the oldest entry off before it runs it, so a signal that comes while the pass for
-the same entry runs is pending again and gives one more pass; the drain ends, under the lock, only when nothing is
-pending.
+There are two such threads, each with its own queue (`_Lane`, ADR-2951). `_PLACING` runs only `run`, the placement of
+waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"). `_WRITING` runs the work
+that appends audit rows and waits for the audit lock - the device-failure sweep of `retired`, the attempts of
+`model_retry` and `catch_up` -, so a busy audit lock holds up no placement; what that work leaves waiting it queues on
+`_PLACING`.
+
+Each queue is bounded by what it names, not by how often it is named (Review 2 of #2046 at eb162196, finding 3): the
+emitter adds one entry `(work, restriction, parameters)` to the lane's `pending` under `_lock` - an entry already
+pending is not added again - and schedules the one drain on the worker when none is scheduled, so a request's part is
+constant whatever the backlog. The drain takes the oldest entry off before it runs it, so a signal that comes while the
+pass for the same entry runs is pending again and gives one more pass; the drain ends, under the lock, only when nothing
+is pending.
 """
 
 from __future__ import annotations
@@ -40,6 +46,8 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -55,10 +63,24 @@ type Entry = tuple[Work, str, tuple[Any, ...]]
 
 LOG = logging.getLogger("agent_hub.scheduler")
 _context: dict[str, Any] = {}
-_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler")
 _lock = threading.Lock()
-_pending: OrderedDict[Entry, None] = OrderedDict()  # the work not started yet, each entry once, oldest first
-_drain: dict[str, Future[None]] = {}  # "drain": the one drain scheduled or running on the worker
+
+
+@dataclass(frozen=True)
+class _Lane:
+    """One background thread and its queue (module docstring)."""
+
+    worker: ThreadPoolExecutor
+    pending: OrderedDict[Entry, None] = field(default_factory=OrderedDict)
+    """The work not started yet, each entry once, oldest first."""
+    drain: dict[str, Future[None]] = field(default_factory=dict)
+    """"drain": the one drain scheduled or running on the worker."""
+
+
+_placer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler")
+_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-writes")
+_PLACING = _Lane(_placer)
+_WRITING = _Lane(_writer)
 
 
 def bind(context: Any) -> None:
@@ -79,25 +101,25 @@ def run(where: str, params: tuple[Any, ...]) -> None:
         LOG.error("waiting sessions could not be re-scheduled", exc_info=True)
 
 
-def _queue(work: Work, where: str, params: tuple[Any, ...]) -> None:
-    """`work(where, params)` pending once on the worker: one entry and at most one submit under the lock."""
+def _queue(work: Work, where: str, params: tuple[Any, ...], *, lane: _Lane = _PLACING) -> None:
+    """`work(where, params)` pending once on the lane: one entry and at most one submit under the lock."""
     if _context.get("hub") is None:
         return
     with _lock:
-        _pending[(work, where, params)] = None
-        if "drain" not in _drain:
+        lane.pending[(work, where, params)] = None
+        if "drain" not in lane.drain:
             # the worker thread carries no context: its statements count as `signal scheduler` (agent_hub.http.timing)
-            _drain["drain"] = _worker.submit(timing.owned("signal", "scheduler", _drained))
+            lane.drain["drain"] = lane.worker.submit(timing.owned("signal", "scheduler", partial(_drained, lane)))
 
 
-def _drained() -> None:
-    """On the worker: the pending work, oldest first, each taken off before it runs, until nothing is pending."""
+def _drained(lane: _Lane) -> None:
+    """On the lane's worker: the pending work, oldest first, each taken off before it runs, until nothing is pending."""
     while True:
         with _lock:
-            if not _pending:
-                del _drain["drain"]
+            if not lane.pending:
+                del lane.drain["drain"]
                 return
-            (work, where, params), _ = _pending.popitem(last=False)
+            (work, where, params), _ = lane.pending.popitem(last=False)
         try:
             work(where, params)
         except Exception:
@@ -110,8 +132,8 @@ def on_device(_name: str, ids: Mapping[str, Any]) -> None:
 
 
 def retired(where: str, params: tuple[Any, ...]) -> None:
-    """After a retirement: one pass of the device-failure sweep, then the waiting sessions of the device's workgroups
-    (each logged on failure; the 15 s job `failover.sweep` is the fallback)."""
+    """After a retirement: one pass of the device-failure sweep, then the waiting sessions of the device's workgroups,
+    queued on the placements' thread (each logged on failure; the 15 s job `failover.sweep` is the fallback)."""
     context = _context.get("hub")
     if context is None or context.pool.closed:
         return
@@ -119,13 +141,13 @@ def retired(where: str, params: tuple[Any, ...]) -> None:
         failover_sweep(context)
     except Exception:
         LOG.error("the sessions of a retired device could not be swept", exc_info=True)
-    run(where, params)
+    _queue(run, where, params)
 
 
 def on_retired(_name: str, ids: Mapping[str, Any]) -> None:
     """`device.retired` (ADR-1006): the device-failure sweep at once (a retired device has failed), then the
-    device's workgroups, on the one background thread in this order."""
-    _queue(retired, BY_DEVICE, (ids["device_id"],))
+    device's workgroups, in this order."""
+    _queue(retired, BY_DEVICE, (ids["device_id"],), lane=_WRITING)
 
 
 def on_log(_name: str, ids: Mapping[str, Any]) -> None:
@@ -135,7 +157,7 @@ def on_log(_name: str, ids: Mapping[str, Any]) -> None:
 
 def on_workgroup(wg_id: UUID) -> None:
     """One workgroup's waiting sessions, for a request that must not re-run the scheduler itself (ADR-2431; rule E-92
-    while the hub switch `child_anywhere` is on): only queued on the one background thread, like a signal, one pending
+    while the hub switch `child_anywhere` is on): only queued on the placements' thread, like a signal, one pending
     entry per workgroup; nothing before a hub context is bound (the job's sweep places them at its next run). The
     request does not wait for the pass. Called by `on_waiting`, the subscriber of `sessions.waiting`, which such a
     request records (`core.after_answer`: `PUT /v1/tasks/{task}/placement`, the attempts after a model credential, the
@@ -151,8 +173,9 @@ def on_waiting(_name: str, ids: Mapping[str, Any]) -> None:
 
 def model_retry(_where: str, params: tuple[Any, ...]) -> None:
     """The attempts a credential write left for after its answer for the owner `params[0]`
-    (`sessions.model_retry.continue_later`), logged on failure; their placements follow on this thread (their
-    `sessions.waiting`). `_where` is unused: an entry of the queue names its work, a restriction and its parameters."""
+    (`sessions.model_retry.continue_later`), logged on failure; their placements follow on the placements'
+    thread (their `sessions.waiting`). `_where` is unused: an entry of the queue names its work, a restriction and
+    its parameters."""
     from agent_hub.sessions import model_retry as retry  # noqa: PLC0415 - the sessions area imports the scheduler
 
     context = _context.get("hub")
@@ -167,12 +190,32 @@ def model_retry(_where: str, params: tuple[Any, ...]) -> None:
 def on_model_retry(_name: str, ids: Mapping[str, Any]) -> None:
     """`sessions.model_retry` (`core.RETRY_SIGNAL`, ADR-2431): a credential write left attempts of the owner's tasks
     for this worker, which creates them right after its answer; one pending entry per owner (`_queue`)."""
-    _queue(model_retry, "", (UUID(str(ids["owner_id"])),))
+    _queue(model_retry, "", (UUID(str(ids["owner_id"])),), lane=_WRITING)
+
+
+def catch_up(_where: str = "", _params: tuple[Any, ...] = ()) -> None:
+    """The attempts after a stored model credential that no path created (`sessions.model_retry.catch_up`), logged on
+    failure; their placements follow on the placements' thread (their `sessions.waiting`)."""
+    from agent_hub.sessions import model_retry as retry  # noqa: PLC0415 - the sessions area imports the scheduler
+
+    context = _context.get("hub")
+    if context is None or context.pool.closed:
+        return
+    try:
+        retry.catch_up(context)
+    except Exception:
+        LOG.error("the attempts after a model credential could not be caught up", exc_info=True)
+
+
+def catch_up_later() -> None:
+    """`catch_up` queued for the job `scheduler.reschedule`, one pending entry: the attempts append audit rows, and the
+    job's next sweep must not wait for them (ADR-2951)."""
+    _queue(catch_up, "", (), lane=_WRITING)
 
 
 def wait() -> None:
-    """Wait until every queued re-scheduling has run, also what was queued meanwhile."""
-    while (drain := _drain.get("drain")) is not None:
+    """Wait until every queued work has run, also what was queued meanwhile, on either thread."""
+    while (drain := _WRITING.drain.get("drain") or _PLACING.drain.get("drain")) is not None:
         drain.result()
 
 

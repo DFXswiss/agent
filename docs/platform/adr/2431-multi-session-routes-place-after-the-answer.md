@@ -6,6 +6,7 @@ It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts 
 Of ADR-608 it changes how many tasks one report starts: at most two of the tasks a start is allowed for (five until #2638), the others with the device's next reports; a task a start is refused for takes no place (decision 7).
 Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most five, the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
 Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up prompt that creates a main session place theirs after the answer as well (decision 9).
+Amended by [ADR-2951](2951-a-placement-never-waits-for-the-audit-lock.md): the scheduler's worker is two threads, one for the placements and one for the attempts after a model credential, and a placement on it takes no audit lock.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
@@ -87,7 +88,7 @@ Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up promp
    They create their main session waiting with `scheduler.core.AFTER_ANSWER` and record `sessions.waiting {wg_id}` (`scheduler.core.after_answer`), and the scheduler's worker places it right after the answer by decisions 2 to 5; the answer names the session as waiting.
    The reason for the amendment: this decision relied on one placement holding the bound, and the measurements refute that.
    `POST /v1/tasks` took 135.2 ms and 115.0 ms and a follow-up prompt that creates a main session 202.7 ms at the hub (`tests/platform/hub/scheduler/test_placement_routes_timing.py` and `test_free_order_timing.py`).
-   The placement was 59 to 68 % of the statements and 62 to 75 % of the time of both routes, with the global audit lock held from `append_events` through the whole placement to the commit (`scheduler.occupancy.LOCK` is the audit lock).
+   The placement was 59 to 68 % of the statements and 62 to 75 % of the time of both routes, with the global audit lock held from `append_events` through the whole placement to the commit (the placement lock was the audit lock until ADR-2951).
    Every single answer must stay under 100 ms ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 1), so a placement inside these two requests has no place.
    The worker reads what the request stores: the chosen device (`load.task_pin`, still checked in the request, so its refusal stays the answer), the pinned program (`load.runtime_of`), the person's model (`load.task_model`) and the hold of a canary (`load.held`).
    Without a chosen device it prefers the device of the workgroup's booked Mac (`load.mac_preference`, ADR-1106) for every waiting main session, as `load.decide` does.

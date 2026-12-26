@@ -9,7 +9,7 @@ The owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: Every automatic placement of the hub takes the eligible device with the fewest active and reserved work units once it takes the work, counted across every organization and weighted by the cores when every device reports them; the load score of ADR-819 orders only equal occupancies, and equal devices take turns instead of the smallest device ID winning.
-  Placements count one after another under the global audit lock, so a burst between two heartbeats spreads.
+  Placements count one after another under the placement lock, so a burst between two heartbeats spreads.
   A balancing step of the job `capacity.rebalance` moves idle main sessions through the release protocol of ADR-631 where that makes the distribution clearly more even, never a running turn, a live work VM or bound work.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -95,10 +95,10 @@ A hash of the work's key was considered and left: keyed on a random task ID it g
 
 ### 3. No herding
 
-`load.refreshed` reads the units after `pg_advisory_xact_lock` of the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), right before each decision and after the row locks of the work.
+`load.refreshed` reads the units after the placement lock (`agent_hub.scheduler.occupancy.LOCK`), right before each decision.
 A second placement waits for the first one's commit and counts it.
-It is the audit lock, not a lock of its own: every placement path appends its audit row in the same transaction and takes that lock anyway; a second lock would be taken in either order by different paths and could deadlock.
-The one lock order of the hub puts the audit lock last, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a placement decides only after that step.
+It is a lock of its own ([ADR-2951](2951-a-placement-never-waits-for-the-audit-lock.md)): every booking that appends audit rows takes the global audit lock first and the placement lock after it, and the placement of a waiting session takes the placement lock alone.
+The one lock order of the hub puts the audit lock after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a booking of such a writer decides only after that step.
 The creation of a task therefore appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.
 The candidates themselves carry no occupancy (`load.candidates` counts nothing), so a placement runs the count once, under the lock (`load.refreshed`).
 A plan made before its row locks (`capacity.room.plan`, for example in `capacity.rebalance.prepare`) reads the count without the lock (`load.refreshed(locked=False)`) and only orders its targets by it.
@@ -144,7 +144,7 @@ At most one such request per source device and round, never in a round in which 
 ### 7. Roll-out limits
 
 - No feature switch: the owner's objective is the order of every environment; placing work unevenly while an equal device is idle is the defect this decision fixes.
-- The audit lock is held from the count to the commit of each placement, a little longer than before; under a burst placements queue behind it as audited writes already do.
+- The placement lock is held from the count to the commit of each placement, and by a booking that appends audit rows the audit lock as well; under a burst placements queue behind it.
   The hub's bound of 100 ms per call (ADR-1191) was measured with the volume test before and after (`docs/platform/hub-call-inventory.md`, V6 and V7, runs 12 to 15; run 15 on the final code: V6 0 of 20, V7 0 of 370 over).
 - The balancing moves end idle sessions and start them again elsewhere from their checkpoint: a person who writes to such a task sees its next turn start on another device, as after every move of ADR-631.
 - Devices of an older runner without `capacity.move` keep their sessions; they take new work by the order as every other device.

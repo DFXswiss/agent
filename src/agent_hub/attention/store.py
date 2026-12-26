@@ -13,7 +13,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    from the earlier one's committed state (READ COMMITTED). The audit lock is taken before the attention row and held
    to the commit, so a transaction never waits for the audit lock while it holds an attention row: the attention row
    adds no cycle to the existing lock order (the order of the task, session and audit locks among the other writers is
-   unchanged by this area);
+   unchanged by this area). The placement of a waiting session takes no audit lock (`audit.chain.without_audit_lock`,
+   ADR-2951): the attention row alone serializes it with the other refreshes of the task, and its waits are bounded
+   (`agent_hub.scheduler.occupancy`, "Lock order");
 2. reads the inputs (`read_inputs_all`; the open holds of the urgency rule, `agent_hub.urgency.store.held_sessions`,
    only while the switch `urgency_quota_pause` is on, ADR-1148) and derives the record (`agent_hub.attention.derive`);
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
@@ -65,7 +67,7 @@ from agent_hub.attention.derive import (
     served,
     waits,
 )
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
@@ -486,7 +488,7 @@ def _lock(
     request (`agent_hub.tasks.completion.report`) they cost one wait instead of two (ADR-1191). `then`: a query of
     the tasks with its parameters, sent right after the locking read, so the server runs it with the rows locked; its
     answer comes second."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    wait_audit_lock(connection)
     inserting = connection.execute(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
         " subagents_total, subagents_active, updated_at)"
@@ -577,7 +579,7 @@ def announce(connection: Connection, task_id: UUID | str, now: datetime, effects
     """Send the task's record again after a change of the task that `refresh` does not compare (its chosen device, which
     the served record no longer depends on, rule E-78): `updated_at` grows, so a client that keeps the newest record
     takes it with the task. The audit lock comes first, as in `refresh` (module docstring, step 1)."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    wait_audit_lock(connection)
     found = connection.execute(
         "UPDATE hub.task_attention SET updated_at = GREATEST(%s, updated_at + interval '1 microsecond')"
         " WHERE task_id = %s RETURNING org_id, wg_id",

@@ -47,7 +47,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store as attention
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, try_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, try_audit_lock, wait_audit_lock
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -191,7 +191,7 @@ def lock_tasks_sent(
     if not task_ids:
         return lambda: {}
     if not audit_tried:
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        wait_audit_lock(connection)
     sent = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {KEY_ROWS if key else ROW_LOCK}",
         (list(task_ids),),
