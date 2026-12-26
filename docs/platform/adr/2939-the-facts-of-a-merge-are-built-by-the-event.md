@@ -30,7 +30,13 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 5. Two builds of one pull request may overlap, and the facts of the older state never replace the newer ones.
 6. Each build is decided right after it was kept, and the jobs that write the Ready and the merge begin at once (`agent_hub.jobs.wake`).
    Their intervals stay as the net for a lost event.
-7. While a pull request has no fresh facts, its waiting reason names the condition the hub's own row shows as missing: `draft`, `review1`, `review2`, `checks` or `not_mergeable`.
+7. Facts that stay missing without a new event are asked for, because no event would build them again.
+   DFXswiss/agent#2924 had a clean Review 1, green checks and no conflict on 2026-12-26, and its Ready was refused `facts_unavailable` five times in six minutes.
+   - A build that failed, and one that could not read who holds the draft, is built again at once, then after 4, 15 and 60 seconds, and no more until the pull request changes.
+     Before, a failed build waited 60 seconds and an unread hold up to five minutes.
+   - A Ready refused or deferred with `facts_unavailable` asks for the facts at once, at most every 5 seconds per pull request.
+   - After such a build the hub decides, writes the Ready and merges by itself; the session need not ask again.
+8. While a pull request has no fresh facts, its waiting reason names the condition the hub's own row shows as missing: `draft`, `review1`, `review2`, `checks` or `not_mergeable`.
    `not_read_yet` stays for a pull request whose row shows none.
 
 ## Consequences

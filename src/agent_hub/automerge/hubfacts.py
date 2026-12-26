@@ -153,7 +153,7 @@ from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
-from agent_hub.pulls.told import TOLD
+from agent_hub.pulls.told import TOLD, again
 from agent_hub.records import store as record_store
 from agent_hub.release import text as release_text
 
@@ -1307,14 +1307,22 @@ build."""
 READY_RANK = 2.5
 """The ranks the job `pulls.ready` builds (`build_told`): what a merge waits for, never a mere change."""
 _TOLD = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(told_repos)s::uuid[], %(told_numbers)s::int[]))"
+_ASKED = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(asked_repos)s::uuid[], %(asked_numbers)s::int[]))"
+"""Somebody needs the facts now and they are missing (`agent_hub.pulls.told`, `asked`): due although nothing changed
+since the last build, also right after one that failed."""
 _TOLD_RANK = _RANK.replace(
+    f"(CASE WHEN {_FAILED}",
+    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_FINISHED} OR {_REVIEWED} OR {_READIED} OR {_MOVED})"
+    f" THEN 0.5 WHEN {_FAILED}",
+    1,
+).replace(
     f" WHEN ({_FINISHED}",
     f" WHEN {_TOLD} AND {_CHANGED} AND ({_REVIEWED} OR {_READIED} OR {_MOVED}) THEN 0.5 WHEN ({_FINISHED}",
     1,
 )
 """`_RANK` with the pull requests an event just named (`agent_hub.pulls.told`) right after the live merge requests, as
 far as a merge may wait for them: after a push to a base every pull request of it changed, and the one whose last check
-just passed never waits behind those."""
+just passed never waits behind those; beside them the ones asked for (`_ASKED`)."""
 URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
@@ -1346,6 +1354,10 @@ _DUE_SET = (
 `_WAITING` reads, so a failing build counts there also while it waits for its retry."""
 _DUE_BODY = _DUE_SET + f" AND NOT coalesce({_RETRYING}, false)"
 """The due pull requests (module docstring, "Due"): `_DUE_SET` without the failed builds that wait for their retry."""
+_DUE_ASKED = _DUE_BODY.replace(" AND (f.repo_id IS NULL", f" AND ({_ASKED} OR f.repo_id IS NULL", 1).replace(
+    " AND NOT coalesce(", f" AND ({_ASKED} OR NOT coalesce(", 1
+) + ")"  # fmt: skip
+"""`_DUE_BODY` with the pull requests asked for (`_ASKED`), whatever their last build says (`due` with `told`)."""
 _LAGGING = f"({_CHANGED} AND NOT coalesce({_FAILED}, false))"
 """The kept facts are older than the pull request's newest change and no build failed since (`Due.changed`): the
 builds whose lag after the change is measured (`_take`, `waiting`)."""
@@ -1433,6 +1445,7 @@ def due(
     skip: Collection[tuple[UUID, int]] = (),
     renew: bool = False,
     told: Collection[tuple[UUID, int]] | None = None,
+    asked: Collection[tuple[UUID, int]] = (),
 ) -> list[Due]:
     """The pull requests whose facts are due, by `_RANK` and then the least recently built first (module docstring,
     "Due"); `prepared` (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is;
@@ -1440,7 +1453,8 @@ def due(
     `urgent` only those of ranks up to `URGENT_RANK` (the changes); `skip` leaves out the pull requests a build of the
     pass already took (`_SKIP`); `renew` goes by `_RENEWAL_RANK`, also for `urgent`; a review record of the head makes
     one due only while the switch `records_decide` is on (`_RECORDED`, `review_columns.records`); `told` (also an empty
-    one) asks only for what a merge waits for (`READY_RANK`), those pull requests first (`_TOLD_RANK`)."""
+    one) asks only for what a merge waits for (`READY_RANK`), those pull requests first (`_TOLD_RANK`), and with it
+    `asked` makes these due whatever their last build says (`_DUE_ASKED`)."""
     statement = _DUE_CONFLICTED if prepared else _DUE
     if not review_columns.records():
         statement = statement.replace(_UNRECORDED, "", 1)
@@ -1449,6 +1463,11 @@ def due(
     if renew:
         statement = statement.replace(f" ORDER BY {_RANK}", f" ORDER BY {_RENEWAL_RANK}", 1)
     if told is not None:
+        body = _DUE_BODY if review_columns.records() else _DUE_BODY.replace(_UNRECORDED, "", 1)
+        wide = _DUE_ASKED if review_columns.records() else _DUE_ASKED.replace(_UNRECORDED, "", 1)
+        statement = statement.replace(body, wide, 1)
+        params["asked_repos"] = [key[0] for key in asked]
+        params["asked_numbers"] = [key[1] for key in asked]
         statement = statement.replace(
             f" ORDER BY {_RANK}", f" AND {_TOLD_RANK} <= {READY_RANK} ORDER BY {_TOLD_RANK}", 1
         )
@@ -1688,6 +1707,9 @@ class _Pass:
     flying: int = 0
     most: int = 0
     began: float = 0.0
+    missing: list[tuple[UUID, int]] = field(default_factory=list)
+    """The pull requests whose build failed or kept facts nothing can be decided on (`_unread`): asked for again
+    (`agent_hub.pulls.told.again`), since no event would do it."""
     renewals: bool = True
     """Whether every second build is a renewal (`_RENEW_TURN`): not while the guard is slow."""
 
@@ -1742,6 +1764,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 state.stop = state.stop or error
 
     await asyncio.gather(*(builder() for _ in range(readers)))
+    for key in state.missing:
+        again(key)
     if state.finished:
         # the hub decides the links of a pull request this pass found finished at once, not at a device's next report
         # (ADR-695 section 10 point 9)
@@ -1829,6 +1853,15 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     return _Job(pull, org_id, fell_back, tuple(visual), now)
 
 
+def _unread(built: Built) -> bool:
+    """Whether the build of a draft could not read who holds it (`draft_hold`, `ready_hold` `unavailable`): its facts
+    are kept and fresh, but Ready is refused `facts_unavailable` on them (ADR-2939)."""
+    facts = built.facts
+    hold = facts.get(READY_HOLD)
+    state = hold.get("state") if isinstance(hold, Mapping) else hold
+    return facts.get("draft") is True and "unavailable" in (facts.get("draft_hold"), state)
+
+
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
     """Build, keep and count the facts of one taken pull request (`build_due`)."""
@@ -1879,6 +1912,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         if not keep(connection, job.org_id, pull, job.at, built=built, failure=failure):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
+    if built is None or _unread(built):
+        state.missing.append((pull.repo_id, pull.number))
     if waited:
         wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
     state.kept += 1
@@ -1897,6 +1932,8 @@ class _Lane(_Pass):
 
     now_at: set[tuple[UUID, int]] = field(default_factory=set)
     knew: dict[tuple[UUID, int], int] = field(default_factory=dict)
+    asked: set[tuple[UUID, int]] = field(default_factory=set)
+    """The ones built because they were asked for (`agent_hub.pulls.told`, `asked`)."""
 
     def skip(self, known: Mapping[tuple[UUID, int], int]) -> set[tuple[UUID, int]]:
         """The pull requests not to take: in flight, or built in this call and not announced again since."""
@@ -1908,12 +1945,14 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
     announcements the statement saw are served: what they named is not due here."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
-    known = TOLD.known()
+    known, asked = TOLD.known(), TOLD.asked()
     skip = state.skip(known)
     now = context.clock()
     with transaction(context.pool) as connection:
         prepared = basemerge.enabled(context.config.features)
-        found = due(connection, now, 1, prepared=prepared, repos=org_of.keys(), skip=skip, told=known.keys())
+        found = due(
+            connection, now, 1, prepared=prepared, repos=org_of.keys(), skip=skip, told=known.keys(), asked=asked.keys()
+        )
         if not found:
             for key, number in known.items():
                 if key not in state.now_at:
@@ -1922,6 +1961,8 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
         key = (found[0].repo_id, found[0].number)
         state.taken.add(key)
         state.knew[key] = known.get(key, 0)
+        if key in asked:
+            state.asked.add(key)
         return _job_of(connection, context, org_of, found[0], now)
 
 
@@ -1967,11 +2008,16 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
             before = state.kept
             await _build_one(context, read, org_of, state, job, records=review_columns.records())
             TOLD.served(key, state.knew[key])
+            if key in state.missing:
+                state.missing.remove(key)
+                again(key)
         finally:
             asked += read.asked
             state.now_at.discard(key)
             _IN_LANE.discard(key)
         if state.kept > before:
+            if key in state.asked:
+                wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
             hubdecide.decide_finished(context.pool, context.clock, pulls=[key], patient=True)
 
     async def builder() -> None:

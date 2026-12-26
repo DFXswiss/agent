@@ -21,6 +21,7 @@ from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.plan import Assessment
+from agent_hub.pulls.told import TOLD
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops, tag
 from tests.platform.hub.orgs.support import new_id
 
@@ -169,6 +170,7 @@ def test_a_ready_the_hubs_facts_allow_is_accepted_and_written_by_the_hub(ops: Op
     ],
 )
 def test_the_hubs_facts_refuse_with_their_reason(ops: Ops, facts: Any, change: dict[str, Any], reason: str) -> None:
+    TOLD.clear()
     Fixed.found = change["found"]
     task, session = ops.session()
     link(ops, task, session)
@@ -177,6 +179,8 @@ def test_the_hubs_facts_refuse_with_their_reason(ops: Ops, facts: Any, change: d
     answer = ops.register(found).json()
     assert answer == {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": reason}}
     assert intents(ops) == []
+    # missing facts are built at once (ADR-2939), nothing else is
+    assert bool(TOLD.asked()) is (reason == "facts_unavailable")
     # a repetition keeps the refusal; with facts that would pass now it says so, never accepts
     Fixed.found = CLEAN
     again = ops.register(found).json()

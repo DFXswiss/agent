@@ -13,6 +13,7 @@ import asyncio
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -25,12 +26,13 @@ from agent_hub.features import HUB_SELF_MERGE, Switches
 from agent_hub.jobs import runner as job_runner
 from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
+from agent_hub.prflow import live
 from agent_hub.pulls import handoff
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import ready as ready_job
 from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
 from agent_hub.pulls.queue import DirtyQueue, Key
-from agent_hub.pulls.told import KEYS_MAX, TOLD, Told
+from agent_hub.pulls.told import AGAIN_S, ASK_GAP_S, KEYS_MAX, TOLD, Told
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_executor_handover import kept
 from tests.platform.hub.automerge.test_hubdecide import requests
@@ -39,6 +41,7 @@ from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, bu
 from tests.platform.hub.automerge.test_hubfacts_memo import Clock, FakeApp, _app_of_world
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _kept, _many, _row
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.operations.test_readying_register import EveryOrg
 
 __all__ = ["rules"]
 
@@ -200,6 +203,30 @@ def test_the_announcements_are_bounded() -> None:
     assert (repo, 0) not in told.known()
 
 
+def test_missing_facts_are_asked_for_at_bounded_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr("agent_hub.pulls.told._monotonic", lambda: now[0])
+    told, key = Told(), (uuid4(), 1)
+    assert told.ask(key)
+    assert not told.ask(key)  # somebody asks every second: one build per `ASK_GAP_S`
+    assert set(told.asked()) == {key}
+    told.served(key, told.known()[key])
+    assert told.known() == {}
+    now[0] += ASK_GAP_S
+    assert told.ask(key)
+    told.served(key, told.last)
+    for wait in AGAIN_S:  # the hub's own tries
+        assert told.again(key)
+        assert not told.again(key)  # asked for already
+        assert (key in told.asked()) == (wait == 0)
+        now[0] += wait
+        assert set(told.asked()) == {key}
+        told.served(key, told.last)
+    assert not told.again(key)
+    told.tell([key])  # an event: the tries begin anew
+    assert told.again(key)
+
+
 def test_a_delivery_announces_the_pull_requests_it_changed_and_wakes_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
     woken: list[str] = []
     monkeypatch.setattr("agent_hub.pulls.told.wake", woken.append)
@@ -272,6 +299,59 @@ def test_the_event_of_the_last_check_merges_while_every_other_pull_request_chang
     assert requests(checkpoints) == 1
     assert TOLD.known() == {}
     assert time.monotonic() - started < MERGE_SECONDS
+
+
+def draft_built(hold: str = "none", **changes: Any) -> hubfacts.Built:
+    """A build of a head with a clean Review 1 and green checks whose Review 2 follows the merge."""
+    kept_hold = {"state": hold, "holder": None, "else": hold, "ready": None}
+    facts = {**built().facts, "draft": True, "draft_hold": hold, "review2": "missing", "review2_model_read": True}
+    return built({**facts, "ready_hold": kept_hold, **changes})
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [GitHubAppError("unreachable"), hubfacts.Moved(), draft_built("unavailable")],
+    ids=["failed", "moved", "unread"],
+)
+def test_missing_facts_are_rebuilt_at_once_and_ready_and_merge_follow(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, missing: Any
+) -> None:
+    """DFXswiss/agent#2924 on 2026-12-26: a draft with a clean Review 1, green checks and no conflict whose facts of
+    the current head were missing. Red on the old state: nothing asked for them again, so every Ready was refused
+    `facts_unavailable` for minutes. No event and no second Ready of a session is needed."""
+    scene = told_scene(checkpoints, monkeypatch)
+    kept(checkpoints)
+    policy.set_hand_over(True)
+    selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
+    monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
+    scene.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/agent' WHERE id = %s", str(scene.repo.id))
+    clock = scene.desk.hub.clock
+    clock.advance((datetime.now(UTC) - clock()).total_seconds())  # the Ready rule reads the database's time
+    row = {**FINISHED, "review2_on_head": False, "review2_result": None}
+    _row(scene, support.NUMBER, **{**row, "draft": True})
+    started = time.monotonic()
+    TOLD.tell([(scene.repo.id, support.NUMBER)])  # the event of the last check; its build brings no usable facts
+    assert lane(scene, missing, draft_built()) == 2
+    intents = "SELECT kind, head_sha FROM hub.core_pull_intent WHERE number = %s"
+    assert scene.desk.rows(intents, support.NUMBER) == [("ready", HEAD)]
+    assert requests(checkpoints) == 0
+    _row(scene, support.NUMBER, draft=False)  # GitHub's delivery of the hub's Ready
+    TOLD.tell([(scene.repo.id, support.NUMBER)])
+    assert lane(scene, draft_built(draft=False)) == 1
+    assert requests(checkpoints) == 1
+    assert time.monotonic() - started < MERGE_SECONDS
+
+
+def test_a_build_that_keeps_failing_is_not_tried_for_ever(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    monkeypatch.setattr("agent_hub.pulls.told.AGAIN_S", (0.0, 0.0))
+    _row(scene, support.NUMBER, **FINISHED)
+    TOLD.tell([(scene.repo.id, support.NUMBER)])
+    assert lane(scene, *[GitHubAppError("unreachable") for _ in range(9)]) == 3
+    assert TOLD.known() == {}
+    assert lane(scene) == 0
 
 
 def test_only_what_a_merge_waits_for_is_built(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
