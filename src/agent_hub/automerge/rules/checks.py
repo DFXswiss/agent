@@ -245,6 +245,15 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
     return "pending" if waiting else "success"
 
 
+def only_hub_statuses_open(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> bool:
+    """GitHub's word `unstable` of the head comes from the hub's own statuses alone (ADR-2915; no copy):
+    the head carries one, and every other check run and status passed or there is none. GitHub counts each status that
+    is not green, so a waiting or red entry of the light checks makes the word `unstable`, whatever the checks say. One
+    that is green by now counts too: GitHub gave its word before the lists were read."""
+    own = any(status["context"] in HUB_STATUSES for status in statuses)
+    return own and checks_state(runs, statuses) in ("none", "success")
+
+
 def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:
     """A check of the lists failed other than the verdicts on A38 (`verdicts`), which stay red while the light checks
     are missing (`automerge.red_checks`)."""

@@ -290,7 +290,7 @@ def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: F
 def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.MonkeyPatch) -> None:
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
-    row += [None, None, None, None, None, None, None, None, 0, None]
+    row += [None, None, None, None, None, None, None, None, 0, None, []]
     row += ["no_defect", True, None, None, None, None, None]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
@@ -343,6 +343,22 @@ def test_a_start_of_the_head_before_that_ran_on_the_next_one_says_nothing_about_
     assert cistatus.of_runs(stray, [own]) is None
     for counted in (dataclasses.replace(own, conclusion="success"), dataclasses.replace(own, created_at=None)):
         assert cistatus.of_runs(stray, [counted]) is not None
+    # one start sends one run of a workflow: the next one was started by hand, and so was one the page lists by itself
+    by_hand = dataclasses.replace(own, id=904, created_at=now + timedelta(seconds=30))
+    assert cistatus.of_runs(stray, [by_hand, own]) == Entry("failure", "failed: ci.yml", _run_url(904), 904)
+    assert cistatus.of_runs(stray, [dataclasses.replace(own, event="push")]) is not None
+
+
+def test_a_run_by_hand_right_after_a_start_that_ran_on_its_own_head_shows(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Posting()
+    _started(owner, repo, now, "claimed", "done")
+    _run(owner, 901, "completed", now + timedelta(seconds=2), conclusion="failure")
+    _push(owner, repo, NEXT)
+    _run(owner, 902, "in_progress", now + timedelta(seconds=40), head=NEXT)
+    _pass(hub_pool, now, writer)
+    assert writer.posts == [(NEXT, Entry("pending", "runs", _run_url(902), 902))]
 
 
 def test_a_run_by_hand_shows_in_the_same_entry_also_without_a_review(

@@ -2,10 +2,10 @@
 single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
-an outcome and `RUNS` runs of the mirror on every head; `CLOSED` closed ones; `KEPT` entries of heads left behind, of
-which `LEFT` still say that they run. Measured, each call and never an average: a page of the heads (`_HEADS`) from the
-start and from the middle, the heads left behind (`_LEFT`), the runs of a page of heads (`_RUNS`), and the store of a
-posted and of a failed entry (`_POSTED`, `_FAILED`)."""
+an outcome, `RUNS` runs of the mirror and two review records on every head; `CLOSED` closed ones alike; `KEPT`
+entries of heads left behind, of which `LEFT` still say that they run. Measured, each call and never an average: a page
+of the heads (`_HEADS`) from the start and from the middle, the heads left behind (`_LEFT`), the runs of a page of heads
+(`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
 
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ LEFT = 500
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 FULL_NAME = "invented-org/invented-volume"
 SHA = "lpad(to_hex(n), 40, '0')"
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
     "hub.core_repo",
     "hub.core_pull",
@@ -42,6 +43,8 @@ SEEDED = (
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
     "hub.core_head_light",
+    "hub.pull_record",
+    "hub.core_review",
     "hub.gh_repo",
     "hub.gh_workflow_run",
 )
@@ -100,6 +103,28 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
         (now, now, now, PULLS + CLOSED, RUNS),
     )
+    # the run of the start of another head, on that head
+    owner.execute(
+        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
+        " conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at, source)"
+        " SELECT n * 10 + 9, 70, lpad(to_hex(n + 1000000), 40, '0'), 1, '.github/workflows/ci.yml', n * 10 + 9,"
+        " 'completed', 'success', '{}', %s, 'workflow_dispatch', 'invented-org', sha256(n::text::bytea), 1, %s, %s,"
+        " 'delivery' FROM generate_series(1, %s::integer) AS n",
+        (now, now, now, PULLS + CLOSED),
+    )
+    # a review record of each run on every head, with its review row (`records.store.decide_review`)
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) SELECT " + V7 + ", p.org_id, %s, p.repo_id, p.number, 'review',"
+        " p.head_sha, %s, %s, %s, k, 1, ARRAY['model-a'], 0, 0, 0"
+        " FROM hub.core_pull p CROSS JOIN generate_series(1, 2) AS k",
+        (uuid7(), uuid7(), uuid7(), now),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) SELECT " + V7 + ", x.org_id, x.repo_id, x.number, x.id, x.run, x.head_sha, 'no_defect', 0,"
+        " 'dev-one', x.at, x.at FROM hub.pull_record x"
+    )
     owner.execute(
         "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
         " run_id, posted_at) SELECT %s, " + SHA + ", %s, n, '{ci.yml}', CASE WHEN n > %s THEN 'pending' ELSE 'success'"
@@ -135,11 +160,13 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         return writer.execute(statement, params).fetchall()
 
     first = {"policy": inputs.KEY, "repo": store.FIRST[0], "number": store.FIRST[1], "limit": cistatus.PAGE}
+    first["skew"] = cistatus.SKEW
     middle = {**first, "repo": repo, "number": PULLS // 2}
     for label, params in (("first page", first), ("middle page", middle)):
         rows = fetched(cistatus._HEADS, params)
         assert len(rows) == cistatus.PAGE
         assert all(row[17] is not None and row[20] is not None and row[21] == "success" for row in rows)
+        assert all(row[27] == [".github/workflows/ci.yml"] for row in rows)
         _each_call(f"heads, {label}", lambda params=params: fetched(cistatus._HEADS, params))  # type: ignore[misc]
 
     left = {"since": now - cistatus.FOLLOW, "limit": cistatus.PAGE}

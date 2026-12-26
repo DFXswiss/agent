@@ -286,6 +286,7 @@ Notes:
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
     The code is complete, but nothing in these trees says whether it is still deployed.
 14. The provider's roles `coordinator` and `approval` (`status.hub`, `actions.*`, `pull.lifecycle`, `pull.comment`, `approval.check`) have no caller in `src/agent_hub`.
+    Amended on 2026-12-26: `status.hub` has one, the job `prflow.ci_status` (H-101, #2915).
     Only `reader`, `heads.read` and the writer role are used.
     Amended on 2026-12-23: #2319 gives the role `coordinator` its first caller, the job `pulls.page_link` with the operation `pull.text` (section 1, callers of E2).
     Amended on 2026-12-24: #2531 gives the operation `pull.lifecycle` a caller behind the switch `pull_records_outside_hub`, the writer `prflow.ready_writer` (H-73).

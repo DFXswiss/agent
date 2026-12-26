@@ -28,8 +28,12 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.
    A head whose light checks all ran for the events of the pull request gets no entry: GitHub lists those runs itself.
+   A start names a branch, so one sent for the head before may run on the next one, where it is refused; the first run of a workflow within two minutes of such a start is left out unless it succeeded or the workflow ran on the head before.
+   A run by hand that comes before that refused run in those two minutes is left out in its place.
 6. It is no check of the head.
    Auto-merge, the merge executor, the approval gate, the release page and the Ready checks leave it out like `agent/hub`, `hub.core_pull.ci` does not count it, and it moves no `changed_at`.
+   GitHub itself counts it: its word on the merge says `unstable` while the entry waits or is red.
+   The fact `mergeable` of auto-merge and the merge executor therefore also takes `unstable`, only where every other check and status of the head passed (`checks.only_hub_statuses_open`).
    No rule may require it.
 7. No feature switch of its own, on the owner's rule; it runs where the switches of the start and of the mirror are on.
 

@@ -28,9 +28,11 @@ before it follows it.
 
 **A head that moves.** A dispatch names a branch, so a start sent for one head may run on the next one, where the
 workflow's first step refuses it. A run on a head that no start of its own explains, created within `MOVED` after the
-start of another head of the same pull request, says nothing about the head unless it succeeded (`_own_runs`). The
-entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run to
-the end (`_LEFT`) for `FOLLOW`.
+start of another head of the same pull request, says nothing about the head unless it succeeded (`_own_runs`): only the
+first such run of each workflow, and none of a workflow that ran on that other head since its start, so a run a person
+starts by hand shows. Only one started in those two minutes before the start's own run came is left out in its place.
+The entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run
+to the end (`_LEFT`) for `FOLLOW`.
 
 **Writing.** Every `INTERVAL_SECONDS` one pass reads the hub's tables in pages of `PAGE` and posts, outside every
 transaction and every request of the Agent API, only the entries that differ from the last one posted
@@ -110,18 +112,21 @@ _MIRRORED = (
 """The repository in the mirror of GitHub, as its own owner's hook delivered it (`ghmirror.compare`)."""
 _STARTS = "i.kind IN ('ci_dispatch', 'ci_recover') AND (i.detail ->> 'records') = 'true'"
 _HEADS = (
-    "SELECT p.org_id, p.repo_id, p.number, r.full_name, r.alias, p.head_sha, p.base, p.head, p.labels,"
+    "WITH page AS MATERIALIZED (SELECT p.* FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " AND (p.repo_id, p.number) > (%(repo)s, %(number)s) ORDER BY p.repo_id, p.number LIMIT %(limit)s)"
+    " SELECT p.org_id, p.repo_id, p.number, r.full_name, r.alias, p.head_sha, p.base, p.head, p.labels,"
     " COALESCE(p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha, false),"
     " p.review1_on_head, f.facts ->> 'draft_hold', f.facts ->> 'draft_held_at',"
     " f.facts -> %(policy)s -> 'config' -> 'lifecycle',"
     " CASE WHEN g.id IS NULL THEN (f.facts ->> 'fork')::boolean"
     "   ELSE g.head_repository_id IS DISTINCT FROM g.repository_id END,"
-    " m.id, m.owner, s.recorded_at, s.ran_at, s.outcomes,"
-    " (SELECT max(x.ran_at) FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run x ON x.org_id = i.org_id"
-    "   AND x.key = i.key WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha <> p.head_sha"
-    "   AND x.outcome = 'claimed' AND " + _STARTS + "),"
-    " l.state, l.description, l.target_url, l.run_id, COALESCE(l.tries, 0), l.next_at, " + review_columns.COLUMNS + ""
-    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " m.id, m.owner, s.recorded_at, s.ran_at, s.outcomes, o.ran_at,"
+    " l.state, l.description, l.target_url, l.run_id, COALESCE(l.tries, 0), l.next_at,"
+    " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = m.id"
+    "   AND w.head_sha = o.head_sha AND w.owner = m.owner AND w.workflow_file IS NOT NULL"
+    "   AND w.created_at >= o.ran_at - %(skew)s::interval), " + review_columns.COLUMNS + ""
+    " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number" + _MIRRORED + ""
     " LEFT JOIN hub.gh_pull g ON g.repository_id = m.id AND g.number = p.number AND g.owner = m.owner"
     " LEFT JOIN hub.core_head_light l ON l.repo_id = p.repo_id AND l.head_sha = p.head_sha"
@@ -130,12 +135,16 @@ _HEADS = (
     "   ARRAY(SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) AS outcomes"
     "   FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha"
     "   AND " + _STARTS + " ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) s ON true"
-    " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
-    " AND (p.repo_id, p.number) > (%(repo)s, %(number)s) ORDER BY p.repo_id, p.number LIMIT %(limit)s"
+    " LEFT JOIN LATERAL (SELECT x.ran_at, i.head_sha FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run x"
+    "   ON x.org_id = i.org_id AND x.key = i.key WHERE i.repo_id = p.repo_id AND i.number = p.number"
+    "   AND i.head_sha <> p.head_sha AND x.outcome = 'claimed' AND " + _STARTS + ""
+    "   ORDER BY x.ran_at DESC, x.id DESC LIMIT 1) o ON true"
+    " ORDER BY p.repo_id, p.number"
 )
 """One page of the open pull requests after a position (the partial index `core_pull_open_number`), each with its kept
-facts, its last entry, the newest start of its head and the newest start of another head of it (`core_pull_intent_pull`)
-and the review columns."""
+facts, its last entry, the newest start of its head, the newest start of another head of it (`core_pull_intent_pull`)
+with the workflows that ran there since, and the review columns. The page is picked first (`MATERIALIZED`): joined to
+every open pull request, the review columns made the planner scan the whole tables of the reviews (ADR-1191)."""
 _LEFT = (
     "SELECT l.org_id, l.repo_id, l.number, r.full_name, l.head_sha, l.workflows, m.id, m.owner,"
     " l.state, l.description, l.target_url, l.run_id, l.tries, l.next_at"
@@ -252,6 +261,8 @@ class Head:
     held: bool = False
     start: Start | None = None
     other_start: datetime | None = None
+    other_ran: frozenset[str] = frozenset()
+    """The workflows that ran on the head of `other_start` since: that start did not land here."""
     left: bool = False
 
 
@@ -274,16 +285,23 @@ def _newest(workflows: Sequence[str], runs: Iterable[Run]) -> dict[str, Run]:
 
 def _own_runs(head: Head, runs: Iterable[Run]) -> list[Run]:
     """The runs that say something about the head: without the ones a start of another head sent here (module docstring,
-    "A head that moves")."""
+    "A head that moves"), at most the first of each workflow, since one start sends one run of each."""
+    listed = list(runs)
     other, own = head.other_start, None if head.start is None else head.start.ran_at
+    if other is None:
+        return listed
 
-    def stray(run: Run) -> bool:
-        if other is None or run.created_at is None or run.result == SUCCESS:
+    def may_stray(run: Run) -> bool:
+        if run.created_at is None or run.result == SUCCESS or run.workflow in head.other_ran:
             return False
-        explained = own is not None and own - SKEW <= run.created_at
-        return not explained and other - SKEW <= run.created_at <= other + MOVED
+        if run.event in LISTED or (own is not None and own - SKEW <= run.created_at):
+            return False
+        return other - SKEW <= run.created_at <= other + MOVED
 
-    return [run for run in runs if not stray(run)]
+    stray: dict[str, int] = {}
+    for run in sorted(filter(may_stray, listed), key=lambda run: run.order):
+        stray.setdefault(run.workflow, run.id)
+    return [run for run in listed if stray.get(run.workflow) != run.id]
 
 
 def of_runs(head: Head, runs: Iterable[Run]) -> Entry | None:
@@ -400,7 +418,7 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
     workflows = light.workflows_of(repo) or dispatch.names_of(trusted)
     if chain.is_long_lived(head_ref) or not workflows or not _required(lifecycle, base, row[8] or ()):
         return None
-    columns = row[27:]
+    columns = row[28:]
     review1 = review_columns.words(columns)[0]
     return Head(
         org_id=row[0],
@@ -419,6 +437,7 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         held=row[11] == "held" and not review_columns.released(row[12], columns),
         start=None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ())),
         other_start=row[20],
+        other_ran=frozenset(str(path).rsplit("/", 1)[-1] for path in row[27] or ()),
     )
 
 
@@ -469,7 +488,7 @@ def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[t
     found: dict[tuple[UUID, str], tuple[Head, list[Run]]] = {}
     after: tuple[UUID, int] = store.FIRST
     for _ in range(PAGES):
-        params = {"policy": inputs.KEY, "repo": after[0], "number": after[1], "limit": PAGE}
+        params = {"policy": inputs.KEY, "repo": after[0], "number": after[1], "limit": PAGE, "skew": SKEW}
         with transaction(pool) as connection:
             rows = connection.execute(_HEADS, params).fetchall()
             heads = [head for row in rows if (head := _eligible(row, _chain(known, row[3], row[4]))) is not None]

@@ -599,24 +599,36 @@ def _without_hub_status(
     return lists[0], [status for status in lists[1] if status.get("context") not in checks.HUB_STATUSES]
 
 
+def _mergeable(pull: Mapping[str, Any], lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None) -> bool:
+    """GitHub merges the head: `clean`, or `unstable` through nothing but the hub's own statuses, which are no checks
+    (ADR-2915); `lists` are the head's check runs and statuses, None unread."""
+    if pull.get("mergeable") is not True:
+        return False
+    state = pull.get("mergeable_state")
+    return state == "clean" or (state == "unstable" and lists is not None and checks.only_hub_statuses_open(*lists))
+
+
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
-    """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
-    (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
-    when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
-    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
+    """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations`, what the lifecycle still
+    waits for by name (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores
+    (`checks.IGNORED`, only when there are some, for the governed release alone) and what the link's named checks need
+    (`Checked`: `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
     name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the working mode
     `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
-    head_lists = _without_hub_status(await check_lists(read, repo, head))
+    listed = await check_lists(read, repo, head)
+    head_lists = _without_hub_status(listed)
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
-    both = None
-    if head_lists is not None and merge_lists is not None:
-        both = (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])
+    both = (
+        None
+        if head_lists is None or merge_lists is None
+        else (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])
+    )
     try:
         migrations = (
             "failure" if head_lists is None else await rules["migrations"].state(read, repo, base_ref, head_lists[1])
@@ -669,6 +681,7 @@ async def _check_facts(
         check_details.KEY: details,
         "checks": checks_fact,
         "light_missing": light_missing,
+        "mergeable": _mergeable(pull, listed),
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
         "migrations": migrations,
         # named for the release page (ADR-1821 section 12)
@@ -880,7 +893,8 @@ GITHUB_MERGE = "github_merge"
 (a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
 only for the governed release pull request `staging` -> `main` (`_github_merge`), whose page and executor name the true
 reason (ADR-1821 section 12, `release.merge_word`); the fact `mergeable` stays true for `clean` alone, as auto-merge
-asks. No part of auto-merge's facts key or decision (`facts_of`)."""
+asks, and for an `unstable` the hub's own statuses alone cause (`checks.only_hub_statuses_open`). No part of
+auto-merge's facts key or decision (`facts_of`)."""
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
@@ -1011,7 +1025,6 @@ async def build(
         "base_default": base_ref == default,
         "base_excluded": base_ref in _listed(config.get("a38"), "exclude", ()),
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
-        "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
         **_github_merge(repo, base_ref, pull),
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),

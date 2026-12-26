@@ -277,6 +277,45 @@ def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, s
             "total_count": listed["total_count"] + 1,
         }
     assert build(read).facts == EXPECTED
+    # GitHub counts the hub's status in its own word, which then says `unstable`
+    read.pulls = [pull(mergeable_state="unstable")]
+    assert build(read).facts == EXPECTED
+
+
+@pytest.mark.parametrize("entry", ["pending", "failure", "error", "success", None])
+@pytest.mark.parametrize(
+    ("change", "other"),
+    [
+        ({"mergeable_state": "unstable"}, "pending"),
+        ({"mergeable_state": "unstable"}, "failure"),
+        ({"mergeable_state": "unstable"}, "run"),
+        ({"mergeable_state": "blocked"}, None),
+        ({"mergeable_state": "behind"}, None),
+        ({"mergeable_state": "dirty", "mergeable": False}, None),
+        ({"mergeable_state": "unstable", "mergeable": None}, None),
+    ],
+)
+def test_the_entry_of_the_light_checks_excuses_nothing_but_itself(
+    rules: Rules, change: dict[str, Any], other: str | None, entry: str | None
+) -> None:
+    """ADR-2915: another open or red check, or another word of GitHub, keeps the head from being mergeable."""
+    read = world()
+    statuses = [] if entry is None else [{"context": "agent/light-checks", "state": entry}]
+    if other in ("pending", "failure"):
+        statuses.append({"context": "external", "state": other})
+    if other == "run":
+        read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": [run_("check", "failure")]}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/status"] = {"statuses": statuses, "total_count": len(statuses)}
+    read.pulls = [pull(**change)]
+    assert build(read).facts["mergeable"] is False
+
+
+def test_an_unstable_head_without_a_status_of_the_hub_is_not_mergeable(rules: Rules) -> None:
+    read = world()
+    read.pulls = [pull(mergeable_state="unstable")]
+    assert build(read).facts["mergeable"] is False
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/status"] = GitHubAppError("unavailable", 502)
+    assert build(read).facts["mergeable"] is False
 
 
 def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
