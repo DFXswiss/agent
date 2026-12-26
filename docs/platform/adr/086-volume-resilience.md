@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-24, after an independent design review; findings and their handling in
 `decisions/KOR-35.md`)
+Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12 and [ADR-796](796-calm-pages.md) section 12: the controls of §1 that show or load more entries are gone, a list page moves its window and loads while scrolling, and every other list has at most 10 entries.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-02](../KONZEPT.md#e-02), [A5](../KONZEPT.md#a-5); 03 §1, §12; 06 §5, §12; 07 §3
 - Deviates from DESIGN.md: no
@@ -60,6 +61,9 @@ Status: Accepted (2026-11-24, after an independent design review; findings and t
   scroll offset (no reliance on `overflow-anchor`, which iOS Safari lacks); rows carry `aria-setsize`/`aria-posinset`
   of the whole list; the shown range is announced in a polite live region only after a user action, never on live
   inflow.
+  Amended 2026-12-26: the buttons with a count at both ends and "Load more" no longer exist.
+  The window moves by itself while scrolling and reads the server's next page when it reaches the loaded end; loading never takes the focus away, and "Jump to the newest" stays.
+  The window, its bound `maxRows`, the reading position and the `aria` attributes stay as decided here ([06-web.md §12.4](../spec/06-web.md#124-lists-and-time)).
 - **Large single entries** (`ui/lists/Clipped.tsx`, the HOT-05 clip generalised): text is shown at most 20 000
   characters at a time ("Show more", and "Download" for the full text, created in the browser from the decrypted
   value); JSON is pretty-printed first and then clipped; whiteboard diffs show only changed hunks with three lines of
@@ -81,6 +85,7 @@ Status: Accepted (2026-11-24, after an independent design review; findings and t
   chat and terminal read the **newest** page first (§2) and page backwards on "earlier"; task lists, audit,
   notifications, operations and whiteboards load a page on "Load more" or when the window reaches the loaded end,
   never all pages in a loop.
+  Amended 2026-12-26: "Load more" is gone, the next page is read while scrolling; a list on a page that shows anything else as well loads at most its 10 entries.
   A title search (decrypted in the browser) scans at most 10 further pages per request and
   says "Searched 2 000 of N tasks – search further".
 - **Terminal:** chunks are kept in arrays that grow by push (no copy per chunk); follow mode keeps the newest 8 MiB of

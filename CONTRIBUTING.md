@@ -131,6 +131,14 @@ The review does not change files.
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): every page of the web client, when it is opened, shows only data that is easy to understand, clearly arranged and professionally presented.
   Everything that does not meet this principle, such as a long list that needs scrolling, is a bug.
   A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
+  A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
+  If there are more, one link with the total ("Alle 137 anzeigen" / "Show all 137") leads to a page of its own for this list, which keeps the chosen filters.
+  Only a page whose single purpose is one list has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
+  A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document; this is the one way for the whole client, and there are no numbered pages.
+  A control such as "50 more entries – show", "Load more" or "Load all" exists nowhere.
+  A failed read shows its error with "Try again", which is no such control.
+  The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
+  The web client is brought to this rule area by area; the guard's list of open routes only shrinks, and a new list follows the rule from its first commit.
   Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
   The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
