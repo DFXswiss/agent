@@ -1,0 +1,46 @@
+# ADR-2852: The hub measures develop every night
+
+Status: Accepted (2026-12-26), on the owner's order of that day.
+It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the measuring run is the one start of heavy tests without a person's order for each time; no push, pull request, label or workflow starts one.
+Built in steps: the state of a run is there; the start by hand, the VMs, the pull request, the page and the nightly start follow in pull requests of their own.
+
+- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no
+- Summary: A measuring run starts every heavy test run and measures every endpoint of a core repository at one commit of develop, and opens one pull request with the new values.
+  The hub leads it from start to end; no session and no model takes part.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- A release needs every row of the two lists of a repository renewed within 72 hours ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+  Pull requests renew only the rows they touch, and the rest was run one by one by sessions.
+- The hub already gives runner devices work without a session: the central builds ([ADR-538](538-a-runner-is-only-hardware.md) section 4c).
+
+## Decision
+
+1. A run belongs to one core repository and one commit: the head of develop at its start.
+   At most one run per repository is under way; a second start joins it.
+2. The hub's clock starts at most one run per repository and night, a person any number after each other.
+3. A run is a list of jobs, and a job is one VM: one reads the two lists at the commit, one per test run, one per batch of endpoints, and a last one enters the results.
+   The longest job is placed first.
+4. The repository's own scripts run, measure and enter.
+   The hub keeps the line a script printed for a row and gives it back to the script that enters it; it knows no format of a repository beyond that.
+5. Each finished row is kept at once, so a restart of the hub loses none.
+6. A red test run and an endpoint over 100 ms are results and are never repeated.
+   A VM the platform lost gave no result: its job is placed once more, and after a second loss its open rows stay as they were and are named as not finished.
+7. A run with at least one result opens a pull request; a run without any fails and opens none.
+8. The hub keeps the names, results and times of the rows and no file or output, an exception to [E-67](../KONZEPT.md#e-67) of the same kind as [ADR-2778](2778-a-session-assigns-who-repairs-an-ignored-entry.md).
+9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
+   No other environment gets a real credential for it: there a run goes up to the finished commit and text against the stand-in for GitHub.
+
+## Consequences
+
+- A night adds one row per test run and endpoint of every repository, about 1,900 at the five repositories of today; no row is deleted (E-66).
+- A run whose results cannot be entered fails, although its results are kept.
+
+## Alternatives considered
+
+- **A session per run**: it needs a model, and the run has to work while every model provider is down.
+- **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
+- **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

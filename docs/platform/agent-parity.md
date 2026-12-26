@@ -52,9 +52,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
 Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
-The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) are not built yet; the rows deploy-request-show and deploy-approve name them as gaps.
-The change that builds them fills those rows with their commands, route mappings and guide examples.
-The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool until step 7 brings `deploy pending`.
+The rows deploy-request-show and deploy-approve name the approval page of a deploy request (ADR-849 step 6) and the agent tool's `deploy pending` and `deploy sign` (step 7).
+The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool, whose `deploy pending` reads the open requests from the mailboxes of the targets the person reads (row deploy-request-show).
 The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 section 13) is the row release-canary: the page creates it right after the person's approval; the tool cannot approve a release, so it creates none.
 
 ## Actions
@@ -279,7 +278,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions limits --id --cursor`
   - State: done
 - Action: subscriptions-org
-  - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
+  - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a);
+    how many signature checks of the hub are still open (`unchecked`)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
 - Action: subscriptions-org-manage
@@ -541,12 +541,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: deploy-request-show
   - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
-  - Command: (gap: the agent tool's `deploy pending` is ADR-849 step 7, built in its own pull request)
-  - State: n/a
+  - Command: `deploy pending --wg` (the open requests of every target the user reads, opened with the reader key and checked as the page of screens/deploy checks them, with the signatures on the platform counted by distinct key)
+  - State: done
 - Action: deploy-approve
   - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
-  - Command: (gap: the agent tool's `deploy sign --key` with an SSH key is ADR-849 step 7, built in its own pull request; a passkey signature is the person's gesture, ADR-1528 section 3)
-  - State: n/a
+  - Command: `deploy sign --key --wg` (a signature with one Ed25519 SSH key that has not signed, over exactly the shown text, after the person's confirmation on a terminal, sealed to the device and the reader and stored; a passkey signature stays the person's gesture on the page, ADR-1528 section 3)
+  - State: done
 - Action: deploy-targets-list
   - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)
   - Command: `deploy targets --wg --id` (the records opened with the workgroup key; the reader's private key is never printed)
@@ -2374,6 +2374,9 @@ persons.
   - Kind: outside
 - Step: next:human_only
   - Way without a person: `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4)
+  - Kind: outside
+- Step: next:deploy_refused
+  - Way without a person: `deploy pending` and `deploy sign` read and check every request without a person; the signature itself is made by a key the target's receiving device lists, which lies outside the platform by design, and a session or script never signs (ADR-849 sections 1 and 6)
   - Kind: outside
 - Step: next:vnc_target
   - Way without a person: `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay`

@@ -246,9 +246,12 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     runner = {
         "PATH": "/usr/bin:/bin",
         "LOG": str(log),
+        "HOME": str(temp),
         "GITHUB_WORKSPACE": str(work),
         "RUNNER_TEMP": str(temp),
         "GITHUB_ENV": str(work.with_name(f"{work.name}-env")),
+        # the step that uses the cached Python environment adds it to the runner's PATH (ADR-2775)
+        "GITHUB_PATH": str(work.with_name(f"{work.name}-path")),
     }
     outputs: dict[str, dict[str, str]] = {}
     for step in steps:
