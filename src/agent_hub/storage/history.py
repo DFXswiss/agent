@@ -1335,6 +1335,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
             " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait)",
         ),
+        "audit_piece_window": (
+            "additive",
+            "an accepted piece only adds its position; ended_at and written_at are set once, with the audit row that"
+            " names every position; the trigger audit_piece_window_kept refuses every other change and every delete"
+            " (ADR-063 section 1, amendment of 2026-12-25, agent_hub.audit.pieces)",
+        ),
         "review_claim": (
             "kept",
             "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"
