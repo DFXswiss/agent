@@ -409,6 +409,7 @@ def test_the_public_defaults_name_no_private_repository() -> None:
     assert set(m.PUBLIC_REPOS) == {"agent", "app", "front-api", "wallet-api", "packages", "docs"}
     assert m.Layout().branches("docs") == ("develop", "main")
     assert m.Layout().branches("agent") == ("develop", "staging", "main")
+    assert m.Layout().branches("packages") == ("develop", "staging", "main")
 
 
 def test_exports_are_keyed_by_id_and_name(tmp_path: Path) -> None:

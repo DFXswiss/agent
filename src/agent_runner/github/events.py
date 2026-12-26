@@ -72,6 +72,7 @@ from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.platformkey.sync import SCOPE as PLATFORM_SCOPE
 from agent_runner.platformkey.sync import SCOPE_ID as PLATFORM_SCOPE_ID
+from agent_runner.sync.hints import at_once
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -306,6 +307,7 @@ async def pull(context: Any) -> int:
     return applied
 
 
+@at_once
 async def hint(context: Any, _hint: Mapping[str, object]) -> None:
     """The hint `github_events`: the daemon task pulls at once."""
     feed_for(context).wake.set()

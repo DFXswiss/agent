@@ -395,6 +395,22 @@ describe('the start page of net free', () => {
     await waitFor(() => expect(within(card).getAllByTestId('home.availability.trend.line')).toHaveLength(1));
   });
 
+  it('draws no trend from a course the hub still prepares (SUB-COURSE-PREPARED)', async () => {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    let read = false;
+    t.client.on(SUMMARY, async (body, target) => {
+      const found = (await served(body, target)) as Record<string, unknown>;
+      read = true;
+      return { ...found, history_page: { next: null, counted: 1, total: 1, restarted: false, prepared: false } };
+    });
+    start(t);
+    const card = await screen.findByTestId('home.availability');
+    await waitFor(() => expect(read).toBe(true));
+    await waitFor(() => expect(within(card).getByTestId('home.availability.trend')).toBeInTheDocument());
+    expect(within(card).queryAllByTestId('home.availability.trend.line')).toHaveLength(0);
+  });
+
   it('says that no workspace quota is read yet without a headline of DFX Workspace', async () => {
     const t = await world({ headline: false });
     start(t);

@@ -56,6 +56,7 @@ change.
    row" among the lists that still have a further page; rows below it could be preceded by unloaded rows and wait.
    "Load more" (and the end-of-list sentinel) loads the next page of the binding list until one page more of rows is
    shown or no list has a further page (`core/tasks/overview.ts`).
+   Amended 2026-12-26 by [ADR-1516](../adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the page is read while scrolling, and no "Load more" exists.
    Nothing is shown until every list answered its
    first page; a failed list is reported with "Try again" while the others stay visible.
 6. **Filters.**
