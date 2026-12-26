@@ -20,7 +20,7 @@
   "give.title": "Name für dieses Mitglied",
   "give.title.invite": "Name für diese Einladung",
   "give.label": "Name der Person",
-  "give.hint": "Alle Mitglieder sehen diesen Namen, bis die Person ihren eigenen Namen setzt – das geschieht von selbst, sobald sie die Organisation öffnet.",
+  "give.hint": "Alle Mitglieder sehen diesen Namen, bis die Person ihren eigenen setzt.",
   "give.confirm": "Namen speichern",
   "give.invalid": "Bitte einen Namen mit 1 bis 80 Zeichen eingeben.",
   "support.named": "Support {name}",
