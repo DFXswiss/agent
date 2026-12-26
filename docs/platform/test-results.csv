@@ -3,13 +3,13 @@ doubles/github and mail,2026-12-24T22:34:10Z,45.028,2,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-25T05:36:00Z,90.561,4,pass,
+guest/basics,2026-12-26T10:30:58Z,110.384,2,fail,2027-01-05T00:00:00Z
 
 guest/gateway and capture,2026-12-24T20:45:06Z,54.417,1,pass,
 
-guest/hooks and tools,2026-12-24T20:45:47Z,130.083,1,pass,
+guest/hooks and tools,2026-12-26T10:24:10Z,131.788,2,pass,
 
-guest/sessions,2026-12-25T04:30:38Z,35.529,4,pass,
+guest/sessions,2026-12-26T10:26:08Z,39.102,2,pass,
 
 hostchrome/actions,2026-12-24T20:48:23Z,204.291,1,pass,
 
@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
+hub/agents,2026-12-26T10:14:50Z,185.086,2,pass,
 
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T17:40:23Z,101.158,2,pass,
+hub/crypto and db,2026-12-26T10:18:43Z,125.067,2,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -177,7 +177,7 @@ hub/placement,2026-12-25T03:27:40Z,83.225,4,pass,
 
 hub/platform,2026-12-25T03:28:59Z,76.750,4,pass,
 
-hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
+hub/profiles and reports,2026-12-26T10:16:43Z,182.783,2,pass,
 
 hub/pull request flow,2026-12-25T12:51:38Z,131.032,4,pass,
 
@@ -327,7 +327,7 @@ runner/logs and mail,2026-12-24T13:34:30Z,87.100,4,pass,
 
 runner/mac,2026-12-25T12:10:54Z,60.706,4,pass,
 
-runner/model,2026-12-24T21:11:46Z,191.826,1,pass,
+runner/model,2026-12-26T10:20:12Z,300.260,2,pass,
 
 runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
 
@@ -399,7 +399,7 @@ tool/subscriptions,2026-12-25T05:40:58Z,350.019,4,pass,
 
 tool/tasks,2026-12-25T04:38:13Z,122.001,4,pass,
 
-tool/telegram and vault,2026-12-24T14:06:05Z,399.683,4,pass,
+tool/telegram and vault,2026-12-26T10:26:49Z,169.219,2,pass,
 
 tool/work management,2026-12-25T03:09:26Z,142.057,4,pass,
 
