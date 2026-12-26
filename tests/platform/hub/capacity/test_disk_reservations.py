@@ -14,7 +14,7 @@ from datetime import timedelta
 
 import pytest
 
-from agent_hub.scheduler import diskroom
+from agent_hub.scheduler import diskroom, sessionroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -180,12 +180,21 @@ def test_a_restarted_vm_reserves_its_start_for_the_fixed_time(scene: Moves) -> N
 
 
 def test_the_pending_session_vm_has_the_size_of_the_device_s_class() -> None:
-    assert diskroom._pending(["wg:4:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
-    assert diskroom._pending(["b:1:1", "a:4:0"], "M6", 65536) == (("a", START, SESSION_RAM), ("b", 15 * GIB, 2 * GIB))
-    assert diskroom._pending(["wg:4:1"], None, 65536) == ()  # a device without a class takes no placement
-    # only the children's part is booked as well, at most the size a child books
-    assert diskroom._booked(["b:1:1", "a:4:0"], "M6", 65536) == 2 * GIB
-    assert diskroom._booked(["wg:8:1"], "M6", 65536) == diskroom.CHILD_VM_MIB
+    assert diskroom._pending(["wg:4:1:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
+    assert diskroom._pending(["b:1:1:1", "a:4:2:0"], "M6", 65536) == (
+        ("a", START, SESSION_RAM),
+        ("b", 15 * GIB, 2 * GIB),
+    )
+    # more sessions of a workgroup and program than one new VM takes at once wait for a second one (ADR-3028)
+    full = sessionroom.burst(4, SESSION_RAM)
+    assert diskroom._pending([f"wg:4:{full}:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
+    assert diskroom._pending([f"wg:4:{full + 1}:0"], "M6", 65536) == (("wg", 2 * START, 2 * SESSION_RAM),)
+    assert diskroom._pending(["wg:4:1:1"], None, 65536) == ()  # a device without a class takes no placement
+    # only the children's part is booked as well
+    assert diskroom._booked(["b:1:1:1", "a:4:2:0"], "M6", 65536) == 2 * GIB
+    assert diskroom._booked(["wg:4:9:1"], "M6", 65536) == SESSION_RAM
+    assert diskroom._booked(["wg:4:1:1"], None, 65536) == 0
+    assert diskroom.new_vms_mib(1, 4, None, None) == diskroom.CHILD_VM_MIB  # no class: the size is not known
     assert diskroom._restarts(["vm-0a1b2c3d:20:4096"]) == (("vm-0a1b2c3d", START, 4096),)
     assert diskroom._restarts(["vm-0a1b2c3d:15:4096"]) == (("vm-0a1b2c3d", 15 * GIB, 4096),)
 
