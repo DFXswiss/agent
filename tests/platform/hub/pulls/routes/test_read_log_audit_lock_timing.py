@@ -272,6 +272,7 @@ def test_the_read_log_never_holds_up_a_writer_of_the_audit_chain(
     seeded: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", MAX_CALLS * 10)
+    seeded.hub.clock.advance(60)  # the admin's bucket, filled to 600 while the scene was made, refills to the new limit
     first, slowest_sweep, lines = _phase_one(seeded.hub.pool, migrated_db, monkeypatch)
     second, hub_figures, clients, rounds, more = _phase_two(seeded, monkeypatch)
     lines += more

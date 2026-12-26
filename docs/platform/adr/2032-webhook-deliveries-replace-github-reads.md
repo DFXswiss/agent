@@ -33,7 +33,7 @@ Its parts list every call site with file and function, so each line can be check
 
 | Part | Rows | File |
 |---|---|---|
-| The hub, the CLI of the platform and the legacy hub | H-01 to H-96 | [hub.md](../github-request-inventory/hub.md) |
+| The hub, the CLI of the platform and the legacy hub | H-01 to H-100 | [hub.md](../github-request-inventory/hub.md) |
 | The runner's client and its session operations | R-001 to R-139 | [runner-operations.md](../github-request-inventory/runner-operations.md) |
 | The runner's background work and the CI controller | B-001 to B-096 | [runner-background.md](../github-request-inventory/runner-background.md) |
 | Every other component | X-001 to X-238 | [other-components.md](../github-request-inventory/other-components.md) |

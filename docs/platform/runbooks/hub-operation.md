@@ -144,6 +144,7 @@ With them the job `pulls.read` reconciles every listed repository every 60 secon
      `writer=yes` makes this installation the merge executor's token source where no shared provider is configured (ADR-1778 section 5); the read-only reader App of PRD gets `writer=no`.
      The record guards against a credential copied or configured by mistake; it is not signed, so whoever can set the hub's environment is trusted with it.
 5. Restart the hub; no line `agent-hub: github.credential_not_loaded` may appear, and the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
+   A repository whose entry of `core_repos.json` says `when: reached` (`21gifts/app`, `21gifts/api`) is missing there without an error until the App reaches it ([ADR-2869](../adr/2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)).
 
 These settings are only for a hub without the one App of DFX Agent (ADR-1759): where `AGENT_HUB_DFX_APP_KEY_SOCKET` is set, the core pull reader, the glance and the central builds read through that App.
 The hub then refuses to start while any of `AGENT_HUB_GITHUB_APP_ID`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID` and `AGENT_HUB_GITHUB_APP_KEY` is set next to it (no parallel credentials).
@@ -673,10 +674,11 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 10 connections of the device calls have the statements of `GET /v1/device/state` prepared.
   Example: `hub.device_connections prepared=7 unprepared=3 failed=0 devices=2 ms=5003 error=-` (WARNING).
   It is a WARNING on an error, when the limit of 5 s was reached, or when one stayed unprepared although there was a device to read; else INFO.
-  The hub serves in every case: an unprepared connection only makes its own first requests slower.
+  The hub serves in every case: the first request on an unprepared connection prepares its statements and is slower for it.
   `unprepared` without `failed` is the limit; the start then took about 5 s longer than without the preparation.
   `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over 90 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
-  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is never prepared and not counted, and a request that rolls back drops what was prepared on its connection.
+  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is not counted, and a request that rolls back drops what was prepared on its connection.
+  In both cases the next request that reads the state on that connection prepares its statements.
 
 Reading them for a period in which the health check failed:
 
