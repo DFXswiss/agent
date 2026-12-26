@@ -475,7 +475,7 @@ GET /v1/device/notices,8.4,2026-12-26T11:12:09.921Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
-POST /v1/device/operations,1.9,2026-12-26T09:07:05.773Z,
+POST /v1/device/operations,10.5,2026-12-26T18:02:03.485Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
@@ -841,7 +841,7 @@ GET /v1/orgs/{org}/github/{owner}/entries,22.9,2026-12-26T14:14:15.407Z,
 
 GET /v1/orgs/{org}/invites,2.9,2026-12-26T11:10:38.445Z,
 
-POST /v1/orgs/{org}/invites,4.5,2026-12-26T11:10:38.441Z,
+POST /v1/orgs/{org}/invites,5.3,2026-12-26T17:04:29.428Z,
 
 POST /v1/orgs/{org}/invites/{id}/revoke,2.7,2026-12-26T09:27:04.428Z,
 
@@ -865,7 +865,7 @@ POST /v1/orgs/{org}/kas/reveal,2.9,2026-12-26T11:02:09.132Z,
 
 GET /v1/orgs/{org}/log,3.1,2026-12-26T11:03:03.448Z,
 
-POST /v1/orgs/{org}/log,31.9,2026-12-26T15:51:12.464Z,
+POST /v1/orgs/{org}/log,10.4,2026-12-26T17:04:39.591Z,
 
 GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
@@ -1103,7 +1103,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,8.2,2026-12-26T09:29:45.577Z,
+GET /v1/platform/fleet,13.8,2026-12-26T14:34:57.461Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 
@@ -1215,7 +1215,7 @@ GET /v1/tasks/{task}/glance,10.1,2026-12-26T11:05:55.926Z,
 
 PUT /v1/tasks/{task}/handling,6.3,2026-12-26T11:05:57.039Z,
 
-GET /v1/tasks/{task}/links,2.7,2026-12-26T11:05:57.683Z,
+GET /v1/tasks/{task}/links,1.9,2026-12-26T18:27:34.072Z,
 
 POST /v1/tasks/{task}/links,4.9,2026-12-26T11:05:58.140Z,
 
@@ -1255,11 +1255,11 @@ POST /v1/tasks/{task}/prompts,47.8,2026-12-26T14:05:01.040Z,
 
 POST /v1/tasks/{task}/prompts/{event}/withdraw,7.9,2026-12-26T11:06:11.736Z,
 
-GET /v1/tasks/{task}/queue,2.9,2026-12-26T11:06:22.169Z,
+GET /v1/tasks/{task}/queue,19.5,2026-12-26T18:28:05.007Z,
 
 GET /v1/tasks/{task}/rule-runs,2.9,2026-12-26T10:21:28.159Z,
 
-GET /v1/tasks/{task}/todos,5.0,2026-12-26T10:20:50.984Z,
+GET /v1/tasks/{task}/todos,2.2,2026-12-26T18:27:28.927Z,
 
 POST /v1/tasks/{task}/todos,6.5,2026-12-26T11:06:47.608Z,
 
@@ -1279,7 +1279,7 @@ GET /v1/tasks/{task}/watchers,2.3,2026-12-26T11:11:27.515Z,
 
 POST /v1/tasks/{task}/watchers,10.7,2026-12-26T14:02:07.637Z,
 
-GET /v1/tasks/{task}/worklogs,5.5,2026-12-26T11:06:50.364Z,
+GET /v1/tasks/{task}/worklogs,4.4,2026-12-26T18:27:38.687Z,
 
 POST /v1/tasks/{task}/worklogs,7.5,2026-12-26T11:06:51.810Z,
 

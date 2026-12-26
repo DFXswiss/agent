@@ -1017,11 +1017,14 @@
     },
     "body_platform_read": {
       "type": "object",
-      "description": "a session platform read answered by the guest itself (get_notifications, 03-api.md section 8.1): the runner records the platform.read event and the audit read.session.<tool> as for a forwarded read (contracts/changes/KOR-07.md)",
+      "description": "a session platform read answered by the guest itself (get_notifications; read_skill, ADR-433 section 4: 03-api.md section 8.1): the runner records the platform.read event and the audit read.session.<tool> as for a forwarded read (contracts/changes/KOR-07.md)",
       "properties": {
         "tool": {
           "type": "string",
-          "const": "get_notifications"
+          "enum": [
+            "get_notifications",
+            "read_skill"
+          ]
         },
         "result_count": {
           "$ref": "../../common.json#/$defs/count"
@@ -1078,6 +1081,7 @@
                     "get_task_messages",
                     "get_whiteboard",
                     "get_notifications",
+                    "read_skill",
                     "request_operation",
                     "get_operation",
                     "list_operations",
@@ -1154,7 +1158,10 @@
             },
             "tool": {
               "type": "string",
-              "const": "get_subagent_result"
+              "enum": [
+                "get_subagent_result",
+                "read_skill"
+              ]
             }
           },
           "required": [
@@ -1181,6 +1188,7 @@
                 "get_task_messages",
                 "get_whiteboard",
                 "get_notifications",
+                "read_skill",
                 "get_operation",
                 "list_operations",
                 "get_usage",
