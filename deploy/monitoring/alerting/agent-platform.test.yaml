@@ -694,6 +694,22 @@ tests:
         alertname: agent-hub-device-start-failing
         exp_alerts: []
 
+  # The delay of a runner: a prompt that waits longer than 10 s fires after 2 minutes; a short wait never does.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_device_prompt_wait_seconds{server="hub-host", device="late-device"}'
+        values: '10x3 240x40'
+      - series: 'agent_hub_device_prompt_wait_seconds{server="hub-host", device="short-device"}'
+        values: '10x3 30x4 10x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: agent-hub-device-prompts-late
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-device-prompts-late
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
+
   # The hub's unclean starts (task 01a29f27): the hub counts the 24 hours itself, so the rule has no `for`. Two unclean
   # starts within the day fire at once; one (a host reboot) does not.
   - interval: 15s
