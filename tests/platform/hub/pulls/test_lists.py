@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -182,13 +181,13 @@ def test_the_contents_of_an_answer() -> None:
 
 
 @pytest.fixture
-def held(scene: Scene) -> Iterator[Scene]:  # noqa: F811 - the fixture of the reader's tests
+def held(scene: Scene) -> Scene:  # noqa: F811 - the fixture of the reader's tests
     scene.github.repos[NAME].files = {
         ("develop", TEST_PATH): TEST_HEADER + "a,2026-11-20T10:00:00Z,12.5,2,pass,\nb,0,0,,,\n",
         ("develop", TIME_PATH): TIME_HEADER + "GET /a,12,2026-11-20T10:00:00Z,\n",
         ("staging", TEST_PATH): TEST_HEADER + "a,2026-11-20T10:00:00Z,12.5,2,fail,\n",
     }
-    yield scene
+    return scene
 
 
 def _files(scene: Scene) -> dict[tuple[str, str], tuple[Any, ...]]:  # noqa: F811

@@ -2109,9 +2109,10 @@ class _Handler(DoubleHandler):
         """The hub's pull reader (`agent_hub.pulls.graphql`, ADR-1137, ADR-1778): ``query Reconcile`` (a page of the
         open pull requests, on the first page the default branch, the open issues, the listed branches' heads and the
         blob IDs of the lists, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull request
-        with its comments and its head) and ``query Lists`` (blobs by their IDs, ADR-2784), with ``rateLimit``. The double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup``
-        null. The repository is checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or
-        ``FORBIDDEN``. So a DEV or STG hub reads its synthetic repositories here with the same code as PRD."""
+        with its comments and its head) and ``query Lists`` (blobs by their IDs, ADR-2784), with ``rateLimit``. The
+        double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The repository is
+        checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV or STG hub
+        reads its synthetic repositories here with the same code as PRD."""
         owner, name = variables.get("owner"), variables.get("name")
         if not isinstance(owner, str) or not isinstance(name, str):
             self.double.fail(f"{call.route.key}: malformed hub reader query")

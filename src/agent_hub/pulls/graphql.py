@@ -102,7 +102,8 @@ def lists_query(files: int) -> str:
     """The query of the content of `files` blobs of a repository by their IDs (variables `list0`, `list1`, ...)."""
     names = "".join(f", $list{index}: GitObjectID!" for index in range(files))
     blobs = "".join(
-        f"\n    list{index}: object(oid: $list{index}) {{ ... on Blob {{ isTruncated text }} }}" for index in range(files)
+        f"\n    list{index}: object(oid: $list{index}) {{ ... on Blob {{ isTruncated text }} }}"
+        for index in range(files)
     )
     return (
         f"query Lists($owner: String!, $name: String!{names}) {{\n  rateLimit {{ remaining resetAt }}\n"
@@ -511,9 +512,7 @@ def parse_lists(answer: GraphQLAnswer, files: int) -> tuple[str | None, ...]:
     return tuple(found)
 
 
-def parse_page(
-    answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Sequence[str], lists: int = 0
-) -> Page:
+def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Sequence[str], lists: int = 0) -> Page:
     """One page of the reconciliation (module docstring); `repository` must be present (the caller maps a missing one
     to its read error first)."""
     repository = _get(answer.data, "repository")
