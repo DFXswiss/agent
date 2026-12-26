@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs-stop.response.json",
+  "title": "POST /v1/orgs/{org}/measuring-runs/{id}/stop response",
+  "description": "body of POST /v1/orgs/{org}/measuring-runs/{id}/stop (03-api.md section 4.22, ADR-2852): the run that was stopped",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "stopped": {
+      "type": "boolean",
+      "const": true
+    }
+  },
+  "required": [
+    "id",
+    "stopped"
+  ],
+  "additionalProperties": false
+}

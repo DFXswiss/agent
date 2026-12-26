@@ -6,6 +6,7 @@ Corrects [ADR-059](059-work-vm-on-request.md) (the slot accounts, the egress wat
 Builds on [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md): the minimum version of E-89 then applies to the launcher, the one program left on macOS, and rises for VM operation only.
 Amended on 2026-12-23 (a decision taken in the sense of the owner's decision, which the owner may reverse): how the boot data of a start reach the VM, section "Amendment of 2026-12-23".
 Amended on 2026-12-25 by the owner: one narrow exception, the update of the platform's own runner software by the device, section "Amendment of 2026-12-25".
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): D-2020-15 (ML-22), the free figure orders devices, and no expected work VM is asked for beside a session.
 
 - [KONZEPT](../KONZEPT.md): [E-96](../KONZEPT.md#e-96), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89), [E-92](../KONZEPT.md#e-92), [E-10](../KONZEPT.md#e-10)
 - Deviates from DESIGN.md: no
@@ -146,6 +147,12 @@ Open:
 4. **No exception.**
    Only the owner changes this rule; a task order, an ADR, a runbook or a review grants none.
    What contradicts it today is an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen), row on E-78 and E-96): it is removed by the work packages and never set up again or extended.
+5. **One job, and the same device after every VM** (amendment of 2026-12-26, [E-96](../KONZEPT.md#e-96)).
+   A runner device only hosts Lima VMs.
+   After a VM ended, the disk, directories, volumes, accounts and processes of the device and the hub's reservations on it are as before the VM started.
+   The base state that must exist before a start is macOS, Lima, the launcher, its update service (amendment of 2026-12-25) and one current boot image per kind of VM; it is listed, its size is stated, and it never grows with the number of VMs that ran.
+   Only the packages this job needs are installed.
+   The launcher's order "stop a VM" (section 3 point 2) keeps a disk, so a stopped VM is a VM that has not ended; how long one may stay stopped is open for the owner (O-2020-5).
 
 ### 2. Scope
 
@@ -373,6 +380,9 @@ The owner may reverse each of them.
 - **O-2020-4 Devices of an organization and the controller of dedicated Macs.**
   Question: do own devices of an organization (ADR-074, its maintenance daemon and the owner's account) and the controller of dedicated Macs get the same launcher and nothing else?
   Recommendation: yes; the functions D-538-1 leaves them move to the central executor, and dedicated Macs are steered from the hub (WP-05).
+- **O-2020-5 Stopped VMs** (2026-12-26).
+  Question: section 1 point 5 wants an ended VM gone, but today an idle work VM is stopped and keeps its disk for up to a day, and a stopped session VM keeps it without a limit; may a stopped VM stay on the device at all?
+  Recommendation: an idle work VM is deleted instead of stopped; a session VM is deleted once a session is shown to resume on a new VM from its checkpoint without loss, and stays until then.
 
 ### 10. What this decision corrects
 
