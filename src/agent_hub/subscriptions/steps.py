@@ -87,8 +87,10 @@ a lock first. The steps a request leaves to the job keep this: the request write
 transaction, so the job sees it only with the committed sample, and the job writes the rows of a committed sample with
 the neighbours it reads then. A step locks the sample of its gap's bucket first (`GAP_SAMPLE_RECORD`,
 `GAP_SAMPLE_FILE`), the row a request that replaces the sample of that bucket updates, so a replacement and a step of
-the same bucket run one after the other. A sample that commits after the job's lookups writes its own steps (and gap
-row) with that sample as its neighbour; a job row loses to every newer sample and the same sample gives the same
+the same bucket run one after the other; it then locks the sample before it (for a token file also the read one
+before, `HOLD_RECORD`, `HOLD_FILE`, `_held`) and reads it again, so a request that replaces that sample, also at the
+same time with other figures, runs before or after the step, never under it. A sample that commits after the job's
+lookups writes its own steps (and gap row) with that sample as its neighbour; a job row loses to every newer sample and the same sample gives the same
 figures (`UPSERT_RECORD`, `UPSERT_FILE`); and without a later sample in view the job writes no step after the step of
 the sample (for a read one, of the file's newest sample), as the write path does, so it never covers a step a sample
 it did not see is the newest before. The backfill needs no lock either: it writes no sample, only rows from committed
@@ -386,6 +388,18 @@ GAP_SAMPLE_FILE = (
 """The same of a token file (`history.STORED_FILE`, `history.UPSERT_OPERATOR`): without the lock a step that read a
 read sample upserted its rows after a request had replaced it with one never read and reset the steps that held it, and
 the read sample's rows beat the reset ones for good (`UPSERT_FILE`)."""
+HOLD_RECORD = (
+    "SELECT 1 FROM hub.subscription_sample s WHERE s.credential_id = %(id)s AND s.bucket = %(held)s FOR UPDATE"
+)
+"""The sample of the bucket `held`, the owner's sample before a gap's sample, locked until the step commits: a request
+that replaces that sample (`history.UPSERT_SAMPLE`, also at the same time with other figures) and a step of the job
+that writes the steps after it from it run one after the other (`_held`, Review 2 of #2792). One row of the primary
+key."""
+HOLD_FILE = (
+    "SELECT 1 FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
+    " AND o.bucket = %(held)s FOR UPDATE"
+)
+"""The same of a token file (`history.UPSERT_OPERATOR`): the sample before and the read one before."""
 GAP_DONE_RECORD = "DELETE FROM hub.subscription_step_gap WHERE credential_id = %(id)s AND bucket = %(bucket)s"
 GAP_DONE_FILE = (
     "DELETE FROM hub.operator_step_gap WHERE device_id = %(device)s AND label = %(label)s AND bucket = %(bucket)s"
@@ -569,11 +583,15 @@ def _write_record(
     values: Sequence[dict[str, Any]],
     *,
     near: bool,
+    hold: bool = False,
 ) -> int:
     """The steps a record's sample changes (`near`: only those near it, and its gap row when it changes more), from
-    the owner's samples before and after it as they are now; the rows the upsert wrote."""
+    the owner's samples before and after it as they are now (`hold`: the one before locked first, `_held`); the rows
+    the upsert wrote."""
     params = {"id": credential, "owner": owner, "at": at, "bucket": bucket_start(at)}
     before = connection.execute(RECORD_BEFORE, params).fetchone()
+    if hold:
+        before = _held(connection, RECORD_BEFORE, HOLD_RECORD, params, before)
     after = connection.execute(RECORD_AFTER, params).fetchone()
     newest = at
     if after is not None:
@@ -662,16 +680,21 @@ def _write_file(
     *,
     near: bool,
     replaced: datetime | None = None,
+    hold: bool = False,
 ) -> int:
     """The steps a token file's sample changes (`near`: only those near it, and its gap row when it changes more), from
-    the device's samples of the file as they are now, and the reset of a replaced read sample; the rows the upsert
-    wrote."""
+    the device's samples of the file as they are now (`hold`: the one before and the read one before locked first,
+    `_held`), and the reset of a replaced read sample; the rows the upsert wrote."""
     read = entry["fetched_at"] is not None
     params = {"device": device, "label": label, "at": at, "bucket": bucket_start(at)}
     before = connection.execute(FILE_BEFORE, params).fetchone()
+    if hold:
+        before = _held(connection, FILE_BEFORE, HOLD_FILE, params, before)
     before_read = before
     if before is not None and before[1]["fetched_at"] is None:
         before_read = connection.execute(FILE_BEFORE_READ, params).fetchone()
+        if hold:
+            before_read = _held(connection, FILE_BEFORE_READ, HOLD_FILE, params, before_read)
     after = connection.execute(FILE_AFTER_READ if read else FILE_AFTER, params).fetchone()
     newest = at
     if read or after is not None:
@@ -762,6 +785,26 @@ def prune(
     return Pruned(removed, places[0], places[1])
 
 
+def _held(
+    connection: Connection, query: str, lock: str, params: dict[str, Any], row: Sequence[Any] | None
+) -> Sequence[Any] | None:
+    """The sample `query` finds before a gap's sample (`(at, ...)`, None without), read again after its bucket's row is
+    locked (`lock`, held to the commit): a request that replaced it and has not committed makes the step wait, and the
+    read after the lock sees what it committed. When that read finds a sample of another bucket (the replacing sample
+    is of another owner, or of a token file a sample never read replaced a read one), that bucket is locked and read
+    the same way; the buckets go back in time, so the loop ends. The step never writes the figures of a sample that a
+    committed one replaced (Review 2 of #2792); a request that replaces it later runs after the step and rewrites the
+    steps itself."""
+    while row is not None:
+        held = bucket_start(row[0])
+        connection.execute(lock, {**params, "held": held})
+        again = connection.execute(query, params).fetchone()
+        if again is None or bucket_start(again[0]) == held:
+            return again
+        row = again
+    return None
+
+
 def fill_gap(connection: Connection) -> int | None:
     """One step of the job `subscriptions.fill_gaps` (module docstring) in the caller's transaction: the first gap row
     no other step holds (a record's first, then a token file's), locked to the commit; every step the sample of its
@@ -775,7 +818,7 @@ def fill_gap(connection: Connection) -> int | None:
         written = 0
         if sample is not None:
             owner, at, *values = sample
-            written = _write_record(connection, found[0], owner, at, values, near=False)
+            written = _write_record(connection, found[0], owner, at, values, near=False, hold=True)
         connection.execute(GAP_DONE_RECORD, params)
         return written
     found = connection.execute(GAP_NEXT_FILE).fetchone()
@@ -785,7 +828,7 @@ def fill_gap(connection: Connection) -> int | None:
     sample = connection.execute(GAP_SAMPLE_FILE, params).fetchone()
     written = 0
     if sample is not None:
-        written = _write_file(connection, found[0], found[1], sample[0], sample[1], near=False)
+        written = _write_file(connection, found[0], found[1], sample[0], sample[1], near=False, hold=True)
     connection.execute(GAP_DONE_FILE, params)
     return written
 
