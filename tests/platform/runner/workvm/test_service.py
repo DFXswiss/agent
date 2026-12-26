@@ -17,6 +17,7 @@ import os
 import plistlib
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -528,7 +529,7 @@ def test_base_template_of_the_real_work_template() -> None:
 class FakeLimactl:
     """`limactl list --json NAME`, `create` and `delete -f` of one slot's Lima home; `disks` names the disk in GiB of an
     instance (else none listed), `delete_fails` and `create_fails` make that call fail; `specs` holds the text and the
-    mode of each template at its `create`."""
+    mode of each template at its `create`; `hold` keeps a `create` running from `began` until it is set."""
 
     instances: set[str] = field(default_factory=set)
     calls: list[list[str]] = field(default_factory=list)
@@ -536,6 +537,8 @@ class FakeLimactl:
     delete_fails: bool = False
     create_fails: bool = False
     specs: list[tuple[str, int]] = field(default_factory=list)
+    began: threading.Event = field(default_factory=threading.Event)
+    hold: threading.Event | None = None
 
     def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
         self.calls.append(list(argv))
@@ -550,6 +553,8 @@ class FakeLimactl:
             if self.create_fails:
                 return subprocess.CompletedProcess(list(argv), 1, "", 'level=fatal msg="boom"')
             spec = Path(argv[3])
+            self.began.set()
+            assert self.hold is None or self.hold.wait(10)
             self.specs.append((spec.read_text(encoding="utf-8"), spec.stat().st_mode & 0o777))
             self.instances.add(argv[2].removeprefix("--name="))
         if argv[0] == "delete":
@@ -605,6 +610,38 @@ def test_a_base_that_cannot_be_created_leaves_no_template(tmp_path: Path) -> Non
     with pytest.raises(LimaError):
         asyncio.run(bases(0, "agent-wimg-1"))
     assert [path.name for path in (tmp_path / "images").iterdir()] == ["agent-wimg-1.img"]
+
+
+def test_a_cancelled_creation_of_a_base_keeps_its_template_until_lima_ended(tmp_path: Path) -> None:
+    bases, home = base_world(tmp_path, 3)
+    home.hold = threading.Event()
+
+    async def scenario() -> None:
+        assert home.hold is not None
+        start = asyncio.create_task(bases(0, "agent-wimg-1"))
+        while not home.began.is_set():
+            await asyncio.sleep(0.01)
+        start.cancel()
+        await asyncio.sleep(0.05)
+        assert not start.done()  # the caller still holds the slot's base lock
+        assert (tmp_path / "images" / ".agent-wimg-1.0.yaml").is_file()
+        home.hold.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    asyncio.run(scenario())
+    assert len(home.specs) == 1  # Lima read the whole template
+    assert [path.name for path in (tmp_path / "images").iterdir()] == ["agent-wimg-1.img"]
+
+
+def test_the_templates_a_crash_left_are_removed_per_slot(tmp_path: Path) -> None:
+    bases, _home = base_world(tmp_path, 3)
+    images = tmp_path / "images"
+    for name in (".agent-wimg-0.1.yaml", ".agent-wimg-1.1.yaml", ".agent-wimg-1.11.yaml"):
+        (images / name).write_text("cpus: 4\n", encoding="utf-8")
+    asyncio.run(bases.clear_templates(1))
+    assert sorted(path.name for path in images.iterdir()) == [".agent-wimg-1.11.yaml", "agent-wimg-1.img"]
+    asyncio.run(Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", None).clear_templates(1))  # self mode: none
 
 
 def test_base_template_sets_the_disk_of_the_base() -> None:

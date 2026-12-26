@@ -10402,6 +10402,46 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/github/{owner}",
+      "name": "org-github",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner"
+      },
+      "request_kind": "query",
+      "request": "api/org-github.request.json",
+      "response": "api/org-github.response.json",
+      "read_resource": "org.github",
+      "streaming": false,
+      "owner": "ADR-2895"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/github/{owner}/entries",
+      "name": "org-github-entries",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner"
+      },
+      "request_kind": "query",
+      "request": "api/org-github-entries.request.json",
+      "response": "api/org-github-entries.response.json",
+      "read_resource": "org.github_entries",
+      "streaming": false,
+      "owner": "ADR-2895"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/repairs/{owner}/{name}",
       "name": "org-repairs",
       "section": "4.6",
