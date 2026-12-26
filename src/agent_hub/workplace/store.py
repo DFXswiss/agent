@@ -66,8 +66,7 @@ from agent_hub.features import WORK_VM_ANYWHERE, Switches
 from agent_hub.runplace import store as runplace
 from agent_hub.runplace.store import lapsed, served
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import Candidate, order
-from agent_hub.scheduler.health import FAILING_THRESHOLD
+from agent_hub.scheduler.core import Candidate, order, passed_over
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib
 
@@ -156,16 +155,16 @@ def eligible(
 def ranked(candidates: Iterable[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed work VM in the order of a decision (ADR-1452, `scheduler.core.order`): online, at the
     minimum runner version, not an unpaid platform device, with a fresh load score, and without repeated start failures
-    while another one has none (point 8 of `scheduler.core`). Never the points of a new session - its room, its
+    or a delayed runner while another one has neither (points 8 and 9 of `scheduler.core`, `passed_over`). Never the
+    points of a new session - its room, its
     subscription, model or keys - which a work VM does not need (ADR-1774 section 1)."""
     rows = [
         (item.load.score, item, item.fit())
         for item in candidates
         if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
     ]
-    failing = {row[1].device_id for row in rows if row[1].start_failures >= FAILING_THRESHOLD}
-    if failing and len(failing) < len(rows):
-        rows = [row for row in rows if row[1].device_id not in failing]
+    left = passed_over(row[1] for row in rows)
+    rows = [row for row in rows if row[1].device_id not in left]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
     return [item for _score, item, _fit in order(rows, weights, strain=False)]
 
