@@ -112,7 +112,7 @@ from agent_platform.reader import excluded
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
 
@@ -120,6 +120,8 @@ KIND = subscriptions.KIND
 KAS = "kas"
 ORG = "org"
 DOMAIN_MAX = 253
+UNCHECKED_MAX = 401
+"""The most records `unchecked` names (`contracts/api/org-subscriptions.response.json`): the limits of both programs."""
 KEY_MISSING = subscriptions.KEY_MISSING
 """The code of an organization's epoch above every epoch of its key the caller holds (`with_keys`, `key_behind`)."""
 
@@ -558,14 +560,16 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def _open_checks(answer: dict[str, Any]) -> list[str]:
     """The subscriptions whose signature check the hub has not made yet (`unchecked`), none from an older hub, which
-    sends no such field; a malformed one is `response_invalid`, as `rows_of` answers a malformed list."""
+    sends no such field; one that breaks the contract is `response_invalid`, as `rows_of` answers a malformed list."""
     if "unchecked" not in answer:
         return []
     found = answer["unchecked"]
-    named = found.get("subscriptions") if isinstance(found, dict) else None
-    if not isinstance(named, list) or not all(isinstance(record, str) for record in named):
+    if not isinstance(found, dict) or set(found) != {"count", "subscriptions"}:
         raise unverified("response_invalid")
-    if found.get("count") != len(named):
+    count, named = found["count"], found["subscriptions"]
+    if not isinstance(named, list) or len(named) > UNCHECKED_MAX or not all(is_uuid7(record) for record in named):
+        raise unverified("response_invalid")
+    if type(count) is not int or count != len(named):  # `False == 0`: a boolean is no count
         raise unverified("response_invalid")
     return named
 
