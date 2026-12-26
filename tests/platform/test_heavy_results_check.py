@@ -1580,7 +1580,7 @@ def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
     triggers = (ROOT / "src" / "agent_hub" / "prflow" / "triggers.py").read_text(encoding="utf-8")
     dispatched = re.search(r'"event:workflow_dispatch",.*?for name in (\(.*?\))', triggers, re.DOTALL)
     assert dispatched is not None
-    assert files < set(ast.literal_eval(dispatched.group(1)))
+    assert files | {"due-tests.yml"} < set(ast.literal_eval(dispatched.group(1)))
     checks = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))["checks"]
     named = {entry["name"] for entry in checks if entry.get("kind", "heavy") == "heavy"}
     assert named == {suite.check for suite in committed.suites if suite.check}

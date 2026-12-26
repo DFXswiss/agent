@@ -731,8 +731,9 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     assert automatic == {CHECK, STATIC, REVIEW, OPEN, SOURCE, GATE}
     assert {name for jobs in INVENTORY.values() for name, _job in jobs} == automatic | {CANCEL}
     assert not ci_workflows.PLATFORM_CI
-    # neither the run of every heavy suite nor the check of its results costs an event a minute (ADR-2559)
-    for name in ("heavy-results.yml", "platform-heavy-results-check.yml"):
+    # neither the run of every heavy suite, the check of its results (ADR-2559) nor the heavy test runs a branch touches
+    # (ADR-2968) cost an event a minute
+    for name in ("due-tests.yml", "heavy-results.yml", "platform-heavy-results-check.yml"):
         assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
     assert files[GATE]["permissions"]["actions"] == "read"
     assert "workflow_run.run_attempt == 1" in files[GATE]["jobs"]["gate"]["if"]
