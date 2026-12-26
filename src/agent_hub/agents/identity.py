@@ -4,8 +4,8 @@
   user (routes, scopes and rights stay the user's, ADR-056 section 4), but what it signs - log entries `by`, events
   `author`, wraps `wrapped_by`, credential records `author`, device requests `header.user` - carries the agent's ID
   and is checked with the agent's key. Every other user request (a browser session, an agent that still signs with
-  its user's identity) acts as the user, a device as the device. It says whether the request comes from an agent paired
-  to a platform session (`Appender.session`, for `orgs.appoint`).
+  its user's identity) acts as the user, a device as the device. `log_actor(principal)`: the same for an append to an
+  organization's log, with whether the request comes from an agent paired to a platform session.
 - `apply_batches`: the log batches of a confirmation in the new form (`POST /v1/me/agents`) or of a conversion
   (`POST /v1/agent/identity`), in the caller's transaction: one batch per organization in which the user is an active
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) -
@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -59,10 +59,15 @@ def actor(principal: Principal) -> Appender:
     if principal.kind == "device":
         return Appender(principal_id, "device")
     agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
-    session = session_paired(principal)
     if isinstance(agent, UUID) and principal.attributes.get("own_identity") is True:
-        return Appender(str(agent), AGENT_APPENDER, principal_id, session=session)
-    return Appender(principal_id, "user", session=session)
+        return Appender(str(agent), AGENT_APPENDER, principal_id)
+    return Appender(principal_id, "user")
+
+
+def log_actor(principal: Principal) -> Appender:
+    """`actor` for an append to an organization's log: it says whether the request comes from an agent paired to a
+    platform session (`Appender.session`, for `orgs.appoint`)."""
+    return replace(actor(principal), session=session_paired(principal))
 
 
 @dataclass(frozen=True)

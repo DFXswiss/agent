@@ -35,9 +35,6 @@ def test_a_confirmation_required_names_the_confirmation_and_the_next_step() -> N
     declined = hub.refused("forbidden", 403, None, {"reason": "confirmation_declined"})
     assert declined.fields["reason"] == "confirmation_declined"
     assert "declined" in str(declined.to_json()["next"])
-    person = hub.refused("forbidden", 403, None, {"reason": "human_only"})
-    assert person.fields["reason"] == "human_only"
-    assert "makes nobody an admin" in str(person.to_json()["next"])
 
 
 class Fake:

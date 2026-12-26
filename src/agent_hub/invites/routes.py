@@ -15,7 +15,7 @@ from uuid import UUID
 
 from pydantic import StringConstraints
 
-from agent_hub.agents.identity import actor
+from agent_hub.agents.identity import log_actor
 from agent_hub.auth.fields import Strict, decode
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -80,7 +80,7 @@ async def create_invite(org: str, body: CreateInvite, context: Context, principa
             package=package,
             now=now,
             root_key=root,
-            appender=actor(principal),
+            appender=log_actor(principal),
         ),
     )
     await _answer(context, stored)
@@ -115,7 +115,7 @@ async def revoke_invite(
             entry=body.entry,
             now=now,
             root_key=root,
-            appender=actor(principal),
+            appender=log_actor(principal),
         ),
     )
     await _answer(context, stored)

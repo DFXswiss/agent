@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from agent_hub import signals
 from agent_hub.agents import orchestrator
-from agent_hub.agents.identity import actor
+from agent_hub.agents.identity import log_actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
@@ -96,7 +96,7 @@ def user_id(principal: CurrentPrincipal) -> UUID:
 
 def user_of(principal: CurrentPrincipal) -> Appender:
     """The cryptographic actor of a browser request: the user, or the user's own-identity agent (ADR-082)."""
-    return actor(principal)
+    return log_actor(principal)
 
 
 def publish_append(result: AppendResult, pool: Any) -> None:

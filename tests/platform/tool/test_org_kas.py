@@ -1836,6 +1836,10 @@ def test_a_refusal_of_the_hub_names_its_reason() -> None:
     assert orgkas._refusal(other) is other
     for reason in ("org_owned", "human_only", "org_kas_exists", "org_kas_off", "kas_unverifiable"):
         assert "agent-platform" in str(PlatformError("hub_refused", reason=reason).to_json()["next"])
+    # every other command names it as well, for example an invitation of an admin from a session
+    person = refused("forbidden", reason="human_only")
+    assert person.fields["reason"] == "human_only"
+    assert "makes nobody an admin" in str(person.to_json()["next"])
     # the advice to move an own login belongs to the organization's path only
     assert "move-kas" in str(PlatformError("invalid_argument", reason="org_kas_login_missing").to_json()["next"])
     assert "move-kas" not in str(PlatformError("invalid_argument", reason="kas_missing").to_json()["next"])
