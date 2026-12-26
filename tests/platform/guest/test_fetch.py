@@ -133,6 +133,7 @@ class _Handler(BaseHTTPRequestHandler):
 @pytest.fixture
 def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[Served]]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = False  # `server_close` joins the handler threads: no test leaves a thread running
     thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     port = server.server_address[1]
@@ -149,6 +150,7 @@ def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[Served]]:
     finally:
         server.shutdown()
         server.server_close()
+        thread.join(5)
         assert set(hosts) <= {fetch.CODELOAD}
 
 
@@ -170,7 +172,7 @@ def test_the_guest_fetches_repacks_and_imports_and_answers_the_listing(
     assert schemas.errors("guest/session-files-fetch.response.json", answer) == []
     files_in = {"README.md": b"hello\nworld\n", "run.sh": b"echo run\n", "src/app.py": b"x = 1\n"}
     assert (answer["files"], answer["bytes"]) == (3, sum(len(data) for data in files_in.values()))
-    assert answer["skipped"] == 3  # the link, CLAUDE.md and .claude (its file is below it)
+    assert answer["skipped"] == 4  # the link, CLAUDE.md, .claude and the file below it (each member counts)
     assert sorted(answer["listing"], key=lambda item: item["path"]) == [
         {"path": "README.md", "blob": blob(files_in["README.md"]), "mode": "100644"},
         {"path": "run.sh", "blob": blob(files_in["run.sh"]), "mode": "100755"},

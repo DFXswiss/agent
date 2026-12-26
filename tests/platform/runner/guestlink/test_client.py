@@ -425,6 +425,53 @@ def test_export_failures() -> None:
     assert isinstance(run(body(httpx.ConnectError("refused"))), GuestUnreachable)
 
 
+def test_files_fetch_hands_over_the_link_and_answers_the_body_as_it_came(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ML-06 (`GUEST-FILES-FETCH`): the body names the directory, the link and the object format; the answer comes back
+    unparsed (the checkout parses it in the pool), bounded by `FETCH_ANSWER_MAX_BYTES`; refusals keep their cause."""
+    seen: list[httpx.Request] = []
+    answers = [
+        httpx.Response(200, content=b'{"files": 0}'),
+        httpx.Response(503, json={"error": "unavailable", "detail": {"cause": "fetch_failed"}}),
+        httpx.Response(200, content=b"x" * 11),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return answers.pop(0)
+
+    link = "https://codeload.github.com/o/r/legacy.tar.gz/" + "a" * 40
+
+    async def body() -> Any:
+        async with mock(handler) as client:
+            raw = await client.fetch_files(SESSION, "repos/o/r", link, "sha1")
+            with pytest.raises(GuestRefused) as refused:
+                await client.fetch_files(SESSION, "repos/o/r", link, "sha1")
+            monkeypatch.setattr(client_module, "FETCH_ANSWER_MAX_BYTES", 10)
+            with pytest.raises(GuestProtocolError):
+                await client.fetch_files(SESSION, "repos/o/r", link, "sha1")
+            with pytest.raises(GuestProtocolError):
+                await client.fetch_files("..", "repos/o/r", link, "sha1")
+        return raw, refused.value
+
+    raw, refused = run(body())
+    assert raw == b'{"files": 0}'
+    assert (refused.error, refused.cause) == ("unavailable", "fetch_failed")
+    assert len(seen) == 3
+    assert seen[0].url.path == f"/v1/sessions/{SESSION}/files/fetch"
+    assert json.loads(seen[0].content) == {"dir": "repos/o/r", "url": link, "object_format": "sha1"}
+    assert isinstance(run(fetch_unreachable()), GuestUnreachable)
+
+
+async def fetch_unreachable() -> GuestError:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    async with mock(handler) as client:
+        with pytest.raises(GuestError) as caught:
+            await client.fetch_files(SESSION, "repos/o/r", "https://codeload.github.com/x", "sha1")
+        return caught.value
+
+
 def test_error_bodies_and_bad_answers() -> None:
     cases: list[tuple[httpx.Response, type[Exception], str | None]] = [
         (httpx.Response(500, content=b"not json"), GuestRefused, "unknown"),

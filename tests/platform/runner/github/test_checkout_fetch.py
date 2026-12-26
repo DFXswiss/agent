@@ -67,10 +67,11 @@ def guest_web(monkeypatch: pytest.MonkeyPatch) -> None:
 async def golden_changes(r: R10, *changes: str) -> None:
     """The golden of the kit's VM holds a guest with exactly these changes (`guest_features.Change`)."""
     async with r.ok.env.pool.connection() as conn:
-        await conn.execute(
+        cursor = await conn.execute(
             "UPDATE runner.golden SET guest_version = %s, guest_changes = %s",
             (contract_version.version(), list(changes)),
         )
+        assert cursor.rowcount >= 1  # the golden of the kit's VM exists (`r.session` made the VM)
 
 
 FETCHING = (guest_features.FILES_FETCH.name,)
@@ -151,8 +152,8 @@ def test_another_web_host_or_an_older_guest_keeps_the_runners_way(
     guest = FetchGuest(root=tmp_path / "guest", local=github.url)
 
     async def body(r: R10) -> None:
-        await golden_changes(r, *FETCHING)
         sid = await r.session()
+        await golden_changes(r, *FETCHING)
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert op.state == "succeeded", op.answer
         assert (guest.fetched, guest.imports) == ([], [(sid, DIR, True)])
@@ -170,8 +171,8 @@ def test_a_download_the_guest_could_not_make_falls_back_to_the_runners_way(
     guest.fail["fetch_files"] = GuestRefused("files_fetch", 503, "unavailable", cause=cause)
 
     async def body(r: R10) -> None:
-        await golden_changes(r, *FETCHING)
         sid = await r.session()
+        await golden_changes(r, *FETCHING)
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert op.state == "succeeded", op.answer
         assert guest.imports == [(sid, DIR, True)]
@@ -189,8 +190,8 @@ def test_a_link_the_guest_would_refuse_keeps_the_runners_way(
     monkeypatch.setattr(checkout, "LINK_MAX", 10)
 
     async def body(r: R10) -> None:
-        await golden_changes(r, *FETCHING)
         sid = await r.session()
+        await golden_changes(r, *FETCHING)
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert op.state == "succeeded", op.answer
         assert (guest.fetched, guest.imports) == ([], [(sid, DIR, True)])
@@ -223,8 +224,8 @@ def test_the_guests_refusals_keep_the_runners_codes(
     guest.fail["fetch_files"] = refusal
 
     async def body(r: R10) -> None:
-        await golden_changes(r, *FETCHING)
         sid = await r.session()
+        await golden_changes(r, *FETCHING)
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert (op.state, op.error_code, op.attempt) == ("failed", code, attempt)
         assert guest.imports == []
@@ -240,8 +241,8 @@ def test_a_too_large_archive_is_refused_by_the_guest(
     monkeypatch.setattr(fetch, "MAX_ARCHIVE_BYTES", 100)
 
     async def body(r: R10) -> None:
-        await golden_changes(r, *FETCHING)
         sid = await r.session()
+        await golden_changes(r, *FETCHING)
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert (op.state, op.error_code) == ("failed", "size_exceeded")
         assert not (guest.work(sid) / DIR).exists()
@@ -295,7 +296,7 @@ def test_the_answer_of_the_guest_is_checked() -> None:
         answer(listing=["a", "b"]),
     ]
     for raw in wrong:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="."):
             checkout.answer_of(raw, "sha1")
 
 
