@@ -41,6 +41,7 @@ launcher's identical field types."""
 def kind_of(vm_id: str) -> VmKind:
     """The kind of VM an ID of `VmId` names."""
     return "work" if vm_id.startswith(ID_PREFIX["work"]) else "session"
+
 Key32 = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 """b64u of 32 bytes: an Ed25519 public key or an enrollment code."""
 Signature = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]

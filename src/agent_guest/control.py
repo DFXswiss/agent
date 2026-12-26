@@ -106,6 +106,9 @@ class ControlContext:
     boot_key: bootkey.BootKey
     """The key pair of this start of the process (ADR-538 section 3); its private key stays in this process."""
     guard: AuthGuard = field(default_factory=lambda: AuthGuard(time.monotonic))
+    hub_link: Any = None
+    """The VM's own link to the hub (`agent_guest.hublink.HubLink`, ML-06 second part), made at the first code the
+    runner hands (`control_routes/hub_link.py`); None before."""
     closers: list[Callable[[], None]] = field(default_factory=list)
     closed: bool = False
 

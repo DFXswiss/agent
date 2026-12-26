@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/hub-link.response.json",
+  "title": "guest POST /v1/hub-link response",
+  "description": "ML-06, second part: the code was taken; the sign-in runs beside the answer, and the runner learns its outcome from the hub (GET /v1/device/guest-links?kind=session, enrolled), never from the guest",
+  "$ref": "../common.json#/$defs/empty"
+}

@@ -81,9 +81,7 @@ async def get_links(
     """The state of the device's recent links of `kind`, one per VM (`store.states`); `work` unless the device asks
     for its session VMs (ML-06, second part)."""
     device, now = device_id(principal), context.clock()
-    return await _work(
-        context, lambda connection: store.states(connection, device, now=now, kind=kind), device=device
-    )
+    return await _work(context, lambda connection: store.states(connection, device, now=now, kind=kind), device=device)
 
 
 @router.post("/v1/device/guest-links/end", auth="device", right="device", feature=GUEST_HUB_LINK)
