@@ -83,9 +83,11 @@ async function openClaudeCode(page: Page, timeout?: number): Promise<void> {
   await expect(page).toHaveURL(HOSTED_URL);
 }
 
-/** Sends `text` from the orchestrator's "Claude Code" input and waits until its protocol shows it. */
+/** Sends `text` from the orchestrator's "Claude Code" input and waits until its protocol shows it. The input is named
+ *  by its tab: the conversation of the page before holds one of the same name, stands a moment longer than the address
+ *  that already names the tab, and takes Enter as a new line. */
 async function prompt(page: Page, text: string): Promise<void> {
-  const field = page.getByTestId('chat.composer.prompt');
+  const field = page.getByTestId('terminal.input').getByTestId('chat.composer.prompt');
   await field.fill(text);
   const sent = page.waitForRequest(
     (request) => request.method() === 'POST' && /\/v1\/tasks\/[^/]+\/prompts$/.test(request.url()),
