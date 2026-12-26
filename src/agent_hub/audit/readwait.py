@@ -187,7 +187,7 @@ MEASURING_ROUTES = (
     ("POST", "/v1/device/measuring-jobs/{id}/end"),
 )
 """The routes of the VMs of a measuring run, whose write log rows wait here (ADR-2852; `agent_hub.measuring.routes`,
-migration `20261226190500_audit_wait_measuring`); they write no row of their own."""
+migration `20261226221217_audit_wait_measuring`); they write no row of their own."""
 WORK_START_ROUTES = (
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/run-placements/report"),

@@ -1,4 +1,4 @@
--- 20261226190500_audit_wait_measuring: the write log rows of the VMs of a measuring run wait for their place in the audit chain
+-- 20261226221217_audit_wait_measuring: the write log rows of the VMs of a measuring run wait for their place in the audit chain
 -- requires: 20261226103900_audit_wait_work_start
 -- requires: 20261226190000_measuring_placements
 --
