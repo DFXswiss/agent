@@ -284,6 +284,7 @@ class FakeVms:
         task_id: str | None = None,
         cpus: int | None = None,
         size_named: bool = True,
+        program: str | None = None,
     ) -> VmRow:
         self.bonds.append(bond)
         self.named.append(size_named)
