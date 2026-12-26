@@ -99,6 +99,7 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 - Part: what each situation means (`attention.overview.hint.<situation>`), below the heading of the shown list and beside each situation behind "More situations"
   - Place: the start page, beside each situation behind "More situations" (`MoreTiles` of `web/src/ui/screens/home/Overview.tsx`), and the sub-page `/o/:org/situation?show=<situation>` below its heading (`home.situation.hint`)
   - Source: the same texts through the same component as on the situation view (`TileHint` and `tileHint` of `web/src/ui/screens/home/Overview.tsx`)
+  - Amended 2026-12-26: the meanings are not visible; they stand behind the i symbol beside "More situations" of the sub-page (`overview.more.info`) and beside its heading (`home.situation.info`), and `TileHint` and `home.situation.hint` are gone.
 - Part: the link to the task dashboard in the head of the summary (`home.dashboard`, to `/o/:org/tasks`)
   - Place: the navigation entry "Tasks" (`shell.nav.work`, in the phone's bottom bar `shell.bottom.tasks`), which opens the same page
 - Part: the link to the open tasks by responsible person in the head of the summary (`home.dashboard.people`, to `/o/:org/tasks/all?group=person`, while work management is on)
@@ -178,6 +179,7 @@ So the start page shows the summary of the situation view again (`home.netfree.t
 - the heading "All tasks" (level 2) and the hub's number of every open task over every organization of the user ("n open – across all your organizations and workgroups", `home.netfree.tasks.total`);
 - the first five of the six situations that need a person ("Waiting for an answer", "With a person", "Waiting for the merge", "Needs a decision", "Stuck") as the figures of the building block `Overview` of `web/src/ui/calm/` (`home.netfree.tasks.overview`, `START_TILES`);
 - "Result ready" first, then the other situations ("Paused", "No agent started", "Running") and "Finished today", behind the closed control "More situations" (`home.netfree.tasks.more`, `START_MORE`), each with what it means (`MoreTiles`, `TileHint`).
+  Amended 2026-12-26: what they mean stands behind the one i symbol beside "More situations" of the sub-page (`overview.more.info`), not beside each situation.
 
 So the page opens with six figures (C14): "Net free (DFX Workspace)" and the five situations.
 C14 counts the figures of a summary, the entries of the building block `Overview` (`OVERVIEW_FIGURES`); the open total is the sentence in the line of the heading "All tasks", as on the situation view, which opens with its six figures beside the same sentence, and no figure.

@@ -50,8 +50,30 @@ def verify(context: Any) -> int:
         provider.status()["installation_id"],
         provider.key_fingerprint,
     )
+    _further(provider)
     _head_read(context, provider)
     return 1
+
+
+def _further(provider: Any) -> None:
+    """Verify the further installations the organization named (`DfxAppProvider.verify_further`, ADR-2842) after the
+    provider's own verification passed; their result never changes it. One line per installation: its ID with the
+    account's ID and the number of repositories, or with the code of its failure."""
+    try:
+        found = provider.verify_further()
+    except DfxAppError as error:
+        LOG.warning("dfx_app.further refused code=%s", error.code)
+        return
+    for installation_id, item in found.items():
+        if isinstance(item, str):
+            LOG.warning("dfx_app.further refused installation_id=%d code=%s", installation_id, item)
+        else:
+            LOG.info(
+                "dfx_app.further ok installation_id=%d account_id=%d repositories=%d",
+                installation_id,
+                item.account.id,
+                len(item.repos),
+            )
 
 
 def _head_read(context: Any, provider: Any) -> None:

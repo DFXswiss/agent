@@ -91,6 +91,8 @@
   "org.load-failed": "The organization's subscriptions could not be read: {reason}",
   "org.rotation-due": "The organization's key waits for a rotation because a former holder still has it; logins and checks go on meanwhile. An admin rotates it with the agent tool.",
   "org.rotation-copy": "Copy the rotation command",
+  "org.checks-open": "Signature checks still open: {count}. The next read shows whether one of these subscriptions waits for you.",
+  "org.read-again": "Read again",
   "org.manage": "Subscriptions of the organization",
   "org.search": "Search organizations",
   "org.choose": "Choose an organization",

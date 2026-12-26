@@ -579,7 +579,8 @@ def unjudged(db: Connection, device: UUID, req: Any, now: datetime, *, task_id: 
         with db.transaction():
             task, session = starts._lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
-            if state not in starts.LIVE or task_state == "closed":
+            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
+            if task_state == "closed" or not starts._live(db, device, req, task_id, state):
                 return close(db, key, now)
             return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
     except starts._Judge:

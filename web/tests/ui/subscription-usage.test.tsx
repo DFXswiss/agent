@@ -440,9 +440,7 @@ describe('who used how much: the landing page', () => {
     expect(address(router)).toBe('/subscriptions/usage?period=week');
     fireEvent.click(screen.getByTestId('subusage.period.range'));
     await waitFor(() => expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range&since='));
-    expect(router.state.location.search).toBe(
-      `?period=range&from=${dayOf(NOW - 6 * 86_400_000)}&to=${dayOf(NOW)}`,
-    );
+    expect(router.state.location.search).toBe(`?period=range&from=${dayOf(NOW - 6 * 86_400_000)}&to=${dayOf(NOW)}`);
     expect(screen.getByTestId('subusage.period.range')).toBeChecked();
     const calls = t.client.of(USAGE).length;
     fireEvent.change(screen.getByTestId('subusage.from'), { target: { value: '2025-01-01' } });
