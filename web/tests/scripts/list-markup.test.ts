@@ -660,7 +660,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
-    reason: 'the counter buttons: the nine situations, three statuses and four urgencies (fixed sets)',
+    reason: 'the counter buttons: the ten situations, three statuses and four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': {
     count: 5,

@@ -65,6 +65,7 @@ from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import fleet_store
 from agent_hub.prflow import ready_writer
+from agent_hub.records import outside
 from agent_hub.registry import (
     DECISION_FIELDS,
     JOBS,
@@ -141,6 +142,8 @@ def _configure_registries(config: HubConfig) -> None:
     review_columns.bind(config.features)
     # the hub merges every finished pull request by itself only while `hub_self_merge` is on (KONZEPT E-60)
     selfmerge.bind(config.features)
+    # a resting task names what a pull request outside the core repositories lacks only while the hub keeps those
+    outside.bind(config.features)
     # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
     completion.bind(config.features)
     # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
