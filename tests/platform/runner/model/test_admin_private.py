@@ -23,6 +23,8 @@ from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.relay import book as relay_books
 from agent_runner.relay import families, resolver, tasks
 
+from ..credentials.subscription_kit import without_program_records
+
 OWNER = "01a269d0-0000-7000-8000-000000000006"
 OTHER = "01a269d0-0000-7000-8000-000000000016"
 PRIVATE = "01a269d0-0000-7000-8000-000000000007"
@@ -209,6 +211,7 @@ def _org_records(monkeypatch: pytest.MonkeyPatch, held: dict[str, str]) -> list[
         yield {"id": held[owner]}, LOGIN
 
     monkeypatch.setattr(cache, "opened_header", opened_header)
+    without_program_records(monkeypatch)
     return asked
 
 

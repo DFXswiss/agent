@@ -13,16 +13,27 @@ another account each call, as V48's own test sends it, so the route reads and wr
 `central_images` off and once with it on, in a file of its own each (`test_occupancy_my_login_timing.py` and
 `test_occupancy_my_login_on_timing.py`, `test_occupancy_device_login_timing.py` and
 `test_occupancy_device_login_on_timing.py`): each run builds the whole estate, so one file per run keeps each well
-within a part of the job `timing`. The fixtures are those of `tests/platform/hub/credentials/conftest.py`."""
+within a part of the job `timing`. The fixtures are those of `tests/platform/hub/credentials/conftest.py`.
+
+The decisions of the model access each write leaves for after its answer (`agent_hub.models.pending`: every live
+session of the owner, 23 in these estates) run on the real notification worker, as in production (`real_decisions`),
+not inline in the request as the test hub's default runs them: inline they were measured as part of each call (on
+develop e125d7f about 535 of the 905 statements of an owner's upload, among them 44 task locks, and most of its 112 to
+259 ms). Both workers are drained before each call, outside the measure (as
+`tests/platform/hub/scheduler/test_after_answer_timing.py` does); every statement they run stays held to 100 ms by the
+statement guard (`tests/platform/hub/statement_budget.py`)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
 import pytest
 
-from tests.platform.hub.conftest import HubDatabase
+from agent_hub.notifications import signals as notifications
+from agent_hub.scheduler import signals as scheduler_signals
+from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.credentials.login_timing import PLACED_SEEDED, status
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import _device_put, _request
@@ -68,6 +79,29 @@ def _primary(desk: Desk) -> tuple[str, int]:
     return str(record_id), int(version)
 
 
+def _drained() -> None:
+    """The work the call before left for the workers, done outside the measure (module docstring): the scheduler's
+    placements, then the notification worker's decisions of the model access."""
+    scheduler_signals.wait()
+    notifications.wait()
+
+
+def _measured(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, prepare: Callable[[int], object], call: Callable[[int], object]
+) -> list[float]:
+    """`occupancy_calls.measured` with the decisions on the real notification worker, both workers drained before
+    each call and after the last (module docstring)."""
+
+    def prepared(index: int) -> None:
+        _drained()
+        prepare(index)
+
+    with real_decisions(desk.hub.app.state.hub):
+        found = measured(desk.hub, monkeypatch, prepared, call)
+        _drained()
+    return found
+
+
 def my_login(
     desk: Desk,
     *,
@@ -91,7 +125,7 @@ def my_login(
         status(writer.browser.put(f"/v1/me/credentials/{KIND}", json=body), 200)
         stored[0] += 1
 
-    found = measured(desk.hub, monkeypatch, lambda index: failed(tasks, started, index), upload)
+    found = _measured(desk, monkeypatch, lambda index: failed(tasks, started, index), upload)
     assert attempts(tasks, started) == TRIES
     named = desk.world.rows("SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s", record_id)
     assert named == [(f"{TRIES:064x}",)], named  # the route wrote the naming of the last call's account
@@ -130,7 +164,7 @@ def device_login(
         status(_device_put(desk.client(device), writer, record, stored[0], requests[index]), 200)
         stored[0] += 1
 
-    found = measured(desk.hub, monkeypatch, asked, answered)
+    found = _measured(desk, monkeypatch, asked, answered)
     assert attempts(tasks, started) == TRIES
     central_images.check()
     held("PUT /v1/device/credentials/{owner}/claude_subscription (a failed task continued)", central_images, found)

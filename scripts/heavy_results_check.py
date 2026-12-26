@@ -1,37 +1,33 @@
-"""The heavy results check: has every heavy test passed within the last 72 hours?
+"""The heavy results check: does every heavy test run have a fresh pass?
 
-    python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>] [--list <file>]
+    python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>]
 
 It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-suites.json` and the source of the tests
-(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. Both releases require it
-(ADR-2559): the release gate runs it for `staging` -> `main`, a person starts it for `develop` -> `staging`.
+(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. The release
+`staging` -> `main` requires it (ADR-2559), and the release gate runs it there; for `develop` -> `staging` a person may
+start it, and it holds nothing.
 
 With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
 data: nothing of the commit is run, and a symbolic link in it stays a plain file.
 
-It passes only when every heavy test of the source has a row with the result `pass` and a last run younger than
-`max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A job the
-definition names under `jobs` (a build, a lint, a coverage gate) counts like a test. A test the definition lists under
-`skipped` with a reason passes only without a result, because one that ran is no skip any more, and every report names
-it. The row of a test under `outside`, which no heavy suite runs, may stay without a fresh pass: it counts only when it
-failed, when its result has another form or when the source does not hold its test any more.
+It passes only when every run of the definition has a row with the result `pass` and a start younger than
+`max_age_hours`, when no row is left over and when every heavy test of the source belongs to a run. Anything it cannot
+tell for certain does not pass (`REASONS`). A row with the start 0 stands for a run that never ran, so it does not pass.
+Every report names the tests the definition lists under `skipped`, which no run needs.
 
-The limit holds at the moment of judging, without a reserve: a run is too old once it is `max_age_hours` old.
-`valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever uses a green verdict later
-compares that time with the clock.
+A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, whatever its run says
+(`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
+its result and its end. A time further ahead or one that cannot be read does not pass.
+
+The limit holds at the moment of judging: a run is too old once it is `max_age_hours` old.
+`valid_until` is the time at which the oldest run of a green verdict gets too old or the first ignored row counts
+again. Whoever uses a green verdict later compares that time with the clock.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
-writes the verdict for programs. `--list` writes the tests of the source in the format of the result file, so that
-
-    python3 scripts/last_test_results.py --prune <list>
-
-drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
-since the rows of its tests would be dropped. The two files of an earlier run are deleted first in every case, when they
-are regular files or links to such. An option is refused and its file stays as it is when it names a file the check
-reads or any other file that exists in the repository, and so are both when they name the same file; the file of an
-option that is not refused is deleted all the same. Exit code: 0 passed, 1 not passed, 2 not judged, because the
-definition, the result file, a test file or the commit cannot be read or has another form, an option was refused or one
-of the two files was not written.
+writes the verdict for programs. The file of an earlier run is deleted first, when it is a regular file or a link to
+one. The option is refused and its file stays as it is when it names a file the check reads or any other file that
+exists in the repository. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition, the result file, a
+test file or the commit cannot be read or has another form, the option was refused or its file was not written.
 """
 
 from __future__ import annotations
@@ -45,7 +41,8 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+import time
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -57,32 +54,10 @@ SCHEMA = "heavy-results-check/v1"
 MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 NAMED = 20
-"""How many tests of a reason the reports name."""
+"""How many runs or tests of a reason the reports name."""
 COMMIT = re.compile(r"[0-9a-f]{40}")
 GIT_SECONDS = 40
-"""How long one call of Git may take: the release gate has a minute for everything."""
-
-RUN = (
-    "run its suite on develop, for a row `job::` by the workflow `heavy-results`, "
-    "and enter the reports with `scripts/last_test_results.py`"
-)
-PRUNE = "write the tests with `--list <file>`, then run `scripts/last_test_results.py --prune <file>`"
-REASONS = {
-    "failed": ("failed", f"fix it, then {RUN}"),
-    "too_old": ("too old", RUN),
-    "no_result": ("without a result", f"it was skipped or cut short: {RUN} where it does not skip"),
-    "never_ran": ("never ran", RUN),
-    "no_row": ("not in the file", RUN),
-    "future": ("run in the future", f"the clock of the test machine was wrong: {RUN}"),
-    "unreadable": ("unreadable", f"the time or the result of the row has another form: {RUN}"),
-    "no_test": ("rows without a test", PRUNE),
-    "unclaimed": ("in no suite", "name its path in `tests/platform/heavy-suites.json`"),
-    "source": ("files not readable", "write the tests of the file in a form `scripts/heavy_tests.py` follows"),
-    "skip_ran": ("listed skips with a pass", "remove the entry from `tests/platform/heavy-suites.json`: the test runs"),
-    "no_skip": ("listed skips without a test", "remove the entry from `tests/platform/heavy-suites.json`"),
-    "empty_suite": ("suites without a test", "correct its paths in `tests/platform/heavy-suites.json`"),
-}
-"""Why the check does not pass, in the order of the message: the words of the message and what to do."""
+"""How long all calls of Git for one commit may take together."""
 
 
 def beside(name: str) -> ModuleType:
@@ -99,18 +74,38 @@ results = beside("last_test_results")
 heavy = results.heavy_tests
 TIME: str = results.TIME
 
+RUN = "start it (`python3 scripts/heavy_tests.py <run>`) and enter its reports with `scripts/last_test_results.py`"
+ROWS = "run `python3 scripts/last_test_results.py`, which writes one row per run of the definition"
+REASONS = {
+    "failed": ("failed", f"fix it, then {RUN}"),
+    "too_old": ("too old", RUN),
+    "never_ran": ("never ran", RUN),
+    "no_row": ("not in the file", ROWS),
+    "future": ("run in the future", f"the clock of the test machine was wrong: {RUN}"),
+    "unreadable": ("unreadable", f"the time or the result of the row has another form: {RUN}"),
+    "no_run": ("rows without a run", ROWS),
+    "unclaimed": ("tests in no run", "name their path in a run of `tests/platform/heavy-suites.json`"),
+    "source": ("files not readable", "write the tests of the file in a form `scripts/heavy_tests.py` follows"),
+    "no_skip": ("listed skips without a test", "remove the entry from `tests/platform/heavy-suites.json`"),
+    "empty_run": ("runs without a test", "correct their paths in `tests/platform/heavy-suites.json`"),
+    **results.times.IGNORE_REASONS,
+}
+"""Why the check does not pass, in the order of the message: the words of the message and what to do."""
+
 
 class Verdict(NamedTuple):
     now: datetime
     problems: dict[str, list[str]]
-    """The tests, rows, files or suites of each reason of `REASONS` that holds, sorted."""
-    heavy: dict[str, int]
-    """The number of judged heavy tests and jobs of each suite, so without the listed skips."""
+    """The runs, rows, files or tests of each reason of `REASONS` that holds, sorted."""
+    runs: int
+    """The number of runs of the definition."""
     to_run: list[str]
-    """The suites whose tests need a run, in the order of the definition."""
+    """The runs that need a run, in the order of the definition."""
     valid_until: datetime | None
     skipped: dict[str, str]
     max_age_hours: int
+    ignored: dict[str, tuple[str, datetime]]
+    """The ignored runs in the order of the definition, each with its result and the time it counts again."""
 
     @property
     def passed(self) -> bool:
@@ -118,34 +113,17 @@ class Verdict(NamedTuple):
 
 
 def reason_of(run: Any, now: datetime, max_age: timedelta) -> str | None:
-    """Why the row of a heavy test does not pass, None when it does."""
+    """Why the row of a run does not pass, None when it does."""
     if run.result == "fail":
         return "failed"
-    if run == results.NEVER:
+    if results.times.bare(run) == results.EMPTY:
         return "never_ran"
     last = time_of(run.last_run)
-    if last is None or run.result not in ("pass", ""):
+    if last is None or run.result != "pass":
         return "unreadable"
     if last > now:
         return "future"
-    if run.result == "":
-        return "no_result"
     return "too_old" if last + max_age <= now else None
-
-
-def reason_of_skip(run: Any) -> str | None:
-    """Why the row of a listed skip does not pass: it has a result."""
-    if run.result == "":
-        return None
-    return {"fail": "failed", "pass": "skip_ran"}.get(run.result, "unreadable")
-
-
-def reason_of_leftover(suite: str | None, run: Any, stands: bool) -> str | None:
-    """Why a row without a test of a suite does not pass, None when it may stay. `stands`: its test is one under
-    `outside` the source still holds."""
-    if stands:
-        return {"fail": "failed", "pass": None, "": None}.get(run.result, "unreadable")
-    return {None: "unclaimed", heavy.LIGHT: None}.get(suite, "no_test")
 
 
 def time_of(text: str) -> datetime | None:
@@ -155,102 +133,62 @@ def time_of(text: str) -> datetime | None:
         return None
 
 
-def rows_by_test(rows: Sequence[str], inventory: Any) -> tuple[dict[str, list[str]], list[str]]:
-    """The rows of every test of the source, and the rows no test has."""
-    exact = {test.name for test in inventory.tests if test.pattern is None}
-    held = set(rows)
-    owned = {name: [name] if name in held else [] for name in exact}
-    by_file: dict[str, list[Any]] = {}
-    for test in (test for test in inventory.tests if test.pattern is not None):
-        owned[test.name] = []
-        by_file.setdefault(heavy.file_of(test.name), []).append(test)
-    left = []
-    for row in rows:
-        if row in exact:
-            continue
-        candidates = by_file.get(heavy.file_of(row), ())
-        fitting = [test for test in candidates if row != test.stand_in and test.pattern.fullmatch(row)]
-        for test in fitting:
-            owned[test.name].append(row)
-        if not fitting:
-            left.append(row)
-    return owned, left
-
-
-def standing_outside(left: Sequence[str], definition: Any, inventory: Any) -> set[str]:
-    """The rows under `outside` whose test the source still holds."""
-    rows = [row for row in left if definition.suite_of(row) == heavy.OUTSIDE]
-    standing: set[str] = heavy.standing(inventory.root, definition, rows)
-    return standing
-
-
 def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetime) -> Verdict:
     """The verdict over the rows of the result file, at the time `now`."""
     problems: dict[str, set[str]] = {reason: set() for reason in REASONS}
-    counts = {suite.name: 0 for suite in definition.suites}
-    tested: set[str] = set()
-    to_run: set[str] = set()
-    last_runs: list[datetime] = []
+    names = [run.name for run in definition.runs]
     max_age = timedelta(hours=definition.max_age_hours)
-    owned, left = rows_by_test(list(rows), inventory)
-    for name, own in owned.items():
-        suite = definition.suite_of(name)
-        if suite in (None, heavy.OUTSIDE):
-            problems["unclaimed"].add(name)
-        elif suite != heavy.LIGHT:
-            listed = name in definition.skipped
-            if listed:
-                for row in own:
-                    if reason := reason_of_skip(rows[row]):
-                        problems[reason].add(row)
-                continue
-            counts[suite] += 1
-            if not name.startswith(heavy.JOB):
-                tested.add(suite)
-            for row in own or [name]:
-                reason = reason_of(rows[row], now, max_age) if own else "no_row"
-                if reason:
-                    problems[reason].add(row)
-                    to_run.add(suite)
-                elif last := time_of(rows[row].last_run):
-                    last_runs.append(last)
-    standing = standing_outside(left, definition, inventory)
-    for row in left:
-        if reason := reason_of_leftover(definition.suite_of(row), rows[row], row in standing):
-            problems[reason].add(row)
+    to_run: list[str] = []
+    ends: list[datetime] = []
+    ignored: dict[str, tuple[str, datetime]] = {}
+    for name in names:
+        reason = reason_of(rows[name], now, max_age) if name in rows else "no_row"
+        until, wrong = results.times.ignored(rows[name].ignored_until, now) if name in rows else (None, "")
+        if wrong:
+            problems[wrong].add(name)
+        if until:
+            ignored[name] = (REASONS[reason][0] if reason else "passed", until)
+            ends.append(until)
+        elif reason:
+            problems[reason].add(name)
+            to_run.append(name)
+        elif last := time_of(rows[name].last_run):
+            ends.append(last + max_age)
+    problems["no_run"].update(rows.keys() - names)
+    tests = {test.name for test in inventory.tests}
+    claims = {test: definition.run_of(test) for test in tests}
+    problems["unclaimed"].update(test for test, run in claims.items() if run in (None, heavy.OUTSIDE))
     problems["source"].update(inventory.unreadable)
-    problems["no_skip"].update(definition.skipped.keys() - owned.keys())
-    problems["empty_suite"].update(counts.keys() - tested)
-    found = {reason: sorted(names) for reason, names in problems.items() if names}
+    problems["no_skip"].update(definition.skipped.keys() - tests)
+    problems["empty_run"].update(set(names) - {run for test, run in claims.items() if test not in definition.skipped})
+    found = {reason: sorted(texts) for reason, texts in problems.items() if texts}
     return Verdict(
         now=now,
         problems=found,
-        heavy=counts,
-        to_run=[suite.name for suite in definition.suites if suite.name in to_run],
-        valid_until=None if found else min(last_runs) + max_age,
+        runs=len(names),
+        to_run=to_run,
+        valid_until=None if found else min(ends),
         skipped=dict(definition.skipped),
         max_age_hours=definition.max_age_hours,
+        ignored=ignored,
     )
 
 
-def short(name: str) -> str:
-    """The last part of a test's name."""
-    return re.split(r"::| > ", name)[-1]
-
-
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, then as many tests as fit."""
+    """The verdict in one line of at most `MESSAGE` characters: the counts, then as many names as fit."""
+    ignored = f"{len(verdict.ignored)} ignored"
     if verdict.passed:
-        total = sum(verdict.heavy.values())
+        count = f"{verdict.runs - len(verdict.ignored)} of" if verdict.ignored else "All"
         return (
-            f"All {total} heavy tests passed within {verdict.max_age_hours} h; valid until {verdict.valid_until:{TIME}}"
+            f"{count} {verdict.runs} heavy test runs passed within {verdict.max_age_hours} h, {ignored}; "
+            f"valid until {verdict.valid_until:{TIME}}"
         )
     counts = [f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items()]
-    text = "Heavy tests: " + ", ".join(counts)
+    text = f"Heavy test runs: {ignored}, " + ", ".join(counts)
     if len(text) > MESSAGE:
-        text = f"Heavy tests: {sum(map(len, verdict.problems.values()))} problems, {counts[0]}"
+        text = f"Heavy test runs: {ignored}, {sum(map(len, verdict.problems.values()))} problems, {counts[0]}"
     mark = ": "
-    for name in (short(name) for names in verdict.problems.values() for name in names):
+    for name in (name for names in verdict.problems.values() for name in names):
         if len(text) + len(mark) + len(name) > MESSAGE:
             break
         text += mark + name
@@ -259,11 +197,11 @@ def message(verdict: Verdict) -> str:
 
 
 def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
-    """The verdict for a person, in Markdown: what is wrong, which tests, and what to do."""
+    """The verdict for a person, in Markdown: what is wrong, with which runs, and what to do."""
     lines = [
         f"# Heavy results check: {'passed' if verdict.passed else 'not passed'}",
         "",
-        f"Judged at {verdict.now:{TIME}}: every heavy test needs a pass younger than {verdict.max_age_hours} hours.",
+        f"Judged at {verdict.now:{TIME}}: every run needs a pass younger than {verdict.max_age_hours} hours.",
     ]
     if verdict.valid_until:
         lines.append(f"The verdict is valid until {verdict.valid_until:{TIME}}.")
@@ -275,13 +213,11 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
             lines.append(f"- `{name}`{why}")
         if len(names) > NAMED:
             lines.append(f"- and {len(names) - NAMED} more")
-    if verdict.to_run:
-        lines += ["", "## Suites to run", ""]
-        for suite in definition.suites:
-            if suite.name in verdict.to_run:
-                with_it = f", also part of `{suite.called_by}`" if suite.called_by else ""
-                lines.append(f"- `{suite.name}` (`{suite.workflow}`{with_it})")
-    lines += ["", f"## {len(verdict.skipped)} listed skips, no result expected", ""]
+    lines += ["", f"## {len(verdict.ignored)} ignored", ""]
+    lines += [
+        f"- `{name}`: {result}, ignored until {until:{TIME}}" for name, (result, until) in verdict.ignored.items()
+    ]
+    lines += ["", f"## {len(verdict.skipped)} tests listed as skipped, no result expected", ""]
     lines += [f"- `{name}`: {reason}" for name, reason in verdict.skipped.items()]
     lines += ["", "## Tests no heavy suite runs, no pass needed", ""]
     lines += [f"- `{path}`: {reason}" for path, reason in definition.outside.items()]
@@ -296,7 +232,7 @@ def document(verdict: Verdict) -> dict[str, Any]:
         "message": message(verdict),
         "now": f"{verdict.now:{TIME}}",
         "valid_until": f"{verdict.valid_until:{TIME}}" if verdict.valid_until else None,
-        "heavy_tests": verdict.heavy,
+        "runs": verdict.runs,
         "reasons": {
             reason: {
                 "count": len(names),
@@ -306,32 +242,25 @@ def document(verdict: Verdict) -> dict[str, Any]:
             }
             for reason, names in verdict.problems.items()
         },
-        "suites_to_run": verdict.to_run,
+        "to_run": verdict.to_run,
+        "ignored": {
+            name: {"result": result, "until": f"{until:{TIME}}"} for name, (result, until) in verdict.ignored.items()
+        },
         "skipped": verdict.skipped,
     }
-
-
-def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[str, Any]:
-    """The tests of the source as rows without a run: `last_test_results.py --prune` keeps exactly these. The rows of a
-    computed title stay as they are; so does a light row, because the source of the light Go tests is not read, and one
-    under `outside` whose test still exists."""
-    owned, left = rows_by_test(list(rows), inventory)
-    names = {test.name for test in inventory.tests if test.pattern is None}
-    names.update(row for own in owned.values() for row in own)
-    names.update(row for row in left if definition.suite_of(row) == heavy.LIGHT)
-    names |= standing_outside(left, definition, inventory)
-    return dict.fromkeys(names, results.NEVER)
 
 
 def fetched(commit: str, url: str, into: Path) -> Path:
     """The files the check reads, of the commit `commit` of the repository `url`, in the empty directory `into`."""
     if not COMMIT.fullmatch(commit):
         raise ValueError("the commit is no full lower-case SHA")
+    deadline = time.monotonic() + GIT_SECONDS
 
     def git(*args: str) -> None:
         command = ["git", "-C", str(into), *args]
         quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        subprocess.run(command, check=True, capture_output=True, timeout=GIT_SECONDS, env=quiet)
+        left = deadline - time.monotonic()
+        subprocess.run(command, check=True, capture_output=True, timeout=left, env=quiet)
 
     results_file = results.RESULTS.relative_to(results.ROOT).as_posix()
     try:
@@ -349,70 +278,58 @@ def fetched(commit: str, url: str, into: Path) -> Path:
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check that every heavy test passed within the last 72 hours.")
+    parser = argparse.ArgumentParser(description="Check that every heavy test run has a fresh pass.")
     parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
     parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
-    parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as empty:
         return run(args, root, Path(empty), now)
 
 
 def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None) -> int:
-    """The check itself. `empty` takes the files of `--commit`; the files of the options are held against the
+    """The check itself. `empty` takes the files of `--commit`; the file of `--json` is held against the
     repository `root`, whatever commit is judged."""
-    targets = {option: target for option, target in (("--json", args.json), ("--list", args.list)) if target}
-    refused = refusals(targets, root, root / results.RESULTS.relative_to(results.ROOT))
+    refused = refusal(args.json, root, root / results.RESULTS.relative_to(results.ROOT)) if args.json else ""
     try:
-        clear(target for option, target in targets.items() if option not in refused)
         if refused:
-            raise results.ReportError(next(iter(refused.values())))
+            raise results.ReportError(refused)
+        if args.json:
+            clear(args.json)
         if args.commit is not None:
             root = fetched(args.commit, args.url, empty)
         definition = heavy.load(root)
         # the bytes: reading as text would turn other line ends into the ones of the script
         text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
         rows = results.table(text)
-        if results.text_of(rows) != text:
-            why = "a row twice, the order or the line ends"
+        if results.text_of(rows, results.apart(text)) != results.completed(text):
+            why = "a row twice, the order, the blank lines or the line ends"
             raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
         inventory = heavy.tests_of(root, definition)
         verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
-        if args.list and not inventory.unreadable:
-            args.list.write_text(results.text_of(current(rows, definition, inventory)), encoding="utf-8")
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, TypeError, csv.Error) as error:
         # the directory of a commit is a random name that says nothing
-        return not_judged(str(error).replace(f"{empty}/", ""), None if "--json" in refused else args.json)
+        return not_judged(str(error).replace(f"{empty}/", ""), None if refused else args.json)
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
-    if args.list and inventory.unreadable:
-        print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
-        return 2
     return 0 if verdict.passed else 1
 
 
-def refusals(targets: Mapping[str, Path], root: Path, held: Path) -> dict[str, str]:
-    """Why an option is refused, by its name. `targets` are the files the options name, `held` is the result file."""
-    if len({os.path.realpath(target) for target in targets.values()}) < len(targets):
-        return dict.fromkeys(targets, f"--json and --list name the same file: {targets['--json']}")
-    read = {os.path.realpath(path) for path in files_read(root)} if targets else set()
+def refusal(target: Path, root: Path, held: Path) -> str:
+    """Why the file `target` of `--json` is refused, empty when it is not. `held` is the result file."""
+    read = {os.path.realpath(path) for path in files_read(root)}
     top = os.path.realpath(root)
-    found: dict[str, str] = {}
-    for option, target in targets.items():
-        # a link counts as itself and as the file it leads to
-        places = {os.path.realpath(target), os.path.join(os.path.realpath(target.parent), target.name)}
-        what = ""
-        if os.path.realpath(held) in places:
-            what = "the result file itself"
-        elif places & read:
-            what = "a file the check reads"
-        elif any(Path(place).is_relative_to(top) and os.path.lexists(place) for place in places if not isdir(place)):
-            what = "a file of the repository"
-        if what:
-            found[option] = f"--json and --list never write {what}: {target}"
-    return found
+    # a link counts as itself and as the file it leads to
+    places = {os.path.realpath(target), os.path.join(os.path.realpath(target.parent), target.name)}
+    what = ""
+    if os.path.realpath(held) in places:
+        what = "the result file itself"
+    elif places & read:
+        what = "a file the check reads"
+    elif any(Path(place).is_relative_to(top) and os.path.lexists(place) for place in places if not isdir(place)):
+        what = "a file of the repository"
+    return f"--json never writes {what}: {target}" if what else ""
 
 
 def isdir(place: str) -> bool:
@@ -430,21 +347,14 @@ def files_read(root: Path) -> list[Path]:
         return found  # `run` says why
 
 
-def clear(targets: Iterable[Path]) -> None:
-    """Deletes the files of an earlier run: its verdict must not stay, and its list would drop rows. Anything but a
-    regular file or a link to one stays, and so does an open file of a process, such as `/dev/stdout`."""
-    refused: OSError | None = None
-    for target in targets:
-        try:
-            opened = os.path.realpath(target.parent).startswith("/proc/") or (
-                target.is_symlink() and os.readlink(target).startswith("/proc/")
-            )
-            if target.is_file() and not opened:
-                target.unlink()
-        except OSError as error:
-            refused = error
-    if refused:
-        raise refused
+def clear(target: Path) -> None:
+    """Deletes the file of an earlier run, whose verdict must not stay. Anything but a regular file or a link to one
+    stays, and so does an open file of a process, such as `/dev/stdout`."""
+    opened = os.path.realpath(target.parent).startswith("/proc/") or (
+        target.is_symlink() and os.readlink(target).startswith("/proc/")
+    )
+    if target.is_file() and not opened:
+        target.unlink()
 
 
 def not_judged(why: str, target: Path | None) -> int:

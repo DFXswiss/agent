@@ -1,5 +1,5 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 8, shared, duplicates}`. `api` tells the runner that this hub accepts
+`<area>/device_state.py:SECTION`): `{api: 9, shared, duplicates}`. `api` tells the runner that this hub accepts
 `quota.subscription_id` and the subscription endpoints of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
 hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access of every session
@@ -7,8 +7,11 @@ hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub d
 `access_observation` and `access_refused` and `child_model` of a registration), and that it accepts the renewal of the
 second agent program's subscription login without a request (7, the owner decision of 2026-12-14: `PUT
 /v1/device/credentials/{owner}/openai_subscription` with `renewal: true`, `agent_hub.credentials.renewal`), so a runner
-renews such a login only towards such a hub, and that it accepts `quota.family` (8, the readings of that login's quota)
-- both only while the feature `multi_agent` is on, else the hub announces 6 (`api_of`);
+renews such a login only towards such a hub, and that it accepts `quota.family` (8, the readings of that login's quota),
+and that it lists an organization's subscriptions of the second agent program by their ID, takes the renewal of a
+further one by its ID and keeps what each needs (9, ADR-1882 as amended on 2026-12-24: `kind` of `GET
+/v1/device/subscriptions`, `agent_hub.subscriptions.need`), so a runner asks for them only at such a hub
+- the three only while the feature `multi_agent` is on, else the hub announces 6 (`api_of`);
 `shared` lists the further subscriptions this device may be asked to use, by the one rule of the list
 (`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is assigned in that their
 owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role
@@ -35,7 +38,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.credentials.eligibility import eligible_users
 from agent_hub.device import row as device_row
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
@@ -43,14 +46,15 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.store import shared_for
 
-API = 8
-"""8: the hub accepts `quota.family`, the readings of the second program's own subscription login
-(`agent_hub.usage.outbox`), so a runner reads that login's quota only towards such a hub."""
+API = 9
+"""9: the hub serves an organization's subscriptions of the second program to its devices by record ID - the list with
+`kind`, each record, its renewal and its need of a login (`agent_hub.subscriptions.routes`, ADR-1882) -, so a runner
+lists, renews and reports them by ID only towards such a hub (`agent_runner.credentials.program_records.API`)."""
 FIRST_PROGRAM_API = 6
-"""`api` while the feature `multi_agent` is off (`api_of`): the renewal of the second program's login (7) and the
-readings of its quota (8) belong to it (condition 3 of the owner decision of 2026-12-14), so such a hub announces the
-level before them and a runner neither renews such a login nor reads its quota towards it; everything of 1 to 6
-stays."""
+"""`api` while the feature `multi_agent` is off (`api_of`): the renewal of the second program's login (7), the
+readings of its quota (8) and an organization's records by ID (9) belong to it (condition 3 of the owner decision of
+2026-12-14), so such a hub announces the level before them and a runner neither renews such a login nor reads its quota
+towards it; everything of 1 to 6 stays."""
 
 
 def api_of(switches: Switches) -> int:
@@ -66,14 +70,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     platform = None
     if row is not None and row.kind == "platform":
         platform = platform_state(request.connection, request.config.platform_root_key)
-    duplicates = [
-        str(owner)
-        for owner in duplicate_owners(request.connection)
-        if is_eligible(request.connection, request.device_id, owner)
-    ]
+    # the users of the device in the request's one read of them, not one read per duplicate of the whole hub (ADR-1191)
+    found = duplicate_owners(request.connection)
+    eligible = eligible_users(request.connection, request.device_id) if found else set()
+    duplicates = [str(owner) for owner in found if owner in eligible]
     section: dict[str, Any] = {
         "api": api_of(request.config.features),
-        "shared": shared_for(request.connection, request.device_id, orgs, platform),
+        "shared": shared_for(request.connection, request.device_id, orgs, platform, jit_off=True),
         "duplicates": duplicates,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):

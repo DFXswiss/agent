@@ -313,10 +313,32 @@ def _fetched(desk: Desk, connection: psycopg.Connection[Any], executor: Actor) -
     return build
 
 
+def _listing(monkeypatch: pytest.MonkeyPatch, found: list[Candidate]) -> list[tuple[bool, bool, Any]]:
+    """`found` (read at each call, so a test may change it in place) as the answer of `load.candidates`, by a stub of
+    its signature: `run`, `reserved_now` and `reads` keyword only, as `store.ranked_device` passes `run` and `reads`
+    since #2231; the keywords of each call, in order."""
+    asked: list[tuple[bool, bool, Any]] = []
+
+    def candidates(
+        connection: Any,
+        wg_id: UUID | str,
+        now: datetime,
+        online_seconds: int,
+        *,
+        run: bool = False,
+        reserved_now: bool = True,
+        reads: Any = None,
+    ) -> list[Candidate]:
+        asked.append((run, reserved_now, reads))
+        return found
+
+    monkeypatch.setattr(load, "candidates", candidates)
+    return asked
+
+
 def _room(monkeypatch: pytest.MonkeyPatch, runner: Actor) -> None:
     room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
-    found = [Candidate(device_id=runner.id, online=True, capacity=room)]
-    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=room)])
 
 
 def _last_audit(connection: psycopg.Connection[Any]) -> Any:
@@ -438,7 +460,7 @@ def test_the_steps_the_placement_and_the_reports(
         Candidate(device_id=executor.id, online=True, capacity=room),  # no ci.central_build: never placed on
         Candidate(device_id=runner.id, online=True, capacity=replace(room, vm_memory_budget_mib=4096)),  # no room
     ]
-    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    _listing(monkeypatch, found)
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
@@ -547,7 +569,7 @@ def test_the_steps_the_placement_and_the_reports(
 def test_no_device_with_room_keeps_the_build_placing(
     desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: [])
+    _listing(monkeypatch, [])
     with records(executor, *BOTH) as connection:
         view = store.RuleView(item())
         assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) is None  # no task
@@ -572,11 +594,14 @@ def test_the_device_with_the_lowest_load_is_chosen(
         Candidate(device_id=second.id, online=True, capacity=room, refused=True),
         Candidate(device_id=second.id, online=True, capacity=replace(room, vm_slots_free=0)),
     ]
-    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    asked = _listing(monkeypatch, found)
     with desk.hub.pool.connection() as connection:
         _fixed_task(connection)
         assert store.device_for(connection, store.RuleView(item()), desk.hub.clock(), ONLINE_SECONDS) == second.id
         connection.rollback()
+    # a central build is judged as a session is (`run` false) and reads its reservations in `load.refreshed` itself
+    # (`reads` none): only the images' placement (`sized`) passes both (#2231)
+    assert asked == [(False, True, None)]
 
 
 def test_with_a_free_figure_on_every_build_device_the_freer_one_is_chosen_not_the_lower_score(
@@ -594,7 +619,7 @@ def test_with_a_free_figure_on_every_build_device_the_freer_one_is_chosen_not_th
     freer = Candidate(device_id=runner.id, online=True, capacity=room, load=busy, free_milli=900)
     bound = Candidate(device_id=second.id, online=True, capacity=room, load=idle, free_milli=100)
     found: list[Candidate] = []
-    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    _listing(monkeypatch, found)
     with desk.hub.pool.connection() as connection:
         _fixed_task(connection)
         view = store.RuleView(item())
@@ -654,7 +679,7 @@ def _targets(monkeypatch: pytest.MonkeyPatch, *devices: Actor, unpaid: frozenset
     found = [
         Candidate(device_id=device.id, online=True, capacity=room, unpaid=device.id in unpaid) for device in devices
     ]
-    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    _listing(monkeypatch, found)
 
 
 def _second(desk: Desk) -> Actor:
@@ -928,11 +953,7 @@ def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
     other = "01a27e33-0000-7000-8000-0000000000e9"
     wired.append({**item(rule_id=other, label="api-stg"), "rule": {**RULE, "image": "example-org/web"}})
     room = Capacity(vm_memory_budget_mib=10240, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=4)
-    monkeypatch.setattr(
-        load,
-        "candidates",
-        lambda connection, wg, now, seconds: [Candidate(device_id=runner.id, online=True, capacity=room)],
-    )
+    _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=room)])
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
         _decide(desk, connection, {RULE_ID: store.Read(HEAD), other: store.Read(NEWER)})
@@ -1038,7 +1059,7 @@ def test_a_report_of_a_build_the_pass_changes_runs_while_the_pass_is_open(
     lock and claims a build only at its end, so a report of a build the pass changes - here a device that went offline
     reports its build `built` while the pass already decided it `lost` - runs while the pass is open and never waits for
     it; the pass then keeps none of that build's rows, and its next pass decides from the report's row."""
-    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: [])
+    _listing(monkeypatch, [])
     lost: Actor = desk.fleet.platform_device()[0]  # never online: its build is lost at every pass
     build = "01a27e33-0000-7000-8000-00000000b00b"
     with migrated_db.admin(autocommit=False) as connection:  # committed: the report's own transaction reads it

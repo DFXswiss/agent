@@ -712,8 +712,8 @@
       ],
       "steps": [],
       "lost": 1,
-      "flow": "unclear",
-      "why": null
+      "flow": "stuck",
+      "why": "no new step for 4 hours"
     },
     {
       "name": "a line that begins like a record and is none",
@@ -1048,12 +1048,75 @@
     {
       "name": "a refusal before storage",
       "lines": [
-        "rejected $ID agent-core/agent-hub pull 1 head x: 1 of 2 keys"
+        "rejected $ID agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
       ],
       "steps": [],
       "lost": 0,
       "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
+    },
+    {
+      "name": "a release waits for signatures",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 1 of 2 keys [ops=SHA256:x] (no other signature)"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "waiting",
+      "why": "agent-core/agent-hub pull 1 head x: 1 of 2 keys [ops=SHA256:x] (no other signature)"
+    },
+    {
+      "name": "a release waits for signatures without their list",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 0 of 1 keys"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "waiting",
+      "why": "agent-core/agent-hub pull 1 head x: 0 of 1 keys"
+    },
+    {
+      "name": "a release waits for its merge",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: approved, waiting for the merge of pull 1 into main"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "waiting",
+      "why": "agent-core/agent-hub pull 1 head x: approved, waiting for the merge of pull 1 into main"
+    },
+    {
+      "name": "a release waits in an old report",
+      "head": {
+        "time": "2026-12-19T04:59:59Z"
+      },
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 1 of 2 keys"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "stale",
       "why": "agent-core/agent-hub pull 1 head x: 1 of 2 keys"
+    },
+    {
+      "name": "a refusal that only names keys",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: certificate keys do not count"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: certificate keys do not count"
+    },
+    {
+      "name": "a refusal that goes on after the words of a wait",
+      "lines": [
+        "rejected $ID agent-core/agent-hub pull 1 head x: 1 of 2 keys x"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: 1 of 2 keys x"
     },
     {
       "name": "a refusal without a reason",
@@ -1066,7 +1129,7 @@
       "why": null
     },
     {
-      "name": "a refusal beside the steps of another release",
+      "name": "a release waits for the end of another rollout",
       "lines": [
         {
           "request": "$OTHER"
@@ -1075,8 +1138,21 @@
       ],
       "steps": [],
       "lost": 0,
-      "flow": "rejected",
+      "flow": "waiting",
       "why": "agent-core/agent-hub pull 1 head x: the rollout of request $OTHER still runs"
+    },
+    {
+      "name": "a refusal beside the steps of another release",
+      "lines": [
+        {
+          "request": "$OTHER"
+        },
+        "rejected $ID agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
+      ],
+      "steps": [],
+      "lost": 0,
+      "flow": "rejected",
+      "why": "agent-core/agent-hub pull 1 head x: deployed commit x is not base y"
     },
     {
       "name": "a release that ran once",
@@ -1118,6 +1194,68 @@
       "lost": 0,
       "flow": "begun",
       "why": "the steps are not there yet"
+    },
+    {
+      "name": "no new step for four hours",
+      "lines": [
+        "running $ID no new step since 2026-12-19T05:20:00Z",
+        "{\"unreadable\":true}",
+        {
+          "n": 1
+        },
+        {
+          "n": 2,
+          "step": "hub",
+          "state": "running",
+          "ended": null
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "stuck",
+      "why": "no new step since 2026-12-19T05:20:00Z"
+    },
+    {
+      "name": "a stop beside the reason of a rollout that hangs",
+      "lines": [
+        "running $ID no new step since 2026-12-19T05:20:00Z",
+        "{\"unreadable\":true}",
+        {
+          "n": 1,
+          "step": "done",
+          "state": "failed",
+          "cause": "x"
+        }
+      ],
+      "steps": [
+        [
+          1,
+          true
+        ]
+      ],
+      "lost": 1,
+      "flow": "stopped",
+      "why": null
+    },
+    {
+      "name": "a mark without a reason",
+      "lines": [
+        "running $ID",
+        "{\"unreadable\":true}"
+      ],
+      "steps": [],
+      "lost": 1,
+      "flow": "unclear",
+      "why": null
     },
     {
       "name": "records decide before result lines",

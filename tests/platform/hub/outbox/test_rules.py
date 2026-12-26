@@ -16,7 +16,7 @@ from agent_hub.audit.chain import AuditRowInvalid
 from agent_hub.auth.fields import Strict
 from agent_hub.billing.prices import PriceListInvalid
 from agent_hub.errors import HubError
-from agent_hub.events.store import append_events
+from agent_hub.events.store import append_events, check_events
 from agent_hub.outbox import bodies
 from agent_hub.outbox.bodies import RawItem
 from agent_hub.outbox.pacing import BURST, MIN_INTERVAL_SECONDS
@@ -243,7 +243,7 @@ def test_a_server_side_refusal_fails_the_whole_push(outbox: Outbox, monkeypatch:
         raise HubError("unavailable")
 
     with monkeypatch.context() as patch:
-        patch.setattr("agent_hub.outbox.process.append_events", unavailable)
+        patch.setattr("agent_hub.outbox.process.check_events", unavailable)
         assert _error(outbox.push(outbox.usage(1, session), outbox.output(2, session)))[0] == 503
     assert outbox.position() == 0
     # in the one-by-one pass as well (the first call refused for content, the second fails on the server side)
@@ -256,6 +256,7 @@ def test_a_server_side_refusal_fails_the_whole_push(outbox: Outbox, monkeypatch:
         raise HubError("unavailable")
 
     with monkeypatch.context() as patch:
+        patch.setattr("agent_hub.outbox.process.check_events", flaky)
         patch.setattr("agent_hub.outbox.process.append_events", flaky)
         assert _error(outbox.push(outbox.output(1, session)))[0] == 503
     # a handler's server-side refusal
@@ -359,8 +360,14 @@ def test_a_content_refusal_of_the_item_is_a_poison_item(
             raise refusal
         return append_events(*args, **kwargs)
 
+    def checked(*args: Any, **kwargs: Any) -> Any:
+        if 4 in kwargs["origin_seqs"]:
+            raise refusal
+        return check_events(*args, **kwargs)
+
     with monkeypatch.context() as patch:
         patch.setattr("agent_hub.outbox.process.append_events", picky)
+        patch.setattr("agent_hub.outbox.process.check_events", checked)
         assert outbox.statuses(outbox.output(3, session), outbox.output(4, session), outbox.output(5, session)) == [
             (3, "ok", None),
             (4, "rejected", "request_invalid"),
@@ -390,7 +397,7 @@ def test_a_value_error_of_the_hubs_own_state_fails_the_push_and_writes_nothing(
         patch.setattr("agent_hub.usage.outbox.session_facts", broken)
         assert _error(outbox.push(outbox.usage(1, session), outbox.usage(2, session)))[0] >= 500
     with monkeypatch.context() as patch:  # the event phase
-        patch.setattr("agent_hub.outbox.process.append_events", broken)
+        patch.setattr("agent_hub.outbox.process.check_events", broken)
         assert _error(outbox.push(outbox.usage(1, session), outbox.output(2, session)))[0] >= 500
     assert outbox.position() == 0
     assert outbox.receipts() == []

@@ -108,7 +108,7 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
-      "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559). Not part of the author report, whose required jobs are pytest and platform-static."
+      "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559). Not part of the author report, whose required jobs are pytest and platform-static."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
@@ -123,12 +123,12 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "timing",
-      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not part of the author report."
+      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "realhub",
-      "reason": "The tests of tests/platform/tool/realhub, which serve a hub, the agent tool and device doubles in one test process, in parts of their own beside the shards with two xdist workers each; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not part of the author report."
+      "reason": "The tests of tests/platform/tool/realhub, which serve a hub, the agent tool and device doubles in one test process, in parts of their own beside the shards with two xdist workers each; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
@@ -188,12 +188,27 @@
     {
       "workflow": ".github/workflows/heavy-results.yml",
       "job": "enter",
-      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv and opens the pull request with that file; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv, without a write right, and hands that file to the job open; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "open",
+      "reason": "Checks the result file the job enter hands over and opens the pull request with it, without any code of the tested commit; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
       "job": "check",
       "reason": "The required check of every pull request (.github/pr-guard.json): a light check of seconds that the gate dispatches once a Review 1 comment names the head (a draft also needs the label ci) and that every push to develop, staging and main runs, whose result on the head's commit is the release pull request's (ADR-902, ADR-957); checks that the JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-pr-check.yml",
+      "job": "platform",
+      "reason": "A part of the required light check of platform-pr-check.yml on a runner of its own (ADR-1998, amendment of 2026-12-24): the JSON and Markdown checks and the fast consistency tests of the platform, started like the job check under ADR-902; the job check is green only when it is; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-pr-check.yml",
+      "job": "web",
+      "reason": "A part of the required light check of platform-pr-check.yml on a runner of its own (ADR-1998, amendment of 2026-12-24): the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client on a dispatch or in the merge queue (ADR-902, ADR-2546); a push or a dispatch on staging ends it green within seconds, since the release gate judges every job of the run; the job check is green only when it is; not part of the author report."
     },
     {
       "workflow": ".github/workflows/agent-core-dev.yaml",
@@ -218,7 +233,7 @@
     {
       "workflow": ".github/workflows/platform-release-gate.yml",
       "job": "gate",
-      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts no suite, reads the release pull request, its runs, its records and its result file and posts the one status release gate with every item in its job summary (ADR-1065 section 10, ADR-2559); checks out only its own script, runs nothing of the change."
+      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts no suite, reads the release pull request, its runs, its records and its two lists of results and posts the one status release gate with every item in its job summary (ADR-1065 section 10, ADR-2559); checks out only its own script, runs nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-heavy-results-check.yml",
@@ -228,32 +243,32 @@
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web suite, its job of release checks, lint, types and build (Vitest is its job vitest); 4 to 7 minutes, so a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of release checks, lint, types and build (Vitest is its job vitest); 4 to 7 minutes, so a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "vitest",
-      "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web, each within 9 minutes; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web, each within 9 minutes; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "e2e-static",
-      "reason": "Platform web suite, its job of the static checks of the E2E harness (ESLint, Prettier, tsc, Ruff, mypy), which no push runs since ADR-1998; a heavy suite (ADR-889) that runs only on a manual start, never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of the static checks of the E2E harness (ESLint, Prettier, tsc, Ruff, mypy), which no push runs since ADR-1998; a heavy suite (ADR-889) that runs only on a manual start, never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "vitest",
-      "reason": "The raw Vitest coverage for the merged browser coverage gate of the Playwright suite (its job merge); part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not a pull-request test."
+      "reason": "The raw Vitest coverage for the merged browser coverage gate of the Playwright suite (its job merge); part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "shard",
-      "reason": "One shard of the Playwright suite of the platform web client against the real hub (web/e2e/shards/plan.ts), a runner of its own per shard; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not a pull-request test."
+      "reason": "One shard of the Playwright suite of the platform web client against the real hub (web/e2e/shards/plan.ts), a runner of its own per shard; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "merge",
-      "reason": "After the shards of the Playwright suite: proves that every test of the whole suite ran exactly once and runs the merged browser coverage gate and the volume gate over every shard's data; part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not a pull-request test."
+      "reason": "After the shards of the Playwright suite: proves that every test of the whole suite ran exactly once and runs the merged browser coverage gate and the volume gate over every shard's data; part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
@@ -263,12 +278,12 @@
     {
       "workflow": ".github/workflows/test.yml",
       "job": "shard",
-      "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
+      "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
     },
     {
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
-      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559)."
+      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559)."
     },
     {
       "workflow": ".github/workflows/test.yml",

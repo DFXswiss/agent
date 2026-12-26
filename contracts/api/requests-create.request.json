@@ -14,7 +14,7 @@
     },
     "slot": {
       "$ref": "../common.json#/$defs/uuid",
-      "description": "the subject of the request (claude.login: the subscription record it fills, KOR-73): an active request is replaced only by a new one of the same user, device, kind and slot, so logins of different subscriptions run side by side; optional"
+      "description": "the subject of the request (claude.login: the subscription record it fills, KOR-73; program.login: the subscription_id of its sealed body, a subscription of the organization org_id names or a new one of it, ADR-1882, amendment of 2026-12-24): an active request is replaced only by a new one of the same user, device, kind and slot, so logins of different subscriptions run side by side; optional"
     }
   },
   "required": [

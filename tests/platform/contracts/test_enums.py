@@ -664,9 +664,9 @@ ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_fr
 MERGE_MANAGER_AUDIT = "org.merge_manager org.merge_manager_end"
 """An admin appoints or ends a merge manager, who alone sets merge grants and freezes merges (ADR-1660, owner decision
 of 2026-12-18, contracts/changes/ADR-1660.md)."""
-RELEASE_APPROVAL_AUDIT = "pr.release_approval"
-"""A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided (ADR-1821,
-contracts/changes/ADR-1821.md)."""
+RELEASE_APPROVAL_AUDIT = "pr.release_approval pr.release_exception"
+"""A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided, or its
+approval excepted the open checks of exactly its head (ADR-1821, contracts/changes/ADR-1821.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""
@@ -927,7 +927,7 @@ def test_enum_files_are_described() -> None:
 
 SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_eligible"
-    " closed draft fork release_base base_not_allowed draft_hold guard review1"
+    " closed waits_for earlier_open draft fork release_base base_not_allowed draft_hold guard review1"
     " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
     " approvals named_checks quiet_time executor_unavailable out_of_scope constraints_unjudged refused outdated stopped"
 )

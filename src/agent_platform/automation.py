@@ -448,8 +448,8 @@ def register(tree: Tree) -> None:
         "create or replace a rule (an admin); it acts with your rights",
         writes=True,
         example=(
-            "agent-platform automation save --org <org_id> --name Done --trigger pull_merged"
-            ' --action \'{"kind": "status", "status": "completed"}\''
+            "agent-platform automation save --org <org_id> --trigger status_changed"
+            ' --action \'{"kind":"notify","to":"watchers"}\' --name "Tell the watchers"'
         ),
         words="automation save rule regel anlegen ändern create change",
         then="agent-platform automation list --org <org_id>",
@@ -550,7 +550,7 @@ def register(tree: Tree) -> None:
         lambda account, args, _context: offer_answer(account, args.task, args.offer, args.answer),
         "answer an offer to start an agent: taken (then start it with a prompt) or dismissed",
         writes=True,
-        example="agent-platform task offer-answer --task SEC-12 --offer <offer_id> --answer dismissed",
+        example="agent-platform task offer-answer --task SEC-12 --offer <offer_id> --answer taken",
         words="task offer answer angebot annehmen ablehnen",
         then="agent-platform task offers --task SEC-12",
     )

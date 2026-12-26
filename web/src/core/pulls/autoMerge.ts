@@ -39,6 +39,8 @@ export const AUTO_MERGE_REASONS = [
   'unread',
   'not_eligible',
   'closed',
+  'waits_for',
+  'earlier_open',
   'draft',
   'fork',
   'release_base',

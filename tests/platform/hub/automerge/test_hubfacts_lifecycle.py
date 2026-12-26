@@ -24,6 +24,7 @@ from agent_hub import features
 from agent_hub.automerge import hubfacts, review_columns, visual_carry
 from agent_hub.automerge import store as automerge_store
 from agent_hub.automerge.conditions import Conditions
+from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
 from agent_hub.pulls import reader as pull_reader
@@ -341,6 +342,30 @@ def test_a_change_written_after_the_build_gives_no_order_until_the_facts_are_bui
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "changes_requested", None)
 
 
+def test_a_build_moves_the_time_of_a_merge_commit_check_only_when_the_check_changed(scene: Scene) -> None:
+    """A second build with the same checks of GitHub's merge commit leaves their rows as they are; one whose check
+    changed moves that row alone (red on the old state: every build wrote every row's `read_at` anew, so the merge
+    conditions took an unchanged red check for one that changed after the decision)."""
+
+    def build(*conclusions: str) -> dict[str, Any]:
+        runs: list[dict[str, Any]] = [
+            {"name": name, "status": "completed", "conclusion": conclusion, "id": ident}
+            for ident, (name, conclusion) in enumerate(zip(("e2e", "unit"), conclusions, strict=True), start=5)
+        ]
+        scene.run(built(merge=(MERGE, runs, [])))
+        return dict(scene.desk.rows("SELECT name, read_at FROM hub.core_check WHERE head_sha = %s", MERGE))
+
+    assert build("failure", "success") == {"e2e": FIXED_NOW, "unit": FIXED_NOW}
+    earlier = FIXED_NOW - timedelta(hours=1)
+    scene.desk.execute("UPDATE hub.core_check SET read_at = %s WHERE head_sha = %s", earlier, MERGE)
+    again = "UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s"
+    scene.later(again)
+    assert build("failure", "success") == {"e2e": earlier, "unit": earlier}
+    scene.later(again)
+    assert build("success", "success") == {"e2e": FIXED_NOW, "unit": earlier}
+    assert len(scene.built) == 3
+
+
 def test_a_reconciliation_that_changes_nothing_keeps_the_facts_fresh(scene: Scene) -> None:
     """The reader's time of the row moves with every reconciliation (`read_at`); only a change makes the facts
     stale - a rewrite of the same values orders the merge as before and builds nothing."""
@@ -517,6 +542,17 @@ def test_with_records_the_facts_take_the_review_columns(
     before = hubfacts.facts_of(kept, conditions)
     assert (before.review1, before.review2) == (BUILT["review1"], BUILT["review2"])
     assert (found.facts_key == before.facts_key) is (expected == (BUILT["review1"], BUILT["review2"]))
+
+
+def test_what_the_lifecycle_waits_for_is_no_part_of_auto_merge() -> None:
+    """What is kept for the release page (ADR-1821 section 12) changes neither auto-merge's facts nor their key."""
+    named = {"missing": ["unit"], "running": [], "read": True}
+    plain = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, True, ())
+    ignored, answer = {"runs": [21], "red_checks": False}, {"mergeable": True, "state": "x"}
+    more = {**BUILT, checks.LIFECYCLE_OPEN: named, checks.IGNORED: ignored, hubfacts.GITHUB_MERGE: answer}
+    with_names = hubfacts.Kept(UUID(int=1), 7, HEAD, more, True, ())
+    conditions = Conditions(0, (), 0)
+    assert hubfacts.facts_of(with_names, conditions) == hubfacts.facts_of(plain, conditions)
 
 
 def test_freshness_reads_every_condition() -> None:

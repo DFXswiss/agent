@@ -5,8 +5,9 @@ Production measured `_ASSIGNED` alone at 111 to 152 ms in `EXPLAIN ANALYZE` (all
 links, about 150,000 rows of `hub.pr_involvement`): its plan was estimated at about 217,000 (above `jit_above_cost`
 100,000, so PostgreSQL compiled it, about 48 ms) and read `HUB_OUTCOME` as two sequential scans of `hub.pr_involvement`
 (the roles `resolved_conflicts`, and `created` and `adopted`, about 20 ms each). One condition over every link of the
-workgroups made the planner estimate every per-link read for all of them; the statement now takes its candidate links
-by their outcome (`watch._CANDIDATES`).
+workgroups made the planner estimate every per-link read for all of them; #2450 took the candidate links by their
+outcome. Since #2703 the statement finds the links from the reading device (`watch._FOUND`) and reads the told session,
+the waiting notice and the reader's row only for the links of its page, each by its key.
 
 The seed (`SEED`, written by the superuser with `session_replication_role = replica`, so no trigger runs for it, as
 `tests/platform/hub/attention/test_inputs_timing.py` writes its rows): one organization with 11 workgroups, 4,000 tasks
@@ -23,8 +24,17 @@ before (`_develop`, the one condition) on that seed: the same rows in the same o
 another one, a page of `ASSIGNED_MAX` and every link. The timing test (marked `timing`: CI runs it without coverage
 tracing) runs each statement `EXECUTIONS` times on one connection with JIT on, as production runs, with the hub's
 defaults (custom plans, then the generic one) and with `plan_cache_mode = force_generic_plan`: every single execution
-below 100 ms, and the plan neither compiled (no `JIT`) nor scanning `hub.pr_involvement`. It prints the plans with
-their buffers, of the statement of before too.
+below 100 ms, and the plan neither compiled (no `JIT`) nor scanning `hub.pr_involvement` or, per page, every kept pull
+request. It prints the plans with their buffers, of the statement of before too.
+
+`test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once` measures the statement on the hub's timer
+beside a thread that computes in Python, received whole (`agent_hub.db.whole`) as the route reads it since #2703. In
+parts, psycopg's own way, each part of the answer waits for the interpreter's lock again: 16 of 16 executions took 125.2
+to 167.9 ms there on a test VM with 4 cores (test run tr-6cd57c934ba1).
+
+`test_the_open_tasks_of_other_workgroups_cost_the_assignment_no_lookup` adds a workgroup the device does not serve,
+with 5,000 open tasks of 25,000 (`OTHERS`): the same rows, no lookup of their sessions, no compiled plan, and every
+single execution below 100 ms. Without `watch._MINE`'s workgroups the estimate passed `jit_above_cost` there.
 
 `test_every_execution_of_the_auto_fix_read_stays_below_100_ms` holds auto-fix's read of the same page (#2497,
 `autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) to the bound on that
@@ -45,9 +55,12 @@ import pytest
 from agent_hub.autofix import pulls as autofix_pulls
 from agent_hub.autofix import store as autofix_store
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.db.whole import whole_results
 from agent_hub.features import AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, Switches
+from agent_hub.http.timing import TimedConnection, TimedCursor
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.test_device_record_reads_load import busy
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -296,6 +309,7 @@ def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
             print(f"\n{name}:\n{plan}")
             assert "JIT:" not in plan, plan
             assert "Seq Scan on pr_involvement" not in plan, plan
+            assert "Seq Scan on core_pull " not in plan, plan
             for mode in ("auto", "force_generic_plan"):
                 connection.execute(f"SET plan_cache_mode = {mode}")
                 took: list[float] = []
@@ -308,6 +322,96 @@ def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
                 print(f"ms per execution, {label}:", [round(value, 1) for value in took])
                 over[label] = [round(value, 1) for value in took if value >= BOUND_MS]
     assert not any(over.values()), over
+
+
+@pytest.mark.timing
+def test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once(
+    migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]
+) -> None:
+    """The overruns after #2450 and #2497 (#2703): production's timer read up to 442.6 ms for a statement the server
+    answers in under 20 ms, because every part of its answer waited for the busy interpreter. Received whole, every
+    single execution stays below 100 ms beside the busy thread and answers the rows of a plain connection."""
+    wgs, measured, _other = seeded
+    parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as plain:
+        expected = plain.execute(hub_watch._ASSIGNED_ENDS, parameters).fetchall()
+    took: list[float] = []
+    with TimedConnection.connect(migrated_db.writer_url, cursor_factory=TimedCursor) as connection:
+        connection.autocommit = True
+        with whole_results(connection), busy(1):
+            for _ in range(EXECUTIONS):
+                started = time.perf_counter()
+                cursor = connection.execute(hub_watch._ASSIGNED_ENDS, parameters)
+                took.append((time.perf_counter() - started) * 1000)
+                rows = cursor.fetchall()
+    print("ms per execution beside a busy thread, received whole:", [round(value, 1) for value in took])
+    assert rows == expected
+    assert len(rows) == hub_watch.ASSIGNED_MAX
+    assert max(took) < BOUND_MS, took
+
+
+FOREIGN = 5_000
+"""Open tasks of a workgroup the measured device does not serve, among five times as many tasks of it (`SEED`'s share
+of open tasks), with one main session each."""
+OTHERS = f"""
+INSERT INTO hub.wg (id, org_id, is_default, created_seq)
+VALUES (md5('wg-other')::uuid, md5('org')::uuid, false, {WORKGROUPS});
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, status, closed_at, created_at, state_at, last_activity_at,
+  number, status_at, rank)
+SELECT md5('foreign-' || n)::uuid, md5('org')::uuid, md5('wg-other')::uuid, md5('user')::uuid,
+  CASE WHEN n % 5 = 0 THEN 'idle' ELSE 'closed' END, CASE WHEN n % 5 = 0 THEN 'inProgress' ELSE 'completed' END,
+  CASE WHEN n % 5 = 0 THEN NULL ELSE timestamptz '2026-12-01' + make_interval(secs => n + 3600) END,
+  timestamptz '2026-12-01' + make_interval(secs => n), now(), now(), 100000 + n, now(), 'a'
+FROM generate_series(1, {FOREIGN * 5}) n;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at)
+SELECT md5('foreign-s-' || n)::uuid, md5('foreign-' || n)::uuid, md5('org')::uuid, md5('wg-other')::uuid,
+  md5('user')::uuid, md5('device-b')::uuid, 0, CASE WHEN n % 5 = 0 THEN 'idle' ELSE 'stopped' END,
+  timestamptz '2026-12-01' + make_interval(secs => n), now()
+FROM generate_series(1, {FOREIGN * 5}) n
+"""
+
+
+def _buffers(plan: str) -> int:
+    """The shared buffers the whole statement touched: the first `Buffers` line of the plan, that of its top node."""
+    line = next(line for line in plan.splitlines() if "Buffers: shared" in line)
+    return sum(int(part.partition("=")[2]) for part in line.split() if part.startswith(("hit=", "read=")))
+
+
+@pytest.mark.timing
+def test_the_open_tasks_of_other_workgroups_cost_the_assignment_no_lookup(
+    migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]
+) -> None:
+    """`watch._MINE` reads the open tasks of the read's workgroups only (#2703): with `FOREIGN` open tasks more in a
+    workgroup the device does not serve, the statement answers the same rows, looks up no main session of theirs (each
+    lookup touches at least one buffer) and stays below 100 ms in every single execution."""
+    wgs, measured, _other = seeded
+    parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+    statement = hub_watch._ASSIGNED_ENDS
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        expected = connection.execute(statement, parameters).fetchall()
+        before = _buffers(_plan(connection, statement, parameters))
+    with statement_budget.fixture_setup("others"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for part in OTHERS.split(";"):
+            admin.execute(part)
+    quiet(migrated_db, "hub.task", "hub.session")
+    took: list[float] = []
+    with TimedConnection.connect(migrated_db.writer_url, cursor_factory=TimedCursor) as timed:
+        timed.autocommit = True
+        timed.execute("SET jit = on")
+        with whole_results(timed):  # as the route reads it: never prepared, so every execution has a plan of its own
+            plan = _plan(timed, statement, parameters)
+            for _ in range(EXECUTIONS):
+                started = time.perf_counter()
+                rows = timed.execute(statement, parameters).fetchall()
+                took.append((time.perf_counter() - started) * 1000)
+                assert rows == expected
+    touched = _buffers(plan)
+    print(f"\nbuffers: {before} before, {touched} with {FOREIGN} open tasks of another workgroup")
+    print("ms per execution, open tasks of another workgroup:", [round(value, 1) for value in took])
+    assert "JIT:" not in plan, plan
+    assert touched - before < FOREIGN, plan
+    assert max(took) < BOUND_MS, took
 
 
 @pytest.fixture
@@ -394,6 +498,7 @@ class Assigned:
         return [("org", str(wg)) for wg in self.wgs]
 
 
+@pytest.mark.timing
 def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
     migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:

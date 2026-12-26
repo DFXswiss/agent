@@ -6,25 +6,22 @@ the light checks of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
-the listed tests. The job runs the platform tests, the launcher check, the web checks and the release build checks
-side by side in one step: `run_parts` runs that step with stand-ins, so a part whose exit code the step lost, or
-whose output had no group of its own, fails here.
+the listed tests. The parts of the check run on runners of their own (the platform tests, and the web checks with the
+release build checks), and the job `check` after them is green only when every part that had to run is green:
+`run_step` runs the steps of the parts and `run_verdict` the verdict of `check` with stand-ins, so a part whose exit
+code a step lost, or a missing part that `check` took for green, fails here.
 """
 
 from __future__ import annotations
 
-import contextlib
 import importlib.util
 import json
 import os
 import re
 import runpy
-import signal
 import subprocess
 import sys
 import sysconfig
-import time
-from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -132,6 +129,7 @@ LISTED = {
         "tests/platform/test_develop_merge_gate.py",
         "tests/platform/test_dispatch_status.py",
         "tests/platform/test_docs.py",
+        "tests/platform/test_due_tests.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
         "tests/platform/test_fixed_limits.py",
@@ -152,6 +150,9 @@ LISTED = {
         "tests/platform/test_prerequisites.py",
         "tests/platform/test_pytest_shard.py::test_the_committed_table",
         "tests/platform/test_release_ancestry.py",
+        "tests/platform/test_response_times.py",
+        "tests/platform/test_response_times_check.py",
+        "tests/platform/test_response_times_touched.py",
         "tests/platform/test_results_workflow.py",
         "tests/platform/test_review_hold.py",
         "tests/platform/test_runner_coordination.py",
@@ -200,6 +201,7 @@ LISTED = {
         "tests/scripts/calm-allow.test.ts",
         "tests/scripts/calm-c2.test.ts",
         "tests/scripts/calm-c3.test.ts",
+        "tests/scripts/calm-c9.test.ts",
         "tests/scripts/list-markup.test.ts",
         "tests/scripts/page-budget.test.ts",
         "tests/scripts/volume-completeness.test.ts",
@@ -230,42 +232,35 @@ STAY = {
 
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
-PARTS = "The consistency tests, the web checks and the release build checks, at the same time"
-"""The step of the job `check` that runs the platform tests and, beside them in a copy of the checkout, the web
-checks, then the launcher check (`make launcher-check` and the guard of its build) and then the checks of a release
-build (`make platform-web-check`, web/scripts/build-check.mjs); a push runs the platform tests alone.
-tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
-LANE = '  ( cd "$tree" && { base=$(merge_base) || base=""; part web_static; part launcher; part web_build; } ) &\n'
-"""The line of the step that starts the lane beside the platform tests: the merge base its parts compare with
-(ADR-2546), then the three parts one after the other, the launcher check after the web part.
-Beside the web part, in a lane of its own, the launcher check took the processor
-from the web and UI tests, and a hook of theirs ran into its limit of 10 s (run 51547383463)."""
-WEB_LANE = '  ( cd "$tree" && { part web_static; part web_build; } ) &\n'
-"""That line without the launcher check and the merge base, for the mutations of the tests below."""
-TITLES = {
+PARTS = {"platform": "platform tests", "web": "web checks and release build"}
+"""The parts of platform-pr-check, each a job on a runner of its own (ADR-1998, amendment on runners of their own), by
+ID and name; the job `check` after them is the required check."""
+STEPS = {
     "platform": "The fast consistency tests of the platform",
-    "launcher": "The check of the launcher (ADR-2020)",
+    "web": "The web checks and the release build checks of the web client",
+}
+"""The step of each part that runs its checks. tests/platform/test_ci_start_rule.py pins the script of the web step."""
+VERDICT = "Every part that had to run passed"
+"""The step of the job `check` that reads the results of the parts and fails unless every part passed: every part runs
+on every run and decides itself whether the run needs its work (`NEED`)."""
+NEED = "Whether this run needs this part"
+"""The second step of the part `web`, right after the head check: it writes `needed=yes` or `needed=no` to
+`GITHUB_OUTPUT`, and every later step of the part runs only on `yes` (`NEED_CONDITION`), so the job ends `success`
+where the run does not need its work and never stands skipped: the release gate judges every job of the run."""
+NEED_CONDITION = "steps.need.outputs.needed == 'yes'"
+TITLES = {
     "web": "The static checks of the web client and the E2E harness",
     "build": "The release build checks of the web client",
 }
-"""The group of the step's output that holds the output of each part."""
+"""The group of the web step's output that holds the output of each of its two checks, in this order."""
 STAND_IN = """#!/bin/sh
 echo "{name} $*"
 if [ -n "$FAIL" ]; then case "{name} $*" in *"$FAIL"*) exit 7 ;; esac; fi
-if [ -n "$BLOCK" ]; then case "{name} $*" in *"$BLOCK"*) : > "$BLOCKED"; exec sleep 600 ;; esac; fi
 """
-"""A command of the parts as `start_parts` replaces it: it prints its call, and ends with 7 when that holds `FAIL`.
-When the call holds `BLOCK` it writes the file `BLOCKED` and then blocks, as one process, until it is ended."""
-NICE = """#!/bin/sh
-echo "nice $1 $2"
-shift 2
-exec "$@"
-"""
-"""`nice -n <level>` as `start_parts` replaces it: it prints the level and runs the command it is given, a stand-in
-too, so the output of a part shows which of its commands step back and how far."""
+"""A command of a part as `run_step` replaces it: it prints its call, and ends with 7 when that holds `FAIL`."""
 WAIT = 120
-"""The seconds a test waits for the step, or for a part of it, before it gives up; far more than a slow machine with
-one core needs for a step whose commands are stand-ins."""
+"""The seconds a test waits for a step before it gives up; far more than a slow machine with one core needs for a step
+whose commands are stand-ins."""
 NODE_PROJECT = re.compile(r"tests/(?:core|build|scripts)/[\w./-]+\.test\.ts")
 """The files of the Vitest project `node` (web/vitest.config.ts: `tests/{core,build,scripts}/**/*.test.ts`)."""
 INVENTORY = ROOT / "tests" / "platform" / "light-consistency-inventory.md"
@@ -273,8 +268,9 @@ INVENTORY = ROOT / "tests" / "platform" / "light-consistency-inventory.md"
 INVENTORY_ENTRY = re.compile(r"^- `([^`]+)` - ", re.M)
 
 
-def check_job() -> dict[str, Any]:
-    job: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["check"]
+def pr_job(name: str) -> dict[str, Any]:
+    """The job `name` of platform-pr-check."""
+    job: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][name]
     return job
 
 
@@ -336,314 +332,209 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
     assert all(NODE_PROJECT.fullmatch(test) for test in listed["web"]), listed["web"]
 
 
-def test_the_light_job_runs_every_listed_test() -> None:
-    """Every feature gets the platform suite in check, and the web suite when it changes what the web checks read
-    (ADR-2546). A push runs no web or UI command (ADR-1998): the job `vitest` of platform-web.yml runs them, and both
-    releases need its fresh result (ADR-2559)."""
-    steps = check_job()["steps"]
-    python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
-    install = step_index(steps, run=TOOL.INSTALL.replace(" install ", " install -q ", 1))
-    node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
-    parts = step_index(steps, name=PARTS)
-    # one step runs the platform tests, the web checks and the release build checks side by side, after both setups
-    assert 0 < python < install < node < parts
-    for index in (python, install):
-        assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
-    # a push runs neither web part, so it sets up no Node (ADR-1998)
-    assert set(steps[node]) == {"uses", "if", "with"}
-    assert steps[node]["if"] == "github.event_name != 'push'"
-    assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
-    step = steps[parts]
-    assert set(step) == {"name", "env", "run"}
-    lines = [line.strip() for line in step["run"].splitlines()]
-    assert lines[lines.index("platform_tests() {") + 1] == f'"${{platform_nice[@]}}" {RUN["platform"]}'
-    # the launcher check and then the guard that reads its build, as the last command of the part
-    guard = lines.index("make launcher-check && python3 -I scripts/light_consistency.py launcher")
-    assert lines[guard + 1] == "}"
-    assert lines.index("launcher() {") < guard
-    assert "}" not in lines[lines.index("launcher() {") : guard]
+def test_the_light_jobs_run_every_listed_test() -> None:
+    """Every feature gets the platform suite in the part `platform`, and the web suite in the part `web` when it
+    changes what the web checks read (ADR-2546). A push runs no web or UI command (ADR-1998): the job `vitest` of
+    platform-web.yml runs them, and the release into main needs its fresh result (ADR-2559)."""
+    python_action = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+    node_action = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+    install_run = TOOL.INSTALL.replace(" install ", " install -q ", 1)
+    for name in PARTS:
+        steps = pr_job(name)["steps"]
+        python = step_index(steps, uses=python_action)
+        install = step_index(steps, run=install_run)
+        own = step_index(steps, name=STEPS[name])
+        assert 0 < python < install < own, name
+        decided = {} if name == "platform" else {"if": NEED_CONDITION}
+        for index in (python, install):
+            assert set(steps[index]) <= {"name", "run", "uses", "with", *decided}, steps[index]
+            assert steps[index].get("if") == decided.get("if"), steps[index]
+        nodes = [index for index, step in enumerate(steps) if step.get("uses") == node_action]
+        if name == "platform":
+            # the platform part runs on every event, a push as well, and needs no Node (ADR-1998)
+            assert nodes == []
+        else:
+            (node,) = nodes
+            assert install < node < own, name
+            assert steps[node] == {"uses": node_action, **decided, "with": {"node-version-file": "web/.nvmrc"}}
+    platform = pr_job("platform")["steps"]
+    # the platform tests never read the launcher's build: no light job builds the launcher, and the job `e2e static`
+    # of platform-web.yml, started by hand, runs that guard right after its launcher check
+    # (`scripts/light_consistency.py launcher`, `run_launcher`)
+    assert platform[step_index(platform, name=STEPS["platform"])] == {
+        "name": STEPS["platform"],
+        "env": {"LAUNCHER_CHECK": "skipped"},
+        "run": RUN["platform"],
+    }
+    lines = [line.strip() for line in step_run("web").splitlines()]
     start = lines.index("npm ci --prefix web \\")
     ui = "python3 -I scripts/light_consistency.py ui"
     assert lines[start + 1 : start + 3] == [f"&& {RUN['web']} \\", f"&& {ui} \\"]
-    assert "nice -n 19 make platform-web-check" in lines
-    # the platform tests start in every run, the web parts and the launcher check in every run that does not take
-    # the platform tests alone (a push, and a dispatch on staging)
-    assert "part platform_tests &" in lines
-    # one lane beside the platform tests: the launcher check after the web part, never beside the web and UI tests
-    web = lines.index(LANE.strip())
-    assert lines[web - 1] == 'if [ "$alone" = no ]; then'
-    assert lines[web + 1] == "fi"
-    # no step runs the launcher check before the parts any more (a push would run it): the part is the one place
-    assert [index for index, other in enumerate(steps) if "launcher-check" in str(other.get("run"))] == [parts]
-    assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
+    # the release build checks after the web checks, on the node_modules the web checks installed
+    assert lines.index("web_static() {") < lines.index("web_build() {")
+    assert "cd web && npm run build:check" in lines
+    assert "make platform-web-check" in lines
+    # no job of the light check runs the launcher check or the guard of its build (ADR-1998, amendment on runners of
+    # their own)
+    found = [
+        (name, step.get("name"))
+        for name in (*PARTS, "check")
+        for step in pr_job(name)["steps"]
+        if "launcher-check" in str(step.get("run")) or "light_consistency.py launcher" in str(step.get("run"))
+    ]
+    assert found == []
+    web_suite = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]
+    e2e = [str(step.get("run")) for step in web_suite["e2e-static"]["steps"]]
+    guard = e2e.index("make launcher-check") + 1
+    assert e2e[guard] == "python3 -I scripts/light_consistency.py launcher"
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
     vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
     assert {"run": "npm run test:coverage"} in vitest
 
 
-def parts_run() -> str:
-    """The script of the parts step of the job `check`."""
-    steps = check_job()["steps"]
-    run: str = steps[step_index(steps, name=PARTS)]["run"]
+def step_run(name: str) -> str:
+    """The script of the step of the part `name` that runs its checks (`STEPS`)."""
+    steps = pr_job(name)["steps"]
+    run: str = steps[step_index(steps, name=STEPS[name])]["run"]
     return run
 
 
-@contextlib.contextmanager
-def default_signals() -> Iterator[None]:
-    """INT and TERM at their default while a process is started. A signal that is ignored when bash starts cannot be
-    trapped by the step, and a test run started in the background of a shell ignores INT."""
-    previous = {number: signal.signal(number, signal.SIG_DFL) for number in (signal.SIGINT, signal.SIGTERM)}
-    try:
-        yield
-    finally:
-        for number, handler in previous.items():
-            if handler is not None:
-                signal.signal(number, handler)
+def verdict_run() -> str:
+    """The script of the step of the job `check` that judges the parts (`VERDICT`)."""
+    steps = pr_job("check")["steps"]
+    run: str = steps[step_index(steps, name=VERDICT)]["run"]
+    return run
 
 
-def start_parts(
+def run_step(
     tmp_path: Path,
+    name: str,
     *,
     event: str,
     ref: str = "refs/heads/feature",
+    fail: str = "",
     run: str | None = None,
-    env: dict[str, str] | None = None,
     stand_ins: dict[str, str] | None = None,
-) -> tuple[subprocess.Popen[bytes], Path]:
-    """Starts the parts step as GitHub runs a step without `shell:` (`bash -e` and the script's file) for `event`
-    on `ref`, with stand-ins for `python3`, `npm` and `make` first in `PATH` (`STAND_IN`) and a `git` that fails,
-    so a dispatch takes the release build checks. `run` is the script to run instead of the committed one, `env`
-    sets `FAIL`, `BLOCK` and `BLOCKED`, `stand_ins` adds commands. Returns the process, the leader of a process
-    group of its own (`end_parts` ends the group), and the file that takes its output and that of its parts' last
-    lines."""
+) -> subprocess.CompletedProcess[str]:
+    """Runs the step of the part `name` as GitHub runs a step without `shell:` (`bash -e` and the script's file) for
+    `event` on `ref`, with stand-ins for `python3`, `npm` and `make` first in `PATH` (`STAND_IN`; a command whose call
+    holds `fail` ends with 7) and a `git` that fails, so a dispatch compares nothing and runs every check. `run` is the
+    script to run instead of the committed one, `stand_ins` adds or replaces commands."""
     work = tmp_path / "work"
     (work / "web").mkdir(parents=True)
-    (tmp_path / "temp").mkdir()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    commands = {name: STAND_IN.format(name=name) for name in ("python3", "npm", "make")}
+    commands = {command: STAND_IN.format(name=command) for command in ("python3", "npm", "make")}
     commands["git"] = "#!/bin/sh\nexit 1\n"
-    commands["nice"] = NICE
-    for name, text in {**commands, **(stand_ins or {})}.items():
-        (bin_dir / name).write_text(text, encoding="utf-8")
-        (bin_dir / name).chmod(0o755)
+    for command, text in {**commands, **(stand_ins or {})}.items():
+        (bin_dir / command).write_text(text, encoding="utf-8")
+        (bin_dir / command).chmod(0o755)
     script = tmp_path / "step.sh"
-    script.write_text(parts_run() if run is None else run, encoding="utf-8")
-    output = tmp_path / "output"
-    full = {
+    script.write_text(step_run(name) if run is None else run, encoding="utf-8")
+    env = {
         **os.environ,
         "EVENT": event,
         "REF": ref,
-        "GITHUB_EVENT_NAME": event,
-        "GITHUB_REF": ref,
-        "GITHUB_WORKSPACE": str(work),
-        "RUNNER_TEMP": str(tmp_path / "temp"),
-        "FAIL": "",
-        "BLOCK": "",
+        "FAIL": fail,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        **(env or {}),
     }
-    # what the step of the job that runs this test told the platform tests about its launcher check is not the
-    # tested step's to inherit
-    for name in ("LAUNCHER_CHECK", "LAUNCHER_CHECK_RESULT", "LAUNCHER_BINARY"):
-        full.pop(name, None)
-    with output.open("wb") as out, default_signals():
-        proc = subprocess.Popen(
-            ["bash", "-e", str(script)],
-            cwd=work,
-            env=full,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    return proc, output
-
-
-def end_parts(proc: subprocess.Popen[bytes], output: Path) -> subprocess.CompletedProcess[str]:
-    """Waits for the step, then ends whatever is left of its process group (a part a cancelled step left running), so
-    no test leaves a process behind; the result holds the step's exit code and, as `stdout`, all its output."""
-    try:
-        code = proc.wait(timeout=WAIT)
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
-    return subprocess.CompletedProcess(proc.args, code, output.read_text(encoding="utf-8"), "")
-
-
-def run_parts(
-    tmp_path: Path, *, event: str, ref: str = "refs/heads/feature", fail: str = "", run: str | None = None
-) -> subprocess.CompletedProcess[str]:
-    """Runs the parts step to its end (`start_parts`, `end_parts`); a command whose call holds `fail` ends with 7."""
-    proc, output = start_parts(tmp_path, event=event, ref=ref, run=run, env={"FAIL": fail})
-    return end_parts(proc, output)
-
-
-def cancel_parts(
-    tmp_path: Path,
-    number: signal.Signals,
-    *,
-    ended: tuple[str, ...],
-    block: str = "",
-    run: str | None = None,
-    stand_ins: dict[str, str] | None = None,
-) -> subprocess.CompletedProcess[str]:
-    """Runs the parts step of a dispatch with a command that blocks (the one whose call holds `block`, or one of
-    `stand_ins` that writes the file `BLOCKED` itself) and sends the step's bash the signal `number`, as a cancelled
-    run does. It signals once that command blocks and the step's output holds the whole line `<title>: ended with
-    exit code ...` of every part of `ended` (keys of `TITLES`), the last thing each of the other lanes does: nothing
-    is written after them that could land inside a group, and the step waits for its parts by then. A step that does
-    not get there in time is killed instead."""
-    blocked = tmp_path / "blocked"
-    proc, output = start_parts(
-        tmp_path,
-        event="workflow_dispatch",
-        run=run,
-        env={"BLOCK": block, "BLOCKED": str(blocked)},
-        stand_ins=stand_ins,
+    # what the step of the job that runs this test told the platform tests is not the tested step's to inherit
+    for variable in ("LAUNCHER_CHECK", "LAUNCHER_CHECK_RESULT", "LAUNCHER_BINARY"):
+        env.pop(variable, None)
+    return subprocess.run(
+        ["bash", "-e", str(script)], cwd=work, env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
-    end = r": ended with exit code \d+ after \d+ s\n"
-    last = [re.compile("^" + re.escape(TITLES[part]) + end, re.M) for part in ended]
-    deadline = time.monotonic() + WAIT
-    ready = False
-    while not ready and proc.poll() is None and time.monotonic() < deadline:
-        written = output.read_text(encoding="utf-8")
-        ready = blocked.exists() and all(line.search(written) is not None for line in last)
-        if not ready:
-            time.sleep(0.05)
-    proc.send_signal(number if ready else signal.SIGKILL)
-    return end_parts(proc, output)
 
 
-def groups_of(out: str) -> dict[str, tuple[str, str]]:
-    """The groups of the step's output: the title of each with the exit code it names and the text it holds."""
-    found: dict[str, tuple[str, str]] = {}
+def groups_of(out: str) -> dict[str, str]:
+    """The groups of a step's output: the title of each with the text it holds."""
+    found: dict[str, str] = {}
     for chunk in out.split("::group::")[1:]:
-        head, _, body = chunk.partition("\n")
-        title, _, rest = head.partition(" (exit code ")
-        found[title] = (rest.partition(",")[0], body.partition("::endgroup::")[0])
+        title, _, body = chunk.partition("\n")
+        found[title] = body.partition("::endgroup::")[0]
     return found
+
+
+def errors_of(out: str) -> list[str]:
+    """The error annotations of a step's output."""
+    return [line for line in out.splitlines() if line.startswith("::error")]
 
 
 WEB_OUTPUT = (
     "npm ci --prefix web\n"
     f"{RUN['web']}\n"
     "python3 -I scripts/light_consistency.py ui\n"
-    "nice -n 19\n"
     "make -j4 --output-sync=target PYTHON=python3 platform-static-web\n"
 )
-"""What the stand-ins print for the web part when every command passes: `npm ci` and both test runs at the normal
-priority, lint, format and types behind everything else."""
-PLATFORM_OUTPUT = f"nice -n 10\n{RUN['platform']}\n"
-"""What the stand-ins print for the platform part of a dispatch: the tests step back behind the web tests and the
-launcher check. A push runs them alone and without `nice`."""
-LAUNCHER_MAKE = "make launcher-check\n"
-"""What the stand-in prints for the launcher check itself: the command of the step it replaces, at the normal
-priority."""
-LAUNCHER_OUTPUT = LAUNCHER_MAKE + "python3 -I scripts/light_consistency.py launcher\n"
-"""What the stand-ins print for the launcher part of a dispatch: the check, then the guard that reads its build.
-`git` fails, so the comparison with develop skips nothing. A push does not run the part (ADR-1998)."""
-LAUNCHER_EQUAL = "the branch changes nothing the launcher check reads: no launcher check needed\n"
-"""What the launcher part of a feature dispatch prints when the branch changes nothing its check reads."""
+"""What the stand-ins print for the web checks when every command passes. The part has its runner to itself, so nothing
+steps back with `nice` any more."""
 WEB_EQUAL = (
     "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
-    "nice -n 19\n"
     "make --output-sync=target PYTHON=python3 platform-static-e2e-py\n"
 )
-"""What the web part of a feature dispatch prints when the branch changes nothing its checks read (ADR-2546)."""
+"""What the web checks of a feature dispatch print when the branch changes nothing they read (ADR-2546)."""
 BUILD_EQUAL = "the branch changes nothing the release build reads: no release build check needed\n"
-"""What the release build part of a feature dispatch prints in the same case."""
+"""What the release build checks of a feature dispatch print in the same case."""
 GIT_EQUAL = '#!/bin/sh\nif [ "$1" = merge-base ]; then echo a1b2c3d; fi\nexit 0\n'
 """A `git` whose fetch succeeds, that names a merge base and whose `diff --quiet` finds no difference."""
-BUILD_OUTPUT = "nice -n 19\nmake platform-web-check\n"
-"""What the stand-in prints for the release build part: `git` fails, so the comparison with develop skips nothing."""
+BUILD_OUTPUT = "make platform-web-check\n"
+"""What the stand-in prints for the release build checks where no web checks installed the web client's packages:
+`git` fails, so the comparison with develop skips nothing."""
+BUILD_REUSED = "npm run build:check\n"
+"""What the stand-in prints for the release build checks where the web checks installed the packages: the build in
+`web/` on those `node_modules`, with no second `npm ci`."""
 
 
-def test_the_parts_run_side_by_side_and_each_output_has_a_group_of_its_own(tmp_path: Path) -> None:
-    """A dispatch runs all four parts; the web parts and the launcher check run in the copy of the checkout, and no
-    output is interleaved."""
-    done = run_parts(tmp_path, event="workflow_dispatch")
+@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
+def test_the_web_part_runs_the_web_checks_and_then_the_release_build(tmp_path: Path, event: str) -> None:
+    done = run_step(tmp_path, "web", event=event)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
-        TITLES["web"]: ("0", WEB_OUTPUT),
-        TITLES["build"]: ("0", BUILD_OUTPUT),
-        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
-    }
-    assert "::error" not in done.stdout
-    assert (tmp_path / "temp" / "check-web" / "web").is_dir()
+    assert groups_of(done.stdout) == {TITLES["web"]: WEB_OUTPUT, TITLES["build"]: BUILD_OUTPUT}
+    assert list(groups_of(done.stdout)) == [TITLES["web"], TITLES["build"]]
+    assert errors_of(done.stdout) == []
 
 
-WHERE = """#!/bin/sh
-echo "make $* in $PWD"
-"""
-"""A `make` that prints its call and the directory it runs in."""
-
-
-@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
-def test_a_feature_run_and_the_merge_queue_run_the_launcher_check_in_the_copy(tmp_path: Path, event: str) -> None:
-    """The launcher check writes its build below the directory it runs in. That is the copy of the checkout, so
-    nothing appears in the checkout while the platform tests run there."""
-    proc, output = start_parts(tmp_path, event=event, stand_ins={"make": WHERE})
-    done = end_parts(proc, output)
-    assert done.returncode == 0, done.stdout
-    copy = tmp_path / "temp" / "check-web"
-    assert groups_of(done.stdout)[TITLES["launcher"]] == (
-        "0",
-        f"make launcher-check in {copy}\npython3 -I scripts/light_consistency.py launcher\n",
-    )
-
-
-MAKE_AFTER_WEB = """#!/bin/sh
-echo "make $*"
-if [ "$*" = launcher-check ] && [ ! -f "$RUNNER_TEMP/check-parts/web_static.result" ]; then
-  echo "the web part has not ended"
-  exit 9
-fi
-"""
-"""A `make` that prints its call and, called for the launcher check, fails unless the web part left its result
-already."""
-NPM_WAITS = """#!/bin/sh
-echo "npm $*"
-while [ ! -f "$RUNNER_TEMP/check-parts/launcher.result" ]; do sleep 0.05; done
-"""
-"""An `npm` that prints its call and ends only once the launcher part left its result."""
-
-
-@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
-def test_the_launcher_check_starts_after_the_web_part_ended(tmp_path: Path, event: str) -> None:
-    """The launcher check never runs beside the web and UI tests, whose hooks have limits of seconds (run
-    51547383463): it starts only after the web part left its result."""
-    proc, output = start_parts(tmp_path, event=event, stand_ins={"make": MAKE_AFTER_WEB})
-    done = end_parts(proc, output)
-    assert done.returncode == 0, done.stdout
-    groups = groups_of(done.stdout)
-    assert groups[TITLES["launcher"]] == ("0", LAUNCHER_OUTPUT)
-    assert groups[TITLES["web"]] == ("0", WEB_OUTPUT)
-    assert groups[TITLES["build"]] == ("0", BUILD_OUTPUT)
+def test_the_release_build_reuses_the_packages_the_web_checks_installed(tmp_path: Path) -> None:
+    """With `web/node_modules` in place (the `npm ci` of the web checks), the release build checks run
+    `npm run build:check` in `web/` and install nothing again; the stand-in prints its working directory."""
+    npm = '#!/bin/sh\necho "npm $*"\nif [ "$1" = ci ]; then mkdir -p web/node_modules; fi\n'
+    done = run_step(tmp_path, "web", event="workflow_dispatch", stand_ins={"npm": npm})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {TITLES["web"]: WEB_OUTPUT, TITLES["build"]: BUILD_REUSED}
 
 
 @pytest.mark.parametrize(
-    "early",
+    ("fail", "part", "groups"),
     [
-        # the launcher check first in the lane
-        '  ( cd "$tree" && { part launcher; part web_static; part web_build; } ) &\n',
-        # the launcher check in a lane of its own beside the web part (the design of run 51547383463)
-        WEB_LANE + '  ( cd "$tree" && part launcher ) &\n',
+        ("npm ci", "web", {"web": "npm ci --prefix web\n", "build": BUILD_OUTPUT}),
+        ("light_consistency.py web", "web", {"web": "".join(WEB_OUTPUT.splitlines(keepends=True)[:2])}),
+        ("light_consistency.py ui", "web", {"web": "".join(WEB_OUTPUT.splitlines(keepends=True)[:3])}),
+        ("platform-static-web", "web", {"web": WEB_OUTPUT}),
+        ("platform-web-check", "build", {"web": WEB_OUTPUT, "build": BUILD_OUTPUT}),
     ],
 )
-def test_the_order_test_sees_a_launcher_check_beside_the_web_part(tmp_path: Path, early: str) -> None:
-    """Mutation: a step that starts the launcher check before the web part ended is refused by the test above. The
-    web part of the stand-ins takes long enough for that: its `npm ci` waits until the launcher check ran."""
-    run = parts_run()
-    assert run.count(LANE) == 1
-    mutated = run.replace(LANE, early)
-    stand_ins = {"make": MAKE_AFTER_WEB, "npm": NPM_WAITS}
-    proc, output = start_parts(tmp_path, event="workflow_dispatch", run=mutated, stand_ins=stand_ins)
-    done = end_parts(proc, output)
-    assert done.returncode == 1, done.stdout
-    assert groups_of(done.stdout)[TITLES["launcher"]] == ("9", LAUNCHER_MAKE + "the web part has not ended\n")
+def test_a_failing_check_of_the_web_part_fails_it_and_the_other_check_still_runs(
+    tmp_path: Path, fail: str, part: str, groups: dict[str, str]
+) -> None:
+    """The commands of the web checks are joined with `&&`: the first that fails ends them with its code. No exit code
+    is lost: the step fails and names the check that failed, and the other check still ran."""
+    done = run_step(tmp_path, "web", event="workflow_dispatch", fail=fail)
+    assert done.returncode == 1, done.stdout + done.stderr
+    expected = {TITLES[name]: text for name, text in groups.items()}
+    expected.setdefault(TITLES["build"], BUILD_OUTPUT)
+    assert groups_of(done.stdout) == expected
+    assert errors_of(done.stdout) == [f"::error title={TITLES[part]}::exit code 7; see the group of this name"]
+
+
+@pytest.mark.parametrize(("old", "new"), [('exit "$failed"', "exit 0"), ("|| code=$?", "|| code=0")])
+def test_the_web_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, new: str) -> None:
+    """Mutation: a step that drops a check's exit code, or its own, passes with a failing check, which the test above
+    refuses."""
+    run = step_run("web")
+    assert run.count(old) == 1
+    done = run_step(tmp_path, "web", event="workflow_dispatch", fail="platform-web-check", run=run.replace(old, new))
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize(
@@ -652,410 +543,249 @@ def test_the_order_test_sees_a_launcher_check_beside_the_web_part(tmp_path: Path
         ("workflow_dispatch", "refs/heads/feature", True),
         # bash compares the ref with case, as the first step does: `Develop` is compared like any feature branch
         ("workflow_dispatch", "refs/heads/Develop", True),
-        # on develop the comparison would compare the tip with itself, and no gate requires the suites on main
+        # on develop the comparison would compare the tip with itself, and a dispatch on main keeps every part
         ("workflow_dispatch", "refs/heads/develop", False),
         ("workflow_dispatch", "refs/heads/main", False),
         # the merge queue checks the merge result, always
         ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-7-abc", False),
     ],
 )
-def test_only_a_feature_dispatch_that_changes_nothing_it_reads_skips_the_launcher_check(
+def test_only_a_feature_dispatch_that_changes_nothing_it_reads_skips_the_web_and_build_checks(
     tmp_path: Path, event: str, ref: str, skipped: bool
 ) -> None:
-    """The launcher part decides as the release build part does: with a `git` that finds no change of the
-    branch, only a dispatch on a feature branch skips the launcher check, says so in one line and passes - also
-    with a launcher check that would fail. The merge queue and a dispatch on develop or main never compare and run
-    it. The web part of such a dispatch runs only the Python checks of the E2E harness. (The stand-in `git` of the
-    other tests fails: a comparison that is impossible runs the check.)"""
-    proc, output = start_parts(tmp_path, event=event, ref=ref, stand_ins={"git": GIT_EQUAL})
-    done = end_parts(proc, output)
+    """With a `git` that finds no change of the branch, only a dispatch on a feature branch skips the release build,
+    says so in one line and passes - also with a release build that would fail - and its web checks run only the
+    Python checks of the E2E harness. The merge queue and a dispatch on develop or main never compare and run
+    everything. (The stand-in `git` of the other tests fails: a comparison that is impossible runs the checks.)"""
+    done = run_step(tmp_path / "web", "web", event=event, ref=ref, stand_ins={"git": GIT_EQUAL})
     assert done.returncode == 0, done.stdout
-    groups = groups_of(done.stdout)
-    assert groups[TITLES["launcher"]] == ("0", LAUNCHER_EQUAL if skipped else LAUNCHER_OUTPUT)
-    assert groups[TITLES["build"]] == ("0", BUILD_EQUAL if skipped else BUILD_OUTPUT)
-    assert groups[TITLES["web"]] == ("0", WEB_EQUAL if skipped else WEB_OUTPUT)
-    proc, output = start_parts(
-        tmp_path / "red", event=event, ref=ref, env={"FAIL": "launcher-check"}, stand_ins={"git": GIT_EQUAL}
+    assert groups_of(done.stdout) == {
+        TITLES["web"]: WEB_EQUAL if skipped else WEB_OUTPUT,
+        TITLES["build"]: BUILD_EQUAL if skipped else BUILD_OUTPUT,
+    }
+    red = run_step(
+        tmp_path / "red", "web", event=event, ref=ref, fail="platform-web-check", stand_ins={"git": GIT_EQUAL}
     )
-    red = end_parts(proc, output)
     assert red.returncode == (0 if skipped else 1), red.stdout
 
 
-@pytest.mark.parametrize(
-    ("fail", "part"),
-    [
-        ("light_consistency.py platform", "platform"),
-        ("npm ci", "web"),
-        ("light_consistency.py web", "web"),
-        ("light_consistency.py ui", "web"),
-        ("platform-static-web", "web"),
-        ("platform-web-check", "build"),
-        ("launcher-check", "launcher"),
-        # the guard of the launcher's build, which the launcher part runs after the check
-        ("light_consistency.py launcher", "launcher"),
-    ],
-)
-def test_a_failing_part_fails_the_step_and_the_other_parts_still_end(tmp_path: Path, fail: str, part: str) -> None:
-    """No exit code of a part running in the background is lost: the step fails, names the part and shows all four."""
-    done = run_parts(tmp_path, event="workflow_dispatch", fail=fail)
-    assert done.returncode == 1, done.stdout + done.stderr
-    codes = {name: groups_of(done.stdout)[title][0] for name, title in TITLES.items()}
-    assert codes == {name: "7" if name == part else "0" for name in TITLES}
-    errors = [line for line in done.stdout.splitlines() if line.startswith("::error")]
-    assert errors == [f"::error title={TITLES[part]}::exit code 7; see the group of this name"]
+def run_verdict(
+    tmp_path: Path, results: tuple[str, str], run: str | None = None
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Runs the step `VERDICT` of the job `check` with the results of the parts `platform` and `web` as its env gives
+    them; the result and what it wrote to `GITHUB_ENV`."""
+    script = tmp_path / "verdict.sh"
+    script.write_text(verdict_run() if run is None else run, encoding="utf-8")
+    github_env = tmp_path / "github_env"
+    github_env.write_text("", encoding="utf-8")
+    platform, web = results
+    env = {**os.environ, "PLATFORM": platform, "WEB": web, "GITHUB_ENV": str(github_env)}
+    done = subprocess.run(
+        ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=False
+    )
+    return done, github_env.read_text(encoding="utf-8")
 
 
-def errors_of(out: str) -> list[str]:
-    """The error annotations of the step's output."""
-    return [line for line in out.splitlines() if line.startswith("::error")]
-
-
-def no_result(part: str) -> str:
-    """The error annotation of a part that had to run and left no result."""
-    return f"::error title={TITLES[part]}::exit code none; see the group of this name"
-
-
-def test_a_push_runs_the_platform_tests_alone_and_copies_nothing(tmp_path: Path) -> None:
-    """A push runs no web part and no launcher check (ADR-1998): the one group is the platform tests', without
-    `nice`, no copy of the checkout is made and no `make` is called at all."""
-    done = run_parts(tmp_path, event="push")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {TITLES["platform"]: ("0", f"{RUN['platform']}\n")}
-    assert "make" not in done.stdout
-    assert sorted(path.name for path in (tmp_path / "temp" / "check-parts").iterdir()) == [
-        "platform_tests.log",
-        "platform_tests.result",
-    ]
-    assert not (tmp_path / "temp" / "check-web").exists()
-    failed = run_parts(tmp_path / "failed", event="push", fail="light_consistency.py platform")
-    assert failed.returncode == 1, failed.stdout + failed.stderr
-    # a launcher check that would fail is not run by a push, so it cannot fail one
-    passed = run_parts(tmp_path / "passed", event="push", fail="launcher-check")
-    assert passed.returncode == 0, passed.stdout + passed.stderr
-    assert "::error" not in passed.stdout
-
-
-def test_the_push_test_sees_a_push_that_runs_the_launcher_check(tmp_path: Path) -> None:
-    """Mutation: a step that starts the launcher check on every event runs it on a push, which the test above
-    refuses."""
-    old = LANE + "fi\n"
-    run = parts_run()
-    assert run.count(old) == 1
-    mutated = run.replace(old, WEB_LANE + "fi\npart launcher &\n")
-    done = run_parts(tmp_path, event="push", fail="launcher-check", run=mutated)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (tmp_path / "temp" / "check-parts" / "launcher.log").read_text(encoding="utf-8") == LAUNCHER_MAKE
-    assert (tmp_path / "temp" / "check-parts" / "launcher.result").read_text(encoding="utf-8").split()[0] == "7"
-
-
-ALONE = {TITLES["platform"]: ("0", f"{RUN['platform']}\n")}
-"""The groups of a run that takes the platform tests alone: their one group, without `nice`."""
+DISPATCH = "workflow_dispatch"
+FEATURE = "refs/heads/feature"
+QUEUE = "refs/heads/gh-readonly-queue/develop/pr-7-abc"
 STAGING = "refs/heads/staging"
-"""The release head: the release gate requires the jobs of platform-web.yml at exactly its commit before main."""
+GREEN = ("success", "success")
+SKIPPED = ("success", "skipped")
+WEB = "web checks and release build"
 
 
-def test_a_dispatch_on_staging_runs_what_the_push_run_of_staging_runs(tmp_path: Path) -> None:
-    """ADR-1998, amendment of 2026-12-24: a person's dispatch on staging stands in for the push run of that head.
-    The release gate requires the jobs of platform-web.yml at the same head, and they run the commands of the web
-    part, the release build part and the launcher check. So the dispatch runs the platform tests alone, as the
-    push run does: one group, no `nice`, no copy of the checkout, no `make`, and no part it does not run can
-    fail it."""
-    done = run_parts(tmp_path, event="workflow_dispatch", ref=STAGING)
+@pytest.mark.parametrize(
+    ("results", "failed"),
+    [
+        # every part passed: on a push and a dispatch on staging the part `web` ends green at once
+        (GREEN, ""),
+        # a skipped part is missing: no part stands skipped, since the release gate judges every job of the run
+        (SKIPPED, WEB),
+        (("skipped", "success"), "platform tests"),
+        # a part that has no result, failed or was cancelled
+        (("success", ""), WEB),
+        (("failure", "success"), "platform tests"),
+        (("success", "cancelled"), WEB),
+        (("success", "failure"), WEB),
+        (("cancelled", "skipped"), "platform tests"),
+        # a result that is no word of GitHub's is missing; it is never run as a command
+        (("success", "$(touch x)"), WEB),
+    ],
+)
+def test_the_job_check_is_green_only_when_every_part_is_green(
+    tmp_path: Path, results: tuple[str, str], failed: str
+) -> None:
+    """The required check: a part that is missing, skipped, failed or cancelled makes it red, and the first such part
+    goes to `GITHUB_ENV` for the description of the commit status (`failed: <part>`)."""
+    done, written = run_verdict(tmp_path, results)
+    assert done.returncode == (1 if failed else 0), done.stdout + done.stderr
+    assert written == (f"FAILED_PART={failed}\n" if failed else "")
+    assert not (tmp_path / "x").exists()
+    errors = errors_of(done.stdout)
+    assert bool(errors) is bool(failed)
+    if failed:
+        assert errors[0].startswith(f"::error title={failed}::")
+    if results == SKIPPED:
+        assert f"{WEB}: missing\n" in done.stdout
+
+
+CANCELLED_ERROR = (
+    "cancelled by a newer commit or its time limit; the run did not finish, so it is not green (its status reads "
+    "cancelled)"
+)
+"""What the verdict says of a cancelled part: a step cannot end `cancelled`, so the job ends red, and the annotation
+says what the commit status says (ADR-2111, amendment of 2026-12-24)."""
+
+
+@pytest.mark.parametrize(
+    ("results", "errors"),
+    [
+        (("success", "cancelled"), [f"::error title={WEB}::{CANCELLED_ERROR}"]),
+        (
+            ("cancelled", "failure"),
+            [
+                f"::error title=platform tests::{CANCELLED_ERROR}",
+                f"::error title={WEB}::failure, but this run needs it green",
+            ],
+        ),
+    ],
+)
+def test_a_cancelled_part_is_named_cancelled_and_keeps_the_check_red(
+    tmp_path: Path, results: tuple[str, str], errors: list[str]
+) -> None:
+    """A cancelled part is no failed part: the verdict names it cancelled, the step still fails (the check run is never
+    green without its parts), and the part goes to `FAILED_PART` like a failed one."""
+    done, written = run_verdict(tmp_path, results)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert errors_of(done.stdout) == errors
+    assert written == f"FAILED_PART={errors[0].split('::')[1].removeprefix('error title=')}\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "results"),
+    [
+        # a skipped (missing) part counts as passed
+        (
+            'if [ "$result" = success ]; then',
+            'if [ "$result" != failure ] && [ "$result" != cancelled ]; then',
+            SKIPPED,
+        ),
+        # a part is not judged
+        (f'verdict "{WEB}" "$WEB"\n', "", ("success", "failure")),
+        ('verdict "platform tests" "$PLATFORM"\n', "", ("cancelled", "success")),
+        # a failed part does not fail the step
+        ("  exit 1\n", "  exit 0\n", SKIPPED),
+    ],
+)
+def test_the_verdict_tests_catch_a_wider_rule(tmp_path: Path, old: str, new: str, results: tuple[str, str]) -> None:
+    """Mutation: each change makes a run pass that the test above refuses."""
+    script = verdict_run()
+    assert script.count(old) == 1
+    done, _written = run_verdict(tmp_path, results, run=script.replace(old, new))
     assert done.returncode == 0, done.stdout + done.stderr
-    assert groups_of(done.stdout) == ALONE
-    assert "make" not in done.stdout
-    assert sorted(path.name for path in (tmp_path / "temp" / "check-parts").iterdir()) == [
-        "platform_tests.log",
-        "platform_tests.result",
+
+
+def need_step(name: str) -> dict[str, Any]:
+    """The deciding step `NEED` of the part `name`: the second step, right after the head check."""
+    step: dict[str, Any] = pr_job(name)["steps"][1]
+    assert step["name"] == NEED, name
+    return step
+
+
+def run_need(tmp_path: Path, *, event: str, ref: str, run: str | None = None) -> tuple[str, str]:
+    """Runs the step `NEED` for `event` on `ref`; what it printed and what it wrote to `GITHUB_OUTPUT`."""
+    script = tmp_path / "need.sh"
+    script.write_text(need_step("web")["run"] if run is None else run, encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "REF": ref, "GITHUB_OUTPUT": str(output)}
+    done = subprocess.run(
+        ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=True
+    )
+    return done.stdout, output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "needed"),
+    [
+        # a push and a dispatch on exactly staging have the platform tests alone (ADR-1998, amendment of 2026-12-24)
+        ("push", "refs/heads/develop", False),
+        ("push", STAGING, False),
+        ("push", "refs/heads/main", False),
+        (DISPATCH, STAGING, False),
+        # bash compares with case: a dispatch on `Staging` or on another branch needs every part
+        (DISPATCH, "refs/heads/Staging", True),
+        (DISPATCH, "refs/heads/staging-fix", True),
+        (DISPATCH, FEATURE, True),
+        (DISPATCH, "refs/heads/develop", True),
+        (DISPATCH, "refs/heads/main", True),
+        ("merge_group", QUEUE, True),
+    ],
+)
+def test_a_part_decides_whether_the_run_needs_its_work(tmp_path: Path, event: str, ref: str, needed: bool) -> None:
+    """Where the run does not need the part, it says so in one line and writes `needed=no`; every later step then
+    stands skipped by its condition, and the job ends green within seconds."""
+    printed, written = run_need(tmp_path, event=event, ref=ref)
+    assert written == f"needed={'yes' if needed else 'no'}\n"
+    alone = "This run has the platform tests alone; this part has nothing to do and ends green.\n"
+    assert printed == ("" if needed else alone)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "event", "ref"),
+    [
+        ('[ "$REF" = refs/heads/staging ]', "true", DISPATCH, FEATURE),
+        ('[ "$EVENT" = workflow_dispatch ] && ', "", "merge_group", STAGING),
+        ('if [ "$EVENT" = push ]; then alone=yes; fi', "", "push", "refs/heads/develop"),
+    ],
+)
+def test_the_decision_tests_catch_a_changed_rule(tmp_path: Path, old: str, new: str, event: str, ref: str) -> None:
+    """Mutation: each change gives a run the other answer than the test above wants."""
+    run = need_step("web")["run"]
+    assert run.count(old) == 1
+    (tmp_path / "mutated").mkdir()
+    _printed, mutated = run_need(tmp_path / "mutated", event=event, ref=ref, run=run.replace(old, new))
+    _printed, kept = run_need(tmp_path, event=event, ref=ref)
+    assert mutated != kept
+
+
+def test_the_web_part_decides_and_every_later_step_follows_the_decision() -> None:
+    """The part `web` has the deciding step, with its values only through env, and every step after it runs only on
+    `needed=yes`; nothing of the part runs before it but the head check."""
+    step = need_step("web")
+    assert step["id"] == "need"
+    assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
+    assert set(step) == {"name", "id", "env", "run"}
+    assert "${{" not in step["run"]
+    later = pr_job("web")["steps"][2:]
+    assert later
+    assert [item.get("if") for item in later] == [NEED_CONDITION] * len(later)
+
+
+def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
+    """The results reach the script only through env, the job starts after every part in every run of the light
+    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the comparison with
+    the run's share of the CI budget (tests/platform/test_ci_budget.py) and the status."""
+    job = pr_job("check")
+    assert job["needs"] == list(PARTS)
+    assert job["if"].startswith("always() && (")
+    steps = job["steps"]
+    assert [step.get("name") for step in steps] == [
+        "The event, branch and head are the ones this job may run for",
+        VERDICT,
+        "The running time of this run against its share of the CI budget",
+        "Report the result of the dispatched run as a commit status",
     ]
-    assert not (tmp_path / "temp" / "check-web").exists()
-    pushed = run_parts(tmp_path / "push", event="push", ref=STAGING)
-    assert groups_of(pushed.stdout) == ALONE
-    red = "light_consistency.py platform"
-    failed = run_parts(tmp_path / "failed", event="workflow_dispatch", ref=STAGING, fail=red)
-    assert failed.returncode == 1, failed.stdout + failed.stderr
-    for number, fail in enumerate(("launcher-check", "npm ci", "platform-static-web", "platform-web-check")):
-        passed = run_parts(tmp_path / f"passed-{number}", event="workflow_dispatch", ref=STAGING, fail=fail)
-        assert passed.returncode == 0, passed.stdout + passed.stderr
-        assert "::error" not in passed.stdout
-    # the guard of the launcher's build is told that this run has no launcher check, as on a push
-    proc, output = start_parts(
-        tmp_path / "names", event="workflow_dispatch", ref=STAGING, stand_ins={"python3": LAUNCHER_NAMES}
-    )
-    told = end_parts(proc, output)
-    assert told.returncode == 0, told.stdout
-    assert groups_of(told.stdout) == {TITLES["platform"]: ("0", "result unset binary unset check skipped\n")}
-
-
-@pytest.mark.parametrize(
-    ("event", "ref"),
-    [
-        # a dispatch on develop or main keeps every part
-        ("workflow_dispatch", "refs/heads/develop"),
-        ("workflow_dispatch", "refs/heads/main"),
-        ("workflow_dispatch", "refs/heads/feature"),
-        # bash compares the ref with case, as the job's first step does: `Staging` is no release head
-        ("workflow_dispatch", "refs/heads/Staging"),
-        ("workflow_dispatch", "refs/heads/staging-fix"),
-        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-7-abc"),
-        # the event decides, not the ref alone (the job's first step refuses a queue of any branch but develop)
-        ("merge_group", STAGING),
-    ],
-)
-def test_any_other_dispatch_and_the_merge_queue_run_every_part(tmp_path: Path, event: str, ref: str) -> None:
-    """Only a dispatch on exactly `refs/heads/staging` takes the platform tests alone: a dispatch on develop, on
-    main or on a feature branch and the merge queue run all four parts, and the launcher check still fails the
-    step."""
-    done = run_parts(tmp_path, event=event, ref=ref)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
-        TITLES["web"]: ("0", WEB_OUTPUT),
-        TITLES["build"]: ("0", BUILD_OUTPUT),
-        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
+    assert steps[1]["env"] == {
+        "PLATFORM": "${{ needs.platform.result }}",
+        "WEB": "${{ needs.web.result }}",
     }
-    failed = run_parts(tmp_path / "failed", event=event, ref=ref, fail="launcher-check")
-    assert failed.returncode == 1, failed.stdout + failed.stderr
-    error = f"::error title={TITLES['launcher']}::exit code 7; see the group of this name"
-    assert errors_of(failed.stdout) == [error]
-
-
-@pytest.mark.parametrize(
-    ("old", "new", "on", "alone"),
-    [
-        # the staging rule gone: a dispatch on staging runs every part again
-        ('[ "$GITHUB_REF" = refs/heads/staging ]', "false", ("workflow_dispatch", STAGING), False),
-        # the rule for every ref: the dispatch of a feature pull request loses every part but the tests
-        ('[ "$GITHUB_REF" = refs/heads/staging ]', "true", ("workflow_dispatch", "refs/heads/feature"), True),
-        # the rule for every event: a run of the merge queue on a ref named so loses them as well
-        ('[ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && ', "", ("merge_group", STAGING), True),
-    ],
-)
-def test_the_staging_tests_see_a_rule_that_is_gone_or_wider(
-    tmp_path: Path, old: str, new: str, on: tuple[str, str], alone: bool
-) -> None:
-    """Mutation: each change of the one line that names the dispatch on staging makes a run (`on`: its event and
-    its ref) take the other way, which the two tests above refuse."""
-    event, ref = on
-    run = parts_run()
-    assert run.count(old) == 1
-    done = run_parts(tmp_path, event=event, ref=ref, run=run.replace(old, new))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (groups_of(done.stdout) == ALONE) is alone
-
-
-def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:
-    """The step passes only on a recorded exit code 0 of every part that had to run, so a part that ended without
-    leaving its result fails it."""
-    old = 'echo "$code $((SECONDS - began))" > "$logs/$name.result"'
-    run = parts_run()
-    assert run.count(old) == 1
-    done = run_parts(tmp_path, event="push", run=run.replace(old, "true"))
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {TITLES["platform"]: ("none", f"{RUN['platform']}\n")}
-    assert errors_of(done.stdout) == [no_result("platform")]
-
-
-@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
-def test_a_launcher_check_that_never_started_fails_the_step(tmp_path: Path, event: str) -> None:
-    """The launcher check has to run in a feature run and in the merge queue: a step that names the part and does
-    not start it finds no result of it, shows its empty group and fails."""
-    run = parts_run()
-    assert run.count(LANE) == 1
-    done = run_parts(tmp_path, event=event, run=run.replace(LANE, WEB_LANE))
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert groups_of(done.stdout)[TITLES["launcher"]] == ("none", "")
-    assert errors_of(done.stdout) == [no_result("launcher")]
-
-
-def test_the_part_tests_catch_a_launcher_check_that_does_not_have_to_run(tmp_path: Path) -> None:
-    """Mutation: a step that does not name the launcher check among the parts that have to run passes although the
-    check fails, which the tests above refuse."""
-    old = "names+=(web_static web_build launcher)\n"
-    run = parts_run()
-    assert run.count(old) == 1
-    mutated = run.replace(old, "names+=(web_static web_build)\n")
-    done = run_parts(tmp_path, event="workflow_dispatch", fail="launcher-check", run=mutated)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert TITLES["launcher"] not in groups_of(done.stdout)
-
-
-LAUNCHER_NAMES = """#!/bin/sh
-echo "result ${LAUNCHER_CHECK_RESULT-unset} binary ${LAUNCHER_BINARY-unset} check ${LAUNCHER_CHECK-unset}"
-"""
-"""A `python3` that prints what the step tells its commands about the launcher check."""
-
-
-@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
-def test_the_platform_tests_never_read_the_build_of_the_launcher_check(tmp_path: Path, event: str) -> None:
-    """The platform tests run in the checkout and end before the launcher check, which starts after the web part in
-    the copy. So the step tells them in every run that the guard of tests/platform/launcher that reads the
-    launcher's build is skipped (`check_skipped` of tests/platform/launcher/source.py) and names no build and no
-    result to wait for. The launcher part runs that guard itself, on the build it just wrote, through
-    `scripts/light_consistency.py launcher`, which takes the variable out again (`run_launcher`)."""
-    proc, output = start_parts(tmp_path, event=event, stand_ins={"python3": LAUNCHER_NAMES})
-    done = end_parts(proc, output)
-    assert done.returncode == 0, done.stdout
-    told = "result unset binary unset check skipped\n"
-    groups = groups_of(done.stdout)
-    assert groups[TITLES["platform"]] == ("0", f"nice -n 10\n{told}")
-    assert groups[TITLES["launcher"]] == ("0", LAUNCHER_MAKE + told)
-    proc, output = start_parts(tmp_path / "push", event="push", stand_ins={"python3": LAUNCHER_NAMES})
-    done = end_parts(proc, output)
-    assert done.returncode == 0, done.stdout
-    assert groups_of(done.stdout) == {TITLES["platform"]: ("0", "result unset binary unset check skipped\n")}
-
-
-@pytest.mark.parametrize(
-    ("number", "block", "ended", "groups"),
-    [
-        # the platform tests block; the launcher check and both web parts ended before the signal
-        (
-            signal.SIGTERM,
-            "light_consistency.py platform",
-            ("launcher", "build"),
-            {
-                "platform": ("none", PLATFORM_OUTPUT),
-                "launcher": ("0", LAUNCHER_OUTPUT),
-                "web": ("0", WEB_OUTPUT),
-                "build": ("0", BUILD_OUTPUT),
-            },
-        ),
-        # the launcher check blocks, as when the job's limit ends it: the web part ended before it started, its own
-        # group holds what it wrote, without a result, and the release build part, which waits for it, never
-        # started and has no output
-        (
-            signal.SIGTERM,
-            "launcher-check",
-            ("platform", "web"),
-            {
-                "platform": ("0", PLATFORM_OUTPUT),
-                "web": ("0", WEB_OUTPUT),
-                "build": ("none", ""),
-                "launcher": ("none", LAUNCHER_MAKE),
-            },
-        ),
-        # `npm ci` blocks, so the web part has no result, and the launcher check and the release build part, which
-        # wait for it, never started and have no output
-        (
-            signal.SIGINT,
-            "npm ci",
-            ("platform",),
-            {
-                "platform": ("0", PLATFORM_OUTPUT),
-                "web": ("none", "npm ci --prefix web\n"),
-                "build": ("none", ""),
-                "launcher": ("none", ""),
-            },
-        ),
-    ],
-)
-def test_a_cancelled_step_shows_what_the_parts_wrote_so_far(
-    tmp_path: Path, number: signal.Signals, block: str, ended: tuple[str, ...], groups: dict[str, tuple[str, str]]
-) -> None:
-    """A run that is cancelled, also by the job's limit, signals the step's bash while it waits for its parts.
-    The trap prints one group per part that had to run, with what the part wrote so far, names every part
-    without a result and ends the step with 1."""
-    done = cancel_parts(tmp_path, number, block=block, ended=ended)
-    assert done.returncode == 1, done.stdout
-    assert groups_of(done.stdout) == {TITLES[part]: group for part, group in groups.items()}
-    assert errors_of(done.stdout) == [no_result(part) for part, group in groups.items() if group[0] == "none"]
-
-
-def test_without_the_trap_a_cancelled_step_shows_nothing(tmp_path: Path) -> None:
-    """Mutation: the step without its trap ends by the signal and prints no group, which the test above refuses."""
-    old = "trap 'show; exit 1' INT TERM\n"
-    run = parts_run()
-    assert run.count(old) == 1
-    done = cancel_parts(
-        tmp_path,
-        signal.SIGTERM,
-        block="light_consistency.py platform",
-        ended=("launcher", "build"),
-        run=run.replace(old, ""),
-    )
-    assert done.returncode == -signal.SIGTERM, done.stdout
-    assert "::group::" not in done.stdout
-
-
-EMPTY_RESULT = """#!/bin/sh
-echo "python3 $*"
-case "$*" in
-  *"light_consistency.py platform")
-    : > "$RUNNER_TEMP/check-parts/platform_tests.result"
-    : > "$BLOCKED"
-    exec sleep 600
-    ;;
-esac
-"""
-"""A `python3` that, called for the platform tests, leaves the part's result file empty, as a part cancelled while
-it writes its result does, writes the file `BLOCKED` and blocks; every other call only prints itself."""
-READ_OR_TRUE = '< "$logs/$name.result" || true; fi'
-"""The end of the line of `show` that reads a result and goes on when the file holds no line."""
-
-
-def test_a_cancelled_step_takes_an_empty_result_as_none(tmp_path: Path) -> None:
-    """A result file without its line is a part without a result: the step shows the part's output so far, names it
-    and fails, and the other parts keep their groups."""
-    done = cancel_parts(tmp_path, signal.SIGTERM, ended=("launcher", "build"), stand_ins={"python3": EMPTY_RESULT})
-    assert done.returncode == 1, done.stdout
-    assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("none", PLATFORM_OUTPUT),
-        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
-        TITLES["web"]: ("0", WEB_OUTPUT),
-        TITLES["build"]: ("0", BUILD_OUTPUT),
-    }
-    assert errors_of(done.stdout) == [no_result("platform")]
-
-
-def test_without_the_fallback_an_empty_result_ends_the_step_before_any_group(tmp_path: Path) -> None:
-    """Mutation: without `|| true` the failed read ends the step under `bash -e` before it prints the first group,
-    which the test above refuses."""
-    run = parts_run()
-    assert run.count(READ_OR_TRUE) == 1
-    mutated = run.replace(READ_OR_TRUE, '< "$logs/$name.result"; fi')
-    done = cancel_parts(
-        tmp_path, signal.SIGTERM, ended=("launcher", "build"), run=mutated, stand_ins={"python3": EMPTY_RESULT}
-    )
-    assert "::group::" not in done.stdout
-
-
-def test_a_copy_that_fails_ends_the_step_before_any_part(tmp_path: Path) -> None:
-    """A step that cannot copy the checkout ends with the code of `cp` and starts no part, not even the platform
-    tests, whose checkout the web parts would otherwise have to share."""
-    proc, output = start_parts(tmp_path, event="workflow_dispatch", stand_ins={"cp": "#!/bin/sh\nexit 3\n"})
-    done = end_parts(proc, output)
-    assert done.returncode == 3, done.stdout
-    assert "::group::" not in done.stdout
-    assert list((tmp_path / "temp" / "check-parts").iterdir()) == []
-
-
-def test_web_parts_that_cannot_enter_the_copy_fail_the_step(tmp_path: Path) -> None:
-    """The copy of the checkout is gone when the web parts and the launcher check start (a `cp` that removes it):
-    `cd` fails, none of the three runs or leaves a result or an output, and the step shows an empty group for each
-    and fails; the launcher check never runs in the checkout instead."""
-    gone = '#!/bin/sh\nrmdir "$RUNNER_TEMP/check-web"\n'
-    proc, output = start_parts(tmp_path, event="workflow_dispatch", stand_ins={"cp": gone})
-    done = end_parts(proc, output)
-    assert done.returncode == 1, done.stdout
-    assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
-        TITLES["web"]: ("none", ""),
-        TITLES["build"]: ("none", ""),
-        TITLES["launcher"]: ("none", ""),
-    }
-    assert errors_of(done.stdout) == [no_result("web"), no_result("build"), no_result("launcher")]
-    assert not (tmp_path / "temp" / "check-web").exists()
-
-
-@pytest.mark.parametrize(("old", "new"), [('exit "$failed"', "exit 0"), ("|| code=$?", "|| code=0")])
-def test_the_part_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, new: str) -> None:
-    """Mutation: a step that drops a part's exit code, or its own, passes with a failing part, which the tests above
-    refuse."""
-    run = parts_run()
-    assert run.count(old) == 1
-    done = run_parts(tmp_path, event="workflow_dispatch", fail="platform-web-check", run=run.replace(old, new))
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert set(steps[1]) == {"name", "env", "run"}
+    assert "${{" not in steps[1]["run"]
+    for name, title in PARTS.items():
+        assert pr_job(name)["name"] == title
+        assert f'verdict "{title}" "${name.upper()}"\n' in steps[1]["run"]
 
 
 # What the web part of the job reads outside `web/` and `e2e/platform` (ADR-2546). The part leaves the web checks out
@@ -1166,7 +896,7 @@ def test_the_web_paths_cover_what_the_web_checks_read() -> None:
     """Every path outside `web/` and `e2e/platform` that one of their files names is one of the part's `web_paths` or
     lies below one, or is read only by a test the job does not run (`WEB_NOT_READ`): a test of the light list that
     starts to read another file, or an import tsc follows, fails this test."""
-    paths = tuple(parts_run().partition("web_paths=(")[2].partition(")")[0].split())
+    paths = tuple(step_run("web").partition("web_paths=(")[2].partition(")")[0].split())
     assert {"web", "e2e/platform", "contracts"} <= set(paths)
     # Prettier reads `.editorconfig` from every parent directory of `web/` and `e2e/platform`; there is none today
     assert {".editorconfig", "e2e/.editorconfig"} <= set(paths)
@@ -1245,16 +975,18 @@ def test_the_planned_platform_tests_stay_below_the_limit_of_the_job() -> None:
 
 
 def test_the_light_job_stays_light() -> None:
-    """The job keeps the limit of a light check (CONTRIBUTING.md: under about five minutes on the runner, borderline is
-    heavy): its limit is at most eight minutes, and it calls no other script of the repository."""
-    job = check_job()
-    assert job["timeout-minutes"] == (
-        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && "
-        "github.ref == 'refs/heads/staging' && 5 || github.event_name == 'push' && 6 || 7 }}"
-    )
-    scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
-    # `scripts/launcher` is no call: the launcher part names it among the paths it compares with develop
-    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/launcher"}
+    """Every job of the light check keeps its safety net of 10 minutes against a hung job on every event, which is no
+    budget (CONTRIBUTING.md, "Default CI budget", tests/platform/test_ci_budget.py), and none calls another script of
+    the repository."""
+    jobs = [pr_job(name) for name in (*PARTS, "check")]
+    assert all(job["timeout-minutes"] == 10 for job in jobs)
+    scripts = {
+        found
+        for job in jobs
+        for step in job["steps"]
+        for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
+    }
+    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
 
 
 def test_the_script_runs_exactly_the_listed_tests() -> None:
@@ -1316,7 +1048,14 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     monkeypatch.setenv("GITHUB_ACTIONS", "")
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
-    guard = [([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False)] if suite == "platform" else []
+    guard = (
+        [
+            ([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False),
+            *(([sys.executable, *check], ROOT, False) for check in TOOL.TOUCHED_GUARDS.values()),
+        ]
+        if suite == "platform"
+        else []
+    )
     assert runs == [*guard, (expected, ROOT if suite == "platform" else ROOT / "web", False)]
     assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
 
@@ -1325,6 +1064,7 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     "case",
     [
         ("true", 1, 0, 1),  # a finding of the guard fails the run, also when the tests pass
+        ("true", -9, 0, -9),  # so does a guard a signal ended
         ("", 1, 0, 1),
         ("true", 2, 0, 2),  # no history in the job is a failure
         ("", 2, 0, 0),  # no history on a laptop or in a work VM: said, and the tests decide
@@ -1342,7 +1082,7 @@ def test_the_platform_run_takes_the_raise_guard(
         if TOOL.RAISE_GUARD[0] in command:
             guards.append(command)
             return subprocess.CompletedProcess(command, guard)
-        return subprocess.CompletedProcess(command, tests)
+        return subprocess.CompletedProcess(command, tests if "pytest" in command else 0)
 
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(TOOL.subprocess, "run", run)
@@ -1351,6 +1091,43 @@ def test_the_platform_run_takes_the_raise_guard(
     assert ("runner raises not checked" in capsys.readouterr().err) == (not actions and guard == 2)
     # only the job fetches develop's history; a laptop's or a work VM's clone is checked as it is
     assert guards == [[sys.executable, "-I", *TOOL.RAISE_GUARD, *(["--fetch"] if actions else [])]]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("true", 1, 0, 1),  # what is touched and not renewed fails the run, also when the tests pass
+        ("true", -9, 0, -9),  # so does a guard a signal ended
+        ("", 1, 0, 1),
+        ("true", 2, 0, 2),  # not judged in the job is a failure
+        ("", 2, 0, 0),  # no history elsewhere: said, and the tests decide
+        ("true", 0, 0, 0),
+        ("true", 1, 4, 4),
+    ],
+)
+@pytest.mark.parametrize("what", ["endpoints", "heavy test runs"])
+def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str, case: tuple[str, int, int, int]
+) -> None:
+    actions, guard, tests, code = case
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        if "pytest" in command:
+            return subprocess.CompletedProcess(command, tests)
+        return subprocess.CompletedProcess(command, guard if TOOL.TOUCHED_GUARDS[what][0] in command else 0)
+
+    monkeypatch.setenv("GITHUB_ACTIONS", actions)
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    monkeypatch.setattr(TOOL, "unfit", lambda root: [])
+    assert TOOL.main(["platform"]) == code
+    assert (f"touched {what} not checked" in capsys.readouterr().err) == (not actions and guard == 2)
+
+
+def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A squashed commit does not show which rows the branch entered; the endpoints are judged there as well."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
+    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0]
 
 
 @pytest.mark.parametrize(
@@ -1454,7 +1231,8 @@ def test_the_guard_of_the_launcher_mode_exists_and_is_the_one_the_step_skips() -
     assert f"\ndef {name}(" in (ROOT / path).read_text(encoding="utf-8")
     source = (ROOT / "tests/platform/launcher/source.py").read_text(encoding="utf-8")
     assert f'CHECK_SKIPPED = ("{TOOL.LAUNCHER_SKIP}", "skipped")' in source
-    assert f"export {TOOL.LAUNCHER_SKIP}=skipped\n" in parts_run()
+    platform = pr_job("platform")["steps"]
+    assert platform[step_index(platform, name=STEPS["platform"])]["env"] == {TOOL.LAUNCHER_SKIP: "skipped"}
 
 
 def _checkout(root: Path, packages: tuple[str, ...] = ("agent_x",), scripts: tuple[str, ...] = ("agent-x",)) -> Path:

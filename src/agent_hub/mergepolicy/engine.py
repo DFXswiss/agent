@@ -17,7 +17,8 @@
   switches has its one statement (`row_statement`); with both off it is exactly the one from before both.
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
-  which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
+  which the executor checks again; `release`: the person's release approval, only into `main` from `staging`,
+  ADR-1821 section 5). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says, and while the switch `hub_self_merge` is on no request into
   an allowed base needs a class and Review 2 follows the merge where the owner decided so
   (`agent_hub.automerge.selfmerge`). The method is the one the facts allow
@@ -58,7 +59,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import hubfacts, review_columns, selfmerge
+from agent_hub.automerge import holds, hubfacts, review_columns, selfmerge
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.features import (
@@ -79,11 +80,15 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "3"
+ENGINE = "4"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
+RELEASE, RELEASE_STAGE = "release", "release_main"
+"""The origin of the merge request a release approval orders and the one stage it passes in (ADR-1821 section 5): the
+approval is the person's order, so the verdict `person` passes as for `api`; the executor checks the approval itself
+again (`agent_hub.release.gate.check_merge`)."""
 CRITERIA = "merge_criteria"
 """The reason of a request whose workgroup's merge constraints do not hold or are not kept on the hub, and of every
 request while the owner's switch `merge_criteria_hub` is off (`HubAssessor.assess`)."""
@@ -119,7 +124,7 @@ VERSION = _version()
 """The trusted policy version of this hub (module docstring)."""
 
 _COLUMNS = (
-    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
+    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, " + holds.FACTS + ", f.checks_read, f.failure,"
     " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number"
 )
 _FROM = (
@@ -186,7 +191,8 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
     """Whether the request may be written on the assessment (module docstring)."""
     if found.head_sha != request.head_sha:
         return False
-    return found.verdict == "merge" or (found.verdict == "person" and origin == PERSON)
+    ordered = origin == PERSON or (origin == RELEASE and found.stage == RELEASE_STAGE)
+    return found.verdict == "merge" or (found.verdict == "person" and ordered)
 
 
 def _blockers(row: tuple[Any, ...]) -> int | None:
@@ -251,12 +257,13 @@ def admitted(decision: Decision, origin: str) -> bool:
     """Whether the stored decision's verdict lets a request of `origin` pass (module docstring): `merge` always;
     `person` for a person's own request, and for a merge order only in the feature stage - there the order lifts the
     class, which is the only difference its origin makes to the assessment (`assess.assess`), and in every other stage
-    the verdict of an order is `person` and does not pass, as before."""
+    the verdict of an order is `person` and does not pass, as before; and for an approved release (`RELEASE`) only in
+    the stage of a release into `main`."""
     if decision.verdict == "merge":
         return True
     if decision.verdict != "person":
         return False
-    return origin == PERSON or (origin == ORDER and decision.stage == "feature")
+    return origin == PERSON or (origin, decision.stage) in ((ORDER, "feature"), (RELEASE, RELEASE_STAGE))
 
 
 def held(decision: Decision, refused: str | None) -> str | None:

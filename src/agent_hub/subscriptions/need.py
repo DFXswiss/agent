@@ -3,7 +3,9 @@
 
 The device that measures a subscription sends its need with the readings (`quota.need`: `cause` and `blocker`,
 `agent_hub.usage.outbox`). `store(connection, ...)` keeps it in `hub.subscription_need`, one row per record (a further
-subscription by its ID, the primary record of the owner without one):
+subscription by its ID, the primary record of the owner without one). An organization's subscriptions of the second
+agent program (`openai_subscription`, ADR-1882) are reported by their ID alike, by the device that renews them, which
+reads no quota of them:
 
 - a report with a need writes the row; `since` - since when the subscription needs something - stays while the row
   exists, `cause`, `blocker` and `fetched_at` follow the report. A report older than the row changes nothing;
@@ -35,7 +37,7 @@ PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_
 UPSERT = (
     "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
     " SELECT c.id, c.owner_id, %(cause)s, %(blocker)s, %(fetched)s, %(fetched)s, %(device)s FROM hub.credential c"
-    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription'"
+    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind IN ('claude_subscription', 'openai_subscription')"
     " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
     " WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at"

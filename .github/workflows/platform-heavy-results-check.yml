@@ -1,25 +1,25 @@
-# The heavy results check of the release pull request develop -> staging (ADR-2559): has every heavy test passed within
-# the last 72 hours? By hand only, by the person who wants to merge that pull request:
+# The heavy results check of the release pull request develop -> staging (ADR-2559): has every heavy test run passed
+# within the limit (`max_age_hours` of tests/platform/heavy-suites.json)? Voluntary and by hand only, for a person who
+# wants to know before the release into main; no merge waits for its status:
 # `gh workflow run platform-heavy-results-check.yml`, or Actions -> heavy results check -> Run workflow, branch develop.
 # No push, pull request, comment, schedule or other workflow starts it, and it starts no test: it reads
 # docs/platform/test-results.csv and the source of the tests at the head of that pull request.
 #
-# The result is the commit status `heavy results check` on that head, which the ruleset of staging requires once an
-# administrator applied docs/platform/runbooks/ci-rules/staging.json: GitHub does not count the check run of a
-# dispatched run for a required check (ADR-2111). The status belongs to the commit, so
-# a newer head has none and needs a new start. The limit is exactly 72 hours at the moment of judging (ADR-2559 point
-# 10). A green status names the time until which it holds; the first run of the release gate (platform-release-gate.yml)
-# after that time ends it, and the gate never sets one green. Until that run it stands, so whoever merges compares the
-# time with the clock (ADR-2559 point 14).
+# The result is the commit status `heavy results check` on that head, which no ruleset requires. The status belongs to
+# the commit, so a newer head has none and needs a new start. The limit holds at the moment of judging
+# (ADR-2559 point 10). A green status names the time until which it holds; the first run of the release gate
+# (platform-release-gate.yml) after that time ends it, and the gate never sets one green. Until that run it stands, so
+# whoever reads it compares the time with the clock (ADR-2559 point 14). The run posts `pending` before it judges, so
+# one that is killed or breaks leaves that, never the green status of an earlier run.
 #
 # The status alone is forgeable, as `release gate` is (the header of platform-release-gate.yml): every account that
 # can push a branch of this repository can add a workflow with `statuses: write`, or start this one from a branch
-# whose file lacks the first step, and post `heavy results check` with the source GitHub Actions. The ruleset's source
-# keeps out the other tokens, not such a workflow. The gate ends a green status by the time in its description, so one
-# with a forged time far ahead is never ended. This is an accepted risk (ADR-2559 point 20).
+# whose file lacks the first step, and post `heavy results check` with the source GitHub Actions. The gate
+# ends a green status by the time in its description, so one with a forged time far ahead is never ended. That opens
+# nothing, since no merge waits for this status (ADR-2559 point 20).
 #
 # The script comes from the commit of this workflow file and reads the head as data: nothing of the head runs. For
-# staging -> main the release gate makes the same check by itself, and a pull request into develop has none.
+# staging -> main the release gate makes the same check by itself.
 name: heavy results check
 
 on:
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   check:
-    # not the name of the status: a check run of that name could count for the required status
+    # not the name of the status: a check run of that name could be taken for it
     name: heavy results check run
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -61,22 +61,33 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          head=$(gh api "repos/$REPO/pulls?state=open&base=staging&head=${REPO%%/*}:develop" \
-            --jq '.[] | select(.base.ref == "staging" and .head.ref == "develop") | .head.sha')
+          post() {
+            gh api -X POST "repos/$REPO/statuses/$head" -f state="$1" -f context="heavy results check" \
+              -f description="$2" -f target_url="$RUN_URL" > /dev/null
+            echo "posted $1 on $head"
+          }
+          head=$(gh api "repos/$REPO/pulls?state=open&base=staging&head=${REPO%%/*}:develop" --jq '.[] | select(
+            .base.ref == "staging" and .head.ref == "develop" and .head.repo.full_name == $ENV.REPO) | .head.sha')
           if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::there is no open release pull request develop -> staging"
             exit 1
           fi
+          post pending "judging this head; start the heavy results check again if this stays"
           code=0
-          python3 -I scripts/heavy_results_check.py --commit "$head" --url "$SERVER/$REPO.git" \
+          # below the limit of the job, so that the verdict or the error is still posted
+          timeout 120 python3 -I scripts/heavy_results_check.py --commit "$head" --url "$SERVER/$REPO.git" \
             --json verdict.json > report.md || code=$?
           cat report.md | tee -a "$GITHUB_STEP_SUMMARY"
-          case "$code $(jq -r .verdict verdict.json)" in
+          verdict=none
+          message="this head could not be judged; start the heavy results check again"
+          if [ -s verdict.json ]; then
+            verdict=$(jq -r .verdict verdict.json)
+            message=$(jq -r .message verdict.json)
+          fi
+          case "$code $verdict" in
             "0 passed") state=success ;;
             "1 failed") state=failure ;;
             *) state=error ;;
           esac
-          gh api -X POST "repos/$REPO/statuses/$head" -f state="$state" -f context="heavy results check" \
-            -f description="$(jq -r .message verdict.json)" -f target_url="$RUN_URL" > /dev/null
-          echo "posted $state on $head"
+          post "$state" "$message"
           [ "$state" = success ]

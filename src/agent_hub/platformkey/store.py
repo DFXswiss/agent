@@ -41,7 +41,7 @@ consented there), and gets their change notices once the user's `CK` is sealed f
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -53,6 +53,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto import platformkey as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin.store import certified_seq
@@ -343,6 +344,24 @@ def platform_holders(connection: Connection, owner: UUID | str) -> set[UUID]:
     at all (else none): they get the user's change notices."""
     sealed = connection.execute("SELECT 1 FROM hub.platform_cred_wrap WHERE user_id = %s LIMIT 1", (str(owner),))
     return sharing(connection, owner) if sealed.fetchone() is not None else set()
+
+
+def platform_held(connection: Connection, device: UUID, owners: Iterable[UUID]) -> set[UUID]:
+    """The users among `owners` that have `device` among their `platform_holders`, in one statement for all of them."""
+    rows = connection.execute(_PLATFORM_HELD, {"device": device, "users": uuid_array(owners)}).fetchall()
+    return {UUID(str(row[0])) for row in rows}
+
+
+_PLATFORM_HELD = (
+    "SELECT DISTINCT u.principal_id FROM hub.org_member d"
+    " JOIN hub.org_member u ON u.org_id = d.org_id AND u.kind = 'user' AND u.removed_seq IS NULL"
+    " AND u.principal_id = ANY(%(users)s::uuid[])"
+    " WHERE d.principal_id = %(device)s AND d.kind = 'device' AND d.removed_seq IS NULL"
+    " AND EXISTS (SELECT 1 FROM hub.device v JOIN hub.principal p ON p.id = v.id WHERE v.id = d.principal_id"
+    " AND v.kind = 'platform' AND v.state = 'active' AND p.disabled_at IS NULL)"
+    " AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap w WHERE w.user_id = u.principal_id)"
+)
+"""`_SHARING` and `_PLATFORM_DEVICES` for one device and some users whose `CK` is sealed for the platform key."""
 
 
 def readable_for_platform(connection: Connection, device: UUID | str, owner: UUID | str) -> bool:

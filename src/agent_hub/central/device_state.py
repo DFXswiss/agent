@@ -86,7 +86,7 @@ from agent_hub.centralbuilds import store as builds
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device import row as device_row
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.platform import log as platform_log
+from agent_hub.orgs.logs import platform_head
 
 API = 3
 PAGE = 500
@@ -267,8 +267,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     row = device_row.of(request.connection, request.device_id)  # kept for the request (`agent_hub.device.row`)
     platform = row is not None and row.kind == "platform"
     features = row.features if row is not None else frozenset()
-    executor = platform and store.is_executor(request.connection, request.device_id, root)
-    head = platform_log.stored_head(request.connection) if executor else None
+    # the executors and the platform log's head are read once for every section (`agent_hub.db.kept`)
+    executor = platform and request.device_id in store.executor_facts(request.connection, root)
+    head = platform_head(request.connection) if executor else None
     window = request.config.device_online_seconds
     online = relay.Online(request.now, window)
     section: dict[str, Any] = {
@@ -282,7 +283,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "routed": _routed(request) if platform else [],
         "renewals": renewals.listed(request.connection, request.device_id, root) if executor else [],
         "minted": minted.listed(request.connection, request.device_id, root) if executor else [],
-        **({} if head is None else {"platform_head": head.seq}),
+        **({} if head is None else {"platform_head": head[0]}),
     }
     if executor and relay.serves(request.connection, request.device_id, root, online):
         section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}

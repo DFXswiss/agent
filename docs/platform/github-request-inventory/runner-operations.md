@@ -231,8 +231,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-074 | src/agent_runner/github/pull_list.py | list_pull_requests | REST | `GET /repos/{r}/pulls?state&sort&direction&per_page&page[&base]` | `github.list_pull_requests` executor | One page. | read, `github.list_pull_requests`, core | The page of pull requests. | The current listing. |
 | R-075 | src/agent_runner/github/branches.py | resolve | REST | `GET /repos/{r}/git/ref/heads/{from}` or `GET /repos/{r}/commits/{short sha}` | `github.create_branch` executor | Once, none for a full SHA. | write, `github.create_branch`, core | The commit the branch starts at. | Now; the tip of the base. |
 | R-076 | src/agent_runner/github/branches.py | create_branch | REST | **WRITE** `POST /repos/{r}/git/refs` | Same (two call sites: the widened App token or the own one) | Once. | write, `github.create_branch`, core | Creates the branch. | A write. |
-| R-077 | src/agent_runner/github/push.py | app_widens_new_ref | REST | `GET /repos/{r}` | create_branch of a company App | Once; the fresh window applies. | write, `github.create_branch`, core | The default branch to compare with. | Minutes. |
-| R-078 | src/agent_runner/github/push.py | workflows_between | REST | `GET /repos/{r}/compare/{base}...{target}` | An App's writes of a ref: push, create_branch, rebase | Once per move of a ref by an App. | write, calling type, core | Whether the move changes `.github/workflows/`. | Now; the base may be a branch name. |
+| R-077 | src/agent_runner/github/push.py | app_widens | REST | `GET /repos/{r}` | create_branch and rebase of a company App | Once; the fresh window applies. | write, `github.create_branch`, core | The default branch to compare with. | Minutes. |
+| R-078 | src/agent_runner/github/push.py | workflows_between | REST | `GET /repos/{r}/compare/{base}...{target}`, [`GET /repos/{r}/contents/.github/workflows?ref=`] | An App's writes of a ref: push, create_branch, rebase | Once per move of a ref by an App. | write, calling type, core | Whether `.github/workflows/` changes or differs from the default branch. | Now; the base may be a branch name. |
 | R-079 | src/agent_runner/github/checkout.py | check | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.checkout` | Once; cached for good for a full SHA. | read, `github.checkout`, core | The resolved commit SHA. | Now for a branch, none for a SHA. |
 | R-080 | src/agent_runner/github/archives.py | plain | REST | `GET /repos/{r}/tarball/{sha}` and its codeload redirect | Executors of checkout and merge_base | Once per key, repository and SHA; kept on disk. | caller's lane, core | The commit's files. | None; immutable content. |
 | R-081 | src/agent_runner/github/bundle.py | _resolve | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.bundle` (the head, and the base) | Once or twice; cached for full SHAs. | read, `github.bundle`, core | The resolved head and base SHAs. | Now for a branch. |
@@ -296,6 +296,11 @@ A write is marked **WRITE** in the endpoint column.
 | R-139 | src/agent_runner/vaultuse/web.py | send | web | One HTTPS request to the address the vault item names, possibly a GitHub host | Operation `web.request` of a session | Once per operation; never cached. | no lane, no budget of the platform | The answer handed to the session, note 17. | The session's own business. |
 
 Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
+
+Added by #2486 (2026-12-24, after this inventory and outside its counts): the device request `github.release_review` (ADR-1821 section 7, `src/agent_runner/github/release_review.py`), sent by the central executor only.
+
+- `_write` is the **WRITE** `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the released commit, its only request to GitHub: once per approved release, and at most three times when the hub's facts, read after an unclear write, show no review.
+- It reads nothing at GitHub: whether the release is unmoved and whether the review stands comes from the hub's database (`POST /v1/device/requests/{id}/release-review`), which H-61 of [hub.md](hub.md) fills.
 
 Notes:
 
@@ -378,7 +383,7 @@ Notes:
 | `SCAN_PER_PAGE`, `SCAN_PAGES` | github/issues.py | 100, 10 | The pages one `list_issues` reads. |
 | `MAX_PULLS` | github/dispatch.py, github/pullbatch.py | 20, 50 | Pull requests per dispatch read; per GraphQL batch. |
 | `MAX_COMMITS` | github/dispatch.py, github/rebase.py | 100 | Commits per compare page; commits a rebase replays. |
-| `MAX_BROUGHT`, `MAX_PULL_COMMITS`, `MAX_COMPARE_FILES` | github/push.py | 100, 250, 300 | Verification reads after a push; the bounds of the lists. |
+| `MAX_BROUGHT`, `MAX_PULL_COMMITS`, `MAX_COMPARE_FILES`, `MAX_DIRECTORY_FILES` | github/push.py | 100, 250, 300, 1000 | Verification reads after a push; the bounds of the lists. |
 | `MAX_BLOB_READS`, `BLOB_READS_CHEAP`, `BLOB_PARALLEL` | github/merge_base.py | 1000, 20, 8 | The blob reads of a merge. |
 | `LIMIT_S` | github/merge_base.py | 600 s | The time limit of a merge before its import. |
 | `INLINE_BYTES` | github/commit.py | 2 MiB | Texts sent inline in one tree write. |
@@ -525,6 +530,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Identity and token: P, [R-131].
 - `github.push`
   - Pre-check: R-011 and the fork route; for an App R-089 and R-078; with merge rules of the workgroup R-011 again.
+    - R-078 lists the workflow files of the commit and of the default branch when its compare names no workflow; the second list only when the first has files.
   - Executor: R-089, [R-090], R-091 (a write), [R-089 to settle], R-092 per brought commit that R-090 did not list (none for a fast-forward of up to 250 commits: the compare lists them with their verification).
   - Fact reads: R-089 (a tip).
   - Content reads: R-090, R-078, and R-092 (the verification, cached).
@@ -533,7 +539,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Executor: R-093 per 100, a fact read.
 - `github.rebase`
   - Pre-check: the identity, R-011, the fork route, R-089 twice.
-  - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+  - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-077, R-078], R-098, R-092 per commit.
     - R-103 lists the tip, the merge base and each replayed commit, each once.
     - For an App, R-089 and [R-096] recover an earlier attempt first, and R-097 skips a commit that recovery found written.
     - [R-086] writes a merged content that is no inline text, and, after a refused or different inline tree, each distinct inline content not already posted, which a second R-087 follows.
@@ -628,7 +634,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-085; after none that is counted (note 12).
 - R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
-- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-077, R-078]; after [R-089 to settle] and R-092 per commit.
   - Before them also [R-086] and R-087 per commit, and for an App the recovery's R-089 before [R-096].
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
@@ -737,7 +743,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-075 | `a + c-key` | `push` (the tip of a branch). | A short commit ID is resolved once per ID, kept. | S9 |
 | R-076 | `write` | `create` confirms it. | The write. | - |
 | R-077 | `a` | The repository object of every payload (default branch). | None. | S9 |
-| R-078 | `c-key` | `push` gives the tips; no payload lists the files between two commits. | One comparison per pair of commits, kept. | S6 |
+| R-078 | `c-key` | `push` gives the tips; no payload lists the files between two commits or those of a directory. | One comparison per pair of commits and one list per commit, kept. | S6 |
 | R-079 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-080 | `c-content` | Content. | The tarball once per commit, kept on the device. | - |
 | R-081 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |

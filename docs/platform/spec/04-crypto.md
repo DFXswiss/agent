@@ -458,7 +458,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `task.meta`
   - Scope: wg
   - Author: user or device
-  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
+  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` or `task.capture` for its task, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
 - Kind: `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2)
   - Scope: wg
   - Author: user
@@ -506,10 +506,11 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
 `cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
-`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?}` are the second agent program's API key and subscription login, handled
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
-An organization holds at most one primary `openai_subscription` record, its subscription of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices only the central executors (ADR-1892 §6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95); ADR-1882 as amended on 2026-12-21).
+An organization holds at most one primary `openai_subscription` record and further ones, its subscriptions of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices every one that holds that key (ADR-1882 as amended on 2026-12-23 and 2026-12-24).
+Its `relogin` `logged_out` is the form of a record an admin logged out: no token, the name and the note kept.
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
@@ -702,7 +703,7 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code; the GitHub approval of a release `github.release_review` of ADR-1821 section 7, to a central executor only, which verifies the signed body itself):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
@@ -2310,6 +2311,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: handles, responsibility view, audit actor
 - Data: Operation type, state, decision, error code, dedupe tag, timestamps, actor; the GitHub identity (record ID) an operation acted with and the human who triggered it (ADR-078)
   - Purpose: duplicate protection, audit, limits, traceability
+- Data: Of an ignored entry of a core repository's list of test results or response times (ADR-2778, `hub.entry_repair`): the repository, the list, the entry's name (a test run or an endpoint) and who repairs it, a task ID or a pull request number; never the title or text of the task
+  - Purpose: at most one open target per entry, the page that shows who repairs what
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)
@@ -2471,7 +2474,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the nonces of the device's requests for 600 seconds and the audit rows `deploy.target`, `deploy.entry` and `deploy.auth_refused`.
   These tables and audit rows hold no label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes.
   The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
-  The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target
+  The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target.
+  For the canary task of a release request (ADR-1821 section 13) the hub keeps which task it is, who created it, its device, the release commit, the head commit of the canary branch before and after it with its parents and GitHub's state of its signature, the code of a failed read, its state with a reason code and the times (`hub.release_canary`); its instruction stays sealed like every prompt
   - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF

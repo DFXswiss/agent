@@ -178,6 +178,11 @@ class Assessment:
     review2_after: bool = False
     """Review 2 follows the merge and holds neither Ready nor the merge (`agent_hub.automerge.selfmerge`); its run and
     the fix of its findings are still ordered."""
+    waits: str | None = None
+    """What the pull request waits for, `waits_for` or `earlier_open` (`agent_hub.automerge.holds`): the hub sets no
+    Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
+    pull request that left draft back to it; only a Ready of the hub that raced with a new head is taken back while it
+    lasts (`agent_hub.prflow.ready._reviewed`)."""
 
 
 @dataclass(frozen=True)
@@ -260,6 +265,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
         (assessment.review2 != "clean" and not assessment.review2_after, f"review2_{assessment.review2}"),
+        (assessment.waits is not None, str(assessment.waits)),
         (view.draft, "ready_allowed" if assessment.ready_allowed else "ready_refused"),
         (step.kind == "release", "release_needs_person"),
     )

@@ -17,6 +17,7 @@ import pytest
 
 from agent_hub.automerge import declared, hubfacts
 from agent_hub.automerge.conditions import Conditions
+from agent_hub.automerge.rules import checks
 from agent_hub.prflow import plan as prflow_plan
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -244,6 +245,7 @@ EXPECTED = {
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
+    "after_pulls": [],
 }
 
 
@@ -483,6 +485,81 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
     # unread workflow runs leave `light_missing` false: only this fact tells it from light checks that ran
     required = change.get("lifecycle", CONFIG["lifecycle"]).get("required_workflows")
     assert found.get(hubfacts.LIGHT_UNREAD, False) is ("runs" in change and bool(required))
+
+
+@pytest.mark.parametrize(
+    ("lifecycle", "running", "named"),
+    [
+        (CONFIG["lifecycle"], False, None),
+        ({"required_workflows": [".github/workflows/none.yml"], "required_checks": {
+            ".github/workflows/none.yml": ["unit", "check"]}}, False,
+         {"missing": [".github/workflows/none.yml", "unit"], "running": [], "read": True}),
+        (CONFIG["lifecycle"], True, {"missing": [], "running": [".github/workflows/check.yml"], "read": True}),
+        (CONFIG["lifecycle"], None, {"missing": [], "running": [], "read": False}),
+    ],
+    ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread"],
+)  # fmt: skip
+def test_what_the_lifecycle_waits_for_is_kept_by_name(
+    rules: Rules, lifecycle: dict[str, Any], running: bool | None, named: dict[str, Any] | None
+) -> None:
+    """For the release page (ADR-1821 section 12): the words `pending` and `failure` name nothing a person could
+    except. Red without the change: no such fact; auto-merge's own facts and key are the same with and without it."""
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    read, path = world(), f"/repos/{REPO}/actions/runs"
+    if running is None:
+        read.answers[path] = GitHubAppError("unavailable", 502)
+    elif running:
+        read.answers[path]["workflow_runs"][0].update(status="in_progress", conclusion=None)
+    built = build(read)
+    assert built.facts.get(checks.LIFECYCLE_OPEN) == named
+    assert (checks.LIFECYCLE_OPEN in built.facts) is (named is not None)
+
+
+ANSWERS = [(True, "clean"), (True, "unstable"), (True, "blocked"), (False, "dirty"), (None, "unknown")]
+
+
+@pytest.mark.parametrize(("mergeable", "word"), ANSWERS)
+def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, mergeable: bool | None, word: str
+) -> None:
+    """For the release page (ADR-1821 section 12): whether GitHub sees a conflict and its word are two facts. Red
+    without the change: `blocked` and an answer not computed yet looked like a conflict. The `mergeable` of auto-merge
+    stays true for `clean` alone, for the release and for every other pull request, repository and base, which keep no
+    such fact and whose facts are the ones of before."""
+    answer = {"mergeable": mergeable, "mergeable_state": word}
+    read = world()
+    read.pulls = [pull(**answer)]
+    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean"}
+    monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
+    for head, base, kept in (("staging", "main", True), ("feature", "main", False), ("staging", "develop", False)):
+        read = world()
+        read.answers[f"/repos/{REPO}/rules/branches/main"] = []
+        found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
+        read.pulls = [pull(**answer, head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
+        facts = build(read).facts
+        assert facts["mergeable"] is (word == "clean")
+        assert facts.get(hubfacts.GITHUB_MERGE) == ({"mergeable": mergeable, "state": word} if kept else None)
+
+
+@pytest.mark.parametrize("other", ["success", "failure"])
+def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    """For the release page (ADR-1821 section 12): the merge leaves out the runs of a workflow the lifecycle ignores
+    (`checks` stays `success`), while `red_checks` counts them; the page needs their IDs to leave out the same ones."""
+    monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
+    for head, base in (("staging", "main"), ("feature", "main")):
+        read = world()
+        read.answers[f"/repos/{REPO}/rules/branches/main"] = []
+        runs = [run_("check", ident=20), run_("cancel", "failure", suite=9, ident=21), run_("more", other, ident=22)]
+        read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
+        read.answers.update({f"/repos/{REPO}/check-runs/{n}/annotations": [] for n in (21, 22)})
+        found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
+        read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
+        facts = build(read).facts
+        assert (facts["checks"], facts["red_checks"]) == (other, True)
+        kept = {"runs": [21], "suites": [9], "red_checks": other == "failure"}
+        assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
 
 
 def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:

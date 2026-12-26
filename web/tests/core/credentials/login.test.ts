@@ -15,6 +15,7 @@ import {
   startProgramLogin,
 } from '../../../src/core/credentials/login';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
+import { orgWorld } from './org-hub';
 import { credWorld, type CredWorld } from './world';
 
 function accept(t: CredWorld) {
@@ -141,6 +142,28 @@ describe('the second agent program’s login', () => {
       header: { kind: 'program.login', follows: '', device: t.device.id },
       body: { kind: 'openai_subscription' },
     });
+  });
+
+  it("names the organization, and the record, its label and note only for a login by the record's ID", async () => {
+    const { t } = await orgWorld();
+    accept(t);
+    const id = '0190f000-0000-7000-8000-0000000000e1';
+    await startProgramLogin(t.context, t.device.id, { org: t.org });
+    await startProgramLogin(t.context, t.device.id, { org: t.org, subscriptionId: id });
+    const labels = { name: 'Second', note: 'for reviews' };
+    await startProgramLogin(t.context, t.device.id, { org: t.org, subscriptionId: id, ...labels });
+    const base = { kind: 'openai_subscription', owner: t.org };
+    expect([(await opened(t, 0)).body, (await opened(t, 1)).body, (await opened(t, 2)).body]).toEqual([
+      base,
+      { ...base, subscription_id: id },
+      { ...base, subscription_id: id, ...labels },
+    ]);
+    const plain = t.client.of('POST /v1/device-requests').map((call) => call.body as Record<string, unknown>);
+    expect(plain.map(({ org_id, slot }) => [org_id, slot])).toEqual([
+      [t.org, undefined],
+      [t.org, id],
+      [t.org, id],
+    ]);
   });
 
   it('reads waiting, the address with or without a code, done, failures and hub ends', () => {

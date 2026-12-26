@@ -40,6 +40,7 @@ from uvicorn.config import LOGGING_CONFIG
 from agent_hub import __version__, github_access
 from agent_hub.app import Pool, create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.device.rehearsal import LOGGER as CONNECTIONS_LOGGER
 from agent_hub.health.memory import LOGGER as MEMORY_LOGGER
 from agent_hub.health.restarts import LOGGER as RESTART_LOGGER
 from agent_hub.http import timing
@@ -52,6 +53,11 @@ EXIT_CONFIG = 2
 EXIT_START_FAILED = 3
 KEEP_ALIVE_S = 120
 """Seconds an idle connection is kept: well above every client's idle time (runner 2 s, proxies 60-90 s)."""
+SWITCH_INTERVAL_S = 0.0002
+"""`sys.setswitchinterval` of the served hub (CPython default 5 ms): a worker thread gives the interpreter lock up at
+every round trip to the database and waited up to the whole interval for it while another thread computed, with its
+connection lent all the while (ADR-414, the same value as the runner's `lifecycle.SWITCH_INTERVAL_S` and the guest's
+`control.SWITCH_SECONDS`)."""
 # Called with the server before it runs (embedding, tests that stop it through `should_exit`).
 SERVER_OBSERVERS: list[Callable[[uvicorn.Server], object]] = []
 
@@ -114,14 +120,16 @@ PLACEMENT_LOGGER = "agent_hub.scheduler"
 def log_config() -> dict[str, Any]:
     """uvicorn's logging configuration plus the placement log (ADR-626 §2), the durations of requests and
     statements (`TIMING_LOGGER`, `agent_hub.http.timing`), the passes of `health.memory_release` (`MEMORY_LOGGER`,
-    `agent_hub.health.memory`) and the line `hub.start` (`RESTART_LOGGER`, `agent_hub.health.restarts`), all at INFO on
-    uvicorn's `default` handler (stderr). The timing, memory and start lines are not passed on to the root logger
-    (`propagate` false); the placement lines are."""
+    `agent_hub.health.memory`), the line `hub.start` (`RESTART_LOGGER`, `agent_hub.health.restarts`) and the line
+    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), all at INFO on uvicorn's `default`
+    handler (stderr). The timing, memory, start and connection lines are not passed on to the root logger (`propagate`
+    false); the placement lines are."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][MEMORY_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][RESTART_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
+    settings["loggers"][CONNECTIONS_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     return settings
 
 
@@ -148,7 +156,12 @@ def serve(config: HubConfig) -> int:
     server = build_server(config)
     for observer in SERVER_OBSERVERS:
         observer(server)
-    server.run()
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(SWITCH_INTERVAL_S)
+    try:
+        server.run()
+    finally:
+        sys.setswitchinterval(interval)
     return 0
 
 

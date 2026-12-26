@@ -8,6 +8,7 @@
 | `GET /v1/device/requests/{id}` | `device_addressed` |
 | `POST /v1/device/requests/{id}/responses` | `device_addressed` |
 | `POST /v1/device/requests/{id}/picture` | `device_addressed` |
+| `POST /v1/device/requests/{id}/release-review` | `device_addressed` |
 
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
@@ -32,7 +33,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -45,12 +46,13 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.features import ORG_SUBSCRIPTIONS
+from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
+from agent_hub.release import review
 from agent_hub.requests import purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
 
@@ -59,15 +61,41 @@ UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 
 
 class EnvelopeBody(BaseModel):
-    """Body of `POST /v1/device/requests/{id}/responses` (form checked by the store)."""
+    """A body with one envelope (form checked by the store)."""
 
     model_config = ConfigDict(extra="forbid")
     envelope: dict[str, Any]
 
 
+class ResponseBody(EnvelopeBody):
+    """Body of `POST /v1/device/requests/{id}/responses`: with the final answer to a `github.release_review` its
+    outcome as a plain code (ADR-1821 section 7), since the hub cannot open the answer; refused for every other kind."""
+
+    outcome: (
+        Literal[
+            "given",
+            "review_not_connected",
+            "review_no_access",
+            "review_refused",
+            "review_stale",
+            "review_invalid",
+            "review_unreachable",
+            "review_facts_missing",
+        ]
+        | None
+    ) = None
+
+
+class EmptyBody(BaseModel):
+    """A body without fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class RequestBody(EnvelopeBody):
     """Body of `POST /v1/device-requests`: the envelope, for a company identity the organization, and the slot of a
-    root (KOR-73: the subscription a `claude.login` fills; roots of different slots run side by side)."""
+    root (KOR-73: the subscription a `claude.login` or a `program.login` fills; roots of different slots run side by
+    side)."""
 
     org_id: Annotated[str, Field(pattern=UUID_PATTERN)] | None = None
     slot: Annotated[str, Field(pattern=UUID_PATTERN)] | None = None
@@ -206,6 +234,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             root_key=context.config.platform_root_key,
             kinds=store.request_kinds(context.config.features),
             org_subscriptions=context.config.features.enabled(ORG_SUBSCRIPTIONS),
+            org_program_subscriptions=context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS),
         )
         if created.replayed:
             return created, []
@@ -239,12 +268,21 @@ async def get_device_request(context: Context, principal: ActiveDevice, id: str)
 
 
 @router.post("/v1/device/requests/{id}/responses", auth="device", right="device_addressed")
-async def post_response(context: Context, principal: ActiveDevice, id: str, body: EnvelopeBody) -> dict[str, Any]:
+async def post_response(context: Context, principal: ActiveDevice, id: str, body: ResponseBody) -> dict[str, Any]:
     device, request_id, now = device_id(principal), _path_id(id), context.clock()
     root = context.config.platform_root_key
-    responded = await _in_transaction(
-        context, lambda c: store.add_response(c, device, request_id, body.envelope, now, root_key=root)
-    )
+
+    def work(connection: Any) -> store.Responded:
+        def settle(row: store.RequestRow, final: bool) -> None:
+            if body.outcome is None:
+                return
+            if row.kind != review.KIND or not final:
+                raise HubError("request_invalid", detail={"pointers": ["/outcome"]})
+            review.record(connection, row.id, body.outcome, now)
+
+        return store.add_response(connection, device, request_id, body.envelope, now, root_key=root, settle=settle)
+
+    responded = await _in_transaction(context, work)
     if responded.stored:
         data = {"request_id": str(request_id), "seq": responded.seq}
         publish(Audience("user", responded.user_id), "device_response", data)
@@ -261,3 +299,17 @@ async def post_picture(context: Context, principal: ActiveDevice, id: str, body:
         context, lambda c: store.post_picture(c, device, request_id, body.envelope, now, root_key=root)
     )
     return {}
+
+
+@router.post("/v1/device/requests/{id}/release-review", auth="device", right="device_addressed")
+async def ask_release_review(context: Context, principal: ActiveDevice, id: str, body: EmptyBody) -> dict[str, Any]:
+    """Whether the central executor may write the GitHub approval of a `github.release_review` now, judged from the
+    hub's database alone (`agent_hub.release.review.ask`, ADR-1821 section 7)."""
+    device, request_id, now = device_id(principal), _path_id(id), context.clock()
+    root = context.config.platform_root_key
+
+    def work(connection: Any) -> dict[str, Any]:
+        row = store.asked_review(connection, device, request_id, now, root_key=root)
+        return review.ask(connection, row.id, now)
+
+    return await _in_transaction(context, work)

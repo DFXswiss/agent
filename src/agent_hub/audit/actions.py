@@ -157,6 +157,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.merge_request",  # ADR-1660
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.release_approval",  # ADR-1821
+        "pr.release_exception",  # ADR-1821 section 12
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -256,6 +257,7 @@ AUDIT_ACTIONS = frozenset(
         "task.todo_reopen",
         "read.task.todos",
         "read.org.pull_todos",
+        "read.org.repairs",  # ADR-2778
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -578,6 +580,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_requests",  # ADR-1660
         "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
         "read.workgroup.release_approvals",  # ADR-1821
+        "read.workgroup.release_overview",  # ADR-1821 section 12
         "read.org.merge_freeze",  # ADR-1660
         "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18
         "read.org.pr_intents",  # ADR-1661: the read-only view of the orchestration's intents

@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
+from agent_hub.models import candidate_rows
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
@@ -129,9 +131,11 @@ def test_the_number_of_subscriptions_is_bounded(desk: Desk) -> None:
                 (uuid7(), writer.id, KIND, bytes(28), bytes(64)),
             )
     response = _put(writer, _record(desk, writer), 0)
-    assert (response.status_code, response.json()) == (400, {"error": "size_exceeded"})
+    assert (response.status_code, response.json()) == (400, FULL)
 
 
+FULL = {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}
+"""A person holds further records of the first program only; the refusal names it since the limit is per program."""
 LIMIT = 200
 """The number of subscriptions a user may hold since 2026-12-04 (written out, so the test fails against the 40 of
 before)."""
@@ -188,7 +192,7 @@ def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk
     assert {item["subscription_id"] for item in usage.json()["subscriptions"]} == {item["id"] for item in listed}
     # the 201st is refused, and nothing of it is stored
     refused = _put(writer, _record(desk, writer), 0)
-    assert (refused.status_code, refused.json()) == (400, {"error": "size_exceeded"})
+    assert (refused.status_code, refused.json()) == (400, FULL)
     assert desk.world.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", writer.id) == [(LIMIT,)]
     # another user's limit is their own
     assert _put(desk.scene.reader, _record(desk, desk.scene.reader), 0).status_code == 200
@@ -202,7 +206,7 @@ def test_delete_removes_a_further_or_the_primary_record_and_notices_the_devices(
     client = desk.client(device)
     client.get("/v1/device/subscriptions", params={"owner_id": writer.id})
     assert _changed(client) == []
-    assert writer.browser.delete(f"/v1/subscriptions/{further['header']['id']}").json() == {}
+    assert writer.browser.delete(f"/v1/subscriptions/{further['header']['id']}").json() == {"kind": KIND}
     assert _changed(client) == [writer.id]
     assert writer.browser.delete(f"/v1/subscriptions/{legacy['header']['id']}").status_code == 200
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404
@@ -337,3 +341,32 @@ def test_the_measuring_device_renews_a_further_subscription(desk: Desk) -> None:
     _offline(desk, device)
     again = desk.record(writer, KIND, record_id=record_id, version=5, author=device)
     assert _device_put(client, writer, again, 4, None).json() == {"version": 5}
+
+
+def test_a_committed_record_write_announces_its_candidate_lists_and_a_refused_one_nothing(
+    desk: Desk, monkeypatch: Any
+) -> None:
+    """ADR-1963 section 2 (option (b) of the coordinating session, 2026-12-22): `PUT /v1/subscriptions/{id}` of a
+    user's record, `PUT /v1/device/subscriptions/{id}` and `DELETE /v1/subscriptions/{id}` announce, after their
+    commit, the prepared candidate lists that hold the record (`candidate_rows.moved`, `record`), which the worker
+    builds after the answer; a refused write announces nothing. A user's record moves no other record's list (no
+    `owner`)."""
+    moved: list[dict[str, Any]] = []
+    monkeypatch.setattr(candidate_rows, "moved", lambda **ids: moved.append(ids))
+    writer, device = desk.scene.writer, desk.scene.device
+    record = _created(desk, writer)
+    record_id = UUID(str(record["header"]["id"]))
+    assert moved == [{"record": record_id}]
+    # a version that is stored already: refused, nothing announced
+    assert _put(writer, _record(desk, writer, record_id=str(record_id), version=1), 0).status_code == 409
+    assert moved == [{"record": record_id}]
+    # a new version from a device (a renewal of its token)
+    request = _request(desk, writer, device)
+    newer = _record(desk, writer, record_id=str(record_id), version=2, author=device)
+    assert _device_put(desk.client(device), writer, newer, 1, request).status_code == 200
+    assert moved == [{"record": record_id}] * 2
+    # an unknown record cannot be removed: nothing announced
+    assert writer.browser.delete(f"/v1/subscriptions/{uuid7()}").status_code == 404
+    assert moved == [{"record": record_id}] * 2
+    assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    assert moved == [{"record": record_id}] * 3

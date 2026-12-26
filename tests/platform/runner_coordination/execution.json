@@ -43,6 +43,7 @@
     "mailbox.check": "credential",
     "process.profile": "execution:support",
     "program.login": "credential",
+    "github.release_review": "credential",
     "terminal.attach": "execution:session",
     "vnc.open": "execution:session"
   },
@@ -167,6 +168,7 @@
       "/v1/device/github-identities/{}": "credential"
     },
     "agent_runner.credentials.subscriptions": {
+      "/v1/device/state": "credential",
       "/v1/device/subscriptions": "credential"
     },
     "agent_runner.doctor.checks": {
@@ -193,6 +195,9 @@
     },
     "agent_runner.github.hubpull": {
       "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}": "execution:session"
+    },
+    "agent_runner.github.release_review": {
+      "/v1/device/requests/{}/release-review": "execution:support"
     },
     "agent_runner.github.review_records": {
       "/v1/device/core-reviews/{owner}/{name}/{head}": "execution:session"
@@ -363,6 +368,7 @@
     "agent_runner.github.reach": "execution:session",
     "agent_runner.github.ready_shapes": "execution:session",
     "agent_runner.github.rebase": "execution:session",
+    "agent_runner.github.release_review": "credential",
     "agent_runner.github.repos": "execution:session",
     "agent_runner.github.review_once": "execution:session",
     "agent_runner.github.text_gate": "execution:session",

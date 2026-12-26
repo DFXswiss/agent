@@ -1,52 +1,70 @@
-"""The last result of every test, one row per test function, in `docs/platform/test-results.csv`.
+"""The last result of every heavy test run, one row per run, in `docs/platform/test-results.csv`.
 
     python3 scripts/last_test_results.py --cores <n> <list> <report>...
-    python3 scripts/last_test_results.py --prune <list>...
+    python3 scripts/last_test_results.py
+
+`tests/platform/heavy-suites.json` names the runs and their tests (`scripts/heavy_tests.py`). Each call writes exactly
+one row per run of it: a run that is new gets an empty row, and the row of a run that is gone is dropped. A row holds
+the name of the run, the start of its last run in UTC, the seconds of all of its tests together, the cores of the
+machine (`--cores`), the result and until when the row is ignored (`ignored_until`). A run that never ran has the start
+0, the duration 0 and no result. One blank line stands between two rows, so git merges changes of two neighbouring rows
+without a conflict; a file without these lines is read as well and stays without them, and a row without the last
+column is read as one that is not ignored.
+
+    python3 scripts/last_test_results.py --ignore "<run>" 2027-01-10T00:00:00Z
+    python3 scripts/last_test_results.py --unignore "<run>"
+
+set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most 30
+days ahead at every moment a check reads it (`ignored` of `scripts/response_times.py`). When it may be used says
+`images/harness/RULES.md`, "What a pull request tests and measures". A pass that is entered takes the time back by
+itself, a failure leaves it. Nothing here changes a result.
+
+A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
+of one row changes no other line. `--column` gives the header and every row the column.
+
+    python3 scripts/last_test_results.py --resolve
+
+resolves the conflict markers a merge left in the file: each run gets the row of its newer run of the two sides, as if
+it was entered (`merged`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
 - pytest: `--junitxml=<file>`
 - Vitest: `--reporter=json --outputFile.json=<file>` (its JUnit report names no start, only when it was written)
 - Playwright: `--reporter=json` with `PLAYWRIGHT_JSON_OUTPUT_FILE=<file>`
-- Go: `go test -json ./... > <file>`
 - GitHub Actions: the jobs of a run with every page in one `jobs`:
   `gh api --paginate --slurp 'repos/<owner>/<name>/actions/runs/<id>/jobs?per_page=30' > <pages>`, then
   `jq '{total_count: .[0].total_count, jobs: [.[].jobs[]]}' <pages> > <file>`
 
-A `<list>` names tests that need not have run: `pytest --collect-only -q`, `vitest list --json=<file>`,
-`playwright test --list --reporter=json` or `go test -json -list . ./...`, each written to a file. It adds an empty row
-for a test the file does not hold yet. `--prune` also drops every row that no given file names, so it is for a call with
-the lists of all suites. A given file of this script's own format is merged row by row, the newer run first.
+A `<list>` names the cases of the tests: `pytest --collect-only -q`, `vitest list --json=<file>` or
+`playwright test --list --reporter=json`, each written to a file.
 
-A row is a test function of pytest without its parameters, a named test of Vitest and of Playwright (its projects are
-its cases) or a test function of Go. It holds the start of the last run in UTC, the seconds of all cases together, the
-cores of the machine (`--cores`) and the result: `fail` when a case failed, `pass` when every case ran and passed,
-nothing when a case was skipped or cut off. A test passes only when the given reports hold every case the list names, so
-a report with cases needs its list; with a case missing the row says `fail` when another case failed and nothing
-otherwise, and an older pass does not stay. So the reports of all parts of a run belong into one call. A case that
-failed in any report of a call has failed, whatever the others say; else its last run counts. A run that starts in the
-future is refused, and a row of the file with such a start or with a start in another form loses its values, so the next
-real run fills it. The clocks of two machines may lie five minutes apart; a row of the file that lies ahead by less
+A run is entered from the reports of one call, so the reports of all of its parts belong into one call. It says `fail`
+when one of its tests failed, and `pass` only when every test the source holds for it ran with every case and passed; a
+test the definition lists under `skipped` need not run. A run of which a test is missing or skipped, and none failed, is
+no result: its row stays as it is, and the call names it. The start is the one of its first test, so the row is as old
+as its oldest part.
+
+A test passes only when the given reports hold every case the list names, so a report with cases needs its list. A case
+that failed in any report of a call has failed, whatever the others say; else its last run counts. A run that starts in
+the future is refused, and a row of the file with such a start or with a start in another form loses its values, so the
+next real run fills it. The clocks of two machines may lie five minutes apart; a row of the file that lies ahead by less
 gives way to every real run, also an earlier one, unless it failed. A Vitest file that failed without a failed test, or
 with an error of its own (a hook, an import), has no passed test: they are entered as failed. A report that names no
-test, or a Vitest file without one, is refused, because the older passes would stay. `vitest list` reads the source, so
-it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a template of the same file
-fits is a case of that row. No value is guessed.
+test, or a Vitest file without one, is refused. With `--leave-out` a refused report is named and left out in place of
+refusing the call, also one with a run of the future, and a test whose list is missing passes nothing. `vitest list`
+reads the source, so it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a
+template of the same file fits is a case of that test. No value is guessed.
 
-Of the jobs of a run only those get a row,
-`job::<suite>/<job>`, that the definition of the heavy suites names; GitHub names the job of a called workflow
-`<caller> / <job>`, and the calling job has the name of the suite it calls. What binds such a row to its run: the jobs
-come from one run (`run_id`) of this repository (`run_url` and `html_url`; `--repository` names another one) at one
-commit (`head_sha`), on the branch develop (`head_branch`), of the workflow `heavy-results` (`workflow_name`), so a run
-of one suite by itself gives no row; with `--commit <sha>` the run stood on that commit; no job of the definition is
-missing and `total_count`, where given, is the number of jobs, so no page is; and of a job in several attempts within
-one list the last one counts (`run_attempt`). A list that breaks one of these is refused. A job names neither the event,
-the file of its workflow nor the repository of its branch, so nothing here checks them: only `--commit` tells a run of
-develop from one of a branch `develop` of a fork whose workflow took the name `heavy-results`.
-
-`tests/platform/heavy-suites.json` says which rows are light, which heavy suite the others belong to and which tests no
-heavy suite runs. A test it does not place is refused, so no row is unknown to the heavy results check
-(`scripts/heavy_results_check.py`), whose `--list` writes the tests of the source as a file for `--prune`.
+Some runs are a job of a workflow (`job` of their kind). GitHub names the job of a called workflow `<caller> / <job>`,
+and the calling job has the name of the suite it calls. What binds such a result to its run: the jobs come from one run
+(`run_id`) of this repository (`run_url` and `html_url`; `--repository` names another one) at one commit (`head_sha`),
+on the branch develop (`head_branch`), of the workflow `heavy-results` (`workflow_name`), so a run of one suite by
+itself gives no result; with `--commit <sha>` the run stood on that commit; no job of the definition is missing and
+`total_count`, where given, is the number of jobs, so no page is; and of a job in several attempts within one list the
+last one counts (`run_attempt`). A list that breaks one of these is refused. A job names neither the event, the file of
+its workflow nor the repository of its branch, so nothing here checks them: only `--commit` tells a run of develop from
+one of a branch `develop` of a fork whose workflow took the name `heavy-results`.
 """
 
 from __future__ import annotations
@@ -67,7 +85,8 @@ from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "docs" / "platform" / "test-results.csv"
-HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
+HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignored_until")
+"""Its columns; a file or a row from before the last one is read as well."""
 PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")
@@ -80,15 +99,14 @@ CALLER = "heavy-results"
 """The workflow that calls the heavy suites, so the `workflow_name` of their jobs."""
 BRANCH = "develop"
 REPOSITORY = "DFXswiss/agent"
-GO_TEST = re.compile(r"(?:Test|Fuzz|Example)\w*")
 JOBS = re.compile(r'\{\s*("total_count"\s*:\s*\d+\s*,\s*)?"jobs"\s*:')
 PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
 """What stands for a value in the title of a Vitest test: of `it.each`, or of a template literal in the source."""
 
 
-def _heavy_tests() -> ModuleType:
-    """`scripts/heavy_tests.py` (`scripts/` is no package, and `python3 -I` leaves it out of the path)."""
-    spec = importlib.util.spec_from_file_location("last_test_results_heavy", Path(__file__).with_name("heavy_tests.py"))
+def beside(name: str) -> ModuleType:
+    """Another script of this directory (`scripts/` is no package, and `python3 -I` leaves it out of the path)."""
+    spec = importlib.util.spec_from_file_location(f"last_test_results_{name}", Path(__file__).with_name(f"{name}.py"))
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -96,19 +114,24 @@ def _heavy_tests() -> ModuleType:
     return module
 
 
-heavy_tests = _heavy_tests()
+heavy_tests = beside("heavy_tests")
+times = beside("response_times")
 
 
 class Run(NamedTuple):
-    """The last run of a test; every field is empty for a test that never ran."""
+    """The last run of a test or of a heavy run; every field is empty for a test that did not run. `ignored_until` is a
+    value of the row, never of a run."""
 
     last_run: str = ""
     seconds: str = ""
     cores: str = ""
     result: str = ""
+    ignored_until: str = ""
 
 
 NEVER = Run()
+EMPTY = Run("0", "0")
+"""The row of a heavy run that never ran."""
 Rows = dict[str, Run]
 Cases = dict[tuple[str, str], Run]
 """The run of every case: `(row, case)`, the case empty for a test without cases."""
@@ -249,44 +272,6 @@ def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
     return some(numbered((f"web/{file} > " + re.sub(r"\\(.)", r"\1", name), "", NEVER) for file, name in names))
 
 
-def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
-    """The test functions: the seconds and the result of one hold those of its subtests.
-
-    A report with a package that did not build, failed outside of its tests or was cut off is refused: its tests would
-    keep their old results. A package that a panic of a test ended is not: that test is entered as failed, and the tests
-    that never started because of it keep their last result."""
-    module = (root / "launcher" / "go.mod").read_text(encoding="utf-8").split(maxsplit=2)[1]
-    cases: Cases = {}
-    started: dict[str, str] = {}
-    failed: set[str] = set()
-    broken: set[str] = set()
-    for line in lines:
-        event = json.loads(line)
-        package = "launcher" + event.get("Package", "").removeprefix(module)
-        test, action = event.get("Test"), event["Action"]
-        if test is None:
-            listed = event.get("Output", "").strip()
-            if action == "output" and GO_TEST.fullmatch(listed):
-                cases.setdefault((f"{package}::{listed}", ""), NEVER)
-            if action == "start" or (action == "fail" and package not in failed):
-                broken.add(package)
-            elif action in ("pass", "fail", "skip"):
-                broken.discard(package)
-        elif "/" in test:
-            continue
-        elif action == "run":
-            started[f"{package}::{test}"] = event["Time"]
-        elif action in ("pass", "fail", "skip"):
-            name = f"{package}::{test}"
-            cases[name, ""] = ran(started[name], event["Elapsed"], cores, "" if action == "skip" else action)
-            if action == "fail":
-                failed.add(package)
-    broken |= started.keys() - {row for row, _ in cases}
-    if broken:
-        raise ReportError(f"{min(broken)}: did not run to its end, so the report is incomplete")
-    return cases
-
-
 def one_run(report: Mapping[str, Any], commit: str, repository: str) -> list[Mapping[str, Any]]:
     """The jobs of the report, when they are all jobs of one run of `heavy-results` on develop (module docstring)."""
     jobs: list[Mapping[str, Any]] = report["jobs"]
@@ -330,7 +315,7 @@ def last_attempts(jobs: Iterable[Mapping[str, Any]], required: Sequence[str]) ->
 def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str, repository: str) -> Cases:
     """A cancelled or skipped job has no result, also one that a job before it held back. One without an end or a start
     has the time of the run all the same, so that an older pass does not stay."""
-    required = heavy_tests.load(root).job_rows()
+    required = list(heavy_tests.load(root).job_rows())
     named = last_attempts(one_run(report, commit, repository), required)
     if not named:
         raise ReportError("no job of the heavy suites among the jobs of the run")
@@ -352,16 +337,35 @@ def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str
 
 
 def table(text: str) -> Rows:
+    """The rows of the file's text, with or without blank lines between them."""
     rows = csv.reader(io.StringIO(text))
-    if tuple(next(rows, ())) != HEADER:
+    if tuple(next(rows, ())) not in (HEADER, HEADER[:-1]):
         raise ReportError(f"the first line is not {','.join(HEADER)}")
     found: Rows = {}
     for values in rows:
-        if len(values) != len(HEADER):
-            why = f"{len(values)} columns instead of {len(HEADER)}" if values else "a blank line"
-            raise ReportError(f"line {rows.line_num}: {why}")
+        if not values:
+            continue
+        if len(values) not in (len(HEADER), len(HEADER) - 1):
+            raise ReportError(f"line {rows.line_num}: {len(values)} columns instead of {len(HEADER)}")
         found[values[0]] = Run(*values[1:])
     return found
+
+
+def completed(text: str) -> str:
+    """The file's text with the last column in every line, also in one from before that column."""
+    lines = text.split("\n")
+    for number, line in enumerate(lines):
+        if len(next(csv.reader([line]), ())) == len(HEADER) - 1:
+            lines[number] = f"{line},{'' if number else HEADER[-1]}"
+    return "\n".join(lines)
+
+
+def held(file: Path) -> Rows:
+    """The rows of the result file; a refusal names the file."""
+    try:
+        return table(file.read_text(encoding="utf-8"))
+    except (ValueError, csv.Error) as error:
+        raise ReportError(f"{file}: {error}") from error
 
 
 def parsed(text: str) -> Any:
@@ -390,9 +394,6 @@ def cases_of(text: str, cores: str, root: Path, commit: str, repository: str) ->
     if JOBS.match(text):
         return workflow_jobs(parsed(text), cores, root, commit, repository)
     if text.startswith("{"):
-        first = text.splitlines()[0]
-        if '"Action"' in first:
-            return go(text.splitlines(), cores, root)
         report = parsed(text)
         if not report.keys() & {"testResults", "config"}:
             raise ReportError("no report or list of tests this script knows")
@@ -439,8 +440,9 @@ def placed(reports: Sequence[Cases], listed: set[str]) -> Iterator[tuple[str, st
     yield from (entry for entry in empty if entry[0] not in filled)
 
 
-def rows_of(reports: Sequence[Cases]) -> Rows:
-    """The row of every test the reports and lists name; it passes only when every case ran (module docstring)."""
+def rows_of(reports: Sequence[Cases], leave_out: bool = False) -> Rows:
+    """The row of every test the reports and lists name; it passes only when every case ran (module docstring). A test
+    with cases and no list is refused; with `leave_out` it is named, and only its failure counts."""
     tests: dict[str, dict[str, Run]] = {}
     listed = {row for report in reports for (row, _), run in report.items() if run == NEVER}
     for row, case, run in placed(reports, listed):
@@ -450,7 +452,11 @@ def rows_of(reports: Sequence[Cases]) -> Rows:
     for row, cases in tests.items():
         # Vitest runs a file as a whole, so its report holds every test of one name (`#2`)
         if row not in listed and any(case and not case.startswith("#") for case in cases):
-            raise ReportError(f"{row}: has cases, so the report needs the list that names all of them")
+            why = f"{row}: has cases, so the report needs the list that names all of them"
+            if not leave_out:
+                raise ReportError(why)
+            print(f"left out {why}")
+            cases[""] = NEVER  # a case that did not run, so the row is no pass
         rows[row] = folded(list(cases.values()))
     return rows
 
@@ -463,14 +469,14 @@ def of_both(first: Run, second: Run) -> Run:
 
 
 def folded(cases: Sequence[Run]) -> Run:
-    """The row of these cases; one that did not run is `NEVER`, whose result is no pass."""
+    """The row of these cases, as old as its oldest one; a case that did not run is `NEVER`, whose result is no pass."""
     runs = [run for run in cases if run != NEVER]
     if not runs:
         return NEVER
-    last = max(runs)
     results = {run.result for run in cases}
     result = "fail" if "fail" in results else "pass" if results == {"pass"} else ""
-    return Run(last.last_run, f"{sum(float(run.seconds) for run in runs):.3f}", last.cores, result)
+    seconds = sum(float(run.seconds) for run in runs)
+    return Run(min(run.last_run for run in runs), f"{seconds:.3f}", max(runs).cores, result)
 
 
 def future(run: Run, now: datetime) -> bool:
@@ -479,76 +485,204 @@ def future(run: Run, now: datetime) -> bool:
 
 def refillable(rows: Rows, now: datetime) -> Rows:
     """`rows`, without the values of one whose start no real run could ever be newer than."""
-    lost = {name for name, run in rows.items() if run.last_run and not TIME_FORM.fullmatch(run.last_run)}
-    return {name: NEVER if name in lost or future(run, now) else run for name, run in rows.items()}
+    lost = {name for name, run in rows.items() if run.last_run != "0" and not TIME_FORM.fullmatch(run.last_run)}
+    empty = {name for name, run in rows.items() if name in lost or future(run, now)}
+    return {
+        name: EMPTY._replace(ignored_until=run.ignored_until) if name in empty else run for name, run in rows.items()
+    }
 
 
-def merged(old: Rows, found: Iterable[Rows], prune: bool = False, now: datetime | None = None) -> Rows:
-    """`old` with every row of `found`: a run replaces an older one, and one of the same start unless only the held one
+def by_test(rows: Iterable[str], inventory: Any) -> tuple[dict[str, list[str]], list[str]]:
+    """The rows of every test of the source, and the rows no test has."""
+    exact = {test.name for test in inventory.tests if test.pattern is None}
+    owned: dict[str, list[str]] = {test.name: [] for test in inventory.tests}
+    by_file: dict[str, list[Any]] = {}
+    for test in (test for test in inventory.tests if test.pattern is not None):
+        by_file.setdefault(heavy_tests.file_of(test.name), []).append(test)
+    left = []
+    for row in rows:
+        fitting = [test.name for test in by_file.get(heavy_tests.file_of(row), ()) if test.fits(row)]
+        for name in [row] if row in exact else fitting:
+            owned[name].append(row)
+        if row not in exact and not fitting:
+            left.append(row)
+    return owned, left
+
+
+def runs_of(rows: Rows, definition: Any, inventory: Any) -> tuple[Rows, dict[str, str]]:
+    """The heavy runs the rows of the tests give, and of each run that is no result a test that is missing."""
+    owned, left = by_test(rows, inventory)
+    ran_tests: dict[str, list[Run]] = {}
+    missing: dict[str, str] = {}
+    for test, own in [*owned.items(), *((row, [row]) for row in left)]:
+        name = definition.run_of(test)
+        if name in (None, heavy_tests.LIGHT, heavy_tests.OUTSIDE):
+            continue
+        runs = [rows[row] for row in own if rows[row] != NEVER]
+        ran_tests.setdefault(name, []).extend(runs)
+        if test not in definition.skipped and (not own or any(rows[row].result == "" for row in own)):
+            missing.setdefault(name, test)
+    unread = {definition.run_of(file): file for file in inventory.unreadable}
+    for run in definition.runs:  # a run may have a part of the file
+        for file in map(heavy_tests.file_of, run.paths):
+            if file in inventory.unreadable:
+                unread[run.name] = file
+    found: Rows = {}
+    held_back: dict[str, str] = {}
+    for name, runs in ran_tests.items():
+        why = missing.get(name) or unread.get(name)
+        results = {run.result for run in runs}
+        if runs and why and "fail" not in results:
+            held_back[name] = why
+        elif results - {""}:
+            result = "fail" if "fail" in results else "pass"
+            seconds = sum(float(run.seconds) for run in runs)
+            found[name] = Run(min(run.last_run for run in runs), f"{seconds:.3f}", max(runs).cores, result)
+    return found, held_back
+
+
+def merged(old: Rows, found: Rows, names: Iterable[str], now: datetime) -> Rows:
+    """The row of each run of `names`: a run replaces an older one, and one of the same start unless only the held one
     failed. It also replaces one that lies ahead of `now` and did not fail: no real run could be newer, so that one
-    would hide a failure. `prune` drops the tests `found` does not name."""
-    rows = dict(old)
-    named: set[str] = set()
-    for update in found:
-        named |= update.keys()
-        for name, run in update.items():
-            held = rows.get(name, NEVER)
-            stays = run.last_run == held.last_run and held.result == "fail" and run.result != "fail"
-            ahead = now is not None and held.last_run > now.strftime(TIME) and held.result != "fail"
-            if name not in rows or (run != NEVER and (ahead or run.last_run >= held.last_run) and not stays):
-                rows[name] = run
-    return {name: run for name, run in rows.items() if name in named or not prune}
-
-
-def claimed(rows: Rows, root: Path, now: datetime) -> Rows:
-    """`rows`, when the definition of the repository `root` places every one of them (`Definition.suite_of`) and none
-    starts in the future."""
-    definition = heavy_tests.load(root)
-    for name, run in rows.items():
-        if future(run, now):
-            raise ReportError(f"{name}: ran at {run.last_run}, in the future: the clock of the test machine was wrong")
-        if definition.suite_of(name) is None:
-            raise ReportError(f"{name}: neither light nor in a heavy suite nor `outside` in {heavy_tests.DEFINITION}")
+    would hide a failure. A pass takes the `ignored_until` of its row back, any other run keeps it."""
+    rows = {name: old.get(name, EMPTY) for name in names}
+    for name, run in found.items():
+        held = rows[name]
+        stays = run.last_run == held.last_run and held.result == "fail" and run.result != "fail"
+        ahead = held.last_run > now.strftime(TIME) and held.result != "fail"
+        if (ahead or run.last_run >= held.last_run) and not stays:
+            rows[name] = run._replace(ignored_until="" if run.result == "pass" else held.ignored_until)
     return rows
 
 
-def text_of(rows: Rows) -> str:
+def resolved(text: str, names: Iterable[str], now: datetime) -> Rows:
+    """The rows of a file with the conflict markers of a merge, one for each run of `names` (module docstring)."""
+    mine, old, base = (table(side) if side.strip() else {} for side in times.sides(text))
+    rows: Rows = {}
+    for name in names:
+        ours, theirs = mine.get(name), base.get(name)
+        if ours is None or theirs is None:
+            rows[name] = ours or theirs or EMPTY
+            continue
+        won = merged({name: times.bare(theirs)}, {name: times.bare(ours)}, [name], now)[name]
+        until = times.kept_until(ours, old.get(name, EMPTY), theirs, won, won.result == "pass")
+        rows[name] = won._replace(ignored_until=until)
+    return rows
+
+
+def in_time(cases: Cases, now: datetime) -> Cases:
+    """`cases`, when none of them starts in the future."""
+    for (name, _case), run in cases.items():
+        if future(run, now):
+            raise ReportError(f"{name}: ran at {run.last_run}, in the future: the clock of the test machine was wrong")
+    return cases
+
+
+def readable(files: Iterable[Path], args: argparse.Namespace, root: Path, now: datetime) -> list[Cases]:
+    """The cases of every list and report; a refused one ends the call, or is left out with `--leave-out`."""
+    found: list[Cases] = []
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8")
+            found.append(in_time(read(text, args.cores, root, args.commit, args.repository), now))
+        except (OSError, ValueError) as error:
+            if not args.leave_out:
+                raise ReportError(f"{path}: {error}") from error
+            print(f"left out {path}: {error}")
+    return found
+
+
+def apart(text: str) -> bool:
+    """Whether the file has a blank line between its rows. One of fewer than two rows does not show it and gets them."""
+    return "\n\n" in text or len(text.splitlines()) < 3
+
+
+def text_of(rows: Rows, blank: bool = True, every: bool = True) -> str:
+    """The file's text of `rows`, with a blank line between two of them unless `blank` is false, and with the last
+    column in the header and in every row unless `every` is false: then only in a row that is ignored."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(HEADER)
-    writer.writerows((name, *rows[name]) for name in sorted(rows))
+    writer.writerow(HEADER if every else HEADER[:-1])
+    for number, name in enumerate(sorted(rows)):
+        if number and blank:
+            out.write("\n")
+        writer.writerow(times.line_of((name, *rows[name]), every))
     return out.getvalue()
 
 
+def store(file: Path, rows: Rows, every: bool = False) -> None:
+    """Write the file in the form it has (`apart`, `full` of `scripts/response_times.py`); with `every` each row gets
+    the last column."""
+    text = file.read_text(encoding="utf-8") if file.exists() else ""
+    file.write_text(text_of(rows, apart(text), every or times.full(text, HEADER)), encoding="utf-8")
+
+
+def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
+    """Write the file with these runs in it, one row per run of the definition, in the form it has (`apart`). The lock
+    is held from reading to writing, so of two calls at the same time neither loses the row of the other."""
+    in_time({(name, ""): run for name, run in found.items()}, now)
+    with times.alone(file):
+        old = refillable(held(file), now) if file.exists() else {}
+        new = merged(old, found, [run.name for run in definition.runs], now)
+        store(file, new)
+
+
+def ignore(file: Path, name: str, until: str) -> None:
+    """Give the row of the run `name` this `ignored_until`, empty to take it back; a refusal without such a row."""
+    with times.alone(file):
+        rows = held(file)
+        if name not in rows:
+            raise ReportError(f"{file}: no row {name}")
+        rows[name] = rows[name]._replace(ignored_until=until)
+        store(file, rows)
+
+
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Merge test reports into the file with the last result of every test.")
+    parser = argparse.ArgumentParser(description="Enter test reports in the file with the last result of every run.")
     parser.add_argument("--cores", default="", help="the CPU cores of the machine the reports come from")
     parser.add_argument("--commit", default="", help="refuse the jobs of a run that did not stand on this full SHA")
     parser.add_argument("--repository", default=REPOSITORY, help="refuse the jobs of a run of another repository")
-    parser.add_argument("--prune", action="store_true", help="drop the tests that no given file names")
+    parser.add_argument("--leave-out", action="store_true", help="name a refused report and go on without it")
     parser.add_argument("--file", type=Path, default=RESULTS, help="the file to update")
-    parser.add_argument("reports", nargs="+", type=Path, help="reports, lists and files of this script's format")
+    parts = parser.add_mutually_exclusive_group()
+    parts.add_argument("--ignore", nargs=2, metavar=("RUN", "TIME"), help="ignore this row until TIME (UTC)")
+    parts.add_argument("--unignore", metavar="RUN", help="count the row of this run again")
+    parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
+    parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
+    parser.add_argument("reports", nargs="*", type=Path, help="reports and lists of tests")
     args = parser.parse_args(argv)
+    if args.reports and (args.ignore or args.unignore or args.resolve or args.column):
+        parser.error("a report is entered by a call of its own")
     now = now or datetime.now(UTC)
-    cases: list[Cases] = []
-    tables: list[Rows] = []
-    where = ""
     try:
-        for path in args.reports:
-            where = f"{path}: "
-            text = path.read_text(encoding="utf-8")
-            if text.startswith(",".join(HEADER)):
-                tables.append(table(text))
-            else:
-                cases.append(read(text, args.cores, root, args.commit, args.repository))
-        where = ""
-        found = [claimed(rows, root, now) for rows in (*tables, rows_of(cases))]
-        where = f"{args.file}: "
-        old = refillable(table(args.file.read_text(encoding="utf-8")), now) if args.file.exists() else {}
-        args.file.write_text(text_of(merged(old, found, args.prune, now)), encoding="utf-8")
+        if args.ignore or args.unignore:
+            name, until = args.ignore or (args.unignore, "")
+            if args.ignore:
+                times.settable(until, now)
+            ignore(args.file, name, until)
+            print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
+            return 0
+        if args.column:
+            with times.alone(args.file):
+                store(args.file, held(args.file), every=True)
+            return 0
+        definition = heavy_tests.load(root)
+        if args.resolve:
+            with times.alone(args.file):
+                rows = resolved(args.file.read_text(encoding="utf-8"), [run.name for run in definition.runs], now)
+                store(args.file, rows)
+            return 0
+        rows = rows_of(readable(args.reports, args, root, now), args.leave_out)
+        inventory = heavy_tests.tests_of(root, definition) if rows else None
+        found, held_back = runs_of(rows, definition, inventory) if rows else ({}, {})
+        enter(args.file, found, definition, now)
     except (OSError, ValueError, TypeError, csv.Error) as error:
-        print(f"{where}{error}", file=sys.stderr)
+        print(error, file=sys.stderr)
         return 1
+    for name, run in sorted(found.items()):
+        print(f"{name}: {run.result}")
+    for name, test in sorted(held_back.items()):
+        print(f"{name}: no result, {test} is missing or skipped")
     return 0
 
 

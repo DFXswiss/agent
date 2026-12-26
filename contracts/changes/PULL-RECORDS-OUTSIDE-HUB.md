@@ -11,6 +11,7 @@ While any of the three is off the hub answers no new value, and every existing a
   - Added: the switch `pull_records_outside_hub` in `features`.
 - Contract: `api/device-operations.response.json` (`ready_target.refused`)
   - Added: the reasons `guard_sets_ready`, `merge_blockers`, `no_checks` (#2549: a head without any check run or status, never green), `checks_not_green`, `conflict` and `mergeability_unknown`, only for a pull request outside the core repositories with a row of `hub.pull_record_pull`.
+  - Added on 2026-12-25 (ADR-695, addendum of that day): `waits_for` (the label `waits-for:<login>`) and `earlier_open` (the line `Merge order` names an earlier pull request of the repository with an open row), as for a core repository.
   - Such a pull request is decided from its row, its review records and the hub's own read of it instead of `not_coordinated`; an accepted one answers `{accepted: true}` as for a core repository, and the hub marks it ready itself.
   - A runner of ADR-1939 already takes any reason of the form `^[a-z][a-z0-9_]{0,63}$` and words one it does not know generically, so no runner release is needed; this change adds the runner's own sentences for the five reasons, and #2549 the one for `no_checks`.
 - Contract: `api/objects.json` (`merge_request.origin`) and `audit/pr.merge_request.json` (`origin`) (#2558)
@@ -40,7 +41,8 @@ No body, code or field of an existing answer changes while the switch is off.
 
 ## Roll-out
 
-Update the hub; no runner release is needed.
+Update the hub; the hub's own work needs no runner release, while the session rules of it need the guest image and the runner of OUTSIDE-HUB-RULES (last point).
 The tool and the web that name the origin `records_outside` are released before the switch is turned on, so a person's list of merge requests never shows an origin it does not know (#2558).
 The merge takes the role `writer` and its operation `merge` (`contents` and `pull_requests` write) of the shared provider, which the grant for `pull.lifecycle` already holds, so the admin grants nothing more for it.
 The switch stays off until an admin granted the App's installation on the repositories outside the core list with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch`, and the session rules state the Ready of such a pull request by the switch.
+The session rules and the coordinator's hand-back state it by the switch since [OUTSIDE-HUB-RULES](OUTSIDE-HUB-RULES.md) (#2665): the guest image and the runner with that change are released before the switch is turned on, so every session reads the hub's own light checks, Ready and merge outside the core list once the hub acts there.

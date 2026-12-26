@@ -9,20 +9,34 @@
 # checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
 # they read (ADR-2546; the Python checks of the E2E harness for every pull request); a push runs none of them
 # (only light checks run automatically, ADR-1998), and develop gets them in platform-web.yml of an ordered run of the
-# heavy suites, of which both releases require a fresh pass (ADR-2559). The check of the launcher (`make
-# launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs here for the merge queue and for a
-# pull request that changes what the check reads, and no push runs it (ADR-1998, amendment of 2026-12-24): develop
-# gets it in the job `e2e static` of platform-web.yml.
+# heavy suites, of which the release into main requires a fresh pass (ADR-2559). The check of the launcher (`make
+# launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs in no automatic job (ADR-1998,
+# amendment on runners of their own): the job `e2e static` of platform-web.yml, started by hand, runs it and the guard
+# of its build, its run `web/static checks of the end-to-end tests` of tests/platform/heavy-suites.json holds the row
+# of docs/platform/test-results.csv, and a pull request shows no broken launcher.
 # When the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on a dispatch on develop or main and every run of the merge queue of
 # develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A dispatch on staging runs
 # what the push run of staging runs (ADR-1998, amendment of 2026-12-24). A push runs no release build
 # check (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of
-# platform-web.yml, of which both releases require a fresh pass (ADR-2559), and every release build runs
+# platform-web.yml, of which the release into main requires a fresh pass (ADR-2559), and every release build runs
 # build-check.mjs itself and refuses a build that fails it (web/scripts/build.mjs), so no environment deploys such a
 # build. The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an
 # explicit manual start, and no release needs one on its head (ADR-2559).
+#
+# The parts run on runners of their own (ADR-1998, amendment on runners of their own): the job `platform` (`platform
+# tests`) and the job `web` (`web checks and release build`: the web checks, then the release build checks, on one
+# runner with one setup and one `npm ci`) start at the same time, and the job `check` after them is the required check:
+# it is green only when every part is green. No part stands skipped, since the release gate judges every job of the
+# run: on a push and a dispatch on staging the part `web` decides in its second step that the run does not need its
+# work and ends green within seconds. A run holds at most two runners at once.
+#
+# The default CI budget (CONTRIBUTING.md): all automatic CI of one push or one pull request update uses at most 10
+# runner-minutes in total, the running time of every job of every workflow summed. tests/platform/test_ci_budget.py
+# holds the measured sum per event, and the job `check` warns when the jobs of its run near the run's share. The
+# `timeout-minutes: 10` of every job is only a safety net against a hung job, never the budget: it lies far above the
+# longest measured healthy run, so no healthy run is cancelled by it; a part over 7 minutes warns in the run.
 #
 # No CI before Review 1 (ADR-902, CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own.
 # The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1 comment names its current head (a
@@ -34,7 +48,7 @@
 # head's commit, whatever their event, and a check run belongs to the commit). A pull request into staging or main
 # that is no release pull request gets no run of its own (never a skipped `check`): `release source branch` fails it
 # and blocks it. A newer commit on a branch cancels a dispatched run at once (the chain link `platform-pr-check` of
-# ci-cancel.yml, the same group). No label starts it.
+# ci-cancel.yml, the same group), every job of it. No label starts it.
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
 # or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run
@@ -49,6 +63,7 @@ on:
         description: Pull request number (empty for a branch)
         required: false
         type: string
+      # accepted and without effect: the safety net of every job is 10 minutes on every event (ADR-1998)
       extended:
         description: Allow extra time for a manually started light check on this exact head
         required: false
@@ -78,7 +93,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
 
 jobs:
-  check:
+  # The JSON and Markdown checks and the fast consistency tests of the platform (tests/platform/light-consistency.json,
+  # scripts/light_consistency.py): they check repository files and need no PostgreSQL, browser, Docker or internet.
+  # Every run has this part, a push and a dispatch on staging this part alone.
+  platform:
+    name: platform tests
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
     # the merge queue of develop (ADR-1458, ADR-1921; both light workflows name the event merge_group). A
     # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
@@ -89,13 +108,13 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    # statuses: the commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
+    # statuses: the pending commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
     permissions:
       actions: read
       checks: read
       contents: read
       statuses: write
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 5 || github.event_name == 'push' && 6 || 7 }}
+    timeout-minutes: 10
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -134,7 +153,8 @@ jobs:
               ;;
           esac
       # A dispatched run reports itself as a commit status (ADR-2111): GitHub lists no check run of a workflow_dispatch
-      # run in a pull request's checks. Second, right after the fail-closed head check; the last step posts the result.
+      # run in a pull request's checks. Second, right after the fail-closed head check; the last step of the job
+      # `check` posts the result.
       - name: Report the dispatched run as a commit status
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -144,6 +164,7 @@ jobs:
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -152,10 +173,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          read -r start job < <(gh api "$jobs" \
-            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
+            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
-          if ! [[ "$start" =~ ^[0-9]+$ ]]; then start=""; fi
+          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
             pending)
@@ -176,8 +201,8 @@ jobs:
               ;;
             failure)
               state=failure description=failed
-              part=""
-              if [ -n "$job" ]; then
+              part="${FAILED_PART:-}"
+              if [ -z "$part" ] && [ -n "$job" ]; then
                 part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
                   | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
               fi
@@ -187,13 +212,18 @@ jobs:
               state=error description=cancelled
               tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
               limit=""
-              if [ -n "$job" ]; then
-                limit=$(gh api "$api/check-runs/$job/annotations" \
-                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
-              fi
+              read -ra list <<< "${ids:-}" || true
+              for one in "${list[@]}"; do
+                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+                  count=$(gh api "$api/check-runs/$one/annotations" \
+                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+                    2> /dev/null || true)
+                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+                fi
+              done
               if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
                 description="cancelled by a newer commit"
-              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+              elif [ -n "$limit" ]; then
                 description="cancelled by the time limit"
               fi
               ;;
@@ -216,6 +246,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The start of this part
+        run: echo "PART_START=$(date -u +%s)" >> "$GITHUB_ENV"
       - name: The JSON configuration files parse
         run: |
           status=0
@@ -225,112 +257,166 @@ jobs:
           exit "$status"
       - name: The Markdown files keep one sentence per line (ADR-1040)
         run: python3 -I scripts/check_markdown.py
-      # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they check
-      # repository files and need no PostgreSQL, browser, Docker or internet.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: python3 -m pip install -q -e ".[platform,platform-test]"
-      # Node only for the two web parts of the step below, which a push skips (ADR-1998)
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: github.event_name != 'push'
-        with:
-          node-version-file: web/.nvmrc
-      # The parts of the check that do not depend on each other run at the same time in this one step, so
-      # the job keeps its limit: the platform tests in the checkout and, beside them in one lane, the web part,
-      # then the launcher check and then the release build part, in a copy of the checkout outside the
-      # workspace. `npm ci` installs only into that copy,
-      # so the checkout never holds a node_modules: the hygiene scan of the platform tests would walk it, and a
-      # tree that `npm ci` is writing would change under the scan. The copy has the head's bytes and a `.git` of
-      # its own, so the fetches of the lane and the fetch of the platform part (the guard of the runner
-      # raises) never meet in one repository. Every part writes its output into a file of its own and its exit
-      # code beside it. When all parts ended, the step prints each output in a group of its own, never
-      # interleaved, and fails unless every part that had to run left the exit code 0; a part without a result
-      # counts as failed. A cancelled step prints what the parts wrote so far.
-      #
-      # The launcher of ADR-2020 (launcher/, Go, ML-04): format, vet, its Go tests and its darwin build with the Go of
-      # scripts/launcher/go.sh, checked against its pinned SHA-256 (no further action, so no Go setup step). It was
-      # a step of its own before the parts and added its 68 to 87 s to the job. It is a part now, in the copy of the
-      # checkout: its build (launcher/build) lands in the copy, so nothing appears in the checkout while the
-      # platform tests run, and its toolchain and Go's caches are in the home directory. A dispatch skips it only when
-      # the branch changes nothing its check reads (`launcher_paths`: the launcher, its scripts, the hub roots of
-      # images/launcher its Go tests read, the guards of tests/platform/launcher, the script that runs the guard of
-      # the build, the Makefile and this workflow; `unchanged`, below); a run of the merge queue of develop always
-      # runs it on the merge result, and a dispatch on develop or main always runs it. A push and a
-      # dispatch on staging start no launcher part (ADR-1998, amendment of 2026-12-24): an ordered run of the heavy
-      # suites runs `make launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which both
-      # releases require a fresh pass (ADR-2559).
-      # When it runs, it starts after the web part, never beside the web and UI tests: in a lane of its own it took
-      # the processor from them, and a hook of tests/ui/setup.ts ran into its 10 s (run 51547383463: the web part
-      # red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, the job
-      # 402 s of its 420 s).
       # One guard of tests/platform/launcher reads the launcher's build. The platform tests never run it here
-      # (`LAUNCHER_CHECK=skipped`, tests/platform/launcher/source.py): the launcher part runs it itself, right
-      # after the build and on the build of the copy (`scripts/light_consistency.py launcher`), so it waits for
-      # nothing and never reads a build that is still being written.
-      #
-      # On a feature PR and in the merge queue the web part runs the web and E2E static checks and the web and UI
-      # tests. A push runs neither web part (ADR-1998): an ordered run of the heavy suites runs them on develop
-      # (platform-web.yml), and both releases require a fresh pass (ADR-2559).
-      # A dispatch on a feature branch whose own commits change nothing these checks read (`web_paths`) runs only the
-      # Python checks of the E2E harness, whose mypy follows imports into src/ (ADR-2546).
-      #
-      # `unchanged` decides for the web part, the launcher part and the release build part alike (ADR-2546). It
-      # compares with the merge base, not with the tip of develop: what develop changed meanwhile was checked with the
-      # pull request that brought it, and the merge result has develop's bytes at every path the branch did not
-      # change. Against the tip, a change of this workflow on develop ran the launcher check and the release build in
-      # every open branch (runs 51579094277 and 51580358544, cancelled at the limit). So the lane asks `merge_base` once
-      # before its first part, and the three parts share the answer. It fetches develop's history without file
-      # contents, as scripts/runner_raises.py does in the checkout, in at most 60 s. A part compares two commits and
-      # needs no history, so the fetch of the UI tests (`ui_tests` of scripts/light_consistency.py), which makes the
-      # copy shallow again, changes no later decision. `merge_base` names develop by the full ref: git reads the short
-      # `origin/develop` as a tag or a branch of that name first, and the checkout makes a local branch of the head's
-      # name, so such a head would be compared with itself. It fails closed: a fetch that fails or takes longer, no
-      # merge base, or a comparison that does not succeed runs everything (`git diff --quiet` skips only on exit 0;
-      # 1, differs, and above 1, an error, run it), and so do the merge queue and a dispatch on develop or main.
-      #
-      # A dispatch on staging runs what the push run of staging runs, the platform tests alone (ADR-1998, amendment
-      # of 2026-12-24): a person starts it for a staging head whose push run did not end green, and the release gate
-      # counts it as that head's `check`. The gate requires a fresh pass of the jobs `web` and `e2e static` and of
-      # every other required job of platform-web.yml before main (ADR-2559), and they run the commands of the web
-      # part, the release build part and the launcher check on develop. A dispatch on develop or main keeps every
-      # part: it is the way to these checks on such a head without a heavy suite. The job still sets up Node for a
-      # dispatch on staging (a few seconds): the condition of that step would compare the ref without case.
-      #
-      # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
-      # dispatch skips them only when the branch changes neither the web client nor a file its build reads
-      # (`unchanged`, above). A run of the merge
-      # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop
-      # or main always runs them (on develop the comparison would compare the tip with itself; a dispatch on staging
-      # starts no web part at all, above, and this part alone would still run them there). A push skips
-      # them (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of
-      # platform-web.yml, of which both releases require a fresh pass, and every release build runs build-check.mjs
-      # itself and refuses a failing build (web/scripts/build.mjs). bash compares the ref with case, as the first step
-      # does: a dispatch on a branch `Develop` passes the first step (it checks only the head) and is compared like any
-      # feature branch.
-      - name: The consistency tests, the web checks and the release build checks, at the same time
+      # (`LAUNCHER_CHECK=skipped`, tests/platform/launcher/source.py): no light job builds the launcher, and the job
+      # `e2e static` of platform-web.yml runs it right after `make launcher-check`, on that build
+      # (`scripts/light_consistency.py launcher`).
+      - name: The fast consistency tests of the platform
+        env:
+          LAUNCHER_CHECK: skipped
+        run: python3 -I scripts/light_consistency.py platform
+      - name: The time of this part
+        env:
+          PART: platform tests
+        run: |
+          # The limit of 10 minutes is a safety net against a hung job; a part over 7 warns long before it, and the job
+          # `check` compares the whole run with its share of the CI budget (test_ci_budget.py)
+          if ! [[ "${PART_START:-}" =~ ^[0-9]+$ ]]; then exit 0; fi
+          took=$(($(date -u +%s) - PART_START))
+          echo "${PART} took ${took} s"
+          if [ "$took" -gt 420 ]; then
+            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
+          fi
+
+  # The web part: on a feature run and in the merge queue the web and E2E static checks and the web and UI tests, then
+  # the release build checks of the web client, on one runner with one checkout, one Python and one Node setup and one
+  # `npm ci` (ADR-1998, amendment on runners of their own). A push needs no web part (ADR-1998), and neither does a
+  # dispatch on staging (amendment of 2026-12-24): an ordered run of the heavy suites runs them on develop
+  # (platform-web.yml), and the release into main requires a fresh pass of its jobs `web`, `vitest` and `e2e static`
+  # (ADR-2559). A dispatch on develop or main runs this part, as a feature run and the queue do. The job runs on every
+  # run of the light check and never stands skipped: the release gate judges every job of the run, and a skipped job is
+  # no `success`. Its second step decides in bash, with case, whether the run needs its work; where not, every later
+  # step is skipped by its condition and the job ends `success` within seconds. A dispatch on a branch `Staging` needs
+  # it.
+  #
+  # The step runs two checks, each a shell function in a subshell and a group of its own: both run, also when the
+  # first fails, and the step fails unless both passed. Each decides by ADR-2546 over its own paths with the one merge
+  # base the step asks for first. The web checks: a dispatch on a feature branch whose own commits change nothing they
+  # read (`web_paths`) runs only the Python checks of the E2E harness, whose mypy follows imports into src/. The
+  # release build checks (Makefile `platform-web-check`, web/scripts/build-check.mjs): such a dispatch skips them when
+  # the branch changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`), so
+  # wherever they run, the web checks installed web/node_modules with the same `npm ci` and they run `npm run
+  # build:check` on it; a checkout without it runs `make platform-web-check`, which installs its own. A push skips both
+  # (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which
+  # the release into main requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and
+  # refuses a failing build (web/scripts/build.mjs).
+  #
+  # `unchanged` compares with the merge base, not with the tip of develop: what develop changed meanwhile was checked
+  # with the pull request that brought it, and the merge result has develop's bytes at every path the branch did not
+  # change. Against the tip, a change of this workflow on develop ran the launcher check and the release build in every
+  # open branch (runs 51579094277 and 51580358544, cancelled at the limit). The merge base is a commit read before the
+  # checks, so the fetch of the UI tests (`ui_tests` of scripts/light_consistency.py), which makes the clone shallow
+  # again, does not change it, and `git diff` of two commits reads no history. `merge_base` fetches develop's history
+  # without file contents, as scripts/runner_raises.py does, in at most 60 s, and names develop by the full ref: git
+  # reads the short `origin/develop` as a tag or a branch of that name first, and the checkout makes a local branch of
+  # the head's name, so such a head would be compared with itself. It fails closed: a fetch that fails or takes longer,
+  # no merge base, or a comparison that does not succeed runs everything (`git diff --quiet` skips only on exit 0; 1,
+  # differs, and above 1, an error, run it), and so do the merge queue and a dispatch on develop or main. bash compares
+  # the ref with case, as the first step does: a dispatch on a branch `Develop` is compared like any feature branch.
+  web:
+    name: web checks and release build
+    # the condition of the light jobs (the job `platform`); the second step decides whether the run needs this part
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
+      github.ref == 'refs/heads/main')) ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: The event, branch and head are the ones this job may run for
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_INPUT: ${{ inputs.head }}
+          BRANCH_TIP: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          # GitHub compares expressions without case (a branch `Develop` passes them); bash compares with case
+          case "$EVENT" in
+            workflow_dispatch)
+              if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then
+                echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); post Review 1 for the new head"
+                exit 1
+              fi
+              ;;
+            push)
+              if [ "$REF" != "refs/heads/develop" ] && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ]; then
+                echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"
+                exit 1
+              fi
+              ;;
+            merge_group)
+              case "$REF" in
+                refs/heads/gh-readonly-queue/develop/*) ;;
+                *)
+                  echo "::error title=ci after review 1::${REF} is no merge queue branch of develop (names compare with case)"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error title=ci after review 1::unexpected event ${EVENT}"
+              exit 1
+              ;;
+          esac
+      - name: Whether this run needs this part
+        id: need
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: |
-          # The parts. `part` below runs each in a subshell and takes its exit code with `||`, so `set -e` does not act
-          # inside a part: its commands are joined with `&&`, or its last command decides.
+          # A push (ADR-1998) and a dispatch on staging (amendment of 2026-12-24) have the platform tests alone; develop
+          # gets this part's work in the heavy suites (ADR-2559). bash compares with case, as the first step does.
+          alone=no
+          if [ "$EVENT" = push ]; then alone=yes; fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" = refs/heads/staging ]; then
+            alone=yes
+          fi
+          if [ "$alone" = yes ]; then
+            echo "This run has the platform tests alone; this part has nothing to do and ends green."
+            echo "needed=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.need.outputs.needed == 'yes'
+        with:
+          persist-credentials: false
+      - name: The start of this part
+        if: steps.need.outputs.needed == 'yes'
+        run: echo "PART_START=$(date -u +%s)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.need.outputs.needed == 'yes'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python3 -m pip install -q -e ".[platform,platform-test]"
+        if: steps.need.outputs.needed == 'yes'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.need.outputs.needed == 'yes'
+        with:
+          node-version-file: web/.nvmrc
+      - name: The web checks and the release build checks of the web client
+        if: steps.need.outputs.needed == 'yes'
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          # Each part is a shell function, run in a subshell, so its `exit` ends only the part: its commands are joined
+          # with `&&`, or its last command decides.
           #
-          # Who gets the processor while the lanes run (the runner has few cores), by how tight a part's own time
-          # limits are; `nice` changes no limit and no check. The web and UI tests keep the normal priority: their
-          # hooks and tests have limits of seconds (a hook of tests/ui/setup.ts ran into its 10 s beside four
-          # workers of the platform tests at the same priority, run 51523928787). So does the launcher check: its
-          # Go tests bound their calls by a second or two.
-          # The two never run at the same time: the launcher check starts after the web part ended.
-          # The platform tests step back behind them (`platform_nice`, empty in a run that runs them alone):
-          # their limit is minutes per test.
-          # Lint, types and the build have no limit of their own and step back behind both, so they take from
-          # the platform tests only what those leave. `npm ci` keeps the normal priority: the web tests wait for it.
-          #
-          # The merge base of a feature branch with develop (ADR-2546). The lane asks once, before its first part; it
-          # is empty in every other run and when it cannot be told in time.
+          # The merge base of a feature branch with develop (ADR-2546), asked once for both parts; empty in every other
+          # run and when it cannot be told in time.
           merge_base() {
             local depth=()
             if [ "$EVENT" != "workflow_dispatch" ] || [ "$REF" = "refs/heads/develop" ] \
@@ -346,9 +432,6 @@ jobs:
           unchanged() {
             [ -n "$base" ] && git diff --quiet --no-renames "$base" HEAD -- "$@"
           }
-          platform_tests() {
-            "${platform_nice[@]}" python3 -I scripts/light_consistency.py platform
-          }
           web_static() {
             web_paths=(web e2e/platform contracts src/agent_platform/guide.md
               docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json
@@ -356,107 +439,184 @@ jobs:
               .editorconfig e2e/.editorconfig)
             if unchanged "${web_paths[@]}"; then
               echo "the branch changes nothing the web checks read: only the Python checks of the E2E harness run"
-              nice -n 19 make --output-sync=target PYTHON=python3 platform-static-e2e-py
+              make --output-sync=target PYTHON=python3 platform-static-e2e-py
               exit
             fi
             npm ci --prefix web \
               && python3 -I scripts/light_consistency.py web \
               && python3 -I scripts/light_consistency.py ui \
-              && nice -n 19 make -j4 --output-sync=target PYTHON=python3 platform-static-web
+              && make -j4 --output-sync=target PYTHON=python3 platform-static-web
           }
           web_build() {
             paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
-            if [ "$EVENT" = push ]; then
-              echo "a push runs no release build check (ADR-1998): an ordered run of the heavy suites runs it on develop"
-              exit 0
-            fi
             if unchanged "${paths[@]}"; then
               echo "the branch changes nothing the release build reads: no release build check needed"
               exit 0
             fi
-            nice -n 19 make platform-web-check
-          }
-          launcher() {
-            launcher_paths=(launcher scripts/launcher images/launcher tests/platform/launcher
-              scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)
-            if unchanged "${launcher_paths[@]}"; then
-              echo "the branch changes nothing the launcher check reads: no launcher check needed"
-              exit 0
+            if [ -d web/node_modules ]; then
+              cd web && npm run build:check
+            else
+              make platform-web-check
             fi
-            make launcher-check && python3 -I scripts/light_consistency.py launcher
           }
           # The parts end here; the rest runs them.
-          title() {
-            case "$1" in
-              platform_tests) echo "The fast consistency tests of the platform" ;;
-              launcher) echo "The check of the launcher (ADR-2020)" ;;
-              web_static) echo "The static checks of the web client and the E2E harness" ;;
-              web_build) echo "The release build checks of the web client" ;;
-            esac
-          }
-          logs="$RUNNER_TEMP/check-parts"
-          tree="$RUNNER_TEMP/check-web"
+          base=$(merge_base) || base=""
+          failed=0
           part() {
-            local name="$1" began="$SECONDS" code=0
-            ( "$name" ) > "$logs/$name.log" 2>&1 || code=$?
-            echo "$code $((SECONDS - began))" > "$logs/$name.result"
-            echo "$(title "$name"): ended with exit code $code after $((SECONDS - began)) s"
+            local title="$1" code=0
+            echo "::group::$title"
+            ( "$2" ) || code=$?
+            echo "::endgroup::"
+            if [ "$code" != 0 ]; then
+              echo "::error title=$title::exit code $code; see the group of this name"
+              failed=1
+            fi
           }
-          show() {
-            local name code seconds
-            failed=0
-            for name in "${names[@]}"; do
-              code="" seconds=""
-              if [ -f "$logs/$name.result" ]; then read -r code seconds < "$logs/$name.result" || true; fi
-              echo "::group::$(title "$name") (exit code ${code:-none}, ${seconds:-?} s)"
-              if [ -f "$logs/$name.log" ]; then cat "$logs/$name.log"; fi
-              echo "::endgroup::"
-              if [ "$code" != 0 ]; then
-                echo "::error title=$(title "$name")::exit code ${code:-none}; see the group of this name"
-                failed=1
-              fi
-            done
-          }
-          mkdir "$logs"
-          # Which runs take the platform tests alone: a push (ADR-1998) and a dispatch on staging (amendment of
-          # 2026-12-24). The staging head is the release head: the release gate requires a fresh pass of the jobs of
-          # platform-web.yml on develop before main (ADR-2559), and they run every command of the other parts. A
-          # dispatch on develop or main runs every part, as a feature run and the queue do.
-          # bash compares the ref with case, as the first step does: `Staging` is no release head.
-          alone=no
-          if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/staging ]; then
-            alone=yes
-          fi
-          platform_nice=()
-          names=(platform_tests)
-          if [ "$alone" = no ]; then
-            names+=(web_static web_build launcher)
-            platform_nice=(nice -n 10)
-            # copied before any part starts: the platform tests write into the checkout while they run
-            mkdir "$tree"
-            cp -a "$GITHUB_WORKSPACE/." "$tree/"
-          fi
-          # the platform tests never read the launcher's build: the launcher part, where it runs, runs that guard
-          export LAUNCHER_CHECK=skipped
-          trap 'show; exit 1' INT TERM
-          part platform_tests &
-          if [ "$alone" = no ]; then
-            ( cd "$tree" && { base=$(merge_base) || base=""; part web_static; part launcher; part web_build; } ) &
-          fi
-          wait
-          trap - INT TERM
-          show
+          part "The static checks of the web client and the E2E harness" web_static
+          part "The release build checks of the web client" web_build
           exit "$failed"
+      - name: The time of this part
+        if: steps.need.outputs.needed == 'yes'
+        env:
+          PART: web checks and release build
+        run: |
+          # The limit of 10 minutes is a safety net against a hung job; a part over 7 warns long before it, and the job
+          # `check` compares the whole run with its share of the CI budget (test_ci_budget.py)
+          if ! [[ "${PART_START:-}" =~ ^[0-9]+$ ]]; then exit 0; fi
+          took=$(($(date -u +%s) - PART_START))
+          echo "${PART} took ${took} s"
+          if [ "$took" -gt 420 ]; then
+            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
+          fi
+
+  # The required check `check` (.github/pr-guard.json, the rulesets of staging and main, .github/a38.json, the release
+  # gate and the hub read this name): it starts when every part ended, also a failed or cancelled one (`always()`, so it
+  # never stands skipped), and is green only when every part is green. Every part runs on every run and decides itself
+  # whether the run needs its work, so a part that is missing, skipped, failed or cancelled makes it red. Its last step
+  # posts the result of a dispatched run as the commit status of the run.
+  check:
+    needs: [platform, web]
+    if: >-
+      always() && ((github.event_name == 'push' && (github.ref == 'refs/heads/develop' ||
+      github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')))
+    runs-on: ubuntu-latest
+    # statuses: the commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      statuses: write
+    timeout-minutes: 10
+    steps:
+      - name: The event, branch and head are the ones this job may run for
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_INPUT: ${{ inputs.head }}
+          BRANCH_TIP: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          # GitHub compares expressions without case (a branch `Develop` passes them); bash compares with case
+          case "$EVENT" in
+            workflow_dispatch)
+              if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then
+                echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); post Review 1 for the new head"
+                exit 1
+              fi
+              ;;
+            push)
+              if [ "$REF" != "refs/heads/develop" ] && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ]; then
+                echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"
+                exit 1
+              fi
+              ;;
+            merge_group)
+              case "$REF" in
+                refs/heads/gh-readonly-queue/develop/*) ;;
+                *)
+                  echo "::error title=ci after review 1::${REF} is no merge queue branch of develop (names compare with case)"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error title=ci after review 1::unexpected event ${EVENT}"
+              exit 1
+              ;;
+          esac
+      - name: Every part that had to run passed
+        env:
+          PLATFORM: ${{ needs.platform.result }}
+          WEB: ${{ needs.web.result }}
+        run: |
+          # Every part runs on every run of the light check: a part whose work this run does not need (a push, a
+          # dispatch on staging) decides so itself and ends green within seconds, since the release gate judges every
+          # job of the run and a skipped job is no `success`. So every part has to pass here; a skipped part, or one
+          # without a result, counts as missing. A step cannot end `cancelled`: a cancelled part (a newer commit, its
+          # time limit) ends this job red like a failed one, and the verdict says that it was cancelled, as the commit
+          # status of the last step does (ADR-2111, amendment of 2026-12-24).
+          failed=""
+          verdict() {
+            local title="$1" result="$2"
+            case "$result" in
+              success | failure | cancelled) ;;
+              *) result=missing ;;
+            esac
+            echo "${title}: ${result}"
+            if [ "$result" = success ]; then return 0; fi
+            if [ "$result" = cancelled ]; then
+              echo "::error title=${title}::cancelled by a newer commit or its time limit; the run did not finish, so it is not green (its status reads cancelled)"
+            else
+              echo "::error title=${title}::${result}, but this run needs it green"
+            fi
+            if [ -z "$failed" ]; then failed="$title"; fi
+          }
+          verdict "platform tests" "$PLATFORM"
+          verdict "web checks and release build" "$WEB"
+          if [ -n "$failed" ]; then
+            # the part's name, fixed words, for the description of the commit status of the last step
+            echo "FAILED_PART=$failed" >> "$GITHUB_ENV"
+            exit 1
+          fi
+      # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md). This run's
+      # share is 600 s less the longest measured other automatic work of its event and a margin of 60 s, rounded down to
+      # a whole minute: 360 s for a dispatch and the merge queue and 360 s for a push (tests/platform/test_ci_budget.py
+      # derives both, each on its own line, so a new measurement moves one without the other). The step sums
+      # the running time of every job of this attempt so far, this one included, and warns above the share; it never
+      # fails the job, and a failed read only leaves the comparison out.
+      - name: The running time of this run against its share of the CI budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          share=360
+          if [ "$EVENT" = push ]; then share=360; fi
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          now=$(date -u +%s)
+          took=$(NOW="$now" gh api "$jobs" --jq '[.jobs[] | select(.started_at != null and .conclusion != "skipped")
+            | (if .completed_at then .completed_at | fromdate else $ENV.NOW | tonumber end) - (.started_at | fromdate)
+            | if . > 0 then . else 0 end] | add // 0 | floor' 2> /dev/null || true)
+          if ! [[ "$took" =~ ^[0-9]+$ ]]; then
+            echo "the running time of the jobs of this run could not be read; no comparison with the CI budget"
+            exit 0
+          fi
+          echo "the jobs of this run ran ${took} s together; its share of the 600 s of its event is ${share} s"
+          if [ "$took" -gt "$share" ]; then
+            echo "::warning title=CI budget::the jobs of this run ran ${took} s together, over its share of ${share} s of the 10 runner-minutes of its event; move work to the manual suites (CONTRIBUTING.md, Default CI budget)"
+          fi
+      # A part cancelled by a newer commit or by its time limit makes the run cancelled, not failed.
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-pr-check / check (workflow_dispatch)
-          RESULT: ${{ job.status }}
+          RESULT: ${{ contains(needs.*.result, 'cancelled') && 'cancelled' || job.status }}
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -465,10 +625,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          read -r start job < <(gh api "$jobs" \
-            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
+            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
-          if ! [[ "$start" =~ ^[0-9]+$ ]]; then start=""; fi
+          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
             pending)
@@ -489,8 +653,8 @@ jobs:
               ;;
             failure)
               state=failure description=failed
-              part=""
-              if [ -n "$job" ]; then
+              part="${FAILED_PART:-}"
+              if [ -z "$part" ] && [ -n "$job" ]; then
                 part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
                   | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
               fi
@@ -500,13 +664,18 @@ jobs:
               state=error description=cancelled
               tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
               limit=""
-              if [ -n "$job" ]; then
-                limit=$(gh api "$api/check-runs/$job/annotations" \
-                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
-              fi
+              read -ra list <<< "${ids:-}" || true
+              for one in "${list[@]}"; do
+                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+                  count=$(gh api "$api/check-runs/$one/annotations" \
+                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+                    2> /dev/null || true)
+                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+                fi
+              done
               if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
                 description="cancelled by a newer commit"
-              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+              elif [ -n "$limit" ]; then
                 description="cancelled by the time limit"
               fi
               ;;

@@ -14,11 +14,13 @@ right after such a restart before the job has run, when the decision checks ever
 **The verdict.** A request of a call and state that `KNOWN_OVER` does not list fails the test when the hub or the
 client measures it at 100 ms or more (`BOUND`, 0.1 s): strict, every single request, no retry, no percentile. A listed
 call and state is a known violation: it is measured in every run like the others, its figures and its count over the
-bound are printed (`E-87 known violation ...`), and it decides no verdict. At this volume on one-core machines every
-request after a restart, with or without the job, was over the bound in every counted run, and warm requests were over
-it too: on c0ff54a every `POST /v1/tasks` request warm and after the job, and 104 of 120 warm requests of
-`POST /v1/device/operations` (the inventory entries hold every counted run with its worst figure). So the rows list
-both calls in all three states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
+bound are printed (`E-87 known violation ...`), and it decides no verdict. With the prepared candidate lists of #1963
+(ADR-1963) the decision reads no signature and verifies no log for a row that holds. The state before the job
+`subscriptions.warm_signatures` held on 067193a (0 of 18 in three runs of both items, slowest 90.1 ms), but on d8db758
+every `POST /v1/tasks` of that state was over the bound again (6 of 6, 109.4 to 120.0 ms by the hub, against 228.1 to
+234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again. Single requests warm and after a
+restart were still over the bound (the inventory entries hold the figures), so the rows list both calls in those two
+states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
 `docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the statement budget
 still judges it).
 
@@ -26,7 +28,8 @@ These rows repair nothing: they record an open priority 1 defect, not solved, li
 decisions on #1942 (option D of 2026-12-21; of 2026-12-22: "the overruns the owner accepted with option D are listed
 as measured, recorded known violations and stay an open priority 1 defect with its own follow-up; never call them
 solved and raise no limit"). Its follow-up is #1963 (option C: the candidate lists prepared in the background,
-ADR-1191 section 4), which removes the rows. Each row names the inventory entry of its call and evidence of a run that
+ADR-1191 section 4), which repairs them partially.
+Each row names the inventory entry of its call and evidence of a run that
 showed the call over 100 ms in that state (`<date>, <head>, <k> of <n> <state> ...`), and that entry's text holds the
 evidence word for word: `tests/platform/test_access_candidates_known_over.py` (a light consistency test) fails on a
 row without it, and this test runs the same check on its rows as the process holds them (`known_rows_hold`). Removing
@@ -103,30 +106,29 @@ class Known:
 
 KNOWN_OVER: dict[tuple[str, str], Known] = {
     ("POST /v1/tasks", "warm"): Known(
-        "V7", "2026-12-22, c0ff54a, 120 of 120 warm (the hub's measure, three runs of both items; slowest 271.0 ms)"
+        "V7",
+        "2026-12-22, 067193a, 3 of 120 warm (the hub or the client at 100 ms or more, three runs of both items;"
+        " slowest 153.7 ms)",
     ),
     ("POST /v1/tasks", "after a restart and the job"): Known(
         "V7",
-        "2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items;"
-        " slowest 379.5 ms)",
+        "2026-12-22, 067193a, 4 of 120 after a restart and the job (the hub or the client at 100 ms or more, three"
+        " runs of both items; slowest 162.9 ms)",
     ),
     ("POST /v1/tasks", "after a restart before the job"): Known(
         "V7",
-        "2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items;"
-        " slowest 482.5 ms)",
+        "2026-12-24, d8db758, 6 of 6 after a restart before the job (the hub or the client at 100 ms or more, one run"
+        " of both items; slowest 124.1 ms)",
     ),
     ("POST /v1/device/operations", "warm"): Known(
-        "V33", "2026-12-22, c0ff54a, 104 of 120 warm (the hub's measure, three runs of both items; slowest 197.7 ms)"
+        "V33",
+        "2026-12-22, 067193a, 2 of 120 warm (the hub or the client at 100 ms or more, three runs of both items;"
+        " slowest 138.4 ms)",
     ),
     ("POST /v1/device/operations", "after a restart and the job"): Known(
         "V33",
-        "2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items;"
-        " slowest 184.5 ms)",
-    ),
-    ("POST /v1/device/operations", "after a restart before the job"): Known(
-        "V33",
-        "2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items;"
-        " slowest 308.6 ms)",
+        "2026-12-22, 067193a, 1 of 120 after a restart and the job (the hub or the client at 100 ms or more, three"
+        " runs of both items; slowest 108.2 ms)",
     ),
 }
 """The calls and states of this test measured over 100 ms at 1,000 candidates, by the owner's decisions on #1942 of
@@ -136,8 +138,15 @@ SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "h
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
 """The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 1_048_576, "vm_slots_total": 512, "vm_slots_free": 512}
-"""Room for every session the series place on the scene's device."""
+ROOM = {
+    **CAPACITY,
+    "vm_memory_budget_mib": 1_048_576,
+    "vm_slots_total": 512,
+    "vm_slots_free": 512,
+    "memory_free_mib": 1_048_576,
+}
+"""Room for every session the series place on the scene's device; without free RAM for its VM a child waits, with the
+hub switch `child_anywhere` on, and its request decides no access."""
 KEPT: tuple[dict[Any, Any], ...] = (review_child._PREFERRED, review2._DECIDED, pipeline._QUERY_NAMES)
 """Further results the hub keeps per process and a restart starts without (`_restart`)."""
 

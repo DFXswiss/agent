@@ -1174,7 +1174,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one"
+              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one. From 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes names_booking and booking_id on a runtime item of a dedicated Mac: the runner marks every Mac item it meters towards such a hub (names_booking) and names the booking of the Mac it holds for a workgroup, never towards an older one"
             },
             "active": {
               "type": "boolean",
@@ -1281,7 +1281,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub); 7 and 8 only while the feature multi_agent is on, else 6"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub), and 9 (ADR-1882 as amended on 2026-12-24: the hub lists an organization's openai_subscription records with kind of GET /v1/device/subscriptions, takes the renewal of a further one by its ID and keeps the quota.need of each; a runner lists, renews and reports them by ID only towards such a hub); 7, 8 and 9 only while the feature multi_agent is on, else 6"
             },
             "duplicates": {
               "type": "array",
@@ -1611,6 +1611,10 @@
               "type": "boolean",
               "description": "docs/pull-request-lifecycle.md, \"The hub merges by itself\": the hub's switch hub_self_merge; the session rules state the hub's own Ready and merge only while it is true (guests with the change SELF-MERGE-RULES). Absent (an older hub): off, the rules as before"
             },
+            "pull_records_outside_hub": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\": the hub's switch pull_records_outside_hub; the session rules state the hub's own light checks, Ready and merge of the pull requests outside the core repositories only while it is true (guests with the change OUTSIDE-HUB-RULES). Absent (an older hub): off, the rules as before"
+            },
             "review2_after": {
               "type": "array",
               "description": "ADR-1153, amendment of 2026-12-24: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on its Review 2. Absent (an older hub): none",
@@ -1647,7 +1651,7 @@
         },
         "orchestrators": {
           "type": "array",
-          "description": "KOR-57 (ADR-082 section 6): the orchestrator work of the device's sessions, oldest session first; step keys: draw and register the keys; step handover: fetch the stored handover (GET /v1/device/sessions/{id}/orchestrator); step revoked: the hub revoked the session's newest pairing while the session runs, end the orchestrator in the guest and delete its keys; step restore: the device reported the active orchestrator's claim missing in the session's VM (outbox item orchestrator_claim), put the state it keeps into the VM (ADR-320 section 4)",
+          "description": "KOR-57 (ADR-082 section 6): the orchestrator work of the device's sessions, the revoked pairings first, then the oldest session first; step keys: draw and register the keys; step handover: fetch the stored handover (GET /v1/device/sessions/{id}/orchestrator); step revoked: the hub revoked a pairing of this device (of the newest 200 those whose session runs or has ended, and a running session's newest pairing behind them), end the orchestrator in the guest, which deletes its keys, and delete the state kept of it; a repeat changes nothing (ADR-940 section 7); step restore: the device reported the active orchestrator's claim missing in the session's VM (outbox item orchestrator_claim), put the state it keeps into the VM (ADR-320 section 4)",
           "items": {
             "type": "object",
             "properties": {

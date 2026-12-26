@@ -8,14 +8,14 @@ The scene (`_seed`): `TASKS` tasks with one main session and one working mode ea
 one, the mode `monitor` on every tenth) on `DEVICES` other devices, a third of them closed; `REQUESTED` tasks captured
 with `person.request` by those tasks, half of them closed (`store._REQUESTED`); `CASES` cases of those sessions in
 `hub.early_stop_event` (found and ordered, every second one delivered: more than 600,000 rows), half of them within
-`LIST_WINDOW`; `TRANSITIONS` transitions and `OPERATIONS` operations of the other sessions; and `LISTED` idle main
-sessions on the measured device, each with a continuation ordered a minute ago. Beside them the reads of a person's stop
-and interrupt and of an urgency hold at volume (`seed_holds_and_controls`, Review 1 at 0d43cda): `HOLDS` urgency holds
-of the other sessions (2,000 open), `audit_rows()` audit rows of the other sessions continuing the chain (2,000,000, or
-production's 11.8 million with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`), every `CONTROL_EVERY`th a person's
-`session.control`, and `OWN_ROWS` control rows and released holds of each listed session that hold none of them. The
-listing's custom plan (`CUSTOM`) and its generic plan name `audit_session_action` and `urgency_hold_open`, and so do the
-decision's reads of them (`store._SESSION`, `failover.HELD_SQL`).
+`LIST_WINDOW`; `TRANSITIONS` transitions of `MOVING` other sessions and `OPERATIONS` operations of the other sessions;
+and `LISTED` idle main sessions on the measured device, each with a continuation ordered a minute ago. Beside them the
+reads of a person's stop and interrupt and of an urgency hold at volume (`seed_holds_and_controls`, Review 1 at
+0d43cda): `HOLDS` urgency holds of the other sessions (2,000 open), `audit_rows()` audit rows of the other sessions
+continuing the chain (2,000,000, or production's 11.8 million with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`), every
+`CONTROL_EVERY`th a person's `session.control`, and `OWN_ROWS` control rows and released holds of each listed session
+that hold none of them. The listing's custom plan (`CUSTOM`) and its generic plan name `audit_session_action` and
+`urgency_hold_open`, and so do the decision's reads of them (`store._SESSION`, `failover.HELD_SQL`).
 
 Each statement of `_statements` runs `EXECUTIONS` times on a connection with the hub's defaults and `EXECUTIONS` times
 on a connection with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone); every execution
@@ -24,6 +24,12 @@ one. The generic plan of each statement (`EXPLAIN (GENERIC_PLAN)`) reads none of
 and names the indexes of `INDEXES`; the inserts of the check (`INSERTS`) are planned the same way and not run. The
 job's read of undecided cases is proven by its work as well: `EXPLAIN (ANALYZE)` of its custom and its forced generic
 plan shows the scan of `early_stop_event_found` return exactly one page with no filter beside its index condition.
+
+The seed is a bulk load, so that it fits the test's hard limit: the secondary indexes of `_SEEDED` are built after the
+rows, from their own definitions (`deferred_indexes`); the other sessions' transitions are written before the sessions,
+whose insert then takes `active_at` from the newest one (`hub.session_active_at`) instead of one update per transition;
+and the bulk tasks carry their `number` and `rank`, which the triggers would draw one by one from the organization's
+counter. The volume, the constraints and the indexes are the same either way.
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ from agent_hub.notices import early_stop
 from agent_hub.sessions import failover
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.merging.test_merge_managers_timing import audit_rows
+from tests.platform.hub.models.test_program_limits_timing import deferred_indexes
 from tests.platform.hub.movedtarget.test_movedtarget_plan_timing import BOUND_MS, EXECUTIONS, _numbered, _plan, _timed
 from tests.platform.hub.quiet import quiet
 
@@ -55,6 +62,9 @@ REQUESTED = 20_000
 CASES = 260_000
 """Cases of other sessions: a found and an ordered row each, a delivered row for every second one (650,000 rows)."""
 TRANSITIONS, OPERATIONS = 200_000, 200_000
+MOVING = 5_000
+"""The other sessions the transitions belong to, 40 each, working and idle in turn: a session's history. With at most
+one transition per session the primary key costs the planner as much as `session_transition_idle`: it takes either."""
 LISTED = 30
 UNDECIDED_COND = "Index Cond: (ROW(at, id) > ROW($1, $2))"
 _SEEDED = (
@@ -72,16 +82,23 @@ _SCANNED = re.compile(
 )
 _SEED = (
     # tasks of the other devices in 30,000 organizations, a third closed
-    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at)"
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at,"
+    " number, rank)"
     " SELECT md5('t' || g)::uuid, md5('org-' || (g %% 30000))::uuid, md5('wg-' || (g %% 30000))::uuid,"
     " md5('owner-' || (g %% 500))::uuid, (ARRAY['idle', 'closed', 'working'])[1 + g %% 3],"
     " %(now)s - make_interval(secs => g), %(now)s, %(now)s,"
-    " CASE WHEN g %% 3 = 1 THEN %(now)s END FROM generate_series(1, %(tasks)s) g",
+    " CASE WHEN g %% 3 = 1 THEN %(now)s END, 1 + g / 30000, hub.rank_head(g)"
+    " FROM generate_series(1, %(tasks)s) g",
     # one working mode per task: the coordinator mode on every second one, the monitor on every tenth (step 1)
     "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
     " SELECT md5('t' || g)::uuid, CASE WHEN g %% 10 = 0 THEN 'monitor' WHEN g %% 2 = 0 THEN 'coordinator'"
     " ELSE 'auto_merge' END, 1, (ARRAY['on', 'off'])[1 + (g / 2) %% 2], %(owner)s, 'web', %(now)s"
     " FROM generate_series(1, %(tasks)s) g",
+    # transitions of the other sessions, before the sessions (module docstring)
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT md5('s' || (1 + g %% %(moving)s))::uuid, g, (ARRAY['working', 'idle'])[1 + g / %(moving)s %% 2], NULL,"
+    " %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g)"
+    " FROM generate_series(1, %(transitions)s) g",
     # one main session per task on one of the other devices
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
     " SELECT md5('s' || g)::uuid, md5('t' || g)::uuid, %(org)s, %(wg)s, %(owner)s,"
@@ -94,10 +111,10 @@ _SEED = (
     " md5('s' || (1 + g %% %(tasks)s))::uuid, md5('d' || (g %% %(devices)s))::uuid, %(owner)s, 'person.request',"
     " 'succeeded', %(now)s - make_interval(secs => g) FROM generate_series(1, %(requested)s) g",
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at,"
-    " request_operation_id)"
+    " request_operation_id, number, rank)"
     " SELECT md5('rt' || g)::uuid, %(org)s, %(wg)s, %(owner)s, (ARRAY['idle', 'closed'])[1 + g %% 2],"
     " %(now)s - make_interval(secs => g), %(now)s, %(now)s, CASE WHEN g %% 2 = 1 THEN %(now)s END,"
-    " md5('pr' || g)::uuid FROM generate_series(1, %(requested)s) g",
+    " md5('pr' || g)::uuid, g, hub.rank_head(g) FROM generate_series(1, %(requested)s) g",
     # their cases: found (by the session's device), ordered and every second one delivered, half within the list window
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
     " turn_seq, answers, device_id, at)"
@@ -110,11 +127,7 @@ _SEED = (
     " %(now)s - make_interval(mins => c %% 720)"
     " FROM generate_series(1, %(cases)s) c CROSS JOIN unnest(ARRAY['found', 'ordered', 'delivered']) e"
     " WHERE e <> 'delivered' OR c %% 2 = 0",
-    # transitions and operations of the other sessions
-    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
-    " SELECT md5('s' || (1 + g %% %(tasks)s))::uuid, g, (ARRAY['working', 'idle'])[1 + g %% 2], NULL,"
-    " %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g)"
-    " FROM generate_series(1, %(transitions)s) g",
+    # operations of the other sessions
     "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
     " SELECT gen_random_uuid(), %(org)s, %(wg)s, md5('t' || (1 + g %% %(tasks)s))::uuid,"
     " md5('s' || (1 + g %% %(tasks)s))::uuid, md5('d' || (g %% %(devices)s))::uuid, %(owner)s,"
@@ -209,6 +222,22 @@ _OWN_CONTROLS = (
 )
 """The measured sessions' own control rows (`OWN_ROWS` each): suspensions, and interrupts before `before`, a time before
 each one's newest turn began - none of them holds the session."""
+OWN_STEPS = 20_000
+"""The measured task's own audit rows, every second one a `task.mode_driver` of the hub's steps and every tenth of
+those a job a device handed, all of them before the measured turn began (`store._HANDED_JOB`)."""
+_OWN_STEPS = (
+    "WITH head AS (SELECT COALESCE(max(seq), 0) AS seq FROM hub.audit)"
+    " INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, target_kind,"
+    " target_id, detail, prev_hash, hash)"
+    " SELECT head.seq + g, date_trunc('milliseconds', %(now)s - interval '1 hour'),"
+    " CASE WHEN g %% 20 = 0 THEN %(device)s::uuid END, CASE WHEN g %% 20 = 0 THEN 'device' ELSE 'hub' END,"
+    " CASE WHEN g %% 2 = 0 THEN 'task.mode_driver' ELSE 'task.state' END, 'ok', %(org)s::uuid, %(wg)s::uuid,"
+    " md5('mt0')::uuid, 'task', md5('mt0')::uuid::text,"
+    " CASE WHEN g %% 2 = 0 THEN jsonb_build_object('mode', 'coordinator', 'step', 'review_1') ELSE '{}'::jsonb END,"
+    " CASE WHEN head.seq + g > 1 THEN md5('p' || (head.seq + g)) || md5('q' || (head.seq + g)) END,"
+    " md5('h' || (head.seq + g)) || md5('j' || (head.seq + g))"
+    " FROM head, generate_series(1, %(steps)s) g"
+)
 
 
 def seed_holds_and_controls(
@@ -270,34 +299,39 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
         "requested": REQUESTED,
         "cases": CASES,
         "transitions": TRANSITIONS,
+        "moving": MOVING,
         "operations": OPERATIONS,
         "listed": LISTED,
     }
     measured = [str(UUID(hashlib.md5(f"ms{g}".encode()).hexdigest())) for g in range(LISTED)]
     with database.admin() as admin:
-        for statement in _SEED:
-            admin.execute(statement, values)
-        seed_holds_and_controls(
-            admin,
-            org=org,
-            wg=wg,
-            owner=owner,
-            now=now,
-            before=now - timedelta(hours=1),  # the measured sessions' turn began ten minutes ago
-            prefixes=("s", "t"),
-            sessions_count=TASKS,
-            measured=measured,
-        )
+        admin.execute("SET maintenance_work_mem = '256MB'")  # this connection's alone: the index builds sort in memory
+        with deferred_indexes(admin, tuple(table.removeprefix("hub.") for table in _SEEDED)):
+            for statement in _SEED:
+                admin.execute(statement, values)
+            seed_holds_and_controls(
+                admin,
+                org=org,
+                wg=wg,
+                owner=owner,
+                now=now,
+                before=now - timedelta(hours=1),  # the measured sessions' turn began ten minutes ago
+                prefixes=("s", "t"),
+                sessions_count=TASKS,
+                measured=measured,
+            )
         events = admin.execute("SELECT count(*) FROM hub.early_stop_event").fetchone()[0]  # type: ignore[index]
         tasks = admin.execute("SELECT count(*) FROM hub.task").fetchone()[0]  # type: ignore[index]
         [(session, task, case, asking)] = admin.execute(
             "SELECT md5('ms0')::uuid, md5('mt0')::uuid, md5('mc0')::uuid, md5('t3')::uuid"
         ).fetchall()
+        admin.execute(_OWN_STEPS, {**values, "steps": OWN_STEPS})
     assert events >= 600_000, events
     assert tasks >= TASKS + REQUESTED, tasks
     print(f"\nseeded {events} early_stop_event rows, {tasks} tasks")
     quiet(database, *_SEEDED)
-    return {"device": device, "session": session, "task": task, "case": case, "asking": asking}
+    found = {"device": device, "session": session, "task": task, "case": case, "asking": asking, "org": org}
+    return {**found, "sessions": measured}
 
 
 def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]]:
@@ -333,6 +367,13 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
         "store._ORDERED": (store._ORDERED, (session, now - timedelta(days=1))),
         "store._PROGRESS": (store._PROGRESS, (session, now - timedelta(days=1), list(store.REFUSED))),
         "failover.HELD_SQL": (failover.HELD_SQL, (session, session, session)),
+        # the newest rows of the task hold no delivered job since the turn began: all of them are read
+        "store._HANDED_JOB": (
+            store._HANDED_JOB,
+            (ids["org"], str(task), store.JOB_SCAN_LIMIT, now - timedelta(minutes=10), turns.MODE),
+        ),
+        # every main session of the measured device, as the listing of the coordinator's jobs reads them at most
+        "store._PENDING": (store._PENDING, (ids["sessions"], now - store.PENDING_MAX)),
     }
 
 
@@ -348,11 +389,14 @@ INDEXES = {
     "store._ORDERED": ("early_stop_event_session",),
     "store._SESSION": ("urgency_hold_open",),
     "failover.HELD_SQL": ("audit_session_action",),
+    "store._HANDED_JOB": ("audit_org_target_action_newest",),
+    "store._PENDING": ("early_stop_event_turn", "early_stop_event_decided"),
 }
 """The indexes the generic plan of a statement must name - for the listing also its custom plan (`CUSTOM`): the
 person's stop and interrupt by `audit_session_action` (`session_id`, `action`, `at`, partial on the literal action
 `session.control`), the open urgency hold by `urgency_hold_open` (`session_id`, partial on `released_at IS NULL`), the
-reported turn end by `session_transition_idle` (`session_id`, `at`, partial on `state = 'idle'`; #2335)."""
+reported turn end by `session_transition_idle` (`session_id`, `at`, partial on `state = 'idle'`; #2335), and a task's
+newest rows of a handed job by `audit_org_target_action_newest`, whose order `(- seq)` no other index returns."""
 CUSTOM = ("notices._LISTED",)
 """The statements whose custom plan for the measured values must name `INDEXES` as well (Review 1 at 0d43cda)."""
 INSERTS = {"notices._DELIVER": early_stop._DELIVER, "store._DECISION": store._DECISION, "store._FOUND": store._FOUND}
@@ -422,6 +466,8 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
             if name == "notices._LISTED":
                 assert answered == LISTED, answered
                 assert any(index in plan for index in DEVICE_INDEXES), plan
+            if name == "store._PENDING":
+                assert answered == LISTED, answered  # each one's continuation is ordered and its turn has not begun
             if name == "store._REQUESTED asking":
                 assert answered == 1, answered  # md5('t3') asked `md5('pr2')`, which captured the open md5('rt2')
             if name == "store._UNDECIDED":

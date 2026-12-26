@@ -9,7 +9,7 @@ The parts with one line per call site:
 - [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-96).
 - [runner-operations.md](github-request-inventory/runner-operations.md): the runner's client and the session operations `github.*` (rows R-001 to R-139).
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-096).
-- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-248).
+- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-250).
 - [webhook-facts.md](github-request-inventory/webhook-facts.md): which delivery carries which fact, checked against GitHub's documentation and schemas, with every cap and omission.
 
 ## 0. The baseline
@@ -56,7 +56,7 @@ Every request to GitHub leaves through one of these functions, and each part lis
 | Hub, one App | `dfx_app/provider.py` `DfxAppProvider._exchange` | every request under the App "DFX Agent" |
 | Hub scope | `github_access.py` `_AppHttp._mint`, `InstalledRepositories.__call__` | token and installed repositories of the reader App |
 | Hub merge executor | `merging/github_writer.py` `AppWriter._call` | the merge, the merge queue and the looks before a repeated write |
-| Hub release facts | `release/facts.py` `Reader.read_one` | one GraphQL query per open release pull request |
+| Hub release facts | `release/facts.py` `Reader.read_one`, `Reader.read_head` | one GraphQL query per open release pull request, and one per organization with a waiting canary (`release_canary`) |
 | Hub live writes | `prflow/live.py` `GitHubWriter._call` | nothing at this commit: no function is bound to it |
 | Legacy hub | `agent_core/github.py` `RealGitHub` | sign-in, search and issues with a person's token |
 | Platform CLI | `agent_platform/githubapp.py` `_get`, `prwho.py` `github_author` | a person's command, outside every budget |

@@ -105,6 +105,12 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploysig/sshsig.py",
+      "sha256": "12121c4208ebb76d5ba03b881643e87c687e48d3a1a031f375a866414f216fc4",
+      "source": "src/agent_hub/deploy/sshsig.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/directmessage.py",
       "sha256": "a77c9ff13ac050c14fc506a27d7c4af8a72f5de4cb9109c9ead7f36a74fae522",
       "source": "src/agent_hub/crypto/directmessage.py"
@@ -118,7 +124,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/encoding.py",
-      "sha256": "b112415ff2f9befc2aa45f3cf21a82034bd3302b0e388368874df6c2c6b8420d",
+      "sha256": "c6d12bb9fb787326cbbf3108809d3a9ab3ecff2dd7b9f19252f4cb03aa0d4a2e",
       "source": "src/agent_hub/crypto/encoding.py"
     },
     {
@@ -208,7 +214,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/events.py",
-      "sha256": "c9faf5542eab6a9a2bedfddab86524e1b84d5cc15fa927e5dac3c139fefcabed",
+      "sha256": "89be7ece3b086be876c91c0e802d98cc1303c50c861d352d0b1beb99d7324bc5",
       "source": "src/agent_hub/log/events.py"
     },
     {
@@ -511,8 +517,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_primitives.py",
-      "copy_sha256": "aeb6c9220cc97a30417a40262e33f0408d7c0c4bacd8ccec95b416d8fe4325f7",
-      "sha256": "8e7c355459f5e676041d54dc0fb4ed2833d0159d748fc45ad562a15f26b69be1",
+      "copy_sha256": "b1fa5cb28a3a8e8a6ea97d325e7fd92e38e6e88532d18d26cce6d9657e745732",
+      "sha256": "c3289ee5531a2e101eafe745259e3bdcef2e399886b5052bb26442e4a2de538a",
       "source": "tests/platform/hub/crypto/test_primitives.py"
     },
     {

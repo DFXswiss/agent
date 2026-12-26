@@ -102,6 +102,17 @@ def answer(identity: records.Identity) -> dict[str, Any]:
     }
 
 
+def listed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
+    """The organization's `kas` record as `GET /v1/orgs/{org}/subscriptions` lists it after the second program's
+    records: `{kind, record}` with the sealed record, none without one. It is listed whatever the switches
+    `org_kas` and `org_subscriptions` say: a client from before ADR-418 as amended seals it again like the program's
+    records, by its header, so its rotation stays complete."""
+    found = stored(connection, org)
+    if found is None:
+        return []
+    return [{"kind": KIND, "record": records.record_json(found.header_text, found.ct, found.sig)}]
+
+
 def admit(connection: Connection, *, org: UUID, user: UUID, session: bool) -> None:
     """The caller may use the organization's KAS login (module docstring, "Never to a session"): the 404 rule of
     ADR-1892 first (`rights.require` with `rights.ORG_ADMIN`), then an agent paired to a platform session (`session`,
@@ -114,7 +125,7 @@ def admit(connection: Connection, *, org: UUID, user: UUID, session: bool) -> No
 def _locked_admin(connection: Connection, org: UUID, user: UUID) -> None:
     """The organization's lock (`records.lock_owner`), then the admin right again under it: a demotion in the
     organization's log holds the same row (`orgs.append`), so one that committed while this write waited is seen here
-    and refused with the `404` of the rule, as `orgowned._rotate_org` does."""
+    and refused with the `404` of the rule, as `orgowned.rotate_org` does."""
     records.lock_owner(connection, org, records.ORG)
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
 

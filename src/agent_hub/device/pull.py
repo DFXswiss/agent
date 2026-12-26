@@ -16,7 +16,9 @@ What a scope returns:
 `kinds` narrows this further (an unknown kind is `400 request_invalid`; a watched kind is never returned). The
 answer holds at most `limit` events (default 200, max 1000) and, like a page of the events endpoint, at most
 `agent_hub.events.read.PAGE_BYTES` of stored event bytes over all scopes (always at least one event; HOT-29); a
-scope that left events behind ends the page. The scopes come in the order of the cursors (sorted by scope ID without
+scope that left events behind ends the page. The page also ends once it read for `agent_hub.events.read.PAGE_SECONDS`
+over all its scopes and holds an event (ADR-1191: a pull whose rows come from the disk answers with fewer events
+instead of taking longer than 100 ms). The scopes come in the order of the cursors (sorted by scope ID without
 cursors), each ascending by `scope_seq`, as `{scope_id, scope_seq, received_at, event}`; `more` is true while further
 matching events exist after the returned ones.
 
@@ -46,10 +48,10 @@ however many events of older epochs the scope holds, and the runner's cursor mov
 Reads of a runner that begins a scope at its present position (ADR-538 section 6a): `heads=true` adds `heads`, the
 present `scope_seq` of every requested scope (`hub.scope_head`, 0 without events), read in the same snapshot as the
 page, so the events up to it and the head agree; `task` and `ref` narrow each scope to the events of one task (index
-`event_task (task_id, scope_seq)`) or with one `ref` (with one kind, `event_kind_ref (kind, ref)`), so the runner
-fetches exactly the events a session start or a read names (a routed prompt, the `operation.params` of a child, the
-`operation.result` of an operation, the chat of one task) without walking the scope. None of the three changes what an
-event is returned for: the epochs, the kinds of the scope and the byte bound apply as above.
+`event_task_kind (task_id, scope_id, kind, scope_seq)`) or with one `ref` (index `event_kind_ref (kind, ref)`), so the
+runner fetches exactly the events a session start or a read names (a routed prompt, the `operation.params` of a child,
+the `operation.result` of an operation, the chat of one task) without walking the scope. None of the three changes what
+an event is returned for: the epochs, the kinds of the scope and the byte bound apply as above.
 
 Nothing new (ADR-1191): most pulls of a device find no event after their cursors. `pull_page` therefore reads the
 present `scope_seq` of every requested scope first, in one statement (`hub.scope_head`, the statement `heads=true`
@@ -82,7 +84,7 @@ import psycopg
 from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.errors import HubError
 from agent_hub.events import watched
-from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, read_events
+from agent_hub.events.read import PAGE_BYTES, PAGE_SECONDS, EventPage, clock, first_older_seq, first_seq, read_events
 from agent_hub.events.read import heads as read_heads
 from agent_hub.events.store import served
 from agent_hub.log.events import KIND_RULES
@@ -189,7 +191,8 @@ WRAPPED = (
     "SELECT scope, scope_id, min(epoch) FROM hub.key_wrap WHERE recipient_id = %s AND scope_id = ANY(%s::uuid[])"
     " GROUP BY scope, scope_id"
 )
-"""The lowest epoch of a wrap stored for the device, per scope of the given IDs (index `key_wrap_recipient`)."""
+"""The lowest epoch of a wrap stored for the device, per scope of the given IDs: only the index entries of those scopes,
+without the table (index `key_wrap_recipient_scope`, hub migration 20261224163938_key_wrap_recipient_scope)."""
 
 
 class Wrapped:
@@ -230,6 +233,7 @@ def _read(
     limit: int,
     kinds: list[str],
     max_bytes: int,
+    until: float,
     wrapped: Wrapped,
     task: UUID | None = None,
     ref: str | None = None,
@@ -256,6 +260,7 @@ def _read(
         limit=limit,
         kinds=kinds,
         max_bytes=max_bytes,
+        until=until,
         min_epoch=min_epoch,
         any_epoch_kinds=any_epoch,
         task=task,
@@ -285,6 +290,7 @@ def pull_page(
 ) -> PullPage:
     """The pull answer and the drained scopes (module docstring)."""
     check_kinds(kinds)
+    until = clock() + PAGE_SECONDS  # one time for the reads of every scope (module docstring)
     wrapped = Wrapped(connection, view)  # read once, when the first scope is read
     events: list[dict[str, Any]] = []
     drained: list[str] = []
@@ -299,8 +305,9 @@ def pull_page(
         if not selected or cursor.after >= present[cursor.scope_id]:
             drained.append(str(cursor.scope_id))
             continue
-        # a scope that left events behind (the count or the byte bound) ends the page: later scopes are only probed
-        remaining = 0 if more else limit - len(events)
+        # a scope that left events behind (the count or the byte bound) ends the page, and so does the time of a page
+        # that holds an event: later scopes are only probed
+        remaining = 0 if more or (events and clock() >= until) else limit - len(events)
         page = _read(
             connection,
             view,
@@ -309,6 +316,7 @@ def pull_page(
             limit=max(remaining, 1),
             kinds=selected,
             max_bytes=max(PAGE_BYTES - size, 0),
+            until=until,
             wrapped=wrapped,
             task=task,
             ref=ref,

@@ -555,6 +555,7 @@ Who may read the task reads the page; nobody else.
 A check whose Review 1 comment is there but that does not start says why in its status and in the aggregate `agent/ci`, with the time since when it waits (UTC); nothing waits silently as a plain "queued".
 `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by the same closed codes.
 
+- `queued: another heavy check of this pull request runs since HH:MM UTC` (`heavy`): a pull request has at most one heavy check running at a time; the next one starts when it ended.
 - `queued: no room for a <n>-core CI VM on this device (<reason>) since HH:MM UTC` (`room`): the device's admission keeps the VM; `<reason>` is `cpu`, `memory`, `disk`, `macos` or `turn` of the admission, `slot` (every slot taken) or `image` (no ready image and boundary); without `(<reason>)` the runner is older and answers only whether it fits.
   The check starts on the first tick (10 s) on which the device has room; a check is never moved to another device (ADR-631), so free room elsewhere does not help.
   Look at the device's VMs and its admission in the runner's log.
@@ -593,8 +594,7 @@ check), `failure`/`error` as soon as one check ended other than `passed` (the de
 once every check that ran passed and every light check of the definition has a run that passed, `error` "superseded by
 a newer head" when the head is superseded while a check was open or while its checks had ended but a light check never
 ran.
-The checks keep running separately and in parallel; their detail stays
-on the platform.
+The checks keep running separately, the light ones in parallel and the heavy ones of a pull request one after the other; their detail stays on the platform.
 Per repository of the configuration, `statuses` decides what GitHub gets:
 
 | `statuses` | GitHub gets |
@@ -654,7 +654,7 @@ Its GitHub workflows no longer hand anything over: since ADR-863 their heavy sui
 no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
-No release needs them on its head: a person orders all suites on a commit of `develop` with `heavy-results.yml`, and the releases need fresh results ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 No push, no gate and no pull request event starts them.
 The platform CI of the repository is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
 leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817

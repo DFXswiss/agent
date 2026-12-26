@@ -128,6 +128,10 @@ login starts it: the absolute path of the pinned build the installation puts on 
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
 device otherwise), a central executor included.
 
+`github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
+person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
+executor that announced it.
+
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
 that announced it; a device without it keeps the behaviour it had before.
@@ -142,8 +146,9 @@ subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`
 it; a device without it gets the orders it got before.
 
 `model.program_records` (ADR-1882): the runner keeps an organization's subscriptions of the second agent program by
-their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device; every
-other device gets the organization's primary record, as before.
+their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device, and
+stores a `program.login` that names one of them only for such a device; every other device gets the organization's
+primary record and logs that one in, as before.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
@@ -206,6 +211,11 @@ MAC_BOOKING = "mac.booking"
 """The runner carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106): the hub answers the order
 only to such a device, whose parser takes the field."""
+MAC_REFUSAL = "mac.refusal"
+"""The runner reads `mac_booking_refused` of a registration answer (contracts/changes/MAC-BOOKING-REFUSED.md): the hub
+names which of its two refusals `workvm_unavailable` of a `mac.request` it is (`pending` or `elsewhere`,
+`agent_hub.macbooking.registration.refused_field`) only to such a device, whose parser takes the field; an older
+runner's parser refuses it, so it reads the neutral reason of the code as before."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
@@ -231,6 +241,12 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+RELEASE_REVIEW = "github.release_review"
+"""The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
+the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
+central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
+central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
+`409 peer_outdated` for an executor without it)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -260,14 +276,16 @@ older runner or executor would refuse the order, and its refusal would bar the r
 (`runner_refused`, `agent_hub.models.limits`)."""
 PROGRAM_RECORDS = "model.program_records"
 """The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
-opens each of them (ADR-1882, "One organization holds several subscriptions of the second program"). An older runner
-keeps one per organization, the primary one, so the hub judges and orders a further record only for a session on a
-device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the organization did
-(`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question whether a task can
-start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as not usable. A
-reviewer that needs one, and its next attempt after a refusal, goes only to such a device
-(`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). No runner announces it yet: the
-runner's part of ADR-1882 does."""
+opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
+An older runner keeps one per organization, the primary one, so the hub judges and orders a further record only for a
+session on a device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the
+organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
+whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
+not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
+(`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). It stores a `program.login` that names
+a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
+runner renews and reports a further record only towards a hub of `subscriptions.api` 9
+(`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -292,7 +310,7 @@ so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub l
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
-MAX_FEATURES = 56
+MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -332,7 +350,26 @@ names them).
 
 Since `wait.self_pull` (ADR-1191) `agent_runner.sync.ws.FEATURES` holds 37, so the largest valid announcement is 53
 tokens and 56 still leaves room for three; the token sorts last, so a hub of 52 cuts only it and a hub of 48 cuts it and
-the same four as before - neither reads it."""
+the same four as before - neither reads it.
+
+Since `github.release_review` (ADR-1821 section 7) `agent_runner.sync.ws.FEATURES` holds 38, so the largest valid
+announcement is 54 tokens and 56 still leaves room for two. The new token sorts early and stays; a hub of 52 cuts `vnc`
+beside `wait.self_pull` and a hub of 48 `terminal` beside the five of before, both only of a fully configured central
+executor: until that hub is updated it offers no screen of a login there.
+
+Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 39, so the largest valid announcement is
+55 tokens and 56 still leaves room for one. This token stays as well; a hub of 52 cuts `vm.cpus` too and a hub of 48
+`telegram` too, again only of a fully configured central executor: until that hub is updated it names no size of a
+child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`).
+
+60 since `mac.refusal` (ADR-1106, contracts/changes/MAC-BOOKING-REFUSED.md): `agent_runner.sync.ws.FEATURES` holds 40,
+so the largest valid announcement is 56 tokens (849 bytes of header value), the whole bound with no room left, as 48
+tokens once were under 48; 60 leaves room for four, at most 1,979 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 60). A hub of 56 keeps all 56 whole; a hub of 52 cuts the last four
+sorted tokens of a fully configured central executor and a hub of 48 the last eight, `task.model` beside the seven of
+before (`tests/platform/hub/device/test_features.py` names them). The booking a Mac's runtime item names needs no token:
+the item says itself that the runner metered it towards `billing.api >= 4` (`names_booking`,
+contracts/changes/MAC-BOOKING-RUNTIME.md)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

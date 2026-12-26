@@ -5,7 +5,7 @@ It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push
 It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests) and its consequences and alternatives (the push run of `develop` shows what two pull requests break together only for the checks a push still runs).
 It amends [ADR-1471](1471-a-merge-queue-on-develop.md) section 1 (a push run of `develop` no longer runs the release build checks of the web client; a merge group run still does).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform-web` of the release suites holds these checks for the release head, and the release gate requires its three jobs).
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed; the jobs `web`, `vitest` and `e2e static` of `platform-web` run in the run of the heavy suites a person orders on `develop`, and both releases need their results of the last 72 hours instead of a run on the release head.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed; the jobs `web`, `vitest` and `e2e static` of `platform-web` run in the run of the heavy suites a person orders on `develop`, and the release into `main` needs their fresh results instead of a run on the release head.
 Every sentence below on the release suites or on a required run at the release head reads that way.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
@@ -16,6 +16,8 @@ Every sentence below on the release suites or on a required run at the release h
   The push run of `check` keeps the JSON, Markdown and platform consistency checks and sets up no Node.
   The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
   Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
+  Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, and every light job has a time limit of 10 minutes as a safety net against a hung job.
+  The default CI budget of 10 runner-minutes in total per push or pull request update stays and is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -100,6 +102,8 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 
 ## Amendment of 2026-12-24: the check of the launcher leaves the push run of `check`
 
+Changed by the amendment on runners of their own (below): no automatic job runs the check of the launcher or the guard of its build any more; the job `e2e static` of `platform-web.yml`, started by hand, runs both.
+
 ### Context
 
 - Pull request #2230 added the check of the launcher of [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (`make launcher-check`: `gofmt`, `go vet` for Linux and darwin, the Go tests and the darwin build) to the job `check` as a step of its own before the consistency tests, on every event.
@@ -134,11 +138,13 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    That was run 51547383463 on `cf1ec199`: the web part red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, and the job 402 s of its 420 s.
    So a lane of its own repaired neither the time nor the load, and the comparison with `develop` takes the check out of every run that does not need it.
    It keeps the normal priority, since its Go tests bound their calls by a second or two; the platform tests step back behind it.
+   Changed by the amendment on runners of their own (below): no automatic job runs the check any more, a feature pull request and the merge queue neither; the job `e2e static` of `platform-web.yml`, started by hand, runs it.
 3. One guard of `tests/platform/launcher` reads the build of the launcher.
    The platform tests of the job never run it: the step tells them in every run that it is skipped, so no run fetches the Go toolchain and builds inside the platform tests, and nothing waits for a build.
    The launcher part runs that guard itself, right after the check wrote the build and on that build (`python3 -I scripts/light_consistency.py launcher`).
+   Changed by the amendment on runners of their own (below): the job `e2e static` runs that guard right after the check.
 4. The release head gets the check in the release suites: the job `e2e static` of `platform-web.yml` runs `make launcher-check`, and the release gate requires that job by name (`REQUIRED_JOBS`) at exactly the release head before `main`.
-   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the ordered run on `develop` gets it, and the releases need the row of that job.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the ordered run on `develop` gets it, and the release into `main` needs the row of that job.
    The suites start by hand only, so the step costs no second of a push.
    The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
 5. The limits and the budget sums stay as decision 6 names them.
@@ -166,6 +172,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
   Corrected on 2026-12-24: no run starts in a merge queue while none is applied, so a pull request gets the check only in its own run at its own head, when it changes what the check reads.
   What two launcher changes break together on `develop` shows at the latest in the job `e2e static` of `platform-web` in the release suites, which the release gate requires at the release head.
   It shows earlier at the next pull request that changes what the check reads, or at a dispatch on `develop`.
+  Changed by the amendment on runners of their own (below): no pull request gets the check any more, and a broken launcher shows only in the job `e2e static` of a suite a person starts.
 - A feature run that changes nothing the launcher check reads spends a fetch and a comparison on it instead of the check.
 - A feature run that does change it runs the web part, the launcher check and the release build part one after the other beside the platform tests; whether that fits the 7 minutes of the job on GitHub's runner is not measured.
   Measured since, on 2026-12-24: a person read the seconds of the parts from the pages of three green runs on GitHub.
@@ -204,6 +211,8 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
   The next amendment takes the minute from `static`, so the budget holds.
 
 ## Amendment of 2026-12-24: the push run of `check` gets one minute of `static`
+
+Changed by the amendment on runners of their own (below): every light job has a time limit of 10 minutes on every event as a safety net against a hung job, and the budget is held by the measured running time of the jobs, no longer by their limits.
 
 ### Context
 
@@ -310,3 +319,79 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 - Fewer, larger tests in `guest/test_schema.py`, whose 13 190 tests cost more in collecting and reporting than in checking: not done, because it changes the number of tests, which the owner's order excludes.
 - Another worker count or distribution mode: not done, because its effect cannot be measured outside GitHub's runner.
 - A package cache of the whole environment instead of the install: not done without the step times of a push run, which are not measured.
+
+## Amendment of 2026-12-24: the parts of the light check run on runners of their own, within the 10-runner-minute budget
+
+### Context
+
+- Green runs of `platform-pr-check` took 237 to 457 s, and at least three healthy runs were cut off at the limit: run 51580358544 at 430 s, the run for `c590b7b4` at 431 s, and run 51592347768 on #2581 at 490 s with `extended`, where the 19063 platform tests had passed in 286 s, the web part in 334 s and the launcher check in 88 s, and only the release build of the web client was unfinished.
+- The limits were 7 minutes, 8 with `extended`, and 6 and 5 on a push; the parts competed for the processor of one runner.
+- The longest parts measured: the platform tests 321 s (run 51580358544), the web part 334 s (run 51592347768), the launcher check 120 s and the release build checks 111 s (run 51547383463).
+- The job limits were the allocations of the default CI budget, so a job limit was at once the budget and the point where a healthy run was cut off.
+
+### Owner decision
+
+- In the owner's words: "kein zeitlimit risiko erlaubt!!!" (no risk from a time limit is allowed).
+- The default CI budget stays as it is: all automatic CI of one push or one pull request update uses at most 10 runner-minutes in total, the running time of every job of every workflow summed (CONTRIBUTING.md, "Default CI budget").
+- So the budget is held by the measured running time of the jobs, and the time limit of a job is no longer an allocation of the budget.
+- With three parts on three runners, a pull request update summed 590 s of the 600 s; with the step `scripts/due_tests.py check` that develop added to the platform part, the platform tests took 252 s (run 51644832146), and the sum would have passed the budget.
+- The owner then chose to take the check of the launcher out of every automatic job into the suites started by hand, and to run the web checks and the release build checks on one runner; the budget stays as it is.
+
+### Decision
+
+1. The parts of `platform-pr-check` are jobs of the same workflow, each on its own runner: `platform` (`platform tests`: the JSON and Markdown checks and the platform consistency tests) and `web` (`web checks and release build`: the web and E2E static checks and the web consistency and UI tests, then the release build checks of the web client).
+   The part `web` sets up once: one checkout, one Python, one Node and one `npm ci`; the release build checks run `npm run build:check` in `web/` on the `node_modules` the web checks installed, and `make platform-web-check` only where no `npm ci` ran before them.
+   Each of its two checks keeps its own decision over its own paths: the comparison with the merge base of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md), which fails closed, with one merge base the step asks for before the first check.
+   The paths of the release build checks all lie among those of the web checks, so wherever the release build checks run, the web checks ran `npm ci`.
+   Both checks run, also when the first fails, each in a group of its own, and the step fails unless both passed.
+   The rule stays that a push and a dispatch on exactly `refs/heads/staging` have the work of the platform part alone.
+   No part stands skipped: every part runs on every run the light gate admits, and `web` decides in its second step, right after the head check and with case in bash, whether the run needs its work.
+   On a push and a dispatch on exactly `refs/heads/staging` it says so in one line, skips every later step by its condition and ends green within seconds.
+   No automatic job runs the check of the launcher (`make launcher-check`) or the guard of its build any more: not the light check of a pull request, not the merge queue, not a push.
+   The job `e2e static` of `platform-web.yml`, a heavy suite a person starts by hand or with a run of all heavy suites (`heavy-results.yml`), runs the check and right after it the guard (`python3 -I scripts/light_consistency.py launcher`).
+   `tests/platform/heavy-suites.json` lists both commands for that job, and its run `web/static checks of the end-to-end tests` has the row of `docs/platform/test-results.csv` that documents the last result ([ADR-2663](2663-one-row-per-heavy-test-run.md)).
+   The platform tests skip the guard in every light run (`LAUNCHER_CHECK=skipped`), since no light job builds the launcher.
+   No cache of `npm` is added: a push installs nothing, and a cache that a feature branch saves serves only that branch, so it would cost its save and restore on runs that mostly use it once.
+2. The job `check` starts after the two parts (`needs`, `if: always()`) and is the required check under its unchanged name: it is green only when every part is green, and red when a part is missing, skipped, failed or cancelled.
+   The release gate judges every job of a light run's latest attempt, not only the job `check`, and fails on the first job that did not succeed, so a skipped part would fail every release head; this is why no part stands skipped.
+   `.github/pr-guard.json`, the rulesets of `staging` and `main`, the hub and the gate `ci-after-review-1.yml` read the job `check` as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
+   `tests/platform/test_develop_merge_gate.py` holds that no job of a light workflow stands skipped on a push to `develop`, `staging` or `main` or on a dispatch on `staging`.
+3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
+4. Every light job, the two parts, `check` and `static` of `platform-static.yml`, has `timeout-minutes: 10` on every event.
+   This limit is a safety net against a hung job and never the budget: it is set so far above the longest measured healthy run of every job that no healthy run is cancelled by it.
+   The input `extended` stays accepted and has no effect.
+5. The budget is held by measurement: `tests/platform/test_ci_budget.py` names every automatic job of every automatic workflow per event with its longest measured running time and its run, sums each event and fails above 600 s; a second test checks that the list names exactly the automatic jobs the workflow files run for that event.
+   A figure no run has measured is an estimate with its basis in that file, until the first run after the merge measures it.
+   The sums: a pull request update 579 s (the dispatch of the gate 13 s in run 51537943037, `platform tests` 252 s and `check` 6 s in run 51644832146, `web checks and release build` 202 s estimated, `static` 106 s in run 51635833622).
+   The estimate of the part `web`: the longest `web checks` job on a runner of its own, 169 s (run 51618189195), and the longest `release build` job, 153 s (run 51644832146).
+   It takes off the launcher check at its smaller measurement, 88 s (run 51592347768), and the setup of the second runner, 32 s (run 51644832146: start, set up, checkout, Python, pip and Node).
+   The guard of the launcher's build and the second `npm ci` count 0 s, since no run measured them alone, so the estimate errs on the long side.
+   A push to `develop` 432 s (`platform tests` 265 s with the step `scripts/due_tests.py check`, run 51646842928), to `staging` 449 s and to `main` 279 s (their `platform tests` measured before the release that brings them that step); on a push the part `web` counts 15 s, an estimate until a push run after the merge measures it.
+   Measured since: the dispatched runs of #2602 replaced the figures of a pull request update with their longer measurements, `platform tests` 273 s, `web checks and release build` 194 s and `check` 9 s (run 51677963302) and `static` 111 s (run 51677967827), so the estimate of the part `web` is gone and the sum is 600 s, the whole budget.
+6. The job `check` sums the running time of every job of its attempt so far and warns when the sum exceeds the run's share of the budget: 600 s less the longest measured other automatic work of its event and a margin of 60 s, 420 s for a dispatch and the merge queue and 360 s for a push; `tests/platform/test_ci_budget.py` derives both figures from its measurements.
+   Measured since (decision 5): `static` at 111 s leaves a dispatch and the merge queue 360 s (600 - 13 - 111 - 60 = 416 s, rounded down to a whole minute), the same as a push.
+   Each part also says its time in its last step and warns above 7 minutes, long before its safety net.
+7. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most two runners at once, of the organization's 20 concurrent jobs.
+8. A total above the budget is no reason to raise a figure or to lower an estimate: work beyond it moves to the manual suites, as CONTRIBUTING.md says.
+
+### Consequences
+
+- The longest part, the web part, took 334 s on a runner it shared; on its own runner its safety net of 600 s lies far above it, so a healthy head no longer ends at the limit.
+  With the release build checks after the web checks, it is estimated at 202 s, and the measured jobs it replaces summed 322 s with the launcher check and the second setup still in them.
+- A dispatched run costs up to three jobs instead of one: each part sets up Python, and `web` sets up Node; the runner time per run grows, the wall time shrinks.
+  The sum of all automatic jobs of a pull request update, 579 s with the estimate of the part `web`, stays within the 600 s of the budget, with little room: a part that grows shows in the warning of the job `check` and in `tests/platform/test_ci_budget.py`, and the first runs after the merge measure the estimate.
+  Measured since (decision 5): the sum is 600 s and leaves no room, so the next longer measurement passes the budget and its work moves to the manual suites (decision 8).
+- A push run costs one more job of a few seconds: `web` starts, decides that the run does not need its work and ends without a checkout or a setup.
+- A part that fails no longer hides the other: each job shows its own result, and the status names the part that failed (`failed: web checks and release build`).
+- A broken launcher is no longer seen on a pull request: a pull request that breaks its format, `go vet`, a Go test or its darwin build stays green.
+  It shows in the job `e2e static` of `platform-web` when a person starts that suite or a run of all heavy suites, and in the row of that run in `docs/platform/test-results.csv`, which a release reads ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md)); no release starts that suite by itself.
+- `tests/platform/test_ci_start_rule.py` pins that no automatic job of any workflow runs the check of the launcher or the guard of its build, and that the job `e2e static` runs both; `tests/platform/test_release_gate.py` pins the two steps of that job.
+
+### Alternatives
+
+- Raise the limit of the one job: the parts would still compete for one runner, and a healthy run could still reach the limit.
+- A budget per job instead of the total: not done; the default CI budget counts the runner time of all automatic jobs of an event, and a limit per job says nothing about that sum.
+- Three parts, with the launcher check and the release build checks on a runner of their own: with the step `scripts/due_tests.py check` the pull request update would sum more than 600 s.
+- The launcher check in the part `web`: it adds 88 to 120 s to the longest part of the run and passes the budget as well.
+- A cache of `npm` for the part `web`: no measurement shows that its restore and save cost less than the `npm ci` it saves on the runs that use it, so it is left out.
+- A matrix job: its check runs would carry `check (...)` names that the hub's `check_matches` does not take for `check`, and a skipped entry would not show which part it is.

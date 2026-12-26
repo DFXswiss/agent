@@ -53,7 +53,8 @@ CATEGORIES: dict[str, str] = {
     "internal": "Hub bookkeeping without user data (applied schema migrations)",
     "placement": "Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device "
     "for new sessions, which operator, and the reason the operator wrote; or for which release request the platform "
-    "closed it (addendum 12)",
+    "closed it (addendum 12); the canary task of a release request, its device, the commits before and after it and "
+    "how it ended (ADR-1821 section 13)",
     "billing": "Usage charges and prepaid credit (ADR-062, AUD-04 A4): amounts, token and runtime quantities, model, "
     "access origin and VM size of each charge, balances, credit history, the price list versions, the USD/CHF rates "
     "and the CHF equivalent of each booking (books); per-device DFX keys (ADR-081): request, key reference, issuer, "
@@ -104,6 +105,9 @@ CONTENT: dict[str, frozenset[str]] = {
     # a device's hardware name its runner proposes (model and chip, maker and model, else the host name; 04-crypto.md
     # section 7): words with spaces, never a label (labels are sealed in `device.profile`)
     "hardware": frozenset({"text"}),
+    # the name of an ignored entry of a core repository's lists - a test run or an endpoint -, in the clear so that a
+    # page shows who repairs it (ADR-2778; 04-crypto.md section 7): words with spaces
+    "entry": frozenset({"text"}),
 }
 CHECKED = ("code", "codes", "json", "lines")
 TOKEN = r"^[A-Za-z0-9_.:/+=-]*$"
@@ -127,6 +131,10 @@ audit_verify: audit | id:number seq:number hash:code broken_seq:number checked_a
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
+release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids person_id:uuid@ids
+  state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code head_sha:code seen_sha:code
+  seen_parents:codes seen_signature:code read_at:time read_error:code error_at:time stopped_at:time created_at:time
+  updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code
@@ -161,6 +169,8 @@ credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_
 central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
   ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time
 dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid expires_at:time
+entry_repair: operations | org_id:uuid repo_id:uuid list:code entry:entry task_id:uuid number:number
+  asking_task_id:uuid operation_id:uuid assigned_at:time
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics

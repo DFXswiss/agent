@@ -354,6 +354,7 @@ def test_logins_of_different_subscriptions_run_side_by_side_up_to_the_slot_limit
 ) -> None:
     """KOR-73, ADR-100 section 2: the slot is the decrypted `subscription_id`; a root of the same slot replaces the
     running flow, a root of a new slot while `MAX_SLOTS` flows run is `busy`."""
+    assert service_module.SLOTS["program.login"] == "subscription_id"  # the second program's alike (ADR-1882)
     monkeypatch.setattr(service_module, "MAX_SLOTS", 3)
     hold = asyncio.Event()
 
@@ -716,6 +717,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "vnc.open",
             "terminal.attach",
             "telegram.link",
+            "github.release_review",  # the GitHub approval of a release (ADR-1821 section 7)
         }
         env.context.stopping.set()
         await task.run(env.context)

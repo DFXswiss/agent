@@ -18,10 +18,14 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge.conditions import CHECKS, HAND_OVER, OUTCOMES, REASONS, Conditions
+from agent_hub.automerge.reads import READ_REASONS
+from agent_hub.coordinator import machine
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
+from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
 
 OTHER = "c" * 40
@@ -193,6 +197,60 @@ def test_what_holds_a_merge_beside_the_rules_opens_its_entry(code: str, changes:
     assert found["done"] == len(found["points"]) - 1
 
 
+@pytest.mark.parametrize("stage", [tree.STAGING, tree.MAIN])
+@pytest.mark.parametrize("reason", sorted(review.FAILURES | {review.UNANSWERED}))
+def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: str, reason: str) -> None:
+    found = answer(source(stage, attempt=tree.Attempt(HEAD, "release", "refused", reason, NOW)))
+    assert_shape(found)
+    assert {node["state"] for node in path_of(found, tree.PLACES[reason])} == {tree.OPEN}
+    assert path_of(found, "last_attempt")[-1]["found"] == {"code": "attempt_failed", "values": {"reason": reason}}
+
+
+@pytest.mark.parametrize(
+    ("rule", "codes"),
+    [
+        ("checks", (exception.MISMATCH, exception.NOT_ADMIN, exception.RULES_UNREAD, exception.REQUIRED)),
+        ("not_mergeable", (merge_word.UNCLEAR, merge_word.BLOCKED, merge_word.BEHIND, merge_word.REVIEW)),
+    ],
+)
+def test_a_reason_of_a_release_beside_open_checks_has_its_place_where_its_rule_fails(
+    rule: str, codes: tuple[str, ...]
+) -> None:
+    """The refusal names the reason in place of the rule (`release.exception.excepted`), so the entry of the reason is
+    never met while the rule fails."""
+    found = answer(source(tree.MAIN, rules=rules_of(tree.MAIN, **{rule: ("fail", None)})))
+    assert_shape(found)
+    for code in codes:
+        assert not {node["state"] for node in path_of(found, tree.PLACES[code])} & tree.DONE, code
+
+
+def test_a_protection_rule_the_hub_does_not_know_opens_the_last_attempt() -> None:
+    refused = tree.Attempt(HEAD, "release", "refused", "rule_required_signatures", NOW)
+    found = path_of(answer(source(tree.MAIN, attempt=refused)), "last_attempt")[-1]
+    assert found["found"] == {"code": "attempt_failed", "values": {"reason": "rule_required_signatures"}}
+
+
+def test_a_release_that_waits_for_its_github_approval_shows_the_wait_and_not_every_point_met() -> None:
+    waits = tree.Attempt(HEAD, "release", "queued", REVIEW_PENDING, NOW)
+    found = answer(source(tree.MAIN, attempt=waits))
+    assert_shape(found)
+    assert {node["state"] for node in path_of(found, tree.PLACES[REVIEW_PENDING])} == {tree.RUNNING}
+    entry = path_of(found, "last_attempt")[-1]["found"]
+    assert entry == {"code": "attempt_waits", "values": {"reason": REVIEW_PENDING}}
+    assert found["done"] == len(found["points"]) - 1
+    other = answer(source(tree.MAIN, attempt=replace(waits, head_sha=OTHER)))
+    assert path_of(other, "last_attempt")[-1]["state"] == tree.MET, "a request of another commit says nothing"
+
+
+def test_a_release_that_waits_for_its_facts_shows_the_wait_and_another_request_leaves_it_to_the_facts() -> None:
+    waits = tree.Attempt(HEAD, "release", "queued", "facts_pending", NOW)
+    found = path_of(answer(source(tree.MAIN, attempt=waits)), "last_attempt")
+    assert {node["state"] for node in found} == {tree.RUNNING}
+    assert found[-1]["found"] == {"code": "attempt_waits", "values": {"reason": "facts_pending"}}
+    other = path_of(answer(source(attempt=replace(waits, origin="auto_merge"))), "last_attempt")
+    assert other[-1]["state"] == tree.MET
+
+
 @pytest.mark.parametrize("code", constraints.REASONS)
 def test_a_constraint_of_the_workgroup_that_does_not_hold_opens_its_entry(code: str) -> None:
     clean = source()
@@ -202,6 +260,44 @@ def test_a_constraint_of_the_workgroup_that_does_not_hold_opens_its_entry(code: 
     facts = tuple((name, held.get(name, holds)) for name, holds in clean.facts)
     path = path_of(answer(replace(clean, kept=kept, facts=facts)), tree.PLACES[code])
     assert {node["state"] for node in path} == {tree.OPEN if known else tree.UNKNOWN}
+
+
+def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
+    assert set(tree.DRIVER_JOBS) == set(machine.KINDS) - {machine.HAND_BACK}
+    # the coordinator leads only a pull request that is linked in a core repository, so two read reasons never come
+    assert set(tree.DRIVER_WAITS) == {*machine.WAITS, *READ_REASONS} - {"not_tied", "not_core"}
+
+
+@pytest.mark.parametrize(
+    ("driver", "state", "code"),
+    [
+        (None, tree.NOT_NEEDED, "driver_none"),
+        (tree.Driver("review_1"), tree.RUNNING, "driver_job_review_1"),
+        (tree.Driver("review_1", "review_running"), tree.RUNNING, "driver_waits_review_running"),
+        (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
+        (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
+        (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
+        (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
+        (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
+    ],
+)
+def test_the_point_of_the_hub_says_what_the_hub_does_or_waits_for(
+    driver: tree.Driver | None, state: str, code: str
+) -> None:
+    rules = rules_of(tree.FEATURE, review1=("fail", "missing"))
+    found = answer(source(rules=rules, driver=driver))
+    assert_shape(found)
+    entry = path_of(found, "driver")[-1]
+    assert (entry["state"], entry["found"]["code"]) == (state, code)
+
+
+@pytest.mark.parametrize("stage", list(tree.STAGE_RULES))
+def test_a_wait_of_the_hub_never_holds_a_pull_request_that_is_finished(stage: str) -> None:
+    found = answer(source(stage, driver=tree.Driver("ask", "person_asked")))
+    assert_shape(found)
+    entry = path_of(found, "driver")[-1]
+    assert (entry["state"], entry["found"]["code"]) == (tree.NOT_NEEDED, "driver_waits_person_asked")
+    assert found["done"] == len(found["points"])
 
 
 def test_a_merge_order_of_a_person_lifts_the_kind_of_the_change() -> None:

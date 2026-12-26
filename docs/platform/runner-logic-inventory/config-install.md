@@ -430,7 +430,7 @@
 - where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d
 - names: `agent_runner.orchestrator.work:TAKEOVER_SECONDS` (listed in `tests/platform/runner_decisions/WP-13.json`, `ceiling` 4)
 - kind: threshold, schedule, local-state
-- decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long, then ends the guest's orchestrator and forgets the row; `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+- decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (30 days): `work.sweep` keeps them that long, then ends the guest's orchestrator and forgets the row; `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
 - inputs: the session's `ended_at`, the device's clock, `runner.orchestrator`, `runner.orchestrator_state`.
 - hub knows today: its own bound `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), which the device's constant copies; it orders the takeover (`adopt`) within that bound.
 - two devices differ: Only when the constants of the hub and the device differ between releases: the device forgets a state the hub still offers for a takeover, or keeps one the hub has revoked.
