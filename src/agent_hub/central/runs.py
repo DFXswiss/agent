@@ -124,7 +124,7 @@ def store_grants(
     for item in entries:
         row = rows.get(item["placement_id"])
         reason = _refused(row, item, executor)
-        if reason is None and row[3] is None:
+        if reason is None and row is not None and row[3] is None:
             sealed = b64u_decode(item["sealed"])
             values = (item["grant_id"], executor, sealed, online.now, item["placement_id"])
             if connection.execute(GRANT_INSERT, values).fetchone() is None:

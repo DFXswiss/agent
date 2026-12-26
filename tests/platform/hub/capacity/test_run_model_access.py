@@ -22,7 +22,8 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import record_features
 from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_run_placement import CANCEL, PATH, REPORT, ROOMY, operation, placed, run
+from tests.platform.hub.capacity.test_run_placement import CANCEL, REPORT, ROOMY, operation, placed, run
+from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.conftest import root_private_key
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id

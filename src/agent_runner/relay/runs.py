@@ -422,8 +422,8 @@ class Runs:
         except Exception as exc:
             self.log(f"relay.run_grants_unposted count={len(waiting)} error={type(exc).__name__}")
             return  # the hub may hold them: the next pass posts the same grants again
-        body = answer if isinstance(answer, Mapping) else {}
-        stored = body.get("stored") if isinstance(body.get("stored"), list) else []
+        found = answer.get("stored") if isinstance(answer, Mapping) else None
+        stored: list[Any] = found if isinstance(found, list) else []
         for grant in waiting:
             del self.unposted[grant.placement_id]
             if grant.grant_id in stored:

@@ -20,6 +20,7 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_guest import gateway as guest_gateway
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
@@ -609,7 +610,7 @@ def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Pr
         def end_headers(self) -> None:
             raise BrokenPipeError
 
-    counted = runs.guest_gateway.UsageMeter(streaming=False)
+    counted = guest_gateway.UsageMeter(streaming=False)
     relay = server.Relay(rig.book, rig.reports)
     handler: Any = Handler()
     assert relay._stream(handler, Upstream(), counted) == b""  # type: ignore[arg-type]
