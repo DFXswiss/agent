@@ -263,6 +263,20 @@ def test_a_removed_installation_and_a_withdrawn_name_end_it(world: World, key: r
     _own_works(world, made)
 
 
+def test_an_installation_that_ends_while_a_client_is_made_grants_nothing(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The verify job ends it in its own thread between the look-up of the account and the grant."""
+    made = _verified(world, key)
+    looked_up = made.further_on("gift-org")
+    world.named = ()
+    made.verify_further()
+    minted = len(world.gifts.mints())
+    monkeypatch.setattr(made, "further_on", lambda _owner: looked_up)
+    assert _code(made) == "repo_outside_account"
+    assert len(world.gifts.mints()) == minted
+
+
 def test_the_providers_own_installation_or_account_is_never_a_further_one(world: World, key: rsa.RSAPrivateKey) -> None:
     world.named = (Binding(INSTALLATION, 3003), Binding(7373, ACCOUNT_ID))
     made = _provider(world, key)
