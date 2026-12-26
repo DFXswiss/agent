@@ -20,7 +20,7 @@ from agent_guest.api_routes import mcp as mcp_routes
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.mcp_tools import request_operation
-from agent_guest.schema import SchemaSet
+from agent_guest.schema import SchemaError, SchemaSet
 from agent_guest.server import ApiHttpServer
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID
@@ -29,6 +29,7 @@ from tests.platform.guest.mcp_tools.conftest import FakeRunner, contract_fixture
 
 Meta = Callable[..., None]
 OUTPUT = "mcp/tools/get_reference.output.json"
+RECURSIVE = "dfx.debug"
 READER = {"name": "read_only", "operations": ["github.get_issue"], "reads": "all"}
 UNAVAILABLE = {"error": "unavailable", "message": "The reference cannot be read right now. Try again later."}
 HOSTILE = [
@@ -97,6 +98,8 @@ def test_every_operation_type_is_answered_with_its_entry_and_its_parameters(
         assert (value["found"], value["name"], value["allowed"]) == (True, name, True)
         assert value["text"] == harness.switched(entry.text).strip("\n")
         assert "<!--" not in value["text"]
+        if name == RECURSIVE:
+            continue
         contract = mcp_core.dereference(schemas, f"ops/{name}.params.json")
         assert {row["name"]: row["required"] for row in value["parameters"]} == {
             field: field in contract.get("required", ()) for field in contract.get("properties", {})
@@ -120,6 +123,7 @@ def test_the_parameters_say_type_and_meaning(mcp: McpClient) -> None:
     ("schema", "words"),
     [
         ({"const": True}, "true"),
+        ({"const": None}, "null"),
         ({"enum": list(range(30))}, " | ".join([*map(str, range(24)), "..."])),
         ({"oneOf": [{"type": "string"}, {"type": "null"}]}, "string | null"),
         ({"anyOf": [{"type": "string"}, {"type": "string", "maxLength": 3}]}, "string"),
@@ -130,8 +134,24 @@ def test_the_parameters_say_type_and_meaning(mcp: McpClient) -> None:
         ({}, "any"),
     ],
 )
-def test_the_type_of_a_parameter_in_words(schema: dict[str, Any], words: str) -> None:
-    assert reference.type_of(schema) == words
+def test_the_type_of_a_parameter_in_words(schemas: SchemaSet, schema: dict[str, Any], words: str) -> None:
+    assert reference.type_of(reference.Node.of(schemas, "ops/objects.json", schema)) == words
+
+
+def test_a_contract_that_refers_to_itself_has_its_parameters(schemas: SchemaSet) -> None:
+    """The condition tree of ``dfx.debug`` holds itself, so it cannot be written out whole."""
+    with pytest.raises(SchemaError):
+        mcp_core.dereference(schemas, f"ops/{RECURSIVE}.params.json")
+    rows = {row["name"]: (row["type"], row["required"]) for row in reference.parameters(schemas, RECURSIVE)}
+    assert rows == {
+        "table": ("string", True),
+        "select": ("array of object", True),
+        "limit": ("integer 1-10000", True),
+        "where": ("object", False),
+        "groupBy": ("array of string", False),
+        "orderBy": ("array of object", False),
+        "offset": ("integer 0-1000000", False),
+    }
 
 
 def test_a_topic_is_answered_with_its_text(
@@ -382,9 +402,7 @@ def test_without_the_files_the_refusal_still_says_what_to_do(monkeypatch: pytest
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("many_reads", "start")
-def test_every_answer_comes_within_100_ms(
-    mcp: McpClient, image: harness.Rules, record_property: Callable[[str, object], None]
-) -> None:
+def test_every_answer_comes_within_100_ms(mcp: McpClient, image: harness.Rules) -> None:
     """The largest entry through the real server and the real control socket, each single call within the bound."""
     largest = max(image.operations.values(), key=lambda entry: len(entry.text)).name
     assert tool_json(mcp.tool("get_reference", {"operation": largest}))["found"] is True
@@ -397,6 +415,5 @@ def test_every_answer_comes_within_100_ms(
     taken.sort()
     median, high, most = (f"{taken[place] * 1000:.2f} ms" for place in (250, 495, -1))
     figures = f"{largest}: median {median}, 99th percentile {high}, most {most} of {len(taken)} calls"
-    record_property("get_reference", figures)
     print(figures)
     assert taken[-1] < 0.1, figures

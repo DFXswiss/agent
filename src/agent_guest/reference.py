@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_guest import harness
-from agent_guest.mcp import dereference
 from agent_guest.schema import SchemaSet
 
 CLOSEST = 5
@@ -114,36 +113,68 @@ def closest(name: str, known: Iterable[str]) -> list[str]:
 def parameters(schemas: SchemaSet, op_type: str) -> list[dict[str, Any]]:
     """The parameters of an operation type from its contract, required ones first: ``{name, type, required,
     description?}``."""
-    schema = dereference(schemas, f"ops/{op_type}.params.json")
-    required = set(schema.get("required", ()))
-    rows = [_parameter(name, value, name in required) for name, value in schema.get("properties", {}).items()]
+    contract = Node.of(schemas, f"ops/{op_type}.params.json")
+    required = set(contract.get("required", ()))
+    names = contract.get("properties", {})
+    rows = [_parameter(name, contract.at("properties", name), name in required) for name in names]
     return sorted(rows, key=lambda row: not row["required"])
 
 
-def _parameter(name: str, schema: Mapping[str, Any], required: bool) -> dict[str, Any]:
-    row: dict[str, Any] = {"name": name, "type": type_of(schema), "required": required}
-    description = schema.get("description")
+@dataclass(frozen=True)
+class Node:
+    """One schema of a contract: itself, then what its ``$ref`` names, and so on; a keyword of an earlier layer wins.
+    Each layer keeps its file, from which its own references start. References below it are followed only when they are
+    asked for: a contract may refer to itself (the condition tree of ``dfx.debug``), so none is written out whole."""
+
+    schemas: SchemaSet
+    layers: tuple[tuple[str, Mapping[str, Any]], ...]
+
+    @classmethod
+    def of(cls, schemas: SchemaSet, base: str, schema: Mapping[str, Any] | None = None) -> Node:
+        layers: list[tuple[str, Mapping[str, Any]]] = [(base, schemas.load(base) if schema is None else schema)]
+        while "$ref" in layers[-1][1]:
+            layers.append(schemas.resolve(layers[-1][0], str(layers[-1][1]["$ref"])))
+        return cls(schemas, tuple(layers))
+
+    def get(self, keyword: str, default: Any = None) -> Any:
+        return next((schema[keyword] for _, schema in self.layers if keyword in schema), default)
+
+    def at(self, keyword: str, *place: str | int) -> Node:
+        """The schema below a keyword: ``at("items")``, ``at("properties", name)``, ``at("oneOf", 0)``."""
+        base, schema = next(layer for layer in self.layers if keyword in layer[1])
+        below = schema[keyword]
+        for step in place:
+            below = below[step]
+        return Node.of(self.schemas, base, below)
+
+
+def _parameter(name: str, node: Node, required: bool) -> dict[str, Any]:
+    row: dict[str, Any] = {"name": name, "type": type_of(node), "required": required}
+    description = node.get("description")
     if isinstance(description, str) and description.strip():
         row["description"] = textwrap.shorten(description, MAX_DESCRIPTION, placeholder=" ...")
     return row
 
 
-def type_of(schema: Mapping[str, Any]) -> str:
+def type_of(node: Node) -> str:
     """A parameter's type in words: ``string``, ``integer 1-100``, ``"open" | "closed"``, ``array of string``."""
-    values = schema.get("enum", [schema["const"]] if "const" in schema else None)
+    values = node.get("enum")
+    if values is None and (constant := node.get("const", ...)) is not ...:
+        values = [constant]
     if values is not None:
         named = [json.dumps(value) for value in values[:MAX_VALUES]]
         return " | ".join([*named, "..."] if len(values) > MAX_VALUES else named)
     for union in ("oneOf", "anyOf"):
-        if union in schema:
-            return " | ".join(dict.fromkeys(type_of(item) for item in schema[union]))
-    kinds = schema.get("type", "any")
+        if node.get(union) is not None:
+            return " | ".join(dict.fromkeys(type_of(node.at(union, place)) for place in range(len(node.get(union)))))
+    kinds = node.get("type", "any")
     if isinstance(kinds, list):
         return " | ".join(str(kind) for kind in kinds)
-    if kinds == "array" and isinstance(schema.get("items"), dict):
-        return f"array of {type_of(schema['items'])}"
-    if kinds in ("integer", "number") and "minimum" in schema and "maximum" in schema:
-        return f"{kinds} {schema['minimum']}-{schema['maximum']}"
+    if kinds == "array" and isinstance(node.get("items"), dict):
+        return f"array of {type_of(node.at('items'))}"
+    low, high = node.get("minimum"), node.get("maximum")
+    if kinds in ("integer", "number") and low is not None and high is not None:
+        return f"{kinds} {low}-{high}"
     return str(kinds)
 
 
