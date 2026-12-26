@@ -148,6 +148,25 @@ def test_vm_shell_feeds_bytes_and_files(limactl: Path, tmp_path: Path) -> None:
     assert call(vm(limactl), ["cat"], stdin=empty) == ShellResult(0, b"", False)
 
 
+def test_a_file_goes_into_a_work_vm_piece_by_piece_in_turn(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 2026-12-26: a push into a work VM shares what a pass of the loop takes with every other transfer (`bulkio.turn`)
+    turns: list[int] = []
+
+    async def turn(size: int) -> None:
+        turns.append(size)
+
+    monkeypatch.setattr(bulkio, "turn", turn)
+    source = tmp_path / "input.bin"
+    source.write_bytes(bytes(2 * bulkio.TURN_BYTES + 1))
+    assert call(vm(limactl), ["quit", "0"], stdin=b"x") == ShellResult(0, b"", False)
+    assert turns == []
+    result = call(vm(limactl), ["cat"], stdin=source)
+    assert len(result.stdout) == 2 * bulkio.TURN_BYTES + 1
+    assert turns == [bulkio.TURN_BYTES, bulkio.TURN_BYTES, 1]
+
+
 def test_vm_shell_survives_a_command_that_ignores_stdin(limactl: Path, tmp_path: Path) -> None:
     data = b"x" * (4 << 20)
     assert call(vm(limactl), ["quit", "0"], stdin=data) == ShellResult(0, b"", False)
