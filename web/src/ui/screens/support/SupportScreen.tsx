@@ -412,7 +412,7 @@ export function SupportTaskScreen() {
         <>
           <Header org={org} wg={wg} />
           <AuthorNames.Provider value={author}>
-            <Timeline listId="task.chat" items={items} empty={t('support.task.empty')} />
+            <Timeline listId="task.chat" items={items} headAbove empty={t('support.task.empty')} />
           </AuthorNames.Provider>
           {access === 'write' ? (
             <Composer org={org} wg={wg} task={task} />

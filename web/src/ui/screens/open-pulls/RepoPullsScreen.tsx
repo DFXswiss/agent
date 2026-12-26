@@ -8,7 +8,7 @@
 //   release pull requests, with or without a task, also the ones the reader ignores; with a person only that person's),
 //   newest number first, as the hub answers them in pages of 50 (`GET /v1/orgs/{org}/pulls/open-list`); the count
 //   stands in the intro, a dash while the hub holds no current read, and then there is no row.
-// - "Load more" of the windowed list reads the next page; how many pages are loaded stands in the address
+// - The end of the windowed list reads the next page; how many pages are loaded stands in the address
 //   (`?pages=<n>`), so a reload, a link and the browser's back show the same rows, and a live frame, "Reload" or the
 //   20 s fallback reads the same pages again, one after the other in one read of the shared one-read-at-a-time hook of
 //   the landing page (`useOrgRead`): the pages the person asked for, never more (at most `MAX_PAGES`).
@@ -33,7 +33,7 @@ import { AgeFilter, useAgeChoice } from './age';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
-/** The most pages the page loads (1,000 pull requests): beyond them "Load more" is gone. */
+/** The most pages the page loads (1,000 pull requests): beyond them the list reads no further. */
 export const MAX_PAGES = 20;
 /** The rows of one page of the hub (`agent_hub.pulls.overview.OPEN_LIST_MAX`). */
 const OPEN_LIST_PAGE = 50;
@@ -143,7 +143,9 @@ export function RepoPullsScreen() {
   );
   // the read is the repository's and the person's: a further page keeps the rows on screen (the windowed list moves
   // the focus to the first new row) and reads the pages again with one more; the newest `load` names the pages
-  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, load);
+  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, load, (held) => {
+    return held.next !== null && held.pulls.length < pages * OPEN_LIST_PAGE;
+  });
   const { reload } = read;
   const asked = useRef(pages);
   useEffect(() => {
@@ -152,8 +154,12 @@ export function RepoPullsScreen() {
     reload();
   }, [pages, reload]);
   const answer = read.answer;
-  // "Load more" is busy while the rows read are fewer than the pages asked for and the hub has more
-  const loading = answer !== null && answer.next !== null && answer.pulls.length < pages * OPEN_LIST_PAGE;
+  // further pages are on their way, or failed, while the rows read are fewer than the pages asked for and the hub has
+  // more
+  const next = answer !== null && answer.next !== null;
+  const short = next && answer.pulls.length < pages * OPEN_LIST_PAGE;
+  const failed = short && read.error !== null;
+  const loading = short && !failed;
   const items = useMemo(
     (): readonly Row[] => (answer === null ? [] : answer.pulls.map((pull) => ({ ...pull, repo: answer.repo }))),
     [answer],
@@ -168,10 +174,10 @@ export function RepoPullsScreen() {
     ],
     [t],
   );
-  const more = answer !== null && answer.next !== null && pages < MAX_PAGES;
+  const more = next && (pages < MAX_PAGES || short);
   // the most pages are read and the hub has more: the rows are the newest `MAX_PAGES` pages, and the page says so
-  // (the shell's partial list: no count of the whole, no "Load more")
-  const capped = answer !== null && answer.next !== null && pages >= MAX_PAGES && !loading;
+  // (the shell's partial list: no count of the whole, and the list reads no further)
+  const capped = next && !more;
   return (
     <FullListPage<Row>
       title={t('repos.open.repo.title', { repo })}
@@ -205,16 +211,18 @@ export function RepoPullsScreen() {
         </>
       }
       // an order of the whole list waits for every page: never a sorted part that looks like the whole
-      ready={answer !== null && !(whole && loading)}
-      hasMore={more || capped}
+      ready={answer !== null && !(whole && short)}
+      hasMore={next}
       loading={loading}
+      failed={failed}
       {...(more && {
         onLoadMore: () => {
-          if (!loading) setPages(String(pages + 1));
+          if (failed) reload();
+          else if (!loading) setPages(String(pages + 1));
         },
       })}
       empty={
-        answer === null || (whole && loading) ? (
+        answer === null || (whole && short) ? (
           <ReadState
             read={answer === null ? read : { ...read, answer: null }}
             failed="repos.open.failed"

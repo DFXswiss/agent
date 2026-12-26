@@ -25,7 +25,7 @@ import { type SupportWorld, supportWorld, TASK } from '../core/support/world';
 import { taskRow } from '../core/tasks/world';
 import { mount, names } from './org-world';
 import { appStandIn } from './app-stand-in';
-import { readOn } from './reach';
+import { reach, readOn } from './reach';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -236,6 +236,24 @@ describe('support area', () => {
       'Workgroup without a name in Organization without a name',
     );
   });
+
+  it('opens a long conversation at its head, and brings older items only when the reader comes back', async () => {
+    const s = await supportWorld({ access: 'read' });
+    serveTasks(s);
+    for (let at = 0; at < 120; at += 1) await s.write(s.a.bob, 'prompt', { text: `Item ${at}`, attachments: [] });
+    mount(samWorld(s), supportRoutes as never, `/support/${s.w.org}/${s.one}/${TASK}`);
+    const list = await screen.findByTestId('chat.timeline', undefined, { timeout: 20_000 });
+    await waitFor(() => expect(list).toHaveAttribute('data-total', '120'), { timeout: 20_000 });
+    const older = () => screen.getByTestId('chat.timeline.older');
+    const shown = Number(list.dataset.shown);
+    expect(shown).toBeLessThan(120);
+    // the older end stands in view below the head of the page when it opens
+    reach(older());
+    expect(list).toHaveAttribute('data-shown', String(shown));
+    reach(older(), false);
+    reach(older());
+    expect(list).toHaveAttribute('data-shown', '120');
+  }, 60_000);
 
   it('ends a view whose release is gone, reports a failed check and polls', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

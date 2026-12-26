@@ -88,6 +88,7 @@ function RuleRunsPage({ row }: { readonly row: TaskRow }) {
       ready={read.items.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="task.rule-runs.page"
       rowAttributes={(item) => ({ 'data-testid': 'task.rule-runs.item', 'data-run': item.id })}

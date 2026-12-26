@@ -288,22 +288,188 @@ describe('a failed read', () => {
     }
   });
 
-  it('is a read without an item for a caller that names no failure, and goes with the next items', () => {
+  it('is never guessed: a read without an item that the caller does not report as failed asks again', () => {
     const onLoadMore = vi.fn();
     const props = { items: [], hasMore: true, onLoadMore };
     const view = mount({ ...props, loading: false });
     readOn('list');
     view.update({ ...props, loading: true });
     view.update({ ...props, loading: false });
+    expect(screen.queryByTestId('list.retry')).toBeNull();
+    expect(screen.getByTestId('list.status')).toBeEmptyDOMElement();
+    readOn('list');
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    view.update({ ...props, loading: true });
+    view.update({ ...props, loading: false, failed: true });
     // without a row the focus goes to the list itself
     fireEvent.click(screen.getByTestId('list.retry'));
-    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    expect(onLoadMore).toHaveBeenCalledTimes(3);
     expect(document.activeElement).toBe(view.container.firstElementChild);
-    view.update({ ...props, loading: true });
-    view.update({ ...props, loading: false });
-    expect(screen.getByTestId('list.retry')).toBeInTheDocument();
+    // a second press while the caller did not answer yet asks nothing more
+    fireEvent.click(screen.getByTestId('list.retry'));
+    expect(onLoadMore).toHaveBeenCalledTimes(3);
     view.update({ ...props, items: newestFirst(2), loading: false });
     expect(screen.queryByTestId('list.retry')).toBeNull();
+  });
+
+  it('is not said when the caller does not take the request up: the end asks again', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    // the caller reads its first page anew when the reader comes to the end, and ignores the request
+    const onLoadMore = vi.fn();
+    const props = { hasMore: true, loading: false, failed: false, onLoadMore };
+    const view = mount({ ...props, items: newestFirst(3) });
+    readOn('list');
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    // the first page arrives with the same entries, built anew
+    view.update({ ...props, items: newestFirst(3) });
+    expect(screen.queryByTestId('list.retry')).toBeNull();
+    readOn('list');
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    act(() => void vi.advanceTimersByTime(PAUSE_MS));
+    expect(screen.getByTestId('list.older')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('list.status')).toBeEmptyDOMElement();
+    readOn('list');
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // taken up: the wait ends with the answer, however long it takes
+    view.update({ ...props, items: newestFirst(3), loading: true });
+    act(() => void vi.advanceTimersByTime(10 * PAUSE_MS));
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // the list goes while a request waits: its timer ends with it
+    view.update({ ...props, items: newestFirst(5) });
+    readOn('list');
+    readOn('list');
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is not said when the list is replaced while a page is read, also by as many entries', () => {
+    for (const items of [newestFirst(3, 50), newestFirst(3, 11), newestFirst(3, 10), newestFirst(1, 10)]) {
+      const onLoadMore = vi.fn();
+      const props = { hasMore: true, failed: false, onLoadMore };
+      const view = mount({ ...props, items: newestFirst(3, 10), loading: false });
+      readOn('list');
+      view.update({ ...props, items: newestFirst(3, 10), loading: true });
+      view.update({ ...props, items, loading: false });
+      expect(texts()).toEqual(items.map((item) => item.text));
+      expect(screen.queryByTestId('list.retry')).toBeNull();
+      expect(screen.getByTestId('list.status')).toBeEmptyDOMElement();
+      // the end of the new list asks for its own next page
+      readOn('list');
+      expect(onLoadMore).toHaveBeenCalledTimes(2);
+      view.unmount();
+    }
+  });
+});
+
+describe('an ascending list below the head of its page', () => {
+  const props = { newest: 'end', headAbove: true, size: 100, page: 50, maxRows: 150 } as const;
+  /** Rows 40 px high from `top` on; the view is as high as the window of jsdom (768 px). */
+  const layOut = (height = 40) => {
+    const view = { top: 60 };
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    onTestFinished(() => void (HTMLElement.prototype.getBoundingClientRect = original));
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const top = view.top + [...(this.parentElement?.children ?? [])].indexOf(this) * height;
+      return { top, bottom: top + height, height } as DOMRect;
+    };
+    const scrollBy = vi.fn();
+    window.scrollBy = scrollBy;
+    return { view, scrollBy };
+  };
+
+  it('opens at the head with more than 100 entries, and brings one page each time the reader comes back', () => {
+    const { view, scrollBy } = layOut();
+    mount({ ...props, items: make(0, 260) });
+    const older = () => screen.getByTestId('list.older');
+    expect(texts()).toHaveLength(100);
+    expect(texts()[0]).toBe('t160');
+    // the older end is in view with the head: that alone brings nothing, however often it is said
+    reach(older());
+    reach(older());
+    expect(texts()[0]).toBe('t160');
+    // the reader scrolls down and comes back: one page, below the head, which stays where it is
+    view.top = -2000;
+    reach(older(), false);
+    expect(texts()[0]).toBe('t160');
+    view.top = 60;
+    reach(older());
+    expect(texts()).toHaveLength(150);
+    expect(texts()[0]).toBe('t110');
+    expect(scrollBy).not.toHaveBeenCalled();
+    reach(older());
+    expect(texts()[0]).toBe('t110');
+    reach(older(), false);
+    reach(older());
+    expect(texts()[0]).toBe('t60');
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first row where it is when its focus brings the older ones', () => {
+    const { scrollBy } = layOut();
+    mount({ ...props, items: make(0, 260) });
+    const row = rows()[0]!;
+    act(() => row.focus());
+    expect(texts()[0]).toBe('t110');
+    expect(document.activeElement).toBe(row);
+    expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 50 * 40);
+  });
+
+  it('reads on at once while the whole list is in view: nothing can be scrolled past', () => {
+    layOut();
+    const onLoadMore = vi.fn();
+    const read = { ...props, hasMore: true, failed: false, onLoadMore };
+    const view = mount({ ...read, items: make(100, 5), loading: false });
+    reach(screen.getByTestId('list.older'));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.update({ ...read, items: make(100, 5), loading: true });
+    // longer than the view now: the next page waits for the reader
+    view.update({ ...read, items: make(60, 45), loading: false });
+    reach(screen.getByTestId('list.older'));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    reach(screen.getByTestId('list.older'), false);
+    reach(screen.getByTestId('list.older'));
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // a page without a row to show is followed by the next one without another coming back
+    view.update({ ...read, items: make(60, 45), loaded: 45, loading: true });
+    view.update({ ...read, items: make(60, 45), loaded: 60, loading: false });
+    reach(screen.getByTestId('list.older'));
+    expect(onLoadMore).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads on in an empty list, and keeps the way of the keyboard without an IntersectionObserver', () => {
+    const onLoadMore = vi.fn();
+    const view = mount({ ...props, items: [], hasMore: true, loading: false, failed: false, onLoadMore });
+    reach(screen.getByTestId('list.older'));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.unmount();
+    vi.stubGlobal('IntersectionObserver', undefined);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    mount({ ...props, items: make(0, 260) });
+    expect(watched(screen.getByTestId('list.older'))).toBe(false);
+    act(() => rows()[0]!.focus());
+    expect(texts()[0]).toBe('t110');
+  });
+
+  it('watches the frame it scrolls in', () => {
+    layOut();
+    const tree = (items: readonly Item[]) => (
+      <I18nProvider value={createI18n('en')}>
+        <div data-testid="box" style={{ overflowY: 'auto' }}>
+          <List {...props} items={items} />
+        </div>
+      </I18nProvider>
+    );
+    const view = render(tree(make(0, 150)));
+    const box = screen.getByTestId('box');
+    Object.defineProperty(box, 'scrollHeight', { value: 5000 });
+    Object.defineProperty(box, 'clientHeight', { value: 480 });
+    view.rerender(tree(make(0, 151)));
+    reach(screen.getByTestId('list.older'));
+    expect(texts()).toHaveLength(101);
+    reach(screen.getByTestId('list.older'), false);
+    reach(screen.getByTestId('list.older'));
+    expect(texts()[0]).toBe('t0');
   });
 });
 
@@ -882,6 +1048,23 @@ describe('focus when the focused row leaves the list (review KOR-35)', () => {
     act(() => rows()[2]!.focus());
     view.update({ items: newestFirst(4).filter((item) => item.id !== 'k2' && item.id !== 'k0') });
     expect(focusedKey()).toBe('k1');
+  });
+
+  it('moves focus to the first control of the nearest row in a card table, whose rows take no focus', () => {
+    const renderWindow = (shown: readonly Item[]) =>
+      shown.map((item) => (
+        <span key={item.id} data-key={item.id}>
+          <a href={`#${item.id}`}>{item.text}</a>
+        </span>
+      ));
+    const link = (id: string) => screen.getByTestId('list').querySelector<HTMLElement>(`a[href="#${id}"]`)!;
+    const view = mount({ items: newestFirst(4), renderWindow });
+    act(() => link('k2').focus());
+    view.update({ items: newestFirst(4).filter((item) => item.id !== 'k2'), renderWindow });
+    expect(document.activeElement).toBe(link('k1'));
+    // every shown row is replaced: the first row of the list
+    view.update({ items: newestFirst(4, 100), renderWindow });
+    expect(document.activeElement).toBe(link('k103'));
   });
 
   it('moves focus to the first row when no shown row stays, and to nothing when the list is empty', () => {

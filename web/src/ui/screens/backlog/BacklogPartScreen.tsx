@@ -190,6 +190,7 @@ function PartList({ sprint }: { readonly sprint: string | null }) {
       ready={shown.ids.length > 0 || shown.status === 'ready'}
       hasMore={shown.next !== null}
       loading={shown.status === 'loading'}
+      failed={shown.status === 'error'}
       onLoadMore={readOn}
       testId="backlog.page"
       rowAttributes={(row) => ({ 'data-testid': 'backlog.page.item', 'data-task': row.task_id })}

@@ -621,6 +621,7 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
       ready={runsPage !== null}
       hasMore={runs.hasMore}
       loading={runs.loading}
+      failed={runs.moreFailed !== null}
       onLoadMore={runs.loadMore}
       testId="automation.runs.page"
       intro={

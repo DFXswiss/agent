@@ -248,6 +248,30 @@ describe('every open pull request on the one page', () => {
     expect(within(feature).queryByTestId('pulls.every.feature.all')).toBeNull();
   });
 
+  it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {
+    const t = await taskWorld();
+    switches(t);
+    let fail = true;
+    serve(t, (query) => {
+      if (query.get('kind') === 'release') return { total: 0, uncounted: 0, pulls: [], more: false, next: null };
+      if (query.get('after') === null) return { total: 2, uncounted: 0, pulls: [row(1)], more: true, next: id(1) };
+      if (fail) throw new Error('down');
+      return { total: 2, uncounted: 0, pulls: [row(2)], more: false, next: null };
+    });
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
+    readOn('pulls.every.feature.rows', feature);
+    const retry = await within(feature).findByTestId('pulls.every.feature.rows.retry');
+    expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1);
+    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('2 open');
+    expect(within(feature).queryByTestId('pulls.every.feature.failed')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
+    expect(within(feature).queryByTestId('pulls.every.feature.rows.retry')).toBeNull();
+  });
+
   it('renders at most ONE_PAGE_MAX_ROWS rows of a list, below the window of a table (KOR-35)', async () => {
     const t = await taskWorld();
     switches(t);

@@ -209,6 +209,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       ready={status.kind === 'ready'}
       hasMore={status.kind === 'ready' && status.next !== null}
       loading={status.kind === 'ready' && status.more}
+      failed={status.kind === 'ready' && status.failed}
       onLoadMore={loadMore}
       intro={
         <div className="flex flex-col gap-2">

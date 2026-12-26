@@ -599,6 +599,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
       maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={more}
       testId="pulls.all"
     />
@@ -644,6 +645,7 @@ function Obligations({ scope, links }: { readonly scope: PullsScope; readonly li
       maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={links.more}
       testId="pulls.obligations"
     />

@@ -60,3 +60,46 @@ export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: En
     for (const observer of observers) observer.disconnect();
   };
 }
+
+/** The view and everything below it: an element outside of it is above the view. */
+export const BELOW_MARGIN = '-1px 0px 10000000px 0px';
+
+/** Whether the whole height of `row` is in view: nothing of the list stands below the view. */
+function endInView(row: Element): boolean {
+  const { bottom, height } = row.getBoundingClientRect();
+  if (!(height > 0)) return false;
+  const box = scrollParent(row);
+  return bottom <= (box === window ? window.innerHeight : (box as Element).getBoundingClientRect().bottom);
+}
+
+/**
+ * Watches the end at the top of a list that stands below the head of its page. That end is in view when the page opens,
+ * so being near it says nothing: `onReturn` is called when the reader comes back to it from below. `below` remembers
+ * that the reader went past it, also while the list watches anew. A list whose `last` row is in view with it cannot be
+ * scrolled past its end and reads on at once. `onReturn` says whether it did something, as in `watchEnds`.
+ */
+export function watchReturn(
+  mark: Element,
+  last: Element | null,
+  below: { current: boolean },
+  onReturn: () => boolean,
+): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => undefined;
+  const box = scrollParent(mark);
+  let done = false;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (done) return;
+      if (!entries.at(-1)!.isIntersecting) {
+        below.current = true;
+        return;
+      }
+      if (!below.current && !(last === null || endInView(last))) return;
+      done = onReturn();
+      if (done) below.current = false;
+    },
+    { root: box === window ? null : (box as Element), rootMargin: BELOW_MARGIN },
+  );
+  observer.observe(mark);
+  return () => observer.disconnect();
+}

@@ -270,19 +270,27 @@ describe('the sub-page of every start', () => {
     expect(screen.queryByTestId('ci.starts.all.empty')).toBeNull();
   });
 
-  it('says that the next page could not be read', async () => {
+  it('keeps the starts when the next page could not be read, and reads it again on request', async () => {
     const t = await taskWorld();
     switchOn(t, true);
     const first = Array.from({ length: 20 }, () => start());
+    let fail = true;
     t.client.on(`GET ${startsPath(t.wg)}`, (_body, target) => {
-      if (target.includes('before=')) throw new HubError('unavailable', 503);
-      return { starts: first, cut: true };
+      if (!target.includes('before=')) return { starts: first, cut: true };
+      if (fail) throw new HubError('unavailable', 503);
+      return { starts: [start()], cut: false };
     });
     open(t, `${PULL}/ci-starts/${t.wg}`);
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20));
     readOn('ci.starts.all.rows');
-    expect(await screen.findByTestId('ci.starts.all.failed')).toBeVisible();
+    const retry = await screen.findByTestId('ci.starts.all.rows.retry');
+    expect(screen.queryByTestId('ci.starts.all.failed')).toBeNull();
+    expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20);
     expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(2);
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(21));
+    expect(screen.queryByTestId('ci.starts.all.rows.retry')).toBeNull();
   });
 
   it('says that the action is off and reads nothing while the switch is off', async () => {

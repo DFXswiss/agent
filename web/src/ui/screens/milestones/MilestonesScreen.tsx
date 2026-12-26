@@ -554,6 +554,7 @@ export function MilestonesAllScreen() {
       ready={all.ready}
       hasMore={all.next !== null}
       loading={all.loading}
+      failed={all.code !== null}
       onLoadMore={all.more}
       // the scope of the list (one task's milestones) and a further page that could not be read: the rows read so far
       // stay, the failure stands above them

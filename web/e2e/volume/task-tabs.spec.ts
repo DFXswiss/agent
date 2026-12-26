@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 import { knownGap } from './gaps.ts';
+import { opensAtItsHead } from './opening.ts';
 
 export const COVERS = [
   'tab:terminal',
@@ -62,6 +63,38 @@ test('tab:history', async ({ volume }, info) => {
     primary: (page) => page.getByTestId('task.tabs.history'),
     also: ['list:task.history'],
   });
+});
+
+// the history reads downwards, the newest change last: with more than a window of entries it still opens at its head, on
+// a desktop in its frame (review of pull request 2819). The data set gives the task few changes, so the answer of the
+// hub's audit is made here
+test('tab:history opens at its head', async ({ volume }) => {
+  const { org, wg, big_task: task } = volume.data;
+  const rows = Array.from({ length: 180 }, (_, index) => ({
+    seq: 1000 - index,
+    at: new Date(Date.UTC(2026, 10, 21, 12, 0, 180 - index)).toISOString(),
+    actor_id: null,
+    actor_kind: 'platform',
+    action: 'task.fields',
+    result: 'ok',
+    org_id: org,
+    wg_id: wg,
+    task_id: task,
+    session_id: null,
+    device_id: null,
+    target_kind: 'task',
+    target_id: task,
+    detail: { urgency: index % 2 === 0 ? 'high' : 'low' },
+    event_id: null,
+  }));
+  const audit = (url: URL) => url.pathname === `/v1/orgs/${org}/audit`;
+  await volume.page.route(audit, (route) => route.fulfill({ json: { rows, next_before: null, actors: {} } }));
+  await volume.open(tab(orgPath(volume.data, `/t/${task}`), 'history'));
+  await opensAtItsHead(
+    volume.page.getByTestId('task.history.list'),
+    volume.page.getByTestId('task.history').getByRole('heading').first(),
+  );
+  await volume.page.unroute(audit);
 });
 
 test('tab:sessions', async ({ volume }, info) => {

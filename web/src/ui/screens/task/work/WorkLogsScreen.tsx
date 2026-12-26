@@ -137,6 +137,7 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
         ready={pages.logs.length > 0 || pages.status === 'ready'}
         hasMore={pages.next !== null}
         loading={pages.status === 'loading'}
+        failed={pages.status === 'error'}
         onLoadMore={readOn}
         testId="task.worklogs.page"
         rowAttributes={(item) => ({ 'data-testid': 'task.worklogs.item', 'data-worklog-row': item.worklog_id })}

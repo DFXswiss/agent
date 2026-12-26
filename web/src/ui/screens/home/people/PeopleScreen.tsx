@@ -123,6 +123,7 @@ function People(props: {
       // while the hub has a further page the shell states no number of entries: the loaded rows are not every person
       hasMore={people.nextAfter !== null}
       loading={people.status === 'loading'}
+      failed={people.code !== null}
       onLoadMore={() => void loadPeople(app.tasks, org, true)}
     />
   );

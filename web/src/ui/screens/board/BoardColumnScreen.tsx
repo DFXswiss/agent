@@ -205,6 +205,7 @@ function ColumnList({ column }: { readonly column: string }) {
       ready={read.ids.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="board.page"
       rowAttributes={(row) => ({ 'data-testid': 'board.page.item', 'data-task': row.task_id })}

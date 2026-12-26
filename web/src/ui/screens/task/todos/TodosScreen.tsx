@@ -108,6 +108,7 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
         ready={load.kind === 'ready'}
         hasMore={load.kind === 'ready' && load.next !== null}
         loading={more.busy}
+        failed={more.code !== null}
         onLoadMore={loadMore}
         testId="task.todos.page"
         {...(load.kind === 'ready' && {

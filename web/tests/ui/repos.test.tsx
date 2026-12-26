@@ -351,7 +351,7 @@ describe('a repository', () => {
     expect(facts).toHaveTextContent('Issues –');
   });
 
-  it('says why a further page failed, and drops the failure of a further page a new first page replaced', async () => {
+  it('keeps the pull requests when a further page fails, and drops the failure of a further page a new first page replaced', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const held: { reject?: () => void } = {};
@@ -368,11 +368,13 @@ describe('a repository', () => {
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
     readOn('repos.repo.rows');
-    expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findByTestId('repos.repo.rows.retry')).toBeInTheDocument();
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
+    expect(screen.queryByTestId('repos.error')).toBeNull();
     // a live frame reads the first page again; a further page that fails after a newer first page arrived is dropped
     mode = 'hold';
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    await screen.findAllByTestId('repos.pull');
+    await waitFor(() => expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull());
     readOn('repos.repo.rows');
     await waitFor(() => expect(held.reject).toBeDefined());
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -384,6 +386,7 @@ describe('a repository', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(screen.queryByTestId('repos.error')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
   });
 

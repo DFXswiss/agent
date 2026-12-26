@@ -98,6 +98,7 @@ function WatchersPage({ row }: { readonly row: TaskRow }) {
       ready={read.items.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="task.watchers.page"
       rowAttributes={(item) => ({ 'data-testid': 'task.watchers.item', 'data-user': item.user_id })}

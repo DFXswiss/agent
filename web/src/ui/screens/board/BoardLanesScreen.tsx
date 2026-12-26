@@ -158,6 +158,7 @@ function LanesList() {
       ready={read.lanes.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="board.lanes.page"
       rowAttributes={(item) => ({ 'data-testid': 'board.lanes.item', 'data-lane': item.lane.key })}

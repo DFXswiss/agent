@@ -867,6 +867,43 @@ describe('one entry "Pull Requests"', () => {
     expect(document.activeElement).toBe(list.querySelector('[data-key]'));
   });
 
+  it('keeps the loaded rows when a further page fails, reads it again on request, and shows no part as sorted', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+      const after = new URL(target, 'https://hub.example').searchParams.get('after');
+      if (after === null) {
+        const pulls = Array.from({ length: 50 }, (_, index) => openPull(55 - index));
+        return { repo: 'example-org/app', open: 55, pulls, more: true, next: 6 };
+      }
+      if (fail) throw new Error('down');
+      const pulls = Array.from({ length: 5 }, (_, index) => openPull(5 - index));
+      return { repo: 'example-org/app', open: 55, pulls, more: false, next: null };
+    });
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    const total = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
+    await waitFor(() => expect(total()).toBe('50'));
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    const retry = await screen.findByTestId('open-pulls.repo.rows.retry');
+    expect(total()).toBe('50');
+    expect(screen.queryByTestId('open-pulls.repo.failed')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(total()).toBe('55'));
+    expect(screen.queryByTestId('open-pulls.repo.rows.retry')).toBeNull();
+    // an order of the whole list whose pages cannot all be read is the failure, never the sorted first page
+    cleanup();
+    fail = true;
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(total()).toBe('50'));
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/pulls/repos/example-org/app?sort=oldest`);
+    });
+    expect(await screen.findByTestId('open-pulls.repo.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('open-pulls.repo.row')).toBeNull();
+  });
+
   it('shows no row beside a dash when the count goes away between two pages', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {

@@ -471,6 +471,7 @@ function ThreadPage() {
       ready={load.status === 'ready'}
       hasMore={load.status === 'ready' && load.data.nextBefore !== null}
       loading={busy}
+      failed={moreError !== null}
       onLoadMore={more}
       empty={
         load.status === 'ready' ? (

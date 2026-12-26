@@ -147,6 +147,7 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
       ready={read.ids.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="task.children.page"
       rowAttributes={(child) => ({ 'data-testid': 'task.children.item', 'data-task': child.task_id })}

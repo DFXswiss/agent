@@ -6,8 +6,13 @@
 // - Further rows come by themselves: when the reader comes near an end (`ends.ts`) or the focus reaches the first or
 //   last row shown, the window moves by a page there, and at the loaded end the next page is read from the hub, one
 //   request at a time. There is no control for it. A page that brings no row to show (a filter leaves none of it) is
-//   followed by the next one: the first `EAGER_PAGES` at once, then one per `PAUSE_MS`. A failed read says so with
-//   "Try again" and is never repeated by itself.
+//   followed by the next one: the first `EAGER_PAGES` at once, then one per `PAUSE_MS`. A read the caller reports as
+//   `failed` says so with "Try again" and is never repeated by itself; the list never guesses a failure. A request the
+//   caller does not take up (it reads its first page anew just then), and one whose list was replaced meanwhile, is
+//   forgotten, and the end asks again.
+// - A list that ascends below the head of its page (`headAbove`: the page opens at its head, the oldest row shown stands
+//   right below it) brings older rows only when the reader comes back to that end from below, one page each time, and
+//   they go in below the head: the page opens at its head and the head is never pushed out of reach.
 // - The window holds at most `maxRows` rows. A move never drops a row in or near the visible part: on a screen that
 //   shows more than `maxRows` rows the window grows instead, so its two ends never take turns.
 // - Focus is never moved or lost by a move: a focused row (or a row whose dialog has the focus, such as an (i) sheet)
@@ -55,7 +60,7 @@ import {
 } from '../../core/lists/window';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
-import { type EndName, endMark, nearView, scrollParent, watchEnds } from './ends';
+import { type EndName, endMark, nearView, scrollParent, watchEnds, watchReturn } from './ends';
 
 export interface RowProps<T> {
   readonly item: T;
@@ -123,14 +128,16 @@ export interface WindowedListProps<T> {
   readonly rowHeight?: keyof typeof HEIGHT;
   /** Server paging: more items exist beyond the oldest loaded one. */
   readonly hasMore?: boolean;
-  /** A page is being read (always given with `onLoadMore`, so that the list knows when its request ended). */
+  /** A page is being read (always given with `onLoadMore`, so that the list knows when its request began and ended). */
   readonly loading?: boolean;
   /** Reads the next page; the list calls it by itself. */
   readonly onLoadMore?: () => void;
-  /** Whether the last read failed. Without it a read that brought no item counts as failed. */
+  /** Whether the last read failed (always given with `onLoadMore`): only the caller knows it, the list never guesses. */
   readonly failed?: boolean;
   /** The items read so far when the caller leaves some of them out (a filter of the page); default: `items`. */
   readonly loaded?: number;
+  /** An ascending list (`newest` "end") below the head of a page that opens at that head (module comment). */
+  readonly headAbove?: boolean;
   /** Size of the whole list when the server says it (else the loaded items, or unknown while `hasMore`). */
   readonly total?: number;
   /** Shown instead of the list when there are no items; the list reads on below it while `hasMore`. */
@@ -150,6 +157,8 @@ interface KeeperProps {
   readonly shown: readonly string[];
   /** The newest row is the first one and the window follows it. */
   readonly follows: boolean;
+  /** The list stands below the head of its page (`headAbove`). */
+  readonly head: boolean;
   readonly children: ReactNode;
 }
 
@@ -169,7 +178,8 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  *
  * A reader at the start of a newest-first list (its newest row begins in or below the view) stays there: held at the
  * row in view, live inflow would carry the reader down to the oldest row shown, where the window moves on to older rows
- * and drops the newest ones.
+ * and drops the newest ones. So does a reader at the head above an ascending list (`head`): older rows go in below the
+ * head, unless the focus on the first row brought them, which then stays where it is.
  */
 class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
@@ -181,8 +191,11 @@ class ScrollKeeper extends Component<KeeperProps> {
     let first: Snapshot | null = null;
     const rows = [...list.querySelectorAll<HTMLElement>('[data-key]')];
     // a window of its own may hold no row with a key
-    const atStart = rows.slice(0, 1).some((row) => row.getBoundingClientRect().top >= edge);
-    if (atStart && previous.follows && this.props.follows) return null;
+    const start = rows[0]?.getBoundingClientRect();
+    if (start !== undefined && start.top >= edge && previous.follows && this.props.follows) return null;
+    if (this.props.head && start !== undefined && start.top >= edge && !rows[0]!.contains(document.activeElement)) {
+      return null;
+    }
     for (const row of rows) {
       if (!stays.has(row.dataset.key!)) continue;
       const box = row.getBoundingClientRect();
@@ -212,6 +225,13 @@ function focusRow(row: HTMLElement, options?: FocusOptions): void {
   if (document.activeElement !== row) row.querySelector<HTMLElement>('a[href], button, [tabindex]')?.focus(options);
 }
 
+/** A page that was asked for: what the list held then, and whether the caller was seen reading it. */
+interface Asked {
+  readonly known: ReadonlySet<string>;
+  readonly loaded: number;
+  begun: boolean;
+}
+
 type Move = (keys: readonly string[], state: WindowState, config: WindowConfig) => WindowState;
 
 export function WindowedList<T>(props: WindowedListProps<T>) {
@@ -235,10 +255,12 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const olderRef = useRef<HTMLDivElement>(null);
   const newerRef = useRef<HTMLDivElement>(null);
   const jump = useRef(false);
-  /** The keys and the number of items read when a page was asked for, until its answer. */
-  const pending = useRef<{ readonly known: ReadonlySet<string>; readonly loaded: number } | null>(null);
-  /** The number of items read when the last read failed (a read that brings items clears it). */
-  const [failedAt, setFailedAt] = useState<number | null>(null);
+  /** The page that was asked for, until its answer. */
+  const pending = useRef<Asked | null>(null);
+  /** The time a caller has to take the request up. */
+  const untaken = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The reader is below the older end of a list with its head above (`watchReturn`). */
+  const below = useRef(false);
   /** The pages in a row that brought no row to show. */
   const fruitless = useRef(0);
   /** The pause before the next page after `EAGER_PAGES` of them; its end (`round`) watches the ends anew. */
@@ -262,7 +284,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const n = keys.length;
   const loaded = props.loaded ?? n;
   const reads = hasMore && props.onLoadMore !== undefined;
-  const failed = reads && !loading && (props.failed ?? failedAt === loaded);
+  const failed = reads && !loading && props.failed === true;
   const id = (part: ListPart) => props.testIds?.[part] ?? `${testId}.${part}`;
   const count = (value: number) => formatNumber(value, locale);
   // the rows in the document: the window, and the focused row when the window left it
@@ -306,10 +328,27 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     announce(next, used);
   };
 
+  /** The page that was asked for is answered, or nobody reads it. */
+  const forget = () => {
+    pending.current = null;
+    if (untaken.current !== null) clearTimeout(untaken.current);
+    untaken.current = null;
+  };
+
   const read = () => {
-    pending.current = { known: new Set(keys), loaded };
-    setFailedAt(null);
+    forget();
+    pending.current = { known: new Set(keys), loaded, begun: false };
+    below.current = false;
     setMessage(t('lists.loading'));
+    // a caller that names no loading state gives no sign that it took the request up
+    if (props.loading !== undefined) {
+      untaken.current = setTimeout(() => {
+        forget();
+        below.current = true;
+        setMessage('');
+        setRound((value) => value + 1);
+      }, PAUSE_MS);
+    }
     props.onLoadMore!();
   };
 
@@ -331,7 +370,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
 
   const retry = () => {
     fruitless.current = 0;
-    read();
+    if (pending.current === null) read();
     // the button goes while the page is read: the focus stays in the list, at the row the page follows
     const rows = [...root.current!.querySelectorAll<HTMLElement>('[data-key]')];
     focusRow((newest === 'end' ? rows[0] : rows.at(-1)) ?? root.current!, { preventScroll: true });
@@ -369,10 +408,11 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     for (let distance = 1; distance < previous.length; distance += 1) {
       for (const near of [previous[index + distance], previous[index - distance]]) {
         const row = near === undefined || list.current === null ? undefined : rowElement(list.current, near);
-        if (row !== undefined) return row.focus({ preventScroll: true });
+        if (row !== undefined) return focusRow(row, { preventScroll: true });
       }
     }
-    list.current?.querySelector<HTMLElement>('[data-key]')?.focus({ preventScroll: true });
+    const first = list.current?.querySelector<HTMLElement>('[data-key]') ?? null;
+    if (first !== null) focusRow(first, { preventScroll: true });
   });
 
   // the focus that waits at the end goes on to the nearest new row; an end that is gone (the whole list is read) hands
@@ -390,25 +430,43 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (row !== undefined) focusRow(row);
   });
 
-  // the answer to a request: its rows are shown (they may lie anywhere in the list), else the read failed or brought
-  // nothing to show
+  // the answer to a request: its rows are shown (they may lie anywhere in the list), or the caller says that it failed,
+  // or it brought nothing to show. A list that was replaced meanwhile (a filter, a first page read anew) answers
+  // nothing: its request is forgotten
   useEffect(() => {
-    if (pending.current === null || loading) return;
-    const { known, loaded: before } = pending.current;
-    pending.current = null;
-    if (keys.some((key) => !known.has(key))) {
+    const asked = pending.current;
+    if (asked === null) return;
+    if (loading) {
+      asked.begun = true;
+      if (untaken.current !== null) clearTimeout(untaken.current);
+      untaken.current = null;
+      return;
+    }
+    const { known, loaded: before, begun } = asked;
+    if (reads && props.failed === true) {
+      forget();
+      setMessage(t('lists.failed'));
+      return;
+    }
+    const brought = keys.some((key) => !known.has(key));
+    const replaced =
+      loaded < before || (brought && loaded === before) || (known.size > 0 && !keys.some((key) => known.has(key)));
+    if (brought && !replaced) {
+      forget();
       fruitless.current = 0;
       // a page that arrives into the empty list is the list's first window; below rows the window moves on
       if (known.size > 0 && range.older > 0) move(showOlder);
       else announce(settled, config);
       return;
     }
-    if (hasMore && (props.failed ?? loaded === before)) {
-      setFailedAt(loaded);
-      setMessage(t('lists.failed'));
-      return;
-    }
+    // nothing happened yet: the caller did not take the request up (`untaken` ends the wait)
+    if (!replaced && !begun && loaded === before && hasMore && props.loading !== undefined) return;
+    forget();
     setMessage('');
+    setRound((value) => value + 1);
+    if (replaced) return;
+    // no row to show: the end asks again without the reader's coming back to it
+    below.current = true;
     fruitless.current += 1;
     if (fruitless.current < EAGER_PAGES) return;
     pause.current = setTimeout(() => {
@@ -422,6 +480,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     () => () => {
       if (pause.current !== null) clearTimeout(pause.current);
       pause.current = null;
+      if (untaken.current !== null) clearTimeout(untaken.current);
+      untaken.current = null;
     },
     [],
   );
@@ -431,17 +491,26 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   useLayoutEffect(() => {
     current.current = step;
   });
+  const head = props.headAbove === true && newest === 'end';
   const olderWaits = range.older > 0 || reads;
   const newerWaits = range.newer > 0;
   const changes = [range.from, range.to, n, loaded, loading, failed, olderWaits, newerWaits, round];
   useEffect(() => {
     const marks = new Map<EndName, Element>();
-    if (olderWaits) marks.set('older', endMark(list.current, olderRef.current!, newest === 'end'));
+    const older = olderWaits ? endMark(list.current, olderRef.current!, newest === 'end') : null;
+    if (older !== null && !head) marks.set('older', older);
     if (newerWaits) marks.set('newer', endMark(list.current, newerRef.current!, newest === 'start'));
-    return watchEnds(marks, (end) => current.current(end));
+    const leaveEnds = watchEnds(marks, (end) => current.current(end));
+    if (older === null || !head) return leaveEnds;
+    const rows = [...(list.current?.querySelectorAll('[data-key]') ?? [])];
+    const leaveHead = watchReturn(older, rows.at(-1) ?? null, below, () => current.current('older'));
+    return () => {
+      leaveEnds();
+      leaveHead();
+    };
     // `changes` names what the marks depend on
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newest, ...changes]);
+  }, [newest, head, ...changes]);
   // the keyboard's way: the focus that comes to the row at an end brings the rows behind it. Only its coming counts: a
   // row that keeps the focus while the reader scrolls away must not pull the window back
   useEffect(() => {
@@ -517,7 +586,12 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       {n === 0 ? (
         (props.empty ?? null)
       ) : (
-        <ScrollKeeper list={list} shown={shownKeys} follows={newest === 'start' && settled.mode === 'follow'}>
+        <ScrollKeeper
+          list={list}
+          shown={shownKeys}
+          follows={newest === 'start' && settled.mode === 'follow'}
+          head={head}
+        >
           <List
             ref={list}
             className={props.className}

@@ -527,9 +527,11 @@ describe('FullListPage', () => {
     expect(screen.queryByTestId('calm.list.rows.retry')).toBeNull();
     readOn('calm.list.rows');
     expect(onLoadMore).toHaveBeenCalledTimes(2);
-    // the next one brought none at all: that read failed
+    // the next one brought none at all: a failure only where the caller says so
     view.update(page({ ...props, items: SUBS.slice(0, 2), loading: true }));
     view.update(page({ ...props, items: SUBS.slice(0, 2), loading: false }));
+    expect(screen.queryByTestId('calm.list.rows.retry')).toBeNull();
+    view.update(page({ ...props, items: SUBS.slice(0, 2), loading: false, failed: true }));
     expect(screen.getByTestId('calm.list.rows.retry')).toBeInTheDocument();
   });
 

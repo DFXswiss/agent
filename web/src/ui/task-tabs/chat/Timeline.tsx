@@ -4,8 +4,8 @@
 // indented and labelled with their place in the session tree ("Subagent 1.2").
 //
 // Long chats (HOT-05, ADR-086 section 1): runs of file changes are one `file-group` row (`core/chat/files.ts`); the
-// rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, "Show earlier items" adds `PAGE`, at
-// most `MAX_ROWS`), memoized on their content (`sameItem`) so a new event renders only the new row. "Jump to the
+// rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, `PAGE` more when the reader comes to an
+// end, at most `MAX_ROWS`), memoized on their content (`sameItem`) so a new event renders only the new row. "Jump to the
 // latest item" scrolls to and focuses the last row. The chat of the DFX Work design (`newestFirst`, the tab "Chat" and
 // the session page) shows the same rows newest first, below its composer: the list's newest end is then its start.
 //
@@ -125,6 +125,7 @@ export function Timeline({
   working = false,
   withdrawn = NONE,
   newestFirst = false,
+  headAbove = false,
 }: {
   readonly items: readonly TimelineItem[];
   readonly empty: string;
@@ -140,6 +141,8 @@ export function Timeline({
   /** The newest item first, below a composer that stands above the list (the DFX Work design's conversation card);
    *  absent: the newest last, as a protocol reads (Claude Code's look). */
   readonly newestFirst?: boolean;
+  /** The list stands below the head of a page that opens at that head (the support's view of a task): `WindowedList`. */
+  readonly headAbove?: boolean;
 }) {
   const claude = look === 'claude';
   const first = newestFirst && !claude;
@@ -166,6 +169,7 @@ export function Timeline({
         Row={Row}
         same={sameItem}
         newest={first ? 'start' : 'end'}
+        headAbove={headAbove}
         size={WINDOW}
         page={PAGE}
         maxRows={MAX_ROWS}

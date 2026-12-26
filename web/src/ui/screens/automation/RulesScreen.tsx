@@ -390,6 +390,7 @@ function AllRules({
       ready={page.read.value !== null}
       hasMore={more.hasMore}
       loading={more.loading}
+      failed={more.failed !== null}
       onLoadMore={more.loadMore}
       testId={`${testId}.page`}
       intro={

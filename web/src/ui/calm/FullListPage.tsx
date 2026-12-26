@@ -133,7 +133,7 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
-  /** Whether the last read of a page failed; without it a read that brought no item counts as failed. */
+  /** Whether the last read of a page failed (always given with `onLoadMore`): the list never guesses it. */
   readonly failed?: boolean;
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
