@@ -28,8 +28,8 @@ A request without the new parameters gets exactly the answer of before.
 
 ## Order of the releases
 
-An older client works with a newer hub.
-A hub of before this change refuses the parameters with `400 request_invalid`, so the hub is released before a client that sends them.
+The web part merges after its hub part.
+Both ship in one hub image and one release, so there is no separate deployment and no fallback.
 
 ## Hub
 
