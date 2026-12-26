@@ -30,6 +30,8 @@ from tests.platform.hub.models.test_subscription_steps import (
     _file_reference,
     _file_table,
     _kept_from,
+    _newest_expected,
+    _newest_table,
     _record_sample,
     _reference,
     _store,
@@ -137,6 +139,9 @@ def test_the_backfill_writes_the_steps_the_write_path_writes(keys: Keys) -> None
     assert _file_table(meter, other, "seat-a") == _kept(_file_reference(meter, other, "seat-a"), now)
     assert _kept(_file_table(meter, device, "seat-a"), now) == _file_table(meter, other, "seat-a")
     assert _xmins(meter, live) == written
+    # the newest samples' rows: those of the write path, per owner, per device and read or never read
+    assert _newest_table(meter) == _newest_expected(meter)
+    assert {row[1] for row in _newest_table(meter) if row[0] == kept} == {writer.id, reader.id}
     # once done, a step finds nothing and a pass of the job reads only the cursor
     with transaction(keys.hub.pool) as connection:
         assert steps.fill(connection, now) is None
@@ -208,7 +213,8 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
         _raw(meter, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
     _start(meter)
     meter.execute("UPDATE hub.subscription_step_fill SET record_id = %s WHERE id = 1", record)
-    deletion = [s for s in auth_jobs.USER_ROWS if "subscription_step" in s or "subscription_sample" in s]
+    parts = ("subscription_step", "subscription_newest", "subscription_sample")
+    deletion = [s for s in auth_jobs.USER_ROWS if any(part in s for part in parts)]
     errors: list[BaseException] = []
 
     def delete() -> None:
@@ -235,6 +241,29 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
     # a later step finds none of the deleted owner's samples
     _fill(keys, now, samples=100)
     assert _table(meter, record, reader.id) == {}
+    assert _newest_table(meter) == _newest_expected(meter) == []
+
+
+def test_the_deletion_of_a_former_owner_takes_the_rows_of_its_newest_samples(keys: Keys) -> None:
+    """The deletion removes the figures of the owner's newest samples with the samples (no foreign key on `owner_id`
+    would), and leaves those of the record's present owner."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, reader)
+    rng = random.Random(59)
+    now = meter.hub.clock()
+    for owner, hours in ((reader, 3), (writer, 1)):
+        meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", owner.id, record)
+        moment = now - timedelta(hours=hours)
+        assert _store(keys, record, owner.id, moment, _record_sample(rng, moment, meter.low.id))
+    assert {row[1] for row in _newest_table(meter)} == {writer.id, reader.id}
+    parts = ("subscription_step", "subscription_newest", "subscription_sample")
+    with transaction(keys.hub.pool) as connection:
+        for statement in auth_jobs.USER_ROWS:
+            if any(part in statement for part in parts):
+                connection.execute(statement, {"user": reader.id})
+    assert {row[1] for row in _newest_table(meter)} == {writer.id}
+    assert _newest_table(meter) == _newest_expected(meter)
 
 
 def test_the_backfill_goes_on_after_an_interruption(keys: Keys) -> None:
@@ -343,7 +372,8 @@ def test_the_backfill_finds_the_read_sample_before_a_token_file_sample_never_rea
 
 def test_the_backfill_of_a_hub_without_samples_is_done_at_once(keys: Keys) -> None:
     """A fresh or restored hub without any sample: the first step finds no record and marks the records done, the
-    second finds no token file and marks the backfill done; then a step finds nothing."""
+    second finds no token file and marks the steps done, two more do the same for the newest samples; then a step finds
+    nothing."""
     meter = keys.bill.meter
     now = meter.hub.clock()
     meter.execute("DELETE FROM hub.subscription_sample")
@@ -352,10 +382,18 @@ def test_the_backfill_of_a_hub_without_samples_is_done_at_once(keys: Keys) -> No
     _start(meter)
     with transaction(keys.hub.pool) as connection:
         assert steps.fill(connection, now) == 0
+        # its commit does not wait for the disk (ADR-1191); the setting ends with the transaction
+        assert connection.execute("SHOW synchronous_commit").fetchone() == ("off",)
     assert _cursor(meter) == (None, None, True, None, None, None, False)
     with transaction(keys.hub.pool) as connection:
         assert steps.fill(connection, now) == 0
     assert _cursor(meter) == (None, None, True, None, None, None, True)
+    # then the newest samples the same way: no record, no token file
+    for done in ((True, False), (True, True)):
+        with transaction(keys.hub.pool) as connection:
+            assert steps.fill(connection, now) == 0
+        [found] = meter.rows("SELECT newest_records_done, newest_done FROM hub.subscription_step_fill")
+        assert found == done
     with transaction(keys.hub.pool) as connection:
         assert steps.fill(connection, now) is None
     assert jobs.fill_steps(keys.hub) == 0
@@ -403,3 +441,36 @@ def test_two_readings_of_one_record_in_different_buckets_meet_on_the_callers_loc
     found = _table(meter, record, writer.id)
     assert found == _reference(meter, record, writer.id)
     assert {at for at, _general, _fable in found.values()} == {summary.ms_of(first), summary.ms_of(second)}
+
+
+def test_the_backfill_of_the_newest_samples_goes_on_from_its_cursor(keys: Keys) -> None:
+    """The second phase of the backfill alone (the steps are done, as on a hub that ran the first one): one record and
+    owner per step, so a step locks no row of another pair and cannot wait in a circle with a write of several samples;
+    records before token files, a file whose newest sample was never read with its newest read one too; a row a live
+    sample wrote meanwhile stays."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    rng = random.Random(83)
+    now = meter.hub.clock()
+    records = [_further(meter, writer) for _ in range(5)]
+    for record in records:
+        for minutes in (400, 90, 7):
+            moment = now - timedelta(minutes=minutes, seconds=rng.randint(0, 250))
+            _raw(meter, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    for label, reads in (("seat-a", (True, False)), ("seat-b", (False, True)), ("seat-c", (False, False))):
+        for minutes, read in zip((200, 30), reads, strict=True):
+            moment = now - timedelta(minutes=minutes)
+            entry = {**_entry(rng, moment, read), "name": label}
+            meter.execute(INSERT_FILE, keys.issuer.id, label, bucket_start(moment), moment, Jsonb(entry))
+    meter.execute("DELETE FROM hub.subscription_step_fill")
+    meter.execute("INSERT INTO hub.subscription_step_fill (id, records_done, done) VALUES (1, true, true)")
+    for done in (1, 2):
+        with transaction(keys.hub.pool) as connection:
+            assert steps.fill(connection, now) == 1
+        assert len(_newest_table(meter)) == done
+    live = now - timedelta(seconds=20)
+    assert _store(keys, records[0], writer.id, live, _record_sample(rng, live, meter.low.id))
+    assert _fill(keys, now, samples=100) >= 4
+    assert _newest_table(meter) == _newest_expected(meter)
+    assert len(_newest_table(meter)) == 5 + 4
+    assert jobs.fill_steps(keys.hub) == 0
