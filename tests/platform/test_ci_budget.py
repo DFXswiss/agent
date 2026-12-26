@@ -2,8 +2,10 @@
 automatic CI of one push or one pull request update uses at most 10 runner-minutes in total, the running time of every
 job of every workflow summed. The budget is held by measurement: `INVENTORY` names every automatic job of every event
 with its longest measured running time, each event's sum stays within `BUDGET_SECONDS`, and the job `check` of
-platform-pr-check warns when the jobs of its run pass the run's share. The `timeout-minutes` of every light job is a
-safety net against a hung job, never the budget."""
+platform-pr-check warns when the whole event nears the budget (ADR-2775). The `timeout-minutes` of every light job is a
+safety net against a hung job, never the budget. The part `platform` of platform-pr-check runs the static checks with
+its one setup, and the light jobs cache their Python environment and mypy's results under the scope rule of ADR-2775,
+which the tests at the end of this file pin."""
 
 from __future__ import annotations
 
@@ -43,14 +45,14 @@ WARN_SECONDS = 420
 """A part that took more than 7 minutes warns in its run (its step `The time of this part`), long before its safety
 net."""
 MARGIN_SECONDS = 60
-"""The margin the run's share keeps below what the other automatic work of its event leaves of the budget."""
+"""The margin below the budget above which the job `check` warns: it warns when the whole event passes 540 s."""
 PARTS = {"platform": "platform tests", "web": "web checks and release build"}
 """The parts of platform-pr-check, each a job on a runner of its own, by ID and name; no name is a required check's or
 starts with `check`, `static` or a required name and ` / ` (ADR-2111 point 6, the hub's `check_matches`)."""
 FINAL = "check"
 """The job after the parts: the required check, green only when every part is green."""
-BUDGET_STEP = "The running time of this run against its share of the CI budget"
-"""The step of the job `check` that sums the running time of the jobs of its run and warns above the run's share."""
+BUDGET_STEP = "The running time of this event against the CI budget"
+"""The step of the job `check` that sums the running time of the whole event and warns when it nears the budget."""
 
 ESTIMATE = "estimate"
 """A figure no run has measured yet, each with its basis in `ESTIMATES`; the first run after the merge measures it and
@@ -70,10 +72,58 @@ them, each with the run that measured it. The launcher check counted with the sm
 runs with 0 s, so the estimate erred on the long side. The setup is the smaller figure of the two jobs of run
 51644832146 (4 s start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip, 1 s Node). The runs of the part itself
 (`MEASURED`) replaced it, and stayed below it."""
-ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
-    (event, (CHECK, "web")): PUSH_ESTIMATE for event in ("develop", "staging", "main")
+STATIC_ESTIMATE = 5
+"""The job `static` of platform-static on a push since ADR-2775: its head check and one shell step, no checkout and no
+setup. The dispatched runs of a pull request measured 2 s (`COLD_UPDATE`); no push has run since ADR-2775."""
+SETUP_SAVED = 31
+"""The setup the static checks no longer make on a runner of their own since ADR-2775, as run 51644832146 measured it
+for a job of platform-pr-check: 4 s job start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip."""
+SAVES_ESTIMATE = 20
+"""The saves of the Python environment and of mypy's cache in the part `platform` (ADR-2775) where a push run writes
+them, which no push run has measured yet: a push writes mypy's cache on every head."""
+PLATFORM_BASIS: dict[str, tuple[tuple[int, str], tuple[int, str]]] = {
+    "develop": ((265, "51646842928"), (109, "51639683775")),
+    "staging": ((250, "51611509571"), (109, "51639683775")),
+    "main": ((151, "51613397607"), (109, "51639683775")),
 }
-"""Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate."""
+"""Per push event the longest measured part `platform` and the longest measured job `static` before ADR-2775, each with
+its run: the part `platform` runs the static checks since then, with one setup."""
+COLD_LIMIT = 480
+"""The part `platform` with the static checks stays under this even cold and even counted without the setup it saves:
+far below its safety net of 600 s."""
+
+
+def platform_estimate(event: str) -> int:
+    """The part `platform` with the static checks of a cold push run: both measurements, less the setup the static
+    checks no longer make, plus the saves of the caches."""
+    (part, _run), (static, _static_run) = PLATFORM_BASIS[event]
+    return part + static - SETUP_SAVED + SAVES_ESTIMATE
+
+
+WEB_UPDATE = (194, "51677963302")
+"""The longest measured part `web` of a pull request update before ADR-2775 (`MEASURED`), which installed neither
+`login` nor the cached environment."""
+COLD_UPDATE: dict[tuple[str, str], tuple[int, str]] = {
+    (CHECK, "platform"): (308, "51930691708"),
+    (CHECK, "web"): (166, "51930691708"),
+    (STATIC, "static"): (2, "51930693701"),
+}
+"""The jobs of a pull request update that ADR-2775 changed, cold: the longer of the two dispatches of the hub on its
+branch with no cache from before, each with its run. Run 51930691708 at 7e93b781 measured the part `platform` at 308 s
+and the part `web` at 166 s, and its run of platform-static 51930693701 the job `static` at 2 s; run 51934542603 at
+1cab3c27 measured 278 s and 152 s, and its run of platform-static 51934544641 2 s. The part `platform` of 51930691708
+ended red at its last step, `scripts/due_tests.py check` (a stale row), after every test had run, so it saved no cache
+and the run at 1cab3c27 was cold too. `INVENTORY` keeps the longest measurement of every job: its cold runs since
+ADR-2775 took at most 166 s, so the part `web` keeps its longest run before it, 194 s (`WEB_UPDATE`)."""
+ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
+    **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in PLATFORM_BASIS},
+    **{(event, (CHECK, "platform")): platform_estimate(event) for event in PLATFORM_BASIS},
+    **{(event, (STATIC, "static")): STATIC_ESTIMATE for event in PLATFORM_BASIS},
+}
+"""Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. Only the pushes to
+develop, staging and main keep estimates: no push has run since ADR-2775, and the first push run of each measures and
+replaces them. The pull request update is measured cold (`COLD_UPDATE`); its warm figure comes from the run of the next
+head of the branch of ADR-2775 (CONTRIBUTING.md, "Default CI budget")."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
@@ -81,24 +131,25 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "pull_request": {
         (CANCEL, "cancel"): (0, SKIPPED),
         (REVIEW, "dispatch"): (13, "51537943037"),
-        # with the step scripts/due_tests.py check of develop; the larger of the runs 51677963302 (273 s) and
-        # 51679698191 (225 s) of the dispatched pr-check
-        (CHECK, "platform"): (273, "51677963302"),
-        # the part itself, which runs the web checks and the release build on one runner: the larger of the runs
-        # 51677963302 (194 s) and 51679698191 (192 s); it replaced the estimate of 202 s (`WEB_ESTIMATE`)
-        (CHECK, "web"): (194, "51677963302"),
-        # the larger of the runs 51677963302 (9 s) and 51679698191 (8 s)
+        # with the step scripts/due_tests.py check of develop and, since ADR-2775, the static checks: the longer of the
+        # cold runs 51930691708 (308 s) and 51934542603 (278 s) (`COLD_UPDATE`)
+        (CHECK, "platform"): COLD_UPDATE[(CHECK, "platform")],
+        # the part itself, which runs the web checks and the release build on one runner: the longest of the runs
+        # 51677963302 (194 s) and 51679698191 (192 s) before ADR-2775 and the cold runs 51930691708 (166 s) and
+        # 51934542603 (152 s) since, with the extra `login` and the cached environment
+        (CHECK, "web"): WEB_UPDATE,
+        # the longest of the runs 51677963302 (9 s), 51679698191 (8 s), 51934542603 (6 s) and 51930691708 (4 s)
         (CHECK, "check"): (9, "51677963302"),
-        # the larger of the dispatched static runs 51677967827 (111 s) and 51679701323 (86 s)
-        (STATIC, "static"): (111, "51677967827"),
+        # its head check and one shell step since ADR-2775: the runs 51930693701 and 51934544641 (2 s each)
+        (STATIC, "static"): COLD_UPDATE[(STATIC, "static")],
     },
     # the one job `check` of a push before the split did exactly the work of the part `platform`, with the step
-    # scripts/due_tests.py check
+    # scripts/due_tests.py check; the static checks since ADR-2775 (`PLATFORM_BASIS`)
     "develop": {
-        (CHECK, "platform"): (265, "51646842928"),
+        (CHECK, "platform"): (platform_estimate("develop"), ESTIMATE),
         (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
         (CHECK, "check"): (4, "51629369440"),
-        (STATIC, "static"): (109, "51639683775"),
+        (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
         (OPEN, "create-release-pr"): (10, "51635180184"),
         # the release pull request into staging that the push updates
         (SOURCE, "source"): (29, "51637569614"),
@@ -106,10 +157,10 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     # staging and main hold the step scripts/due_tests.py check only after the next release: a push run there measures
     # it then and replaces its figure
     "staging": {
-        (CHECK, "platform"): (250, "51611509571"),
+        (CHECK, "platform"): (platform_estimate("staging"), ESTIMATE),
         (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
         (CHECK, "check"): (4, "51629369440"),
-        (STATIC, "static"): (109, "51639683775"),
+        (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
         (OPEN, "create-release-pr"): (10, "51635180184"),
         # the release pull request into main that the push updates
         (SOURCE, "source"): (29, "51637569614"),
@@ -117,10 +168,10 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (GATE, "gate"): (32, "51623419108"),
     },
     "main": {
-        (CHECK, "platform"): (151, "51613397607"),
+        (CHECK, "platform"): (platform_estimate("main"), ESTIMATE),
         (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
         (CHECK, "check"): (4, "51629369440"),
-        (STATIC, "static"): (109, "51639683775"),
+        (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
     },
 }
 """Every automatic job of every event with its longest measured running time in seconds and the run that measured it
@@ -128,27 +179,32 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 600, "develop": 432, "staging": 449, "main": 279}
-"""The sum of each event, as the pull request text and CONTRIBUTING.md name it."""
+SUMS = {"pull_request": 526, "develop": 426, "staging": 443, "main": 273}
+"""The sum of each event, as the pull request text and CONTRIBUTING.md name it, each of a cold run: measured for a pull
+request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
 DISPATCHED = (CHECK, STATIC)
 """The workflows the gate `ci-after-review-1.yml` dispatches after the Review 1 comment of a head (ADR-1921)."""
 
 MEASURED: dict[str, tuple[tuple[str, int, str], ...]] = {
     "platform": (
+        ("platform tests", 308, "51930691708"),
+        ("platform tests", 278, "51934542603"),
         ("platform tests", 273, "51677963302"),
         ("platform tests", 225, "51679698191"),
         ("platform tests", 252, "51644832146"),
         ("platform tests", 172, "51618189195"),
     ),
     "web": (
+        ("web checks and release build", 166, "51930691708"),
+        ("web checks and release build", 152, "51934542603"),
         ("web checks and release build", 194, "51677963302"),
         ("web checks and release build", 192, "51679698191"),
     ),
 }
 """The longest running times of the parts measured on runners of their own, each with its run: the platform tests took
-273 s, the part `web` 194 s. They show how far each part stays below its warning and its safety net; the budget is the
-sum per event of `INVENTORY`."""
+308 s with the static checks since ADR-2775 (273 s before), the part `web` 194 s before ADR-2775 and 166 s since. They
+show how far each part stays below its warning and its safety net; the budget is the sum per event of `INVENTORY`."""
 
 
 @pytest.fixture(scope="module")
@@ -202,8 +258,9 @@ def test_the_parts_run_on_runners_of_their_own_and_the_last_job_decides(files: d
 
 
 def test_each_part_says_its_time_and_warns_over_seven_minutes(files: dict[str, Any]) -> None:
-    """Each part notes its start right after the checkout and says its time last; over `WARN_SECONDS` it warns. The
-    part `web` runs both steps only where the run needs its work (its deciding step `need`)."""
+    """Each part notes its start right after the checkout and says its time last, in the part `platform` right before
+    the status of its static checks (ADR-2775); over `WARN_SECONDS` it warns. The part `web` runs both steps only where
+    the run needs its work (its deciding step `need`)."""
     for job_name, name in PARTS.items():
         steps = files[CHECK]["jobs"][job_name]["steps"]
         start = {"name": "The start of this part", "run": 'echo "PART_START=$(date -u +%s)" >> "$GITHUB_ENV"'}
@@ -211,6 +268,9 @@ def test_each_part_says_its_time_and_warns_over_seven_minutes(files: dict[str, A
         assert {**start, **decided} in steps, job_name
         before = steps[steps.index({**start, **decided}) - 1]
         assert str(before.get("uses") or "").startswith("actions/checkout@"), job_name
+        if (CHECK, job_name) in dispatch_status.LIGHT_CONTEXTS:
+            assert steps[-1] == dispatch_status.light_final(CHECK, job_name)
+            steps = steps[:-1]
         last = steps[-1]
         assert last["name"] == "The time of this part"
         assert last["env"] == {"PART": name}
@@ -242,10 +302,13 @@ def test_every_event_stays_within_the_budget() -> None:
 
 
 def test_the_budget_test_sees_an_event_over_the_budget() -> None:
-    """Mutation: one more minute of the platform tests of a pull request update crosses the budget."""
+    """Mutation: the platform tests of a pull request update longer by the room the event leaves and one second cross
+    the budget."""
     jobs = dict(INVENTORY["pull_request"])
     seconds, run = jobs[(CHECK, "platform")]
-    jobs[(CHECK, "platform")] = (seconds + 60, run)
+    room = BUDGET_SECONDS - SUMS["pull_request"]
+    assert room == 74
+    jobs[(CHECK, "platform")] = (seconds + room + 1, run)
     assert sum(value for value, _run in jobs.values()) > BUDGET_SECONDS
 
 
@@ -280,9 +343,51 @@ def test_the_part_web_is_measured_and_its_former_estimate_erred_long() -> None:
     assert -taken[0] == min(took for _piece, took, _run in MEASURED_LAUNCHER)
     estimate = sum(seconds for _what, seconds, _run in WEB_ESTIMATE)
     longest = max(MEASURED["web"], key=lambda piece: piece[1])
-    assert INVENTORY["pull_request"][(CHECK, "web")] == (longest[1], longest[2]) == (194, "51677963302")
+    assert (longest[1], longest[2]) == WEB_UPDATE == (194, "51677963302")
     assert longest[1] <= estimate == 202
-    assert ("pull_request", (CHECK, "web")) not in ESTIMATES
+    # since ADR-2775 the part installs `login` as well and restores the cached environment; its cold runs since then
+    # stayed below the longest run before it, which stays its figure: a longer measurement replaces a figure, a shorter
+    # one never lowers it
+    assert COLD_UPDATE[(CHECK, "web")] == (166, "51930691708")
+    since = [took for _piece, took, run in MEASURED["web"] if run in ("51930691708", "51934542603")]
+    assert max(since) == 166 < WEB_UPDATE[0]
+    assert INVENTORY["pull_request"][(CHECK, "web")] == WEB_UPDATE
+
+
+def test_the_cold_update_is_measured_with_the_longest_run_of_each_job() -> None:
+    """ADR-2775: the cold dispatches of its branch measured the jobs it changed; each figure is the longest of them,
+    with its run, and the part `platform` with the static checks stays under `COLD_LIMIT` and its warning of 7
+    minutes, so far under its safety net of 10 minutes."""
+    assert COLD_UPDATE == {
+        (CHECK, "platform"): (308, "51930691708"),
+        (CHECK, "web"): (166, "51930691708"),
+        (STATIC, "static"): (2, "51930693701"),
+    }
+    for key in ((CHECK, "platform"), (STATIC, "static")):
+        assert INVENTORY["pull_request"][key] == COLD_UPDATE[key], key
+    assert COLD_UPDATE[(CHECK, "platform")] == max(
+        ((took, run) for _piece, took, run in MEASURED["platform"]), key=lambda measured: measured[0]
+    )
+    assert COLD_UPDATE[(CHECK, "platform")][0] <= COLD_LIMIT
+    assert COLD_UPDATE[(CHECK, "platform")][0] < WARN_SECONDS
+    assert not [key for event, key in ESTIMATES if event == "pull_request"]
+
+
+@pytest.mark.parametrize("event", sorted(PLATFORM_BASIS))
+def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net_even_cold(event: str) -> None:
+    """ADR-2775: on a push the part `platform` runs the static checks with its one setup. Even counted as both measured
+    jobs with their own setups and the saves of a cold run, without the setup it saves, it stays under `COLD_LIMIT` and
+    its warning of 7 minutes, so far under its safety net of 10 minutes; its figure is that sum less the saved setup,
+    an estimate until a push run measures it."""
+    (part, run), (static, static_run) = PLATFORM_BASIS[event]
+    assert run.isdigit()
+    assert static_run.isdigit()
+    upper = part + static + SAVES_ESTIMATE
+    assert upper <= COLD_LIMIT
+    assert upper < WARN_SECONDS
+    assert INVENTORY[event][(CHECK, "platform")] == (upper - SETUP_SAVED, ESTIMATE)
+    assert INVENTORY[event][(STATIC, "static")] == (STATIC_ESTIMATE, ESTIMATE)
+    assert set(PLATFORM_BASIS) == set(PUSHES)
 
 
 MEASURED_LAUNCHER = (("launcher check", 120, "51547383463"), ("launcher check", 88, "51592347768"))
@@ -374,11 +479,24 @@ def test_the_skipped_runs_take_no_runner(files: dict[str, Any]) -> None:
             assert ci_workflows.is_canceller(files[name], files), (event, name)
 
 
-def share(events: tuple[str, ...]) -> int:
-    """The run's share of the budget: 600 s less the longest measured other automatic work of these events and the
-    margin, rounded down to a whole minute."""
-    other = max(sum(s for (name, _job), (s, _run) in INVENTORY[event].items() if name != CHECK) for event in events)
-    return (BUDGET_SECONDS - other - MARGIN_SECONDS) // 60 * 60
+LIMIT_SECONDS = BUDGET_SECONDS - MARGIN_SECONDS
+"""The job `check` warns when the whole event passes 540 s (ADR-2775)."""
+
+
+def other_work(events: tuple[str, ...]) -> int:
+    """The longest measured automatic work of these events outside the two light workflows: the gate's dispatch of a
+    pull request update, the release pull request, the release source check and the release gate of a push."""
+    return max(
+        sum(s for (name, _job), (s, _run) in INVENTORY[event].items() if name not in (CHECK, STATIC))
+        for event in events
+    )
+
+
+def static_work(events: tuple[str, ...]) -> int:
+    """The figure of platform-static of these events, which the step counts where it cannot read the run of its head:
+    its one job, which ends within seconds since ADR-2775 (measured for a pull request update, an estimate for a push
+    until a push run measures it)."""
+    return max(INVENTORY[event][(STATIC, "static")][0] for event in events)
 
 
 def budget_step(files: dict[str, Any]) -> dict[str, Any]:
@@ -387,14 +505,31 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
     return dict(step)
 
 
-def test_the_share_of_the_run_follows_from_the_inventory(files: dict[str, Any]) -> None:
-    """360 s for a dispatch and the merge queue (600 - 13 - 111 - 60 = 416, rounded down to a whole minute; 420 s
-    before `static` was measured at 111 s in run 51677967827), 360 s for a push (600 - 109 - 10 - 29 - 32 - 60 on
-    staging); a new measurement moves them."""
-    dispatch, push = share(("pull_request",)), share(PUSHES)
-    assert (dispatch, push) == (360, 360)
+def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[str, Any]) -> None:
+    """The limit is 600 s less the margin; the other work is 13 s for a dispatch and the merge queue (the gate's
+    dispatch) and 71 s for a push (10 + 29 + 32 on staging); static counts its figure where its run cannot be read, 2 s
+    measured for a dispatch and the merge queue and its estimate of 5 s for a push. A new measurement moves them, each
+    event kind on its own line."""
+    dispatch = (other_work(("pull_request",)), static_work(("pull_request",)))
+    push = (other_work(PUSHES), static_work(PUSHES))
+    assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 2), (71, 5))
     step = budget_step(files)
-    assert step["run"].startswith(f'share={dispatch}\nif [ "$EVENT" = push ]; then share={push}; fi\n')
+    assert step["run"].startswith(
+        f"limit={LIMIT_SECONDS}\nother={dispatch[0]}\nstatic={dispatch[1]}\n"
+        f'if [ "$EVENT" = push ]; then other={push[0]}; static={push[1]}; fi\n'
+    )
+
+
+def test_the_measured_cold_update_stays_within_the_limit() -> None:
+    """The jobs of this workflow took 476 s in the longest measured update before ADR-2775, over the former share of
+    360 s, so that warning fired on every run whatever the rest of the event took. With the static checks in the part
+    `platform` they take at most 511 s of an update by the longest measurement of each job (308 + 194 + 9), the whole
+    event 526 s, within the limit of 540 s, so the warning does not fire for it."""
+    own = sum(INVENTORY["pull_request"][(CHECK, job)][0] for job in (*PARTS, FINAL))
+    assert own == 511
+    total = own + static_work(("pull_request",)) + other_work(("pull_request",))
+    assert total == SUMS["pull_request"] == 526
+    assert total <= LIMIT_SECONDS < BUDGET_SECONDS
 
 
 def test_the_budget_step_reads_through_env_and_never_fails_the_job(files: dict[str, Any]) -> None:
@@ -412,7 +547,29 @@ def test_the_budget_step_reads_through_env_and_never_fails_the_job(files: dict[s
     assert files[CHECK]["jobs"][FINAL]["permissions"]["actions"] == "read"
 
 
-def _run_budget_step(files: dict[str, Any], tmp_path: Path, event: str, gh: str) -> subprocess.CompletedProcess[str]:
+FAKE_GH = """#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$*" in
+  *"/actions/runs/1/attempts/1/jobs"*) echo "$OWN" ;;
+  *"/actions/workflows/platform-static.yml/runs?head_sha=0123abc&event="*) echo "$RUN" ;;
+  *"/actions/runs/77/jobs"*) echo "$STATIC" ;;
+  *) exit 1 ;;
+esac
+"""
+"""The API as the step reads it: this run's jobs, the newest run of platform-static for the head and event, and that
+run's jobs. An empty value stands for an answer without a number."""
+
+
+def _run_budget_step(
+    files: dict[str, Any],
+    tmp_path: Path,
+    event: str,
+    own: str,
+    *,
+    run: str = "77",
+    static: str = "100",
+    gh: str = FAKE_GH,
+) -> subprocess.CompletedProcess[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gh").write_text(gh, encoding="utf-8")
@@ -423,33 +580,73 @@ def _run_budget_step(files: dict[str, Any], tmp_path: Path, event: str, gh: str)
         "GITHUB_REPOSITORY": "example/repository",
         "GITHUB_RUN_ID": "1",
         "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_SHA": "0123abc",
+        "CALLS": str(tmp_path / "calls"),
+        "OWN": own,
+        "RUN": run,
+        "STATIC": static,
     }
     script = str(budget_step(files)["run"])
     return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, check=False)
 
 
 @pytest.mark.parametrize(
-    ("event", "took", "warns"),
+    ("event", "own", "static", "total", "warns"),
     [
-        ("workflow_dispatch", "360", False),
-        ("workflow_dispatch", "361", True),
-        ("merge_group", "361", True),
-        ("push", "360", False),
-        ("push", "361", True),
+        # 13 s of other work for a dispatch and the merge queue, 71 s for a push; static read from its run
+        ("workflow_dispatch", "427", "100", 540, False),
+        ("workflow_dispatch", "428", "100", 541, True),
+        ("merge_group", "428", "100", 541, True),
+        ("push", "369", "100", 540, False),
+        ("push", "370", "100", 541, True),
+        # the longest measurement of each job of an update, 511 s of this run, 2 s of static and 13 s of the gate: 526 s
+        ("workflow_dispatch", "511", "2", 526, False),
     ],
 )
-def test_the_budget_step_warns_above_the_share(
-    files: dict[str, Any], tmp_path: Path, event: str, took: str, warns: bool
+def test_the_budget_step_warns_when_the_event_passes_the_limit(
+    files: dict[str, Any], tmp_path: Path, *, event: str, own: str, static: str, total: int, warns: bool
 ) -> None:
-    result = _run_budget_step(files, tmp_path, event, f"#!/bin/sh\necho {took}\n")
+    result = _run_budget_step(files, tmp_path, event, own, static=static)
     assert result.returncode == 0, result.stderr
-    assert f"ran {took} s together" in result.stdout
+    assert f"this run {own} s, platform-static {static} s (its run 77)" in result.stdout
+    assert f": {total} s of the 600 s of the event" in result.stdout
     assert ("::warning title=CI budget::" in result.stdout) is warns
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    assert f"/actions/workflows/platform-static.yml/runs?head_sha=0123abc&event={event}&per_page=1" in calls
 
 
-@pytest.mark.parametrize("gh", ["#!/bin/sh\nexit 1\n", "#!/bin/sh\necho 1.5\n", "#!/bin/sh\necho\n"])
-def test_a_failed_read_leaves_the_comparison_out(files: dict[str, Any], tmp_path: Path, gh: str) -> None:
-    result = _run_budget_step(files, tmp_path, "push", gh)
+@pytest.mark.parametrize(
+    ("event", "run", "static", "figure"),
+    [
+        ("workflow_dispatch", "", "100", 2),
+        ("workflow_dispatch", "77", "", 2),
+        ("workflow_dispatch", "77", "1.5", 2),
+        ("merge_group", "", "100", 2),
+        ("push", "x", "100", 5),
+    ],
+)
+def test_an_unread_static_run_counts_with_its_figure(
+    files: dict[str, Any], tmp_path: Path, *, event: str, run: str, static: str, figure: int
+) -> None:
+    result = _run_budget_step(files, tmp_path, event, "300", run=run, static=static)
+    assert result.returncode == 0, result.stderr
+    assert f"platform-static {figure} s (its figure of the inventory; its run of this head could not be read)" in (
+        result.stdout
+    )
+    other = 71 if event == "push" else 13
+    assert f": {300 + figure + other} s of the 600 s of the event" in result.stdout
+
+
+@pytest.mark.parametrize("own", ["", "1.5"])
+def test_a_failed_read_of_this_run_leaves_the_comparison_out(files: dict[str, Any], tmp_path: Path, own: str) -> None:
+    result = _run_budget_step(files, tmp_path, "push", own)
+    assert result.returncode == 0, result.stderr
+    assert "could not be read" in result.stdout
+    assert "::warning" not in result.stdout
+
+
+def test_a_failing_api_leaves_the_comparison_out(files: dict[str, Any], tmp_path: Path) -> None:
+    result = _run_budget_step(files, tmp_path, "workflow_dispatch", "300", gh="#!/bin/sh\nexit 1\n")
     assert result.returncode == 0, result.stderr
     assert "could not be read" in result.stdout
     assert "::warning" not in result.stdout
@@ -457,9 +654,12 @@ def test_a_failed_read_leaves_the_comparison_out(files: dict[str, Any], tmp_path
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq for the filter of the step")
 def test_the_filter_sums_the_running_time_of_the_jobs_that_ran(files: dict[str, Any], tmp_path: Path) -> None:
-    """Finished jobs count from start to end, the running job until now, a skipped one not at all."""
-    match = re.search(r"--jq '(.+?)' 2> /dev/null", str(budget_step(files)["run"]), re.S)
+    """Finished jobs count from start to end, the running job until now, a skipped one not at all; the same filter
+    sums this run's jobs and those of the run of platform-static."""
+    run = str(budget_step(files)["run"])
+    match = re.search(r"\n *filter='(.+?)'\n", run, re.S)
     assert match
+    assert run.count('--jq "$filter"') == 2
     jobs = {
         "jobs": [
             {"started_at": "1970-01-01T00:01:40Z", "completed_at": "1970-01-01T00:04:32Z", "conclusion": "success"},
@@ -478,22 +678,31 @@ def test_the_filter_sums_the_running_time_of_the_jobs_that_ran(files: dict[str, 
     assert result.stdout.strip() == str(172 + 169 + 10)
 
 
-def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
-    """The push run of `static` runs the Python checks alone, with no condition by branch: no `npm ci`, no web or E2E
-    static check, no web consistency or UI test (ADR-1998; an ordered run of the heavy suites runs them, ADR-2559)."""
-    steps = files[STATIC]["jobs"]["static"]["steps"]
-    # the last step posts a dispatched run's result as its commit status and checks nothing (ADR-2111)
-    assert steps[-1] == dispatch_status.light_final(STATIC, "static")
-    last = steps[-2]
-    assert last == {"name": "Static checks for this branch", "run": STATIC_RUN}
-    commands = "\n".join(str(step.get("run") or "") for step in steps)
-    for moved in ("npm", "light_consistency", "platform-static-web", "platform-static-e2e", "GITHUB_REF"):
+def test_the_automatic_static_checks_are_light_only(files: dict[str, Any]) -> None:
+    """The static checks run the Python checks alone, on every event, with no condition by branch: no `npm ci`, no web
+    or E2E static check (ADR-1998; an ordered run of the heavy suites runs them, ADR-2559). Since ADR-2775 they are a
+    step of the part `platform` of platform-pr-check, which runs on every event platform-static runs for, and the job
+    `static` runs its head check and one shell step."""
+    steps = files[CHECK]["jobs"]["platform"]["steps"]
+    checks = steps[_index(steps, id="static")]
+    assert checks == {"name": "Static checks for this branch", "id": "static", "run": STATIC_RUN}
+    # the last step posts the result of the static checks of a dispatched run as their commit status (ADR-2111)
+    assert steps[-1] == dispatch_status.light_final(CHECK, "platform")
+    # the key step reads the ref for the scope of the caches alone (ADR-2775); no check depends on the branch
+    commands = "\n".join(str(step.get("run") or "") for step in steps if step.get("id") != KEY_ID)
+    for moved in ("npm", "platform-static-web", "platform-static-e2e", "GITHUB_REF"):
         assert moved not in commands, moved
     assert not any("setup-node" in str(step.get("uses") or "") for step in steps)
+    assert files[CHECK]["jobs"]["platform"]["if"] == files[STATIC]["jobs"]["static"]["if"]
+    static = _steps(files, STATIC, "static")
+    assert len(static) == 2
+    assert set(static[1]) == {"name", "run"}
+    assert static[1]["run"].startswith("echo ")
 
 
 STATIC_RUN = "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint"
-"""The only work of `static` on every event (ADR-1998): Python lint, format, migrations, Markdown and types."""
+"""The static checks on every event (ADR-1998): Python lint, format, migrations, Markdown and types; since ADR-2775 in
+the part `platform` of platform-pr-check."""
 
 
 def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
@@ -556,3 +765,249 @@ def test_direct_merge_protection_has_no_queue_or_base_update(base: str, checks: 
     assert params["required_status_checks"] == [{"context": name, "integration_id": 15368} for name in checks]
     for name in checks:
         assert name not in PARTS.values()
+
+
+# --- the caches of the light jobs (ADR-2775) --------------------------------------------------------------------------
+
+CACHE_RESTORE = "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+CACHE_SAVE = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+"""The two halves of actions/cache v6.1.0, the commit the heavy workflows pin for `actions/cache`; neither has a `pre`
+or `post` hook, so nothing saves at the end of a job by itself."""
+KEY_ID = "cachekey"
+KEY_STEP = "The keys of the caches of this job"
+USE_STEP = "The Python environment of the cache when it fits this Python, else a new one"
+VENV = "~/light-venv"
+MYPY = ".mypy_cache"
+NEED = "steps.need.outputs.needed == 'yes'"
+CACHED_JOBS: dict[tuple[str, str], tuple[str, tuple[str, ...]]] = {
+    (CHECK, "platform"): ("platform+platform-test+login", ("venv", "mypy")),
+    (CHECK, "web"): ("platform+platform-test+login", ()),
+}
+"""Each light job that installs the Python environment, with the extras its install command names and the caches it
+restores and saves: the part `platform`, which runs the static checks since ADR-2775, both; the part `web` installs
+what the part `platform` installs and only reads its environment. The job `check` installs nothing, and the job
+`static` of platform-static runs no check any more."""
+SAVE_IF = (
+    "steps.{cache}.outputs.cache-hit != 'true' && (steps.cachekey.outputs.save == 'always' || "
+    "(steps.cachekey.outputs.save == 'new' && steps.{cache}.outputs.cache-matched-key == ''))"
+)
+"""A push saves when its exact key missed; a dispatch only when it restored nothing at all, so a pull request's run
+that restored develop's cache uploads no copy of it, and the first run of a branch without any cache saves one under
+its own ref (the warm measurement before a merge, ADR-2775); the merge queue never saves (`save=no`)."""
+LAST_CHECK = {
+    (CHECK, "platform"): "The fast consistency tests of the platform",
+}
+"""The step after which a job that saves a cache has run all its checks."""
+
+
+def _steps(files: dict[str, Any], name: str, job: str) -> list[dict[str, Any]]:
+    return list(files[name]["jobs"][job]["steps"])
+
+
+def _index(steps: list[dict[str, Any]], **match: Any) -> int:
+    [found] = [i for i, step in enumerate(steps) if all(step.get(key) == value for key, value in match.items())]
+    return found
+
+
+def _uses(steps: list[dict[str, Any]], prefix: str) -> int:
+    [found] = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith(prefix)]
+    return found
+
+
+def test_every_light_job_that_installs_python_uses_the_cache_as_pinned(files: dict[str, Any]) -> None:
+    """The key step, the restores, the step that uses the environment only when it fits, the unchanged install command
+    and, after every check, the saves, in this order; the part `web` restores the environment of the part `platform`
+    and saves nothing."""
+    texts: dict[str, set[str]] = {"key": set(), "use": set()}
+    for (name, job), (extras, saved) in CACHED_JOBS.items():
+        steps = _steps(files, name, job)
+        decided = {"if": NEED} if job == "web" else {}
+        checkout = _uses(steps, "actions/checkout@")
+        python = _uses(steps, "actions/setup-python@")
+        key = _index(steps, id=KEY_ID)
+        assert steps[key] == {
+            "name": KEY_STEP,
+            **decided,
+            "id": KEY_ID,
+            "env": {
+                "EVENT": "${{ github.event_name }}",
+                "EXTRAS": extras,
+                "DEPS": "${{ hashFiles('pyproject.toml') }}",
+            },
+            "run": steps[key]["run"],
+        }
+        texts["key"].add(steps[key]["run"])
+        restores = {step["id"]: i for i, step in enumerate(steps) if step.get("uses") == CACHE_RESTORE}
+        assert set(restores) == ({"venv", "mypy"} if job == "platform" else {"venv"}), (name, job)
+        for cache, index in restores.items():
+            assert steps[index] == {
+                "uses": CACHE_RESTORE,
+                **decided,
+                "id": cache,
+                "with": {
+                    "path": VENV if cache == "venv" else MYPY,
+                    "key": "${{ steps.cachekey.outputs." + cache + "_key }}",
+                    "restore-keys": "${{ steps.cachekey.outputs." + cache + "_restore }}",
+                },
+            }
+        use = _index(steps, name=USE_STEP)
+        assert set(steps[use]) == {"name", "run", *decided}
+        texts["use"].add(steps[use]["run"])
+        install = _index(steps, run=f'python3 -m pip install -q -e ".[{extras.replace("+", ",")}]"')
+        assert checkout < python < key < min(restores.values()) <= max(restores.values()) < use < install, (name, job)
+        saves = [i for i, step in enumerate(steps) if step.get("uses") == CACHE_SAVE]
+        assert [steps[i] for i in saves] == [
+            {
+                "uses": CACHE_SAVE,
+                "if": SAVE_IF.format(cache=cache),
+                "with": {
+                    "path": VENV if cache == "venv" else MYPY,
+                    "key": "${{ steps.cachekey.outputs." + cache + "_key }}",
+                },
+            }
+            for cache in saved
+        ]
+        # a save follows the step that runs the checks and has no status function, so only a run whose checks all
+        # passed writes a cache
+        if saved:
+            last_check = _index(steps, name=LAST_CHECK[(name, job)])
+            assert all(i > last_check for i in saves), (name, job)
+    # one text of each step for every job, so the rule cannot differ between them
+    assert len(texts["key"]) == 1
+    assert len(texts["use"]) == 1
+    for name, job in ((CHECK, FINAL), (STATIC, "static")):
+        assert not any(step.get("uses") in (CACHE_RESTORE, CACHE_SAVE) for step in _steps(files, name, job))
+
+
+def _outputs(path: Path) -> dict[str, str]:
+    """The step outputs as GitHub reads `$GITHUB_OUTPUT`: `name=value` or a block `name<<DELIMITER` ... `DELIMITER`."""
+    found: dict[str, str] = {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    while lines:
+        line = lines.pop(0)
+        if "<<" in line:
+            name, _sign, delimiter = line.partition("<<")
+            end = lines.index(delimiter)
+            found[name], lines = "\n".join(lines[:end]), lines[end + 1 :]
+        else:
+            name, _sign, value = line.partition("=")
+            found[name] = value
+    return found
+
+
+def _keys(files: dict[str, Any], tmp_path: Path, event: str, ref: str, deps: str = "d1") -> dict[str, str]:
+    step = files[CHECK]["jobs"]["platform"]["steps"][_index(_steps(files, CHECK, "platform"), id=KEY_ID)]
+    output = tmp_path / f"output-{len(list(tmp_path.iterdir()))}"
+    output.write_text("", encoding="utf-8")
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "EVENT": event,
+        "EXTRAS": "x",
+        "DEPS": deps,
+        "GITHUB_REF": ref,
+        "GITHUB_SHA": "abc123",
+        "GITHUB_OUTPUT": str(output),
+        "RUNNER_OS": "Linux",
+        "RUNNER_ARCH": "X64",
+        "ImageOS": "ubuntu24",
+        "pythonLocation": "/opt/hostedtoolcache/Python/3.12.9/x64",
+    }
+    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
+    return _outputs(output)
+
+
+LONG_LIVED = ("refs/heads/develop", "refs/heads/staging", "refs/heads/main")
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "save", "reads"),
+    [
+        ("push", "refs/heads/develop", "always", ()),
+        ("push", "refs/heads/staging", "always", ()),
+        ("push", "refs/heads/main", "always", ()),
+        ("workflow_dispatch", "refs/heads/develop", "new", ()),
+        ("workflow_dispatch", "refs/heads/staging", "new", ()),
+        # a pull request's branch reads its own caches, then develop's; it saves under its own ref alone, and only
+        # when it restored nothing
+        ("workflow_dispatch", "refs/heads/feature", "new", ("refs/heads/develop",)),
+        # bash compares with case: a branch `Develop` is a feature branch like any other
+        ("workflow_dispatch", "refs/heads/Develop", "new", ("refs/heads/develop",)),
+        ("workflow_dispatch", "refs/heads/develop-next", "new", ("refs/heads/develop",)),
+        # the merge queue reads develop's caches and saves nothing
+        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", "no", ("refs/heads/develop",)),
+    ],
+)
+def test_a_run_reads_its_own_ref_and_develop_and_saves_under_its_own_ref(
+    files: dict[str, Any], tmp_path: Path, *, event: str, ref: str, save: str, reads: tuple[str, ...]
+) -> None:
+    """The scope rule of ADR-2775 in the keys themselves, on top of GitHub's scope of a cache by the ref that wrote
+    it: develop, staging and main read only keys their own ref wrote, so no key a pull request's branch wrote can
+    reach them; the environment's keys are exact (this week's), mypy's are prefixes, since mypy checks its cache."""
+    keys = _keys(files, tmp_path, event, ref)
+    assert keys["save"] == save
+    week = keys["venv_key"].rpartition("~")[2]
+    base = "Linux-X64-ubuntu24-_opt_hostedtoolcache_Python_3.12.9_x64-d1"
+    assert keys["venv_key"] == f"light-venv-x-{base}-{ref}~{week}"
+    assert keys["venv_restore"] == "\n".join(f"light-venv-x-{base}-{other}~{week}" for other in reads)
+    assert keys["mypy_key"] == f"light-mypy-{base}-{ref}~abc123"
+    assert keys["mypy_restore"].split("\n") == [f"light-mypy-{base}-{other}~" for other in (ref, *reads)]
+    if ref in LONG_LIVED:
+        named = "\n".join(value for name, value in keys.items() if name != "save")
+        assert all(other not in named for other in LONG_LIVED if other != ref)
+        assert named.count("refs/heads/") == 3
+    # `~` cannot stand in a ref name, so the prefix of develop matches no key of a branch `develop-next`
+    assert "~" not in ref
+
+
+def test_every_value_that_defines_the_cached_content_moves_its_key(files: dict[str, Any], tmp_path: Path) -> None:
+    """A new pyproject.toml, Python, runner image or week gives a new key of the environment, and a new head a new key
+    of mypy's cache."""
+    first = _keys(files, tmp_path, "push", "refs/heads/develop")
+    other = _keys(files, tmp_path, "push", "refs/heads/develop", deps="d2")
+    assert first["venv_key"] != other["venv_key"]
+    assert first["mypy_key"] != other["mypy_key"]
+    assert "-d1-" in first["venv_key"]
+    assert "-d2-" in other["venv_key"]
+    assert re.fullmatch(r".*~\d{4}-W\d{2}", first["venv_key"])
+
+
+def _use(files: dict[str, Any], tmp_path: Path, venv: str | None) -> tuple[list[str], str, Path]:
+    """Run the step that uses the environment with `venv` as its restored state: None (nothing restored), `fits` or
+    `other` (made by another Python)."""
+    home = tmp_path / "home"
+    location = tmp_path / "python"
+    target = home / "light-venv"
+    if venv is not None:
+        (target / "bin").mkdir(parents=True)
+        (target / "bin" / "python").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (target / "bin" / "python").chmod(0o755)
+        (target / "marker").write_text("", encoding="utf-8")
+        cfg = f"home = {location}/bin\n" if venv == "fits" else "home = /elsewhere/bin\n"
+        (target / "pyvenv.cfg").write_text(cfg + "version = 3.12.9\n", encoding="utf-8")
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    (stubs / "python3").write_text(f'#!/bin/sh\necho "$*" >> {tmp_path}/calls\nmkdir -p "$3"\n', encoding="utf-8")
+    (stubs / "python3").chmod(0o755)
+    github_path = tmp_path / "github-path"
+    step = _steps(files, CHECK, "platform")[_index(_steps(files, CHECK, "platform"), name=USE_STEP)]
+    env = {
+        "PATH": f"{stubs}{os.pathsep}/usr/bin:/bin",
+        "HOME": str(home),
+        "pythonLocation": str(location),
+        "GITHUB_PATH": str(github_path),
+    }
+    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines() if (tmp_path / "calls").exists() else []
+    return calls, github_path.read_text(encoding="utf-8"), target
+
+
+@pytest.mark.parametrize(("venv", "kept"), [(None, False), ("other", False), ("fits", True)])
+def test_a_restored_environment_is_used_only_when_it_fits_this_python(
+    files: dict[str, Any], tmp_path: Path, venv: str | None, kept: bool
+) -> None:
+    """An environment of another Python is removed and made anew, so a wrong cache costs time and never a check; in
+    every case the environment comes first on PATH, and the unchanged install command after it checks what it holds."""
+    calls, path, target = _use(files, tmp_path, venv)
+    assert path == f"{target}/bin\n"
+    assert (target / "marker").exists() is kept
+    assert calls == ([] if kept else [f"-m venv {target}"])
