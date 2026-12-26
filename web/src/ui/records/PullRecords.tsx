@@ -45,6 +45,7 @@ import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
 import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
 import {
+  type PullBranches,
   type PullView,
   readFindings,
   readOutside,
@@ -106,8 +107,17 @@ function useVisible(): boolean {
   return visible;
 }
 
-/** The sections of every organization that links the pull request (module comment). */
-export function PullRecords({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+/** The sections of every organization that links the pull request (module comment); `onBranches` gets the branches of
+ *  the hub's row once it is read, so another part of the page needs no read of its own. */
+export function PullRecords({
+  pull,
+  hits,
+  onBranches,
+}: {
+  readonly pull: PullRef;
+  readonly hits: readonly DeepLinkHit[];
+  readonly onBranches?: (branches: PullBranches) => void;
+}) {
   const { app } = useAppEnv();
   const records = useStore(pullRecordsOn, app.store);
   const todos = useStore(taskTodosOn, app.store);
@@ -133,6 +143,7 @@ export function PullRecords({ pull, hits }: { readonly pull: PullRef; readonly h
           records={records}
           todos={todos}
           several={orgs.length > 1}
+          onBranches={onBranches}
         />
       ))}
     </>
@@ -229,6 +240,7 @@ function OrgRecords({
   records,
   todos,
   several,
+  onBranches,
 }: {
   readonly org: string;
   readonly pull: PullRef;
@@ -236,6 +248,7 @@ function OrgRecords({
   readonly records: boolean;
   readonly todos: boolean;
   readonly several: boolean;
+  readonly onBranches: ((branches: PullBranches) => void) | undefined;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -252,6 +265,10 @@ function OrgRecords({
   );
   const { load, fresh, apply, retry } = usePullRead(org, pull, wgOf, records);
   const view = load.kind === 'ready' ? load.view : null;
+  const branches = view?.branches ?? null;
+  useEffect(() => {
+    if (branches !== null) onBranches?.(branches);
+  }, [branches, onBranches]);
   return (
     <section className={CARD_SECTION} aria-labelledby={heading} data-testid="records.section" data-org={org}>
       <InfoRow
