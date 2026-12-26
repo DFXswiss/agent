@@ -308,10 +308,10 @@ def _enter(meter: Meter, now: datetime = NOW) -> None:
             usagedays.enter(connection, source, now)
 
 
-def _all(meter: Meter, now: datetime = NOW) -> int:
-    """Passes of the job until nothing is left; the number of steps."""
+def _all(meter: Meter, now: datetime = NOW, pause: float = 0) -> int:
+    """Passes of the job until nothing is left, ``pause`` seconds between two steps; the number of steps."""
     steps = 0
-    while found := jobs.sum_usage_days(_context(meter, now), sleep=lambda _seconds: None):
+    while found := jobs.sum_usage_days(_context(meter, now), sleep=lambda _seconds: time.sleep(pause)):
         steps += found
     return steps
 
@@ -540,7 +540,7 @@ def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> No
             _written(_org_reference(connection, use.org, query)),
             _me_reference(connection, use.caller, query, use.listed),
         )
-    [job], failed = _beside(lambda: _all(meter))
+    [job], failed = _beside(lambda: _all(meter, pause=0.03))
     moments = set()
     while job.is_alive():
         with transaction(meter.hub.pool) as connection:
