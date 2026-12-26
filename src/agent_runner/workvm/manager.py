@@ -2728,8 +2728,8 @@ class WorkVms:
 
     async def _clone_and_start(self, probe: WorkVm, phases: dict[str, float] | None = None) -> WorkVm:
         """Clone, start and wait for the VM; the seconds of each phase go into `phases` when given. Returns the VM with
-        the disk its clone really got (`_clone_disk`). A clone whose image was replaced meanwhile is made once more,
-        from the image that is ready now (`_replaced`)."""
+        the disk its clone really got (`_clone_disk`). A base or clone that failed is made once more, from
+        the image that is ready now, when `_replaced` allows it."""
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
         async with self._base_lock(probe.slot):  # no `_end_bases` between the base and its clone
@@ -2754,11 +2754,11 @@ class WorkVms:
 
     async def _replaced(self, lima: Lima, probe: WorkVm, error: LimaError | WorkVmError) -> WorkVm:
         """The VM of the failed clone with the image that is ready now, or `error` again when its image was not
-        replaced. A device keeps one work image (`image.KEEP_READY`), so a build may retire the image of a start at any
-        moment until its clone ended: before its base is looked up (`workvm_image_missing`), while Lima creates the base
-        from the exported disk or, in self mode, while it clones the image instance. What the clone left goes, and the
-        row names the new image. A pool entry fails instead (`POOL_PROBE_ID`, no row yet), and the next refill makes
-        it."""
+        replaced or what the clone left cannot be deleted. A device keeps one work image (`image.KEEP_READY`), so a
+        build may retire the image of a start at any moment until its clone ended: before its base is looked up
+        (`workvm_image_missing`), while Lima creates the base from the exported disk or, in self mode, while it clones
+        the image instance. What the clone left goes, and the row names the new image. A pool entry fails instead
+        (`POOL_PROBE_ID`, no row yet), and the next refill makes it."""
         if probe.id == POOL_PROBE_ID or (isinstance(error, WorkVmError) and error.code != "workvm_image_missing"):
             raise error
         ready = await records.ready_image(self.deps.db)

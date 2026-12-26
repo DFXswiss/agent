@@ -509,7 +509,10 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   After each build only the
   newest `ready` image stays (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
   and the template an earlier version kept beside it and becomes `retired`; one that cannot be removed stays `ready` until the next build.
-  A start whose image is retired before its clone ended is made once more, from the one that is ready now (`WorkVms._replaced`).
+  A start makes its base and clone once more, from the image that is ready now, only when all of this holds (`WorkVms._replaced`): they failed with an error of Lima or because their image is missing, another image is ready, and what the failed clone left could be deleted.
+  Otherwise the start fails with the first error.
+  A clone that succeeds is kept, also when its image was retired meanwhile.
+  A start of the warm pool is not made again: its entry goes, and the next refill makes a new one.
   The
   daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
   that image.
