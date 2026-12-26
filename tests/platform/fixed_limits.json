@@ -2975,6 +2975,9 @@
    "MAX_VISUAL_FILES": "answer",
    "MAX_VISUAL_PER_HEAD": "page"
   },
+  "src/agent_hub/records/notes.py": {
+   "TOTAL_MAX": "answer"
+  },
   "src/agent_hub/records/store.py": {
    "EXIT_MAX": "integer"
   },

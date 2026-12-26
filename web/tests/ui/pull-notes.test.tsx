@@ -279,7 +279,7 @@ describe('the answers and the texts', () => {
     putText(t, 2, 'Another repository', { repo: 'example-org/other' });
     putText(t, 3, 'Another task');
     const rows = [note(t, 1), note(t, 2), note(t, 3, { task_id: id(77) }), note(t, 4)];
-    const found = await readNoteTexts(t, t.org, REPO, rows);
+    const found = await readNoteTexts(t.context, t.org, REPO, rows);
     expect([...found]).toEqual([[id(1), 'Right']]);
   });
 });
