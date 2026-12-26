@@ -66,29 +66,31 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
     Each runs `main` alone, with no `pre` and no `post` hook, so nothing runs before the first step and nothing saves at the end of a job by itself.
 11. The job `check` compares the whole event with the budget: the running time of the jobs of its run so far, the static checks of the part `platform` included, the jobs of the newest run of `platform-static` for the same head and event, read from the API with the job's `actions: read`, and the longest measured other automatic work of the event.
     The other work is 13 s for a dispatch and the merge queue (the gate's dispatch) and 71 s for a push (the release pull request, the release source check and the release gate on `staging`).
-    Where the run of `platform-static` cannot be read, its estimate of 5 s counts.
+    Where the run of `platform-static` cannot be read, its figure counts: 2 s measured for a dispatch and the merge queue, an estimate of 5 s for a push.
     It warns when that total passes 540 s, the budget less a margin of 60 s; it never fails or cancels a job, and a failed read of its own run's jobs leaves the comparison out.
 12. No check is dropped or added, and no limit changes: the `timeout-minutes` of every light job stays 10, a safety net against a hung job.
 
-## Estimates
+## Figures
 
-Every figure of this section is an estimate until the runs below measure it.
-
-- The part `platform` with the static checks, cold: 273 s and 111 s measured, less the setup of 31 s the static checks no longer make, plus 20 s for saving both caches, 373 s.
-  Counted without the saved setup it is at most 404 s, under 480 s and under the warning of 7 minutes, far under its safety net of 600 s.
-- The part `web`, cold: 194 s measured plus 5 s for the extra `login`, 199 s.
-- The job `static`: 5 s.
-- A pull request update, cold: 13 + 373 + 199 + 9 + 5 = 599 s, within the budget and over the warning limit of 540 s.
-- A pull request update, warm: about 500 s, below the warning limit, since the part `platform` saves the saves, most of mypy's work and the creation of the environment, and the part `web` the creation of the environment.
-- A push to `develop` 426 s, to `staging` 443 s and to `main` 273 s, each cold; a push writes mypy's cache of its head on every run.
+- A pull request update, cold, measured on two dispatches of the hub on the branch of this pull request with no cache from before, each job at its longest run.
+  - The part `platform` with the static checks: 308 s (run 51930691708) and 278 s (run 51934542603), under 480 s and under the warning of 7 minutes, far under its safety net of 600 s.
+  - The part `web` with the extra `login`: 166 s (run 51930691708) and 152 s (run 51934542603).
+  - The job `check`: 4 s and 6 s, so its longest run before, 9 s (run 51677963302), stays.
+  - The job `static`: 2 s (runs 51930693701 and 51934544641).
+  - The sum: 13 + 308 + 166 + 9 + 2 = 498 s, within the warning limit of 540 s.
+- The part `platform` of run 51930691708 ended red at its last step, `scripts/due_tests.py check` (a stale row), after every test had run, so it saved no cache and the run 51934542603 was cold too.
+- A pull request update, warm: the run of the next head of the branch measures it, since the dispatch 51934542603 passed and saved the branch's caches.
+- A push to `develop` 426 s, to `staging` 443 s and to `main` 273 s, each an estimate of a cold run, since no push has run yet: 265 s, 250 s and 151 s measured for `platform tests` and 109 s for `static` before this decision, less the setup of 31 s the static checks no longer make, plus 20 s for saving both caches; `static` 5 s.
+  A push writes mypy's cache of its head on every run.
 
 ## Measurement
 
-- The first light run at the head of this pull request is cold: its branch has no cache and `develop` has none yet.
-  It measures what a miss costs, the work of today and the saves.
+- The first light run at a head of this pull request was cold: its branch had no cache and `develop` has none yet.
+  It measured what a miss costs, the work of today and the saves.
 - A dispatch that restored nothing saves under its branch's own ref, which only that branch reads, so the next run on the branch is warm.
   That next run is the run of the next head of the branch; no run is started again for it.
-- The figures go into `tests/platform/test_ci_budget.py`: the cold run replaces the estimates of each job of a pull request update in `INVENTORY`, and the warm run is named with its run beside it.
+- The figures go into `tests/platform/test_ci_budget.py`: the cold runs replaced the estimates of each job of a pull request update in `INVENTORY`, and the warm run is named with its run beside it.
+- The first push runs after the merge measure the figures of a push and replace their estimates.
 - After the merge, a pull request's run reads the caches of `develop`, so a run is cold only after a change of `pyproject.toml`, of the Python or of the runner image, and for the environment once a week.
 
 ## Consequences
@@ -98,9 +100,9 @@ Every figure of this section is an estimate until the runs below measure it.
 - The gate prints for each dispatch of `platform-static` that its file posts no commit status; that line is no status and no annotation.
 - A warm run installs nothing new and checks only the modules mypy cannot take from its cache; the seconds it saves are measured as above, not assumed.
 - A cold run costs the saves on top of today's work, a few seconds each.
-- The warning of `check` fires only when the whole event nears the budget, which the cold update does; it does not fire for an event that stays within 540 s.
+- The warning of `check` fires only when the whole event nears the budget; it does not fire for an event that stays within 540 s, as the measured cold update does.
 - The caches take room in the repository's cache storage of GitHub, which drops the least recently used caches first; the caches of `develop` are read by every pull request and stay.
-- `tests/platform/test_ci_budget.py` pins the steps of the caches, runs the key step for each event and branch and the step that uses the environment for each restored state, runs the warning with a stub of the API and holds the estimates and their basis.
+- `tests/platform/test_ci_budget.py` pins the steps of the caches, runs the key step for each event and branch and the step that uses the environment for each restored state, runs the warning with a stub of the API and holds the measured figures with their runs and the estimates of a push with their basis.
   `tests/platform/test_ci_start_rule.py` pins the actions of each light job, and `tests/platform/test_dispatch_status.py` and `tests/platform/dispatch_status.py` pin the status steps of the part `platform` and that `platform-static` posts none.
 
 ## Alternatives

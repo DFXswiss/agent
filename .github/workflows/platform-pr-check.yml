@@ -929,9 +929,10 @@ jobs:
       # ADR-2775), plus the longest measured other automatic work of the event (`other`: the gate's dispatch for a
       # dispatch and the merge queue, the release pull request, the release source check and the release gate for a
       # push). Where the run of platform-static cannot be read, its figure of tests/platform/test_ci_budget.py counts
-      # (`static`, an estimate until it is measured). It warns when that total passes `limit`, 600 s less a margin of
-      # 60 s. tests/platform/test_ci_budget.py derives `other` and `static` from its figures, each event kind on its own
-      # line. The step never fails the job, and a failed read of this run's jobs only leaves the comparison out.
+      # (`static`, measured for a dispatch, an estimate for a push until it is measured). It warns when that total passes
+      # `limit`, 600 s less a margin of 60 s. tests/platform/test_ci_budget.py derives `other` and `static` from its
+      # figures, each event kind on its own line. The step never fails the job, and a failed read of this run's jobs
+      # only leaves the comparison out.
       - name: The running time of this event against the CI budget
         env:
           GH_TOKEN: ${{ github.token }}
@@ -939,7 +940,7 @@ jobs:
         run: |
           limit=540
           other=13
-          static=5
+          static=2
           if [ "$EVENT" = push ]; then other=71; static=5; fi
           api="repos/$GITHUB_REPOSITORY"
           now=$(date -u +%s)

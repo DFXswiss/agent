@@ -73,48 +73,57 @@ runs with 0 s, so the estimate erred on the long side. The setup is the smaller 
 51644832146 (4 s start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip, 1 s Node). The runs of the part itself
 (`MEASURED`) replaced it, and stayed below it."""
 STATIC_ESTIMATE = 5
-"""The job `static` of platform-static since ADR-2775: its head check and one shell step, no checkout and no setup."""
+"""The job `static` of platform-static on a push since ADR-2775: its head check and one shell step, no checkout and no
+setup. The dispatched runs of a pull request measured 2 s (`COLD_UPDATE`); no push has run since ADR-2775."""
 SETUP_SAVED = 31
 """The setup the static checks no longer make on a runner of their own since ADR-2775, as run 51644832146 measured it
 for a job of platform-pr-check: 4 s job start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip."""
 SAVES_ESTIMATE = 20
-"""The saves of the Python environment and of mypy's cache in the part `platform` (ADR-2775) where its run writes
-them, which no run has measured yet: a push writes mypy's cache on every head, a dispatch both caches when it restored
-nothing."""
-LOGIN_ESTIMATE = 5
-"""The extra `login` the part `web` installs since ADR-2775, so both parts share one environment, cold: Playwright for
-Python from the pip cache of setup-python."""
+"""The saves of the Python environment and of mypy's cache in the part `platform` (ADR-2775) where a push run writes
+them, which no push run has measured yet: a push writes mypy's cache on every head."""
 PLATFORM_BASIS: dict[str, tuple[tuple[int, str], tuple[int, str]]] = {
-    "pull_request": ((273, "51677963302"), (111, "51677967827")),
     "develop": ((265, "51646842928"), (109, "51639683775")),
     "staging": ((250, "51611509571"), (109, "51639683775")),
     "main": ((151, "51613397607"), (109, "51639683775")),
 }
-"""Per event the longest measured part `platform` and the longest measured job `static` before ADR-2775, each with its
-run: the part `platform` runs the static checks since then, with one setup."""
+"""Per push event the longest measured part `platform` and the longest measured job `static` before ADR-2775, each with
+its run: the part `platform` runs the static checks since then, with one setup."""
 COLD_LIMIT = 480
 """The part `platform` with the static checks stays under this even cold and even counted without the setup it saves:
 far below its safety net of 600 s."""
 
 
 def platform_estimate(event: str) -> int:
-    """The part `platform` with the static checks of a cold run: both measurements, less the setup the static checks no
-    longer make, plus the saves of the caches."""
+    """The part `platform` with the static checks of a cold push run: both measurements, less the setup the static
+    checks no longer make, plus the saves of the caches."""
     (part, _run), (static, _static_run) = PLATFORM_BASIS[event]
     return part + static - SETUP_SAVED + SAVES_ESTIMATE
 
 
 WEB_UPDATE = (194, "51677963302")
-"""The longest measured part `web` of a pull request update (`MEASURED`), before it installed `login`."""
+"""The longest measured part `web` of a pull request update before ADR-2775 (`MEASURED`), which installed neither
+`login` nor the cached environment."""
+COLD_UPDATE: dict[tuple[str, str], tuple[int, str]] = {
+    (CHECK, "platform"): (308, "51930691708"),
+    (CHECK, "web"): (166, "51930691708"),
+    (STATIC, "static"): (2, "51930693701"),
+}
+"""The jobs of a pull request update that ADR-2775 changed, cold: the longer of the two dispatches of the hub on its
+branch with no cache from before, each with its run. Run 51930691708 at 7e93b781 measured the part `platform` at 308 s
+and the part `web` at 166 s, and its run of platform-static 51930693701 the job `static` at 2 s; run 51934542603 at
+1cab3c27 measured 278 s and 152 s, and its run of platform-static 51934544641 2 s. The part `platform` of 51930691708
+ended red at its last step, `scripts/due_tests.py check` (a stale row), after every test had run, so it saved no cache
+and the run at 1cab3c27 was cold too. The part `web` counts its runs since ADR-2775 alone: the runs before it measured
+a part without `login` and without the cached environment (`WEB_UPDATE`)."""
 ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
-    **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in ("develop", "staging", "main")},
-    ("pull_request", (CHECK, "web")): WEB_UPDATE[0] + LOGIN_ESTIMATE,
+    **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in PLATFORM_BASIS},
     **{(event, (CHECK, "platform")): platform_estimate(event) for event in PLATFORM_BASIS},
     **{(event, (STATIC, "static")): STATIC_ESTIMATE for event in PLATFORM_BASIS},
 }
-"""Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. The first runs after
-ADR-2775 measure the figures of the parts and of `static`, cold on the first dispatch of a branch and warm on the next
-head (CONTRIBUTING.md, "Default CI budget"), and replace them."""
+"""Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. Only the pushes to
+develop, staging and main keep estimates: no push has run since ADR-2775, and the first push run of each measures and
+replaces them. The pull request update is measured cold (`COLD_UPDATE`); its warm figure comes from the run of the next
+head of the branch of ADR-2775 (CONTRIBUTING.md, "Default CI budget")."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
@@ -122,18 +131,16 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "pull_request": {
         (CANCEL, "cancel"): (0, SKIPPED),
         (REVIEW, "dispatch"): (13, "51537943037"),
-        # with the step scripts/due_tests.py check of develop and, since ADR-2775, the static checks: the larger of the
-        # runs 51677963302 (273 s) and 51679698191 (225 s) of the dispatched pr-check and the larger of the dispatched
-        # static runs 51677967827 (111 s) and 51679701323 (86 s), with one setup (`platform_estimate`)
-        (CHECK, "platform"): (platform_estimate("pull_request"), ESTIMATE),
-        # the part itself, which runs the web checks and the release build on one runner: the larger of the runs
-        # 51677963302 (194 s) and 51679698191 (192 s), which replaced the estimate of 202 s (`WEB_ESTIMATE`), and the
-        # extra `login` since ADR-2775 (`LOGIN_ESTIMATE`)
-        (CHECK, "web"): (WEB_UPDATE[0] + LOGIN_ESTIMATE, ESTIMATE),
-        # the larger of the runs 51677963302 (9 s) and 51679698191 (8 s)
+        # with the step scripts/due_tests.py check of develop and, since ADR-2775, the static checks: the longer of the
+        # cold runs 51930691708 (308 s) and 51934542603 (278 s) (`COLD_UPDATE`)
+        (CHECK, "platform"): COLD_UPDATE[(CHECK, "platform")],
+        # the part itself, which runs the web checks and the release build on one runner, with the extra `login` and
+        # the cached environment since ADR-2775: the longer of the cold runs 51930691708 (166 s) and 51934542603 (152 s)
+        (CHECK, "web"): COLD_UPDATE[(CHECK, "web")],
+        # the longest of the runs 51677963302 (9 s), 51679698191 (8 s), 51934542603 (6 s) and 51930691708 (4 s)
         (CHECK, "check"): (9, "51677963302"),
-        # its head check and one shell step since ADR-2775
-        (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
+        # its head check and one shell step since ADR-2775: the runs 51930693701 and 51934544641 (2 s each)
+        (STATIC, "static"): COLD_UPDATE[(STATIC, "static")],
         # the Review 1 comment and the dispatched runs start it; its condition skips it
         (GATE, "gate"): (0, SKIPPED),
     },
@@ -177,28 +184,32 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 599, "develop": 426, "staging": 443, "main": 273}
-"""The sum of each event, as the pull request text and CONTRIBUTING.md name it: estimates of a cold run since
-ADR-2775 until the first runs measure them."""
+SUMS = {"pull_request": 498, "develop": 426, "staging": 443, "main": 273}
+"""The sum of each event, as the pull request text and CONTRIBUTING.md name it, each of a cold run: measured for a pull
+request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
 DISPATCHED = (CHECK, STATIC)
 """The workflows the gate `ci-after-review-1.yml` dispatches after the Review 1 comment of a head (ADR-1921)."""
 
 MEASURED: dict[str, tuple[tuple[str, int, str], ...]] = {
     "platform": (
+        ("platform tests", 308, "51930691708"),
+        ("platform tests", 278, "51934542603"),
         ("platform tests", 273, "51677963302"),
         ("platform tests", 225, "51679698191"),
         ("platform tests", 252, "51644832146"),
         ("platform tests", 172, "51618189195"),
     ),
     "web": (
+        ("web checks and release build", 166, "51930691708"),
+        ("web checks and release build", 152, "51934542603"),
         ("web checks and release build", 194, "51677963302"),
         ("web checks and release build", 192, "51679698191"),
     ),
 }
 """The longest running times of the parts measured on runners of their own, each with its run: the platform tests took
-273 s, the part `web` 194 s. They show how far each part stays below its warning and its safety net; the budget is the
-sum per event of `INVENTORY`."""
+308 s with the static checks since ADR-2775 (273 s before), the part `web` 194 s before ADR-2775 and 166 s since. They
+show how far each part stays below its warning and its safety net; the budget is the sum per event of `INVENTORY`."""
 
 
 @pytest.fixture(scope="module")
@@ -296,10 +307,13 @@ def test_every_event_stays_within_the_budget() -> None:
 
 
 def test_the_budget_test_sees_an_event_over_the_budget() -> None:
-    """Mutation: one more minute of the platform tests of a pull request update crosses the budget."""
+    """Mutation: the platform tests of a pull request update longer by the room the event leaves and one second cross
+    the budget."""
     jobs = dict(INVENTORY["pull_request"])
     seconds, run = jobs[(CHECK, "platform")]
-    jobs[(CHECK, "platform")] = (seconds + 60, run)
+    room = BUDGET_SECONDS - SUMS["pull_request"]
+    assert room == 102
+    jobs[(CHECK, "platform")] = (seconds + room + 1, run)
     assert sum(value for value, _run in jobs.values()) > BUDGET_SECONDS
 
 
@@ -336,16 +350,38 @@ def test_the_part_web_is_measured_and_its_former_estimate_erred_long() -> None:
     longest = max(MEASURED["web"], key=lambda piece: piece[1])
     assert (longest[1], longest[2]) == WEB_UPDATE == (194, "51677963302")
     assert longest[1] <= estimate == 202
-    # since ADR-2775 the part installs `login` as well, so it shares the environment of the part `platform`: its
-    # measurement plus that estimate, until a run measures it
-    assert INVENTORY["pull_request"][(CHECK, "web")] == (WEB_UPDATE[0] + LOGIN_ESTIMATE, ESTIMATE)
+    # since ADR-2775 the part installs `login` as well and restores the cached environment: its cold runs since then
+    # are its figure, and the runs before measured another part
+    assert INVENTORY["pull_request"][(CHECK, "web")] == COLD_UPDATE[(CHECK, "web")] == (166, "51930691708")
+    since = [took for _piece, took, run in MEASURED["web"] if run in ("51930691708", "51934542603")]
+    assert max(since) == 166
+
+
+def test_the_cold_update_is_measured_with_the_longest_run_of_each_job() -> None:
+    """ADR-2775: the cold dispatches of its branch measured the jobs it changed; each figure is the longest of them,
+    with its run, and the part `platform` with the static checks stays under `COLD_LIMIT` and its warning of 7
+    minutes, so far under its safety net of 10 minutes."""
+    assert COLD_UPDATE == {
+        (CHECK, "platform"): (308, "51930691708"),
+        (CHECK, "web"): (166, "51930691708"),
+        (STATIC, "static"): (2, "51930693701"),
+    }
+    for key, figure in COLD_UPDATE.items():
+        assert INVENTORY["pull_request"][key] == figure, key
+    assert COLD_UPDATE[(CHECK, "platform")] == max(
+        ((took, run) for _piece, took, run in MEASURED["platform"]), key=lambda measured: measured[0]
+    )
+    assert COLD_UPDATE[(CHECK, "platform")][0] <= COLD_LIMIT
+    assert COLD_UPDATE[(CHECK, "platform")][0] < WARN_SECONDS
+    assert not [key for event, key in ESTIMATES if event == "pull_request"]
 
 
 @pytest.mark.parametrize("event", sorted(PLATFORM_BASIS))
 def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net_even_cold(event: str) -> None:
-    """ADR-2775: the part `platform` runs the static checks with its one setup. Even counted as both measured jobs
-    with their own setups and the saves of a cold run, without the setup it saves, it stays under `COLD_LIMIT` and its
-    warning of 7 minutes, so far under its safety net of 10 minutes; its figure is that sum less the saved setup."""
+    """ADR-2775: on a push the part `platform` runs the static checks with its one setup. Even counted as both measured
+    jobs with their own setups and the saves of a cold run, without the setup it saves, it stays under `COLD_LIMIT` and
+    its warning of 7 minutes, so far under its safety net of 10 minutes; its figure is that sum less the saved setup,
+    an estimate until a push run measures it."""
     (part, run), (static, static_run) = PLATFORM_BASIS[event]
     assert run.isdigit()
     assert static_run.isdigit()
@@ -354,9 +390,7 @@ def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net
     assert upper < WARN_SECONDS
     assert INVENTORY[event][(CHECK, "platform")] == (upper - SETUP_SAVED, ESTIMATE)
     assert INVENTORY[event][(STATIC, "static")] == (STATIC_ESTIMATE, ESTIMATE)
-    # the pull request update: 273 s and 111 s measured, 404 s at most, 373 s estimated
-    if event == "pull_request":
-        assert (part, static, upper, upper - SETUP_SAVED) == (273, 111, 404, 373)
+    assert set(PLATFORM_BASIS) == set(PUSHES)
 
 
 MEASURED_LAUNCHER = (("launcher check", 120, "51547383463"), ("launcher check", 88, "51592347768"))
@@ -471,7 +505,8 @@ def other_work(events: tuple[str, ...]) -> int:
 
 def static_work(events: tuple[str, ...]) -> int:
     """The figure of platform-static of these events, which the step counts where it cannot read the run of its head:
-    its one job, which ends within seconds since ADR-2775 (an estimate until it is measured)."""
+    its one job, which ends within seconds since ADR-2775 (measured for a pull request update, an estimate for a push
+    until a push run measures it)."""
     return max(INVENTORY[event][(STATIC, "static")][0] for event in events)
 
 
@@ -483,11 +518,12 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
 
 def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[str, Any]) -> None:
     """The limit is 600 s less the margin; the other work is 13 s for a dispatch and the merge queue (the gate's
-    dispatch) and 71 s for a push (10 + 29 + 32 on staging); static counts its estimate of 5 s where its run cannot be
-    read. A new measurement moves them, each event kind on its own line."""
+    dispatch) and 71 s for a push (10 + 29 + 32 on staging); static counts its figure where its run cannot be read, 2 s
+    measured for a dispatch and the merge queue and its estimate of 5 s for a push. A new measurement moves them, each
+    event kind on its own line."""
     dispatch = (other_work(("pull_request",)), static_work(("pull_request",)))
     push = (other_work(PUSHES), static_work(PUSHES))
-    assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 5), (71, 5))
+    assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 2), (71, 5))
     step = budget_step(files)
     assert step["run"].startswith(
         f"limit={LIMIT_SECONDS}\nother={dispatch[0]}\nstatic={dispatch[1]}\n"
@@ -495,16 +531,16 @@ def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[st
     )
 
 
-def test_the_cold_update_warns_and_one_within_the_limit_does_not() -> None:
+def test_the_measured_cold_update_stays_within_the_limit() -> None:
     """The jobs of this workflow took 476 s in the longest measured update before ADR-2775, over the former share of
     360 s, so that warning fired on every run whatever the rest of the event took. With the static checks in the part
-    `platform` they take an estimated 581 s of a cold update, the whole event 599 s, over the limit, so it warns; a warm
-    update whose event stays within 540 s, the aim of the caches of ADR-2775, does not."""
+    `platform` they took at most 483 s of a cold update (308 + 166 + 9), the whole event 498 s, within the limit of
+    540 s, so the warning does not fire for it."""
     own = sum(INVENTORY["pull_request"][(CHECK, job)][0] for job in (*PARTS, FINAL))
-    assert own == 581
+    assert own == 483
     total = own + static_work(("pull_request",)) + other_work(("pull_request",))
-    assert total == SUMS["pull_request"] == 599
-    assert LIMIT_SECONDS < total <= BUDGET_SECONDS
+    assert total == SUMS["pull_request"] == 498
+    assert total <= LIMIT_SECONDS < BUDGET_SECONDS
 
 
 def test_the_budget_step_reads_through_env_and_never_fails_the_job(files: dict[str, Any]) -> None:
@@ -574,8 +610,8 @@ def _run_budget_step(
         ("merge_group", "428", "100", 541, True),
         ("push", "369", "100", 540, False),
         ("push", "370", "100", 541, True),
-        # the estimated cold update, 581 s of this run, 5 s of static and 13 s of the gate: 599 s
-        ("workflow_dispatch", "581", "5", 599, True),
+        # the measured cold update, 483 s of this run, 2 s of static and 13 s of the gate: 498 s
+        ("workflow_dispatch", "483", "2", 498, False),
     ],
 )
 def test_the_budget_step_warns_when_the_event_passes_the_limit(
@@ -593,9 +629,10 @@ def test_the_budget_step_warns_when_the_event_passes_the_limit(
 @pytest.mark.parametrize(
     ("event", "run", "static", "figure"),
     [
-        ("workflow_dispatch", "", "100", 5),
-        ("workflow_dispatch", "77", "", 5),
-        ("workflow_dispatch", "77", "1.5", 5),
+        ("workflow_dispatch", "", "100", 2),
+        ("workflow_dispatch", "77", "", 2),
+        ("workflow_dispatch", "77", "1.5", 2),
+        ("merge_group", "", "100", 2),
         ("push", "x", "100", 5),
     ],
 )
