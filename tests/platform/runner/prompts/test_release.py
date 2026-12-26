@@ -24,6 +24,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_runner.contexts import leaving
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.operations import journal as op_journal
 from agent_runner.operations import records as op_records
@@ -322,6 +323,110 @@ def test_a_move_never_costs_files_git_does_not_hold(
             waiting.cancel()
             with contextlib.suppress(asyncio.CancelledError, OperationFailed):
                 await waiting
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_the_checkpoint_is_looked_at_again_under_the_locks(rig: Rig, tmp_path: Path, cut: bool) -> None:
+    """Review 2 of #2948: a turn that ends between the checkpoint and the locks leaves files no checkpoint knows.
+    `kept` is asked once every lock of the decision is held, without a new checkpoint; what it names keeps the session
+    as it was (`busy`), and the gate of a cut opens again."""
+
+    async def body(r: R) -> None:
+        saves, looks = [], []
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            saves.append((session.id, fresh))
+            return None
+
+        async def kept(session: records.LocalSession) -> str | None:
+            looks.append((session.id, r.pk.deliverer.lock(MAIN).locked()))
+            return "checkpoint_due"
+
+        r.releaser.saved, r.releaser.kept = saved, kept
+        prompt = waiting = None
+        if cut:
+            await r.occupy()
+            prompt = await r.turn()
+            waiting = await r.waiting_request()
+        state = (await r.local_session()).state
+        await r.ask(cut=cut, prompt=prompt)
+        await r.releaser.settle()
+        assert (saves, looks) == ([(MAIN, cut)], [(MAIN, True)])
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["checkpoint_due"])
+        assert (await r.local_session()).state == state
+        assert (r.moves.leaving, r.moves.gated) == ({}, set())
+        if waiting is not None:
+            assert not waiting.done()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("worked", ["before", "under_the_locks", "never"])
+def test_a_subagent_that_worked_here_keeps_its_files_and_the_task(rig: Rig, tmp_path: Path, worked: str) -> None:
+    """Review 2 of #2948: the end of the main session ends its subagents, and no checkpoint holds a subagent's files or
+    conversation. One that worked on this device and has not ended keeps the task (`subagent_files`): before any
+    checkpoint is taken, and also when its turn came and went before the locks. One that never worked, or that ended,
+    keeps nothing."""
+
+    async def body(r: R) -> None:
+        saves = []
+
+        async def works() -> None:
+            await r.sql("UPDATE runner.session SET prompt_turn = 1 WHERE id = %s", CHILD)  # `subagents.session_state`
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            saves.append(session.id)
+            if worked == "under_the_locks":
+                await works()
+            return None
+
+        r.releaser.saved = saved
+        await r.child(state="idle")
+        if worked == "before":
+            await works()
+        await r.ask()
+        await r.releaser.settle()
+        assert saves == ([] if worked == "before" else [MAIN])
+        if worked == "never":
+            assert await r.answers() == [(MAIN, RELEASING)]
+            return
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["subagent_files"])
+        assert (await r.local_session()).state == "idle"
+        await r.pk.set_state(CHILD, "stopped")
+        await r.ask(at="2026-12-05T10:05:00.000Z")
+        await r.releaser.settle()
+        assert (await r.answers())[-1] == (MAIN, RELEASING)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_failed_look_at_the_checkpoint_answers_nothing_and_the_next_step_decides_again(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """A checkpoint that cannot even be asked for is no answer: the request stays unanswered with a log line, nothing
+    is held, and the next reconcile step decides it again."""
+
+    async def body(r: R) -> None:
+        fails = [OSError("store")]
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            if fails:
+                raise fails.pop()
+            return None
+
+        r.releaser.saved = saved
+        await r.ask()
+        await r.releaser.settle()
+        assert (await r.answers(), r.releaser.answered, r.releaser.deciding) == ([], set(), {})
+        assert f"runner.prompts release_failed session_id={MAIN} error=OSError" in r.pk.lines
+        assert not r.pk.deliverer.lock(MAIN).locked()
+        await r.ask()
+        await r.releaser.settle()
+        assert await r.answers() == [(MAIN, RELEASING)]
 
     go(rig, tmp_path, body)
 
@@ -2013,6 +2118,25 @@ def test_the_releaser_is_built_once_per_daemon_and_the_step_skips_a_state_withou
         assert built is not None
         assert release.releaser_for(r.env.context) is built
         assert (built.deliverer, built.turns, built.workvms, built.calls) == (r.pk.deliverer, None, r.vms, r.calls)
+        # what a move would lose is asked of the checkpoints, before and under the locks
+        asked: list[tuple[Any, ...]] = []
+
+        async def holds(context: Any, session: Any, *, fresh: bool) -> str:
+            asked.append((context, session, fresh))
+            return "workspace_incomplete"
+
+        async def kept(context: Any, session: Any) -> str:
+            asked.append((context, session))
+            return "checkpoint_due"
+
+        monkeypatch.setattr(leaving, "holds", holds)
+        monkeypatch.setattr(leaving, "kept", kept)
+        local = await r.local_session()
+        assert built.saved is not None
+        assert built.kept is not None
+        assert await built.saved(local, fresh=True) == "workspace_incomplete"
+        assert await built.kept(local) == "checkpoint_due"
+        assert asked == [(r.env.context, local, True), (r.env.context, local)]
         await step.release_step(SimpleNamespace(desired=None, context=r.env.context))  # type: ignore[arg-type]
         await step.release_step(
             SimpleNamespace(desired={"capacity_move": {"api": 1}, "sessions": []}, context=r.env.context)  # type: ignore[arg-type]

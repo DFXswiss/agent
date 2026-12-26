@@ -9,7 +9,10 @@ keeps its state. The mark is **open** until it is cleared: by the device's `busy
 unless a person asked to stop the session). While
 it is open and the device has not answered, the device state lists `release: {reason, within_s, cut,
 prompt_event_id?}` with the session (`listing`). A request starts no cooldown: only a move does (`task.moved_at`,
-written by `carry_over`), never `busy` or a timeout.
+written by `carry_over`), never `busy` or a timeout. A session that answered `busy` between its turns is left alone
+for a while all the same - `BUSY_WAIT` by the job on a short device, `MOVE_COOLDOWN` by the balancing step -, since what
+kept it (files git does not hold, a subagent's files, a terminal) seldom goes within a round and every request holds its
+prompts back and costs the device a checkpoint.
 
 **Held back** (`held`, `moving`): while the mark is open on a session that has not begun to end, and while the session
 is `stopping` with reason `device_short` and no person asked to stop it (`PERSON_STOP_SQL`), the hub routes new prompts
@@ -97,7 +100,11 @@ MOVE_COOLDOWN = prompts.MOVE_COOLDOWN
 `task.moved_at`, written with the audit row `task.moved` (`prompts.moved_row`) at the end of a released session -
 to the device its next session is placed on, or without one to the stored target - or, without both, by the next
 follow-up within this time that places the new main session elsewhere. A request answered `busy` or not answered
-starts no cooldown, and a task that waits for its move after a turn (`move_after_turn`) is asked without it."""
+starts no cooldown (`BUSY_WAIT`; the balancing step alone waits this long after a `busy`, `balance.IDLE_SQL`), and a
+task that waits for its move after a turn (`move_after_turn`) is asked without it."""
+BUSY_WAIT = timedelta(minutes=5)
+"""How long the job leaves a waiting session of a short device alone after it answered `busy` (`rebalance.candidates`):
+a prompt, the end of a turn with `move_after_turn` and a waiting work start ask without it."""
 RETRY_AFTER_SECONDS = 15
 """The `Retry-After` of a refused operation while its task moves (one round of the job)."""
 RECONCILE_HINT = "reconcile"

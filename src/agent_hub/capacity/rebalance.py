@@ -8,7 +8,8 @@
   `INTERVAL_SECONDS` are counted under the audit lock, so the bound holds across hub processes, `requested_lately`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
     `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
-    its device or is busy (`marks.bound_to_device`, `marks.busy`);
+    its device or is busy (`marks.bound_to_device`, `marks.busy`); one that answered `busy` is asked again after
+    `marks.BUSY_WAIT` at the earliest (a task with `move_after_turn` at once);
   - a `working` one whose task has a work start that had waited longer than `room.SLOW_QUEUE_SECONDS` in
     the device's queue when it was sampled (`room.waiting_work`),
     with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
@@ -93,20 +94,23 @@ def cooling(moved_at: datetime | None, now: datetime) -> bool:
     return moved_at is not None and moved_at > now - marks.MOVE_COOLDOWN
 
 
-def candidates(connection: Connection, device_id: str) -> list[tuple[UUID, UUID]]:
+def candidates(connection: Connection, device_id: str, now: datetime) -> list[tuple[UUID, UUID]]:
     """`(task, session)` of the newest main sessions of the open tasks on the device that are between their turns or
     working, without an open mark, in turn: never asked first, then asked longest ago (`release_requested_at`), then
     longest unused. A session that answered `busy` or did not answer keeps its request time, so it goes to the end of
     the order and the round asks the device's other sessions first (no session that keeps answering `busy` takes the
-    round's releases every time)."""
+    round's releases every time). Between its turns a session that answered `busy` within `marks.BUSY_WAIT` is left out,
+    unless its task waits for its move after a turn (`move_after_turn`)."""
     return [
         (UUID(str(row[0])), UUID(str(row[1])))
         for row in connection.execute(
             "SELECT s.task_id, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id = %s"
             f" AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'working') AND t.state <> 'closed' AND {_NEWEST}"
-            f" AND NOT {marks.OPEN_SQL} ORDER BY s.release_requested_at ASC NULLS FIRST,"
+            f" AND NOT {marks.OPEN_SQL} AND NOT (s.state <> 'working' AND t.move_after_turn IS NULL"
+            " AND s.release_outcome IS NOT DISTINCT FROM 'busy' AND s.release_requested_at > %s)"
+            " ORDER BY s.release_requested_at ASC NULLS FIRST,"
             " (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.id",
-            (device_id,),
+            (device_id, now - marks.BUSY_WAIT),
         ).fetchall()
     ]
 
@@ -275,7 +279,7 @@ def run(context: Any) -> int:
     with transaction(context.pool) as connection:
         now = context.clock()
         short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
-        listed = {item.device_id: candidates(connection, item.device_id) for item in short}
+        listed = {item.device_id: candidates(connection, item.device_id, now) for item in short}
     asked = _ask_short(context, steps, short, listed)
     # ADR-1452: then the balancing moves of idle work, after every move for room (`agent_hub.capacity.balance`)
     from agent_hub.capacity import balance  # noqa: PLC0415 - balance builds on this module's locks and checks

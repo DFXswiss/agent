@@ -59,9 +59,9 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T18:17:02Z,547.745,4,pass,
+hub/capacity,2026-12-26T20:15:51Z,157.630,4,pass,
 
-hub/capacity: rebalance and run placement,2026-12-26T16:54:22Z,257.827,4,pass,
+hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
 
 hub/capacity: work start,2026-12-26T18:21:53Z,958.534,4,fail,2027-01-24T00:00:00Z
 
@@ -295,7 +295,7 @@ runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass,
 
-runner/contexts,2026-12-26T18:39:25Z,149.701,4,pass,
+runner/contexts,2026-12-26T20:15:00Z,73.921,4,pass,
 
 runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
 
@@ -337,7 +337,7 @@ runner/operations,2026-12-26T18:37:58Z,272.217,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-26T18:31:57Z,334.057,2,pass,
+runner/prompts,2026-12-26T20:14:05Z,86.957,4,pass,
 
 runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 

@@ -5306,7 +5306,7 @@ covers that.
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
 - Module: `src/agent_runner/contexts/leaving.py`
-  - Items: none - takes the due checkpoint and passes on the hold reasons of `store.checkpoint_holds` before a move
+  - Items: none - takes the due checkpoint, unless it waits for its next try, and passes on the hold reasons of `store.checkpoint_holds` before a move
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/obligations.py`
