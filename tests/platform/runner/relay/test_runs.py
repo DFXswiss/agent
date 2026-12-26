@@ -226,7 +226,7 @@ def test_a_run_gets_one_grant_beside_the_untouched_grant_of_its_session(store_ds
         assert len(made.hub.sessions.posted) == 1
         # the run ended: its token is refused, the session's grant serves on
         await made.relay.run_pass(listing(sessions=(entry(grant=session_grant),)))
-        assert made.relay.book.find(b64u_decode(token_of(item))) == "grant_ended"
+        assert made.relay.book.find(b64u_decode(token_of(item))) == books.GRANT_UNKNOWN
         assert [row[0] for row in await session_grants(store_dsn)] == [session_grant]
         assert made.relay.book.sessions() == [SESSION]
         assert made.placed.meters == {}
@@ -472,7 +472,7 @@ BODY = json.dumps({"model": MODEL, "messages": []}).encode()
 
 def place(rig: Rig, upstream: str | None, found: runs.Meter) -> None:
     key = runs.KEY + PLACEMENT
-    entry_ = served(upstream, seq=None, run=found, run_access=ACCESS)
+    entry_ = served(upstream, grant_id=PLACEMENT, seq=None, run=found, run_access=ACCESS)
     rig.book.replace({grants.digest(TOKEN): (PLACEMENT, key)}, {key: entry_})
 
 

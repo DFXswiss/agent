@@ -717,12 +717,13 @@ _RELAY_HISTORY = (
     "INSERT INTO hub.run_relay_grant (placement_id, grant_id, session_id, executor_id, sealed, created_at)"
     " SELECT id, gen_random_uuid(), session_id, %(executor)s, decode(repeat('ab', 400), 'hex'), created_at"
     " FROM hub.run_placement WHERE id <> ALL(%(open)s::uuid[])",
-    "INSERT INTO hub.session_access (session_id, seq, kind, cause, applied, decided_at)"
-    " SELECT DISTINCT session_id, 1, 'subscription', '{}'::jsonb, true, %(now)s FROM hub.run_placement"
+    "INSERT INTO hub.session_access (session_id, seq, kind, source, cause, applied, decided_at)"
+    " SELECT DISTINCT session_id, 1, 'subscription', 'own', %(cause)s::jsonb, true, %(now)s FROM hub.run_placement"
     " WHERE state = 'running' ON CONFLICT (session_id) DO NOTHING",
-    "INSERT INTO hub.session_access (session_id, seq, kind, cause, applied, decided_at)"
-    " SELECT id, 1, 'subscription', '{}'::jsonb, true, %(now)s FROM unnest(%(mains)s::uuid[]) AS m(id)"
-    " ON CONFLICT (session_id) DO UPDATE SET kind = 'subscription', source = NULL, key = NULL",
+    "INSERT INTO hub.session_access (session_id, seq, kind, source, cause, applied, decided_at)"
+    " SELECT id, 1, 'subscription', 'own', %(cause)s::jsonb, true, %(now)s FROM unnest(%(mains)s::uuid[]) AS m(id)"
+    " ON CONFLICT (session_id) DO UPDATE SET kind = 'subscription', source = 'own', key = NULL,"
+    " cause = EXCLUDED.cause",
     "UPDATE hub.session SET bound_family = 'claude', bound_model_id = NULL, model_access = 'subscription'"
     " WHERE id = ANY(%(mains)s::uuid[]) OR id IN (SELECT session_id FROM hub.run_placement WHERE state = 'running')",
     "ANALYZE hub.run_relay_ask, hub.run_relay_key, hub.run_relay_grant, hub.session_access, hub.run_placement",
@@ -771,6 +772,7 @@ def _model_access(
             "open": waiting,
             "mains": own,
             "now": hub.clock(),
+            "cause": '{"trigger": "start", "reason": null}',
         }
         for statement in _RELAY_HISTORY:
             connection.execute(statement, values)
@@ -860,7 +862,7 @@ def _model_access(
     assert set(answers["run report alive, granted"]) == {"granted"}, answers
     assert set(answers["run grant stored"]) == {"1"}, answers
     assert answers["100 run grants stored"] == ["100", "100"], answers
-    assert set(answers["20 run usage items pushed"]) == {"{'accepted'}"}, answers
+    assert set(answers["20 run usage items pushed"]) == {"{'ok'}"}, answers
     assert set(answers["device state, executor"]) == {"500"}, answers
     # the devices of the later phases are those of the earlier ones: the executor takes no part in them
     desk.offline(central)

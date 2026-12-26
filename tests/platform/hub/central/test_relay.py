@@ -126,7 +126,7 @@ def test_the_executor_gets_the_sessions_and_the_runner_the_grant(desk: Desk, two
     session = session_on(desk, runner)
     executor_ready(desk, executor, runner)
     # no key reported yet: nothing to seal to
-    assert central_state(desk, executor)["relay"] == {"sessions": []}
+    assert central_state(desk, executor)["relay"] == {"sessions": [], "runs": []}
     report_key(desk, runner, session, KEY)
     seen = central_state(desk, executor)
     assert "relay" in seen["functions"]

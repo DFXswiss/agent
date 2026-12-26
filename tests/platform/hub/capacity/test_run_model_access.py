@@ -22,7 +22,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import record_features
 from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_run_placement import CANCEL, REPORT, ROOMY, operation, placed, run
+from tests.platform.hub.capacity.test_run_placement import CANCEL, REPORT, ROOMY, busy, operation, placed, run
 from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.conftest import root_private_key
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -40,6 +40,8 @@ def text(raw: bytes) -> str:
 
 
 KEY, OTHER_KEY = text(bytes(32)), text(bytes([1]) * 32)
+UNCHECKED: Json = {"extensions": {"contract": False}}
+"""A request the contract refuses is sent all the same: the hub refuses it itself."""
 
 
 @pytest.fixture
@@ -70,11 +72,13 @@ def session_with(scene: Moves, kind: str | None = "subscription", *, family: str
     """A working session whose current access is of `kind`, and its `test.run`."""
     _, session = scene.task(state="working")
     scene.desk.execute(
-        "INSERT INTO hub.session_access (session_id, seq, kind, cause, applied, decided_at)"
-        " VALUES (%s, 1, %s, '{}', true, %s) ON CONFLICT (session_id) DO UPDATE SET kind = EXCLUDED.kind,"
-        " source = NULL, key = NULL",
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, cause, applied, decided_at)"
+        " VALUES (%s, 1, %s, %s, %s, true, %s) ON CONFLICT (session_id) DO UPDATE SET kind = EXCLUDED.kind,"
+        " source = EXCLUDED.source, key = NULL, cause = EXCLUDED.cause",
         session,
         kind,
+        None if kind is None else "own",
+        Jsonb({"trigger": "start", "reason": None if kind is not None else "no_access"}),
         scene.now(),
     )
     scene.desk.execute(
@@ -86,9 +90,10 @@ def session_with(scene: Moves, kind: str | None = "subscription", *, family: str
     return session, operation(scene, session)
 
 
-def ask(scene: Moves, session: str, op: str, ticket: int = 1, model: Json | None = ASK) -> Any:
+def ask(scene: Moves, session: str, op: str, ticket: int = 1, model: Json | None = ASK, **options: Any) -> Any:
     body = run(session, op, ticket)
-    return scene.fleet.client(scene.short).post(PATH, json=body if model is None else {**body, "model": model})
+    body = body if model is None else {**body, "model": model}
+    return scene.fleet.client(scene.short).post(PATH, json=body, **options)
 
 
 def target_of(scene: Moves, answer: Json) -> Actor:
@@ -189,7 +194,8 @@ def test_only_the_target_of_the_attempt_names_the_key_and_reads_the_grant(scene:
     # one key per attempt: another one, also from the target, is refused, and only `alive` carries one
     assert report(scene, answer, "alive", run_key=OTHER_KEY).status_code == 409
     assert report(scene, answer, "accepted", run_key=KEY).status_code == 400
-    assert report(scene, answer, "alive", run_key="A" * 42 + "B").status_code == 400  # not canonical
+    body = {"placement_id": answer["placement_id"], "event": "alive", "run_key": "A" * 42 + "B"}  # not canonical
+    assert scene.fleet.client(target_of(scene, answer)).post(REPORT, json=body, **UNCHECKED).status_code == 400
 
 
 def test_a_key_of_a_run_that_asked_for_no_model_access_is_refused(scene: Moves) -> None:
@@ -298,7 +304,7 @@ def test_the_ask_is_bound_to_the_operation(scene: Moves) -> None:
     [
         ("subscription", "claude", "model-unknown", "model-unknown"),
         (None, None, MODEL, "no model access of its own"),
-        ("subscription", "openai", MODEL, "is not one the central model relay serves"),
+        ("subscription", None, MODEL, "is not one the central model relay serves"),
     ],
     ids=["model", "no-access", "family"],
 )
@@ -306,6 +312,13 @@ def test_an_access_that_does_not_cover_the_ask_ends_the_ticket(
     scene: Moves, kind: str | None, family: str | None, model: str, words: str
 ) -> None:
     session, op = session_with(scene, kind, family=family)
+    if kind is not None and family is None:  # the session is pinned to a provider with another wire
+        scene.desk.execute(
+            "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+            " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'model-c', %s)",
+            session,
+            scene.now(),
+        )
     answer = ask(scene, session, op, model={"models": [model], "max_tokens": 5}).json()
     assert (answer["state"], answer["reason"]) == ("impossible", "model"), answer
     assert words in answer["message"]
@@ -328,10 +341,11 @@ def test_a_run_with_model_access_goes_to_platform_devices_only(scene: Moves) -> 
     """The session's device is one; the emptier device of the organization takes the same run without model access."""
     session, op = session_with(scene)
     scene.desk.execute(
-        "UPDATE hub.device SET kind = 'org', owner_org = %s, vm_class = NULL WHERE id = %s",
+        "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s",
         scene.desk.org,
         scene.room.id,
     )
+    busy(scene, scene.short, 3)
     assert ask(scene, session, op).json()["device_id"] == scene.short.id
     assert ask(scene, session, operation(scene, session), ticket=2, model=None).json()["device_id"] == scene.room.id
 
@@ -339,24 +353,22 @@ def test_a_run_with_model_access_goes_to_platform_devices_only(scene: Moves) -> 
 @pytest.mark.parametrize("model", [{"models": [], "max_tokens": 5}, {"models": [MODEL]}, {**ASK, "max_tokens": 0}])
 def test_an_ask_of_another_form_is_invalid(scene: Moves, model: Json) -> None:
     session, op = session_with(scene)
-    assert ask(scene, session, op, model=model).status_code == 400
+    assert ask(scene, session, op, model=model, **UNCHECKED).status_code == 400
 
 
 def test_a_work_start_that_is_no_run_names_no_model(scene: Moves) -> None:
     session, _op = session_with(scene)
     body = {"session_id": session, "ticket": "1" * 16, "cpus": 1, "kind": "work", "action": "poll", "model": ASK}
-    assert scene.fleet.client(scene.short).post(PATH, json=body).status_code == 400
+    assert scene.fleet.client(scene.short).post(PATH, json=body, **UNCHECKED).status_code == 400
 
 
 def test_a_run_whose_session_lost_its_access_is_listed_to_nobody(scene: Moves) -> None:
     """No family can be told any more: no executor could serve it, so its target waits and the run ends with that."""
     central = executor(scene)
-    session, answer = accepted(scene)
+    session, answer = accepted(scene, family=None)
     report(scene, answer, "alive", run_key=KEY)
-    assert len(listed(scene, central)) == 1
-    scene.desk.execute(
-        "UPDATE hub.session SET bound_family = NULL, bound_model_id = NULL, model_access = NULL WHERE id = %s", session
-    )
+    assert [entry["family"] for entry in listed(scene, central)] == ["claude"]  # not bound yet: its access tells it
+    scene.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
     scene.desk.execute(
         "UPDATE hub.session_access SET kind = NULL, source = NULL, key = NULL WHERE session_id = %s", session
     )
@@ -429,7 +441,7 @@ def test_what_a_run_used_is_booked_to_its_session_once(scene: Moves) -> None:
         "SELECT context_used_tokens, last_provider FROM hub.usage_counter WHERE session_id = %s", session
     )
     body = used(answer, scene)
-    assert push(scene, central, 2, body) == ("accepted", None)
+    assert push(scene, central, 2, body) == ("ok", None)
     once = booked(scene, session)
     context = before[0] if before else (None, None)
     assert once == (
@@ -454,7 +466,7 @@ def test_what_a_run_used_is_booked_to_its_session_once(scene: Moves) -> None:
     assert report(scene, answer, "started", token="a" * 32).status_code == 200
     assert report(scene, answer, "ended", outcome="passed").status_code == 200
     own = used(answer, scene, access_origin="own", cost_basis="subscription_equivalent")
-    assert push(scene, central, 3, own) == ("accepted", None)
+    assert push(scene, central, 3, own) == ("ok", None)
     twice = booked(scene, session)
     assert (twice[0][0][:4], twice[1], twice[2:]) == ((4, 2400, 680, 7800), [(MODEL, 4, 7800)], once[2:])
 
