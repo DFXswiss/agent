@@ -1218,6 +1218,9 @@ class Pipeline:
         elif (recorded := record_fields.refusal(op.type, decision)) is not None:
             # the hub's checks H3f, H3g and H3h (pull request records): the record it refused, by its kind's sentence
             text = recorded
+        elif decision.mac_refused is not None:
+            # the hub's step 5c (ADR-1106), named by the hub itself: which of its two refusals `workvm_unavailable`
+            text = failures.MAC_REFUSALS[decision.mac_refused]
         elif decision.review_ended and op.type in failures.REVIEW_TYPES:
             # the hub's check H3b while `records_decide` is on, named by the hub itself: the record replaces the comment
             text = failures.REVIEW_ENDED

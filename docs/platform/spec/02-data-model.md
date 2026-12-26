@@ -2394,8 +2394,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a dedicated Mac booked by a workgroup for at least 24 hours (ADR-1106, hub migration `20261214091252_mac_booking`, `agent_hub.macbooking.store`)
 - Table: `mac_booking_holder`
   - Columns: `id` PK, `booking_id` FK, `seq` int (UNIQUE with `booking_id`; the runner carries out only a higher one), `session_id`, `task_id` uuid, `operation_id` uuid UNIQUE NULL (the `mac.request` that took the Mac), `assigned_by` uuid NULL (the member who gave it; exactly one of the two),
-    `assigned_at`, `unassigned_at` NULL, `reason` CHECK in (`moved`,`released`,`ended`) NULL, `release_operation_id` uuid UNIQUE NULL; at most one open row per booking; writer: select, insert, update (no delete, E-66)
+    `assigned_at`, `unassigned_at` NULL, `reason` CHECK in (`moved`,`released`,`ended`,`session_ended`,`task_closed`,`request_failed`) NULL, `release_operation_id` uuid UNIQUE NULL; at most one open row per booking; writer: select, insert, update (no delete, E-66)
   - Notes: the sessions of the workgroup that held the booked Mac, in order (ADR-1106 §3)
+    The reasons `session_ended`, `task_closed` and `request_failed` exist since `20261225070813_mac_booking_holder_end_reasons`, with the partial indexes `mac_booking_holder_open_session` and `mac_booking_holder_open_task` of the open rows.
 - Table: `quota_snapshot`
   - Columns: (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id`
   - Notes: windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05)
