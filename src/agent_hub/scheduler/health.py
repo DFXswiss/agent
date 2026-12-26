@@ -220,6 +220,21 @@ def avoided(connection: Connection, session_id: UUID | str) -> str | None:
             "refused_for": RUNNER_REFUSED_TIME,
         },
     ).fetchone()
+    return str(row[0]) if row is not None else avoided_child(connection, session_id)
+
+
+AVOIDED_CHILD_SQL = (
+    "SELECT f.device_id::text FROM hub.session s JOIN hub.session f"
+    " ON (f.id = s.retry_of OR f.retry_of = s.retry_of) AND f.id <> s.id AND f.created_at <= s.created_at"
+    " WHERE s.id = %s AND s.retry_of IS NOT NULL AND f.device_id IS NOT NULL ORDER BY f.created_at DESC, f.id DESC LIMIT 1"
+)
+"""The device of the newest earlier child in the chain of the attempt `s` (`agent_hub.sessions.child_retry`)."""
+
+
+def avoided_child(connection: Connection, session_id: UUID | str) -> str | None:
+    """The device a child's attempt avoids: the one that refused the child before it, or never gave it a VM (ADR-2928);
+    None for every other session."""
+    row = connection.execute(AVOIDED_CHILD_SQL, (session_id,)).fetchone()
     return None if row is None else str(row[0])
 
 
