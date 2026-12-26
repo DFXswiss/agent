@@ -4,7 +4,7 @@
   "newest": "Jump to the newest",
   "load-more": "Load more",
   "loading": "Loading…",
-  "failed": "Further entries could not be read",
+  "failed": "The next entries could not be loaded.",
   "retry": "Try again",
   "range": "Showing entries {from}–{to} of {total}",
   "range.loaded": "Showing entries {from}–{to} of {total} loaded",

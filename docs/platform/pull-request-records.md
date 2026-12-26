@@ -312,7 +312,7 @@ This part is built and active without a switch.
 - It is no kind of `hub.pull_record`: a record is never changed, while a note carries its delivery, and a loaded web client refuses an answer with a kind it does not know.
 - The task responsible for the pull request gets the notes of other tasks as a notice of the kind `note` (`agent_hub.notices.note`).
 - A note holds no merge and opens no to-do: only a review record does, and the responsible task judges the note on its merits.
-- The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), the newest ten and a link to the list page of all (`ui/records/PullNotesAll.tsx`), and a session reads them with `pull.note_list`.
+- The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), the newest five and a link to the list page of all (`ui/records/PullNotesAll.tsx`), and a session reads them with `pull.note_list`.
 - A `github.comment` that is a note and nothing else is refused on a pull request of a listed, coordinated core repository (`note_instead`).
   Comments that another part of the platform or a check reads keep their own rules: review comments, local CI reports, visual review comments, release records and the commands of the CI controller.
 - Comments posted before stay on GitHub.
@@ -722,7 +722,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the task and its to-do list, with the to-dos this pull request left marked.
 - Then the checks, and the other records of the head.
 - Then the earlier heads, folded, newest first, a page at a time.
-- Then, in a card of their own, the notes of tasks, newest first, ten at a time.
+- Then, in a card of their own, the newest five notes of tasks and the link to all of them.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 - A pull request open at the activation whose reviews are only comments shows the one sentence of the section "What follows a record instead of a comment" until its reviews are records at its current head.
 - The page compares no comment with a record and shows no agreement.

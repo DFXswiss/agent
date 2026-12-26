@@ -242,6 +242,9 @@
    "MAX_STEP": "time",
    "limit": "page"
   },
+  "src/agent_hub/loki/pending.py": {
+   "MAX_KEPT": "rate"
+  },
   "src/agent_hub/loki/routes.py": {
    "MAX_MESSAGE": "size"
   },

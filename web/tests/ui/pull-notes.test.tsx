@@ -1,6 +1,6 @@
 // The notes of tasks about a pull request on its page in jsdom (ADR-2925, `ui/records/PullNotes.tsx`,
 // `core/records/notes.ts`, `core/records/sealed.ts` `readNoteTexts`) against a scripted hub: the clear facts from the
-// Agent API, the texts from the authors' events, the newest ten and a link to the list page of all, a note without a
+// Agent API, the texts from the authors' events, the newest five and a link to the list page of all, a note without a
 // readable text, no card without a note, a failed read, and a newer note offered without moving the page; and the list
 // page of every note (`ui/records/PullNotesAll.tsx`).
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -18,7 +18,6 @@ import { NOTES_PAGE, PullNotesAllScreen } from '../../src/ui/records/PullNotesAl
 import { AT, eventsRoute, HEAD, NO_EVENTS, NUMBER, putVerified, REPO, SESSION, TASK } from '../core/records/fixtures';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
-import { scrollEnds } from './lists/scroll-ends';
 
 const PULL: PullRef = { repo: REPO, number: NUMBER };
 const PAGE = deepLinkPath(PULL);
@@ -103,14 +102,14 @@ describe('the card', () => {
     expect(document.body.textContent).not.toContain('Another operation');
   });
 
-  it('reads and shows ten and leads to all of them', async () => {
+  it('reads and shows five and leads to all of them', async () => {
     const t = await taskWorld();
-    const newest = Array.from({ length: 10 }, (_, n) => note(t, 40 - n));
+    const newest = Array.from({ length: 5 }, (_, n) => note(t, 40 - n));
     let total: number | null = 1234;
-    t.client.on(ROUTE(t), () => ({ notes: newest, next: newest[9]!.id, total }));
+    t.client.on(ROUTE(t), () => ({ notes: newest, next: newest[4]!.id, total }));
     show(t);
-    expect(await screen.findAllByTestId('notes.note')).toHaveLength(10);
-    expect(t.client.of(ROUTE(t))[0]!.target).toMatch(/\?limit=10$/);
+    expect(await screen.findAllByTestId('notes.note')).toHaveLength(5);
+    expect(t.client.of(ROUTE(t))[0]!.target).toMatch(/\?limit=5$/);
     const link = screen.getByTestId('notes.show-all');
     expect(link).toHaveAttribute('href', `${PAGE}/notes/${t.org}`);
     expect(link).toHaveTextContent('Show all 1,234 notes');
@@ -192,6 +191,9 @@ describe('the list page', () => {
     );
   };
 
+  /** The reader reaches the end of the rows, here with the Tab key (jsdom has no `IntersectionObserver`). */
+  const reachEnd = () => act(() => screen.getByTestId('notes.all.rows.older').focus());
+
   it('lists every note a page at a time, by class, text and order', async () => {
     const t = await taskWorld();
     const newest = Array.from({ length: NOTES_PAGE }, (_, n) => note(t, 40 - n));
@@ -201,12 +203,12 @@ describe('the list page', () => {
         : { notes: newest, next: newest.at(-1)!.id, total: 21 },
     );
     putText(t, 1, 'The oldest finding');
-    const ends = scrollEnds();
     const { router } = open(t, `${PAGE}/notes/${t.org}`);
     await waitFor(() => expect(shown()).toHaveLength(NOTES_PAGE));
     expect(screen.getByTestId('notes.all.title')).toHaveTextContent(`#${NUMBER}`);
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
-    ends.near('notes.all.rows.end');
+    expect(screen.queryByTestId('notes.all.read')).toBeNull();
+    reachEnd();
     await waitFor(() => expect(shown()).toHaveLength(NOTES_PAGE + 1));
     expect(t.client.of(ROUTE(t)).map((call) => call.target.split('?')[1])).toEqual([
       `limit=${NOTES_PAGE}`,
@@ -230,15 +232,35 @@ describe('the list page', () => {
     await waitFor(() => expect(screen.getByTestId('notes.all.empty')).toHaveAttribute('data-status', 'ready'));
   });
 
-  it('reads every page by itself for the oldest first, a search or a class', async () => {
-    const t = await taskWorld();
+  /** Four notes, one a page. */
+  const single = (t: TaskWorld) =>
     t.client.on(ROUTE(t), (_body, target) => {
       const at = Number(/before=.*?0*(\d+)$/.exec(target)?.[1] ?? 5) - 1;
-      return { notes: [note(t, at)], next: at > 1 ? id(at) : null, total: 4 };
+      return {
+        notes: [note(t, at, { class: at === 3 ? 'measurement' : 'hint' })],
+        next: at > 1 ? id(at) : null,
+        total: 4,
+      };
     });
+
+  it('reads every page by itself for the oldest first', async () => {
+    const t = await taskWorld();
+    single(t);
     open(t, `${PAGE}/notes/${t.org}?sort=oldest`);
     await waitFor(() => expect(shown()).toEqual([id(1), id(2), id(3), id(4)]));
     expect(t.client.of(ROUTE(t))).toHaveLength(4);
+    expect(screen.queryByTestId('notes.all.read')).toBeNull();
+  });
+
+  it('goes on below a filter without a match and says how many notes are read', async () => {
+    const t = await taskWorld();
+    single(t);
+    open(t, `${PAGE}/notes/${t.org}?class=measurement`);
+    expect(await screen.findByTestId('notes.all.read')).toHaveTextContent(/^Notes read so far: 1$/);
+    expect(screen.queryAllByTestId('notes.note')).toHaveLength(0);
+    reachEnd();
+    await waitFor(() => expect(shown()).toEqual([id(3)]));
+    expect(screen.getByTestId('notes.all.read')).toHaveAttribute('data-count', '2');
   });
 
   it('keeps the notes read so far when a further page fails, and reads it again', async () => {
@@ -249,16 +271,15 @@ describe('the list page', () => {
       if (broken) throw new HubError('unavailable', 503);
       return { notes: [note(t, 1)], next: null, total: 2 };
     });
-    const ends = scrollEnds();
     open(t, `${PAGE}/notes/${t.org}`);
     await screen.findByTestId('notes.note');
-    ends.near('notes.all.rows.end');
-    expect(await screen.findByTestId('notes.all.rows.failed')).toBeVisible();
+    reachEnd();
+    expect(await screen.findByTestId('notes.all.rows.retry')).toBeVisible();
     expect(shown()).toEqual([id(2)]);
     broken = false;
     fireEvent.click(screen.getByTestId('notes.all.rows.retry'));
     await waitFor(() => expect(shown()).toEqual([id(2), id(1)]));
-    expect(screen.queryByTestId('notes.all.rows.failed')).toBeNull();
+    expect(screen.queryByTestId('notes.all.rows.retry')).toBeNull();
   });
 
   it('says that the notes could not be read, and reads them again', async () => {

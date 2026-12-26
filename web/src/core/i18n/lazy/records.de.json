@@ -72,6 +72,7 @@
   "notes.all.class": "Klasse",
   "notes.all.sort.newest": "Neueste zuerst",
   "notes.all.sort.oldest": "Älteste zuerst",
+  "notes.all.read": "Bisher gelesene Notizen: {count}",
   "notes.all.loading": "Die Notizen werden gelesen…",
   "notes.all.empty": "Zu diesem Pull Request gibt es keine Notiz.",
   "notes.all.invalid": "Das ist keine Adresse der Notizen eines Pull Requests.",

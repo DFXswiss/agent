@@ -3,7 +3,7 @@
 // another task's -, which it writes to the hub instead of a comment on GitHub.
 //
 // Each note shows its class, the head it refers to, its author's task, when it was written and its text; a long text
-// shows its beginning and folds the whole (`NoteFacts.tsx`). The card reads and shows the newest ten (calm pages, C3); with
+// shows its beginning and folds the whole (`NoteFacts.tsx`). The card reads and shows the newest five (calm pages, C2); with
 // more, one link with the hub's total leads to the list page of all (`PullNotesAll.tsx`).
 // The clear facts come from the Agent API (`core/records/notes.ts`), the texts from the events of the authors'
 // workgroups, opened in the browser; a note of a workgroup the reader does not read says that its text cannot be
@@ -22,7 +22,6 @@ import { type NotePage, readNotes } from '../../core/records/notes';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
-import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { useI18n } from '../i18n';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
@@ -30,6 +29,8 @@ import { useAppEnv } from '../shell/context';
 import { NoteFacts, notesPath, useNoteTexts } from './NoteFacts';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
+/** The notes the card reads and shows. */
+export const NOTES_SHOWN = 5;
 /** How often a visible page looks for a newer note. */
 export const NOTES_FRESH_MS = 30_000;
 
@@ -64,7 +65,7 @@ function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull:
   const [code, setCode] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
-  const newest = useCallback(() => readNotes(app.tasks, org, pull, OVERVIEW_LIMIT).catch(orNone), [app, org, pull]);
+  const newest = useCallback(() => readNotes(app.tasks, org, pull, NOTES_SHOWN).catch(orNone), [app, org, pull]);
   useEffect(() => {
     let live = true;
     newest().then(

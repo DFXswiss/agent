@@ -72,6 +72,7 @@
   "notes.all.class": "Class",
   "notes.all.sort.newest": "Newest first",
   "notes.all.sort.oldest": "Oldest first",
+  "notes.all.read": "Notes read so far: {count}",
   "notes.all.loading": "Reading the notes…",
   "notes.all.empty": "There is no note about this pull request.",
   "notes.all.invalid": "This is not the address of the notes of a pull request.",

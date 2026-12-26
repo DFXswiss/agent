@@ -56,6 +56,11 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
   '/github/:owner/:repo/pull/:number/notes/:org':
     'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
+  '/github/:owner':
+    'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
+  '/github/:owner/tests': 'the test runs behind the figures of that page',
+  '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
+  '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -1009,10 +1014,23 @@ const SUB_PAGES: Readonly<
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/cistart/CiStartsAll.tsx',
   },
-  // every note of tasks about that pull request in one organization (ADR-2925): its notes card shows the newest ten
+  // every note of tasks about that pull request in one organization (ADR-2925): its notes card shows the newest five
   '/github/:owner/:repo/pull/:number/notes/:org': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/records/PullNotesAll.tsx',
+  },
+  // the rows behind the figures of a GitHub owner's page (ADR-2895)
+  '/github/:owner/tests': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/endpoints': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/ignored': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {

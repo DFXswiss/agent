@@ -1,16 +1,19 @@
 // The list page of every note of tasks about one pull request in one organization (ADR-2925; `/github/:owner/:repo/pull/
-// :number/notes/:org`), below the notes card of the pull request's page (`PullNotes.tsx`), which shows the newest ten.
+// :number/notes/:org`), below the notes card of the pull request's page (`PullNotes.tsx`), which shows the newest five.
 //
 // - The notes come from the Agent API only (`core/records/notes.ts` `readNotes`), `NOTES_PAGE` a page, newest first; the
 //   list asks for the page before the last note read (`before`) while the hub names one (`next`), by itself while
-//   scrolling; a search, a filter or the other order reads every page, one at a time. The texts are opened in the
-//   browser, page by page. A further page that fails keeps the notes read so far.
+//   scrolling (`byScroll` of the shared list), also below a search or a filter. The hub knows no oldest first, so that
+//   order reads every page, one at a time. While such a view is not read to its end, the page says how many notes it has
+//   read. The texts are opened in the browser, page by page. A further page that fails keeps the notes read so far.
 // - In the shared sub-page shell (`FullListPage`, list `pulls.notes`): search over the text, the class, the head and the
 //   number of the author's task, the filter by class, the orders newest and oldest first, the way back.
 // - An address whose pull request or organization is malformed says that it is none and reads nothing.
 import '../../core/i18n/lazy/records';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { formatNumber } from '../../core/i18n';
+import { SEARCH_KEY, SORT_KEY } from '../../core/calm/query';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath, deepLinkRef } from '../../core/pulls/deeplink';
 import { isUuid, type NoteClass, type PullNote } from '../../core/records/model';
@@ -18,6 +21,7 @@ import { readNotes } from '../../core/records/notes';
 import { requestErrorCode } from '../../core/requests/client';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { useUrlFilters } from '../calm/useQuery';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
@@ -27,6 +31,10 @@ import { NoteFacts, useNoteTexts } from './NoteFacts';
 /** The notes of one page from the hub: each has its own sealed text to read. */
 export const NOTES_PAGE = 20;
 const CLASSES: readonly NoteClass[] = ['merge_blocker', 'task_todo', 'hint', 'measurement'];
+
+const OLDEST = 'oldest';
+/** What the address may choose: the hub knows none of it. */
+const VIEW_KEYS = [SEARCH_KEY, 'class', SORT_KEY];
 
 /** A note with what its row and the search need beside the hub's facts. */
 interface Item {
@@ -87,7 +95,7 @@ export function PullNotesAllScreen() {
 
 function Notes({ pull, org }: { readonly pull: PullRef; readonly org: string }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [read, setRead] = useState<Read>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   /** The page being read, by the note before it: it is asked for once. */
@@ -119,6 +127,13 @@ function Notes({ pull, org }: { readonly pull: PullRef; readonly org: string }) 
     );
   }, [app, org, pull, read]);
 
+  const { values: view, active } = useUrlFilters(VIEW_KEYS);
+  const further = read.kind === 'ready' && read.next !== null;
+  const whole = view[SORT_KEY] === OLDEST && further && read.more === 'idle';
+  useEffect(() => {
+    if (whole) loadMore();
+  }, [whole, loadMore]);
+
   const again = () => {
     setRead({ kind: 'loading' });
     setAttempt((value) => value + 1);
@@ -131,7 +146,7 @@ function Notes({ pull, org }: { readonly pull: PullRef; readonly org: string }) 
   const sorts = useMemo<readonly SortDef<Item>[]>(
     () => [
       { id: 'newest', label: t('records.notes.all.sort.newest'), compare: newest },
-      { id: 'oldest', label: t('records.notes.all.sort.oldest'), compare: (a, b) => newest(b, a) },
+      { id: OLDEST, label: t('records.notes.all.sort.oldest'), compare: (a, b) => newest(b, a) },
     ],
     [t],
   );
@@ -167,11 +182,19 @@ function Notes({ pull, org }: { readonly pull: PullRef; readonly org: string }) 
       matches={matches}
       sorts={sorts}
       ready={read.kind === 'ready'}
-      hasMore={read.kind === 'ready' && read.next !== null}
+      {...(further &&
+        active.length > 0 && {
+          intro: (
+            <p className="text-sm text-gray-600" data-testid="notes.all.read" data-count={notes.length}>
+              {t('records.notes.all.read', { count: formatNumber(notes.length, locale) })}
+            </p>
+          ),
+        })}
+      hasMore={further}
       loading={read.kind === 'ready' && read.more === 'loading'}
       failed={read.kind === 'ready' && read.more === 'failed'}
       onLoadMore={loadMore}
-      scrolls
+      byScroll
       testId="notes.all"
       empty={
         read.kind === 'failed' ? (

@@ -4,7 +4,7 @@
   "newest": "Zum Neuesten springen",
   "load-more": "Mehr laden",
   "loading": "Lädt…",
-  "failed": "Weitere Einträge liessen sich nicht lesen",
+  "failed": "Die nächsten Einträge konnten nicht geladen werden.",
   "retry": "Erneut versuchen",
   "range": "Einträge {from}–{to} von {total} angezeigt",
   "range.loaded": "Einträge {from}–{to} von {total} geladenen angezeigt",
