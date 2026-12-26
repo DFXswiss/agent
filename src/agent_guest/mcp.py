@@ -44,7 +44,8 @@ and the tool waits up to ``QUERY_WAIT_SECONDS`` for the runner's answer (RUN-08)
 Journal (03-api.md §8 "every call is journaled"; the handshake ``initialize``/``tools/list``/``ping`` and
 notifications carry no platform data and are not journaled when they succeed): a forwarded call by its pending
 record (``platform.query``/``operation.request``; the runner writes the read audit ``read.session.<tool>`` when it
-answers), ``get_notifications`` by ``platform.read`` (written by the control process with the take). A request
+answers), ``get_notifications`` and ``read_skill`` by ``platform.read`` (written by the control process with the
+answer). A request
 refused before it is forwarded or answered is journaled as ``platform.refused {code, tool}``: ``parse_error``,
 ``invalid_request``, ``method_not_found``, ``unknown_tool`` or ``params_invalid`` (of ``initialize``/``tools/list``
 with ``tool`` null, of a tool call with the tool's name); ``tool`` names one of the registered tools or is null -
@@ -63,7 +64,8 @@ read of a stretch is journaled (``platform.refused {code:"rate_limited", tool}``
 errors, ``params_invalid``, an oversized body, ``rate_limited``) passes a second bucket of the same size per session:
 the first refusal of a stretch over it is journaled, the rest is not, so the records of one session stay bounded by
 the two rates whatever it sends. A tool's own refusal that names a code
-(``ToolRefused``, e.g. ``get_subagent_result`` asked for the session itself: ``not_found``) is journaled as well
+(``ToolRefused``, e.g. ``get_subagent_result`` asked for the session itself or ``read_skill`` for a skill the set does
+not have: ``not_found``) is journaled as well
 (KOR-10, NB-08).
 """
 

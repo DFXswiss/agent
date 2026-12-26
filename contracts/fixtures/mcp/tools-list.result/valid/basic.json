@@ -57,6 +57,13 @@
       }
     },
     {
+      "name": "read_skill",
+      "description": "read_skill tool.",
+      "inputSchema": {
+        "type": "object"
+      }
+    },
+    {
       "name": "request_operation",
       "description": "request_operation tool.",
       "inputSchema": {
