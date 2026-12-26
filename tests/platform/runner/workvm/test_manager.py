@@ -1048,7 +1048,8 @@ def test_the_base_of_a_retired_image_is_deleted_unless_a_vm_still_names_it(world
                 )
         assert await records.retired_images(vms.deps.db) == [busy, old]
         world.fail = {"delete"}
-        world.instances.update(dict.fromkeys(bases.values(), "Stopped"))  # in the Lima home of every slot
+        world.instances.update(dict.fromkeys(bases.values(), "Stopped"))
+        world.slot_of.update(dict.fromkeys(bases.values(), vm.slot))  # a slot without a VM keeps no base at all
         failed = await vms._delete_orphans("sweep")
         assert bases[old] in world.instances
         world.fail = set()
@@ -2894,7 +2895,7 @@ def test_an_assignment_between_the_two_reads_never_makes_an_orphan(
     async def live(_db: Any, *_states: str) -> list[Any]:
         before = not assigned
         assigned.append(True)
-        return [] if before else [SimpleNamespace(lima_name=name, image="img")]
+        return [] if before else [SimpleNamespace(lima_name=name, slot=0, image="img")]
 
     monkeypatch.setattr(records, "pool", pool)
     monkeypatch.setattr(records, "live", live)

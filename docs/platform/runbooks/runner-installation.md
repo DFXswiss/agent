@@ -44,7 +44,10 @@ them is left on a device.
 **On macOS only a minimal VM launcher** ([KONZEPT E-96](../KONZEPT.md#e-96), [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), 2026-12-22).
 What this runbook installs on macOS - the runner daemon, its PostgreSQL, Python, Node.js, the maintenance daemon, the profiler and their sudo rules - is today's state that ADR-2020 removes, never the target.
 The target installation is the launcher alone, which starts, stops and deletes Lima VMs on the hub's order; the work packages of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, and ML-12 rewrites this runbook for the launcher.
-Install nothing beyond what this runbook already installs, and keep every device as it is until its package.
+Install nothing beyond what this runbook already installs.
+A runner device has one job, to host Lima VMs, and looks the same after every VM (amendment of 2026-12-26): only the packages this job needs are installed, and everything else is uninstalled.
+Until the work packages end, the installed list is Lima and what today's runner itself still needs (Python 3.12, the PostgreSQL version its cluster runs on, the operator's remote access and egress client); every other package, application and service is left over and is removed.
+[device-state.md](device-state.md) shows how to prove that a VM left nothing on a device.
 
 ## 1. Prerequisites
 

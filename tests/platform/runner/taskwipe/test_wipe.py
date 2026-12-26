@@ -163,7 +163,6 @@ async def rig_for(dsn: str, home: Path) -> AsyncIterator[Rig]:
         pool=pool,
         enqueue=enqueue,
         roots=rig.roots,
-        archives=home / "github-archives",
         blobs=home / "contexts" / "blobs",
         purge=purge,
         wall=lambda: clock[0],
@@ -273,10 +272,6 @@ def own_archive(ids: TaskIds) -> str:
 
 def own_blob(ids: TaskIds) -> str:
     return "b" * 38 + ids.suffix
-
-
-def archive_path(home: Path, name: str) -> Path:
-    return home / "github-archives" / f"{name}.tar"
 
 
 def blob_path(home: Path, sha: str) -> Path:
@@ -588,7 +583,7 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " VALUES ('task.meta', %s, %s, %s, 't', 'sig', '{}', %s)",
             (ids.org, ids.task, ids.meta_event, ids.wg),
         ),
-        # the GitHub archives and blobs the task used: its own and the ones every task shares
+        # the GitHub archives (rows of an earlier version) and blobs the task used: its own and the shared ones
         (
             "INSERT INTO runner.github_archive_use (name, task_id) VALUES (%s, %s), (%s, %s)",
             (own_archive(ids), ids.task, SHARED_ARCHIVE, ids.task),
@@ -601,9 +596,9 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
     async with rig.pool.connection() as conn, conn.transaction():
         for query, params in statements:
             await conn.execute(query, params)
-    for path in (archive_path(home, own_archive(ids)), blob_path(home, own_blob(ids))):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"plain tar or sealed blob of the task " + ids.suffix.encode())
+    blob = blob_path(home, own_blob(ids))
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"sealed blob of the task " + ids.suffix.encode())
     # the files: per-operation scratch (nested), the checkpoint cache, a link that must not be followed
     scratch = home / "tmp" / f"op-{ids.op_main}" / "export"
     scratch.mkdir(parents=True)
@@ -642,17 +637,15 @@ def walk(home: Path) -> list[tuple[str, bytes]]:
     return found
 
 
-async def store_both(rig: Rig, closed: TaskIds, kept: TaskIds, home: Path, outside: Path) -> Path:
-    """The artefacts of both tasks, a link out of the home, the shared blob store, a GitHub archive and an event of the
-    closed task held for a newer key epoch; returns the archive."""
+async def store_both(rig: Rig, closed: TaskIds, kept: TaskIds, home: Path, outside: Path) -> None:
+    """The artefacts of both tasks, a link out of the home, the shared blob store and an event of the closed task held
+    for a newer key epoch."""
     await store_task(rig, closed, home)
     await store_task(rig, kept, home)
     (home / "tmp" / f"op-{closed.op_pull}").symlink_to(outside)  # removed, never followed
-    # a blob and a GitHub archive both tasks used: they stay (ADR-776 §4)
+    # a blob both tasks used: it stays (ADR-776 §4)
     blob_path(home, SHARED_BLOB).parent.mkdir(parents=True, exist_ok=True)
     blob_path(home, SHARED_BLOB).write_bytes(b"blob")
-    archive = archive_path(home, SHARED_ARCHIVE)
-    archive.write_bytes(b"plain tar of a commit")
     # an event of the task held for a newer key epoch: it must still reach the hub
     await rig.execute(
         "INSERT INTO runner.outbox_held (scope, scope_id, item_kind, event_id, body_ct, created_at)"
@@ -672,7 +665,6 @@ async def store_both(rig: Rig, closed: TaskIds, kept: TaskIds, home: Path, outsi
     await rig.execute(
         "UPDATE runner.context_session SET restored_object_id = %s WHERE session_id = %s", closed.checkpoint, kept.main
     )
-    return archive
 
 
 def assert_nothing_left(
@@ -700,13 +692,10 @@ def assert_nothing_left(
 
 
 async def assert_caches(rig: Rig, home: Path, closed: TaskIds, kept: TaskIds) -> None:
-    """The archive and the blob only the closed task used went; the shared ones and the open task's stay, with the open
-    task's usage rows only."""
-    assert not archive_path(home, own_archive(closed)).exists()
+    """The blob only the closed task used went; the shared one and the open task's stay, with the open task's usage rows
+    only."""
     assert not blob_path(home, own_blob(closed)).exists()
-    assert archive_path(home, SHARED_ARCHIVE).is_file()
     assert blob_path(home, SHARED_BLOB).is_file()
-    assert archive_path(home, own_archive(kept)).is_file()
     assert blob_path(home, own_blob(kept)).is_file()
     assert await rig.rows("SELECT name, task_id::text FROM runner.github_archive_use ORDER BY name") == [
         (own_archive(kept), kept.task),
@@ -1067,15 +1056,14 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
     (outside / "keep.txt").write_text("not the runner's", encoding="utf-8")
 
     async def body(rig: Rig) -> None:
-        archive = await store_both(rig, closed, kept, home, outside)
+        await store_both(rig, closed, kept, home, outside)
         named = [path for path, _ in walk(home) if any(value in path for value in closed.own)]
         sizes = sum(os.lstat(path).st_size for path in named if not stat.S_ISDIR(os.lstat(path).st_mode))
         entries = len(named)
         assert entries == 9  # two scratch entries (one nested), two cached objects with a chunk each, one link
-        # the archive and the blob only the closed task used go too
-        only_closed = [archive_path(home, own_archive(closed)), blob_path(home, own_blob(closed))]
-        entries += len(only_closed)
-        sizes += sum(path.stat().st_size for path in only_closed)
+        # the blob only the closed task used goes too
+        entries += 1
+        sizes += blob_path(home, own_blob(closed)).stat().st_size
         before = await dump(rig)
 
         # both tasks' sessions ended before the close, so the desired state lists neither: the device learns the
@@ -1093,7 +1081,6 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
 
         after = await dump(rig)
         assert_nothing_left(before, after, closed, kept)
-        assert archive.read_bytes() == b"plain tar of a commit"
         for path, content in walk(home):
             assert not any(value in path for value in closed.own), path
             assert not any(value.encode() in content for value in closed.own), path
@@ -1938,21 +1925,18 @@ def test_a_checkpoint_that_holds_the_blob_store_holds_the_wipe(store_dsn: str, t
         assert blob_path(home, own_blob(ids)).is_file()
         assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
         assert not blob_path(home, own_blob(ids)).exists()
-        assert not archive_path(home, own_archive(ids)).exists()
 
     run(store_dsn, home, body)
 
 
 def test_without_a_blob_store_no_blob_is_removed(store_dsn: str, tmp_path: Path) -> None:
-    """No blob store when the wipe looks: a blob a checkpoint stores meanwhile is never removed; an archive that went
-    before is skipped."""
+    """No blob store when the wipe looks: a blob a checkpoint stores meanwhile is never removed."""
     home = tmp_path / "home"
     ids = TaskIds()
 
     async def body(rig: Rig) -> None:
         await store_task(rig, ids, home)
         shutil.rmtree(home / "contexts" / "blobs")
-        archive_path(home, own_archive(ids)).unlink()  # trimmed before the wipe
         await wiper(rig).note([ids.task], [])
         assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
         assert await rig.rows("SELECT count(*) FROM runner.context_blob_use") == [(0,)]

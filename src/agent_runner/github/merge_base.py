@@ -52,8 +52,8 @@ trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recurs
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
 directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the
-base's tarball and the head's (HOT-52: `archives.plain`, downloaded once per commit and kept, so every merge into the
-same base tip shares one download; each archive at most 512 MiB, read as untrusted through `tarsafe`), **each member
+base's tarball and the head's (`archives.plain`, one request each; each archive at most 512 MiB, read as untrusted
+through `tarsafe`), **each member
 checked against its blob SHA**; the rest is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and
 checked as well (at most `MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once per blob SHA in the scratch
 directory; a content GitHub sent once is never asked again (`quota.ResponseCache`). Files changed
@@ -628,13 +628,9 @@ def _copy(reader: Any, size: int, out: Any, fmt: str = gitobj.SHA1) -> str:
     return str(digest.hexdigest())
 
 
-async def _archive(
-    context: Any, github: GitHubClient, repo: str, sha: str, scratch: Path, *, task_id: str | None = None
-) -> Path:
-    """The plain tar of a commit in the scratch directory (`archives.plain`: downloaded once, HOT-52)."""
-    return (
-        await archives.plain(context, github, repo, sha, snapshot.repository(scratch) / f"{sha}.tar", task_id=task_id)
-    ).path
+async def _archive(github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
+    """The plain tar of a commit in the scratch directory (`archives.plain`)."""
+    return (await archives.plain(github, repo, sha, snapshot.repository(scratch) / f"{sha}.tar")).path
 
 
 async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
@@ -799,30 +795,26 @@ class TooManyBlobs(Exception):
 
 
 async def fill(
-    context: Any,
     github: GitHubClient,
     repo: str,
     commits: tuple[str, ...],
     *,
     wanted: set[str],
     store: Store,
-    task_id: str | None = None,
 ) -> str:
-    """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43, HOT-52); `task_id`
-    the task an archive is taken for (`archives.record_use`).
+    """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43, HOT-52).
 
     The pre-check's export already holds the head's files (the workspace equals the head or a pushed state of it), so
     usually only what the base changed is missing. Up to `BLOB_READS_CHEAP` missing contents are read one by one
     (`GET /git/blobs`, each a request against the account's quota); more than that take the archives of `commits` in
-    order (`archives.plain`: one request, or none when the commit was read before - the tip of the base is shared by
-    every merge into it) until at most that many are missing, then the rest one by one (at most `MAX_BLOB_READS`,
-    else `TooManyBlobs`)."""
+    order (`archives.plain`: one request each) until at most that many are missing, then the rest one by one (at most
+    `MAX_BLOB_READS`, else `TooManyBlobs`)."""
     source = "local"
     for sha in commits:
         if len(wanted - store.known) <= BLOB_READS_CHEAP:
             break
         source = "archive"
-        plain = await _archive(context, github, repo, sha, store.root.parent, task_id=task_id)
+        plain = await _archive(github, repo, sha, store.root.parent)
         await bulkio.run(_take, store, plain, wanted)
         await bulkio.run(plain.unlink)
     missing = sorted(wanted - store.known)
@@ -835,19 +827,12 @@ async def fill(
 
 
 async def _contents(
-    context: Any,
-    github: GitHubClient,
-    repo: str,
-    data: Mapping[str, Any],
-    *,
-    wanted: set[str],
-    store: Store,
-    task_id: str | None = None,
+    github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store
 ) -> str:
     """`fill` with the base's archive first (what is missing is mostly what the base changed), then the head's."""
     commits = (data["base_sha"], data["head_sha"])
     try:
-        return await fill(context, github, repo, commits, wanted=wanted, store=store, task_id=task_id)
+        return await fill(github, repo, commits, wanted=wanted, store=store)
     except TooManyBlobs:
         raise OperationFailed("size_exceeded", message=TOO_MANY_BLOBS) from None
 
@@ -976,7 +961,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     store = await bulkio.run(Store, scratch / "blobs", set(), gitobj.object_format(data["head_sha"]))
     wanted = await bulkio.run(_needed, plan, o, a, b)  # a walk of the whole merged tree
     local = len(wanted & store.known)
-    source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store, task_id=ctx.session.task_id)
+    source = await _contents(github, repo, data, wanted=wanted, store=store)
     progress.phase("contents", wanted=len(wanted), local=local, source=source)
     labels = merge3.Labels(data["head_ref"], data["base_ref"])
     outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))

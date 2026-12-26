@@ -145,6 +145,12 @@ Open:
 4. **No exception.**
    Only the owner changes this rule; a task order, an ADR, a runbook or a review grants none.
    What contradicts it today is an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen), row on E-78 and E-96): it is removed by the work packages and never set up again or extended.
+5. **One job, and the same device after every VM** (amendment of 2026-12-26, [E-96](../KONZEPT.md#e-96)).
+   A runner device only hosts Lima VMs.
+   After a VM ended, the disk, directories, volumes, accounts and processes of the device and the hub's reservations on it are as before the VM started.
+   The base state that must exist before a start is macOS, Lima, the launcher and one current boot image per kind of VM; it is listed, its size is stated, and it never grows with the number of VMs that ran.
+   Only the packages this job needs are installed.
+   The launcher's order "stop a VM" (section 3 point 2) keeps a disk, so a stopped VM is a VM that has not ended; how long one may stay stopped is open for the owner (O-2020-5).
 
 ### 2. Scope
 
@@ -372,6 +378,9 @@ The owner may reverse each of them.
 - **O-2020-4 Devices of an organization and the controller of dedicated Macs.**
   Question: do own devices of an organization (ADR-074, its maintenance daemon and the owner's account) and the controller of dedicated Macs get the same launcher and nothing else?
   Recommendation: yes; the functions D-538-1 leaves them move to the central executor, and dedicated Macs are steered from the hub (WP-05).
+- **O-2020-5 Stopped VMs** (2026-12-26).
+  Question: section 1 point 5 wants an ended VM gone, but today an idle work VM is stopped and keeps its disk for up to a day, and a stopped session VM keeps it without a limit; may a stopped VM stay on the device at all?
+  Recommendation: an idle work VM is deleted instead of stopped; a session VM is deleted once a session is shown to resume on a new VM from its checkpoint without loss, and stays until then.
 
 ### 10. What this decision corrects
 

@@ -103,12 +103,10 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
 3. Files below the runner home: every entry directly below `<home>/tmp/` (the per-operation scratch `op-<operation>`)
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
    gone after; never through a symbolic link.
-   Then the repository caches only this task used: each kept GitHub
-   archive (`<home>/github-archives/<name>.tar`) and each blob of the encrypted blob store (`<contexts>/blobs`) that
-   `runner.github_archive_use` or `runner.context_blob_use` (migration `0081_task_wipe`) names for this task and for
-   no other task of the device.
-   `github.archives.plain` records the task before it takes an archive (a wipe that
-   removes it meanwhile leaves the hard link in the operation's scratch).
+   Then the blobs only this task used: each blob of the encrypted blob store (`<contexts>/blobs`) that
+   `runner.context_blob_use` (migration `0081_task_wipe`) names for this task and for no other task of the device.
+   Until 2026-12-26 the kept GitHub archives (`<home>/github-archives`) went the same way; since then no archive is
+   kept (ADR-370, note of that day), nothing writes `runner.github_archive_use`, and its old rows go in step 4.
    Until the ADR-072 addendum of 2026-12-12 a
    checkpoint recorded every blob of its bases before its reduction; since then no checkpoint records, writes or locks
    a blob, and only the restore of a checkpoint sealed before (`git.json` v1) reads the store.
@@ -312,9 +310,8 @@ its directory went, and the cached chunk left in place, open with no key after t
   an hour after the hub acknowledged the task's last item; what PostgreSQL keeps of a pruned item of the task is
   sealed with the destroyed key.
   The outbox is the device's channel to the hub.
-- The GitHub archives (`<home>/github-archives`, HOT-52) and the blobs of the blob store (`contexts.gitpart`) another
-  task of the device also used (§2 step 3), with that task's usage rows; an archive a caller without a task took is
-  not recorded and goes with the first wipe of a task that used it (the next use downloads it again).
+- The blobs of the blob store (`contexts.gitpart`) another task of the device also used (§2 step 3), with that task's
+  usage rows.
   The git trees
   (`contexts.gittree`) are rows of the task's sessions and go in step 4.
 - Deleted rows in the runner's PostgreSQL: the storage engine keeps them as dead row versions in its data files and

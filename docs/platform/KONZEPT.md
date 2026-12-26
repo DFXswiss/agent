@@ -4381,6 +4381,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **Keine Ausnahme.**
      Nur der Auftraggeber kann diese Regel ändern.
      Was heute widerspricht, ist eine offene Abweichung, die abgebaut wird: Sie ist keine Erlaubnis, wird nirgends neu eingerichtet und nicht erweitert.
+- **Amendment of 2026-12-26 (owner):**
+  1. **One job.**
+     A runner device has exactly one job: to host Lima VMs.
+     The hub orders a VM, the device runs it, the work is done, the VM is ended.
+  2. **The same after every VM.**
+     After a VM ended the device is as it was before the VM started: its disk, directories, volumes, accounts and processes, and what the hub reserves on it.
+     A VM that ended leaves no disk, clone base, cache, log or record of its own on the device.
+  3. **A fixed base state.**
+     What must exist before a VM starts is the base state of the device: macOS, Lima, the one program of the platform and one current boot image per kind of VM.
+     It is listed, its size is stated, and it never grows with the number of VMs that ran.
+  4. **Only the packages of the job.**
+     Only the software that hosting a Lima VM needs is installed; everything else is uninstalled.
+  5. The target lies in points 1 to 4 and in the rule above; what an installation carries beyond it until its work package is an open deviation, named in [runner-host-inventory.md](runner-host-inventory.md), never a permission.
 - **Wortlaut:** „so ein hanger darf niemals passieren!“ – „die runner wie [a production runner device] dürfen auf dem macOS maximal eine ganz ganz kleine Software laufen haben die Lim VM Für Agent Hub startet und beendet bzw löscht. niemals mehr!“ –
   „die gesamte Agent Logik gehört wenn immer möglich in agent core in die Zentrale oder wenn nötig in die Lim VM hinein, nicht ins MacOS.“ –
   „Das ganze muss vollständig robust gebaut sein, so dass im schlimmsten Fall eine LIM VM Blockiert, aber eine Blockierung auf MacOS Ebene darf niemals passieren!“

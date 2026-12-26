@@ -440,6 +440,9 @@ Each of these is a blocking defect, whoever ordered the change:
 - A change gives the launcher a function outside the closed list of ADR-2020 section 3, or a decision of its own.
 - A change weakens or drops a hard limit of ADR-2020 section 6 or its test: it adds a lookup of a user or a group, a process start beyond the budget, a call without a time limit, a local database, an account per VM, a sudo call or a listening socket.
 - A change adds to today's runner on macOS a new lookup of a user or a group, a new process started as another account, or a new periodic process.
+- A change leaves something of an ended VM on the device: a disk, a clone base, a cache, a directory, a process, an account or a reservation of the hub.
+- A change keeps something on the device that grows with the number of VMs that ran, or adds to the base state of a device (macOS, Lima, the platform's one program, one current boot image per kind of VM).
+- A change installs a software package on a runner device that hosting a Lima VM does not need, or tells an operator to.
 - A change records an exception to E-96 or weakens its text; only the owner changes the rule.
 
 Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.

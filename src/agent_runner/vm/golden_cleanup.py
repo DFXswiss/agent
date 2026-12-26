@@ -6,11 +6,12 @@ guest stands). `GoldenCleanup.run_pass()` (task `vm-pool`, after the switch pass
 every golden of the store that is
 
 - `retired`, so neither the current golden (the newest `ready` one) nor `building`,
-- not the previous golden (`guest_stand.previous_of`: the newest other one - kept as the way back while a release is
-  judged),
 - named by no VM that is not `deleted` (pool VMs included; they only ever come from the current golden),
+- found so by the pass before as well (`seen`): a clone that began just before a newer golden became ready has no row
+  yet when it fills the pool, and it is done long before the next pass,
 
-and nothing at all while a release runs: an image build, adoption or retire holds the store's build lock
+so a device keeps one golden and those its VMs still use (rule E-96, amendment of 2026-12-26). The golden before is no
+way back: nothing makes a retired golden `ready` again, a way back builds the former release's golden. And nothing at all while a release runs: an image build, adoption or retire holds the store's build lock
 (`golden.BUILD_LOCK`), or a row is `building`. The lock is only probed (taken and given back at once), so a build that
 starts meanwhile is never refused `image_busy` because of the clean-up; such a build cannot make a removal wrong (it
 retires only the golden that was current at the probe, which is kept, and it never names an older one again).
@@ -32,7 +33,7 @@ from typing import TYPE_CHECKING
 from psycopg.rows import dict_row
 
 from agent_runner.vm.golden import BUILD_LOCK
-from agent_runner.vm.guest_stand import newest_first, previous_of
+from agent_runner.vm.guest_stand import newest_first
 from agent_runner.vm.lima import SHARED_PREFIX, LimaError
 
 if TYPE_CHECKING:
@@ -57,6 +58,8 @@ class GoldenCleanup:
     records: Path | None = None
     """The directory of the build records (`$AGENT_RUNNER_HOME/golden`); None: none are removed."""
     next_at: float | None = None
+    seen: frozenset[str] = frozenset()
+    """The versions the pass before found unused (module docstring)."""
 
     async def run_pass(self, *, now: bool = False) -> list[str]:
         """Remove the unused goldens when `INTERVAL_S` passed since the last pass (or `now`); returns their versions."""
@@ -69,8 +72,11 @@ class GoldenCleanup:
         if found is None:
             env.log("vm.golden_cleanup_skipped", {"reason": "release"})
             return []
+        seen, self.seen = self.seen, frozenset(version for version, _name in found)
         removed: list[str] = []
         for version, name in found:
+            if version not in seen:
+                continue
             if env.stopping():
                 break
             if await self._remove(version, name):
@@ -88,14 +94,10 @@ class GoldenCleanup:
             rows = await (await conn.cursor(row_factory=dict_row).execute(_ROWS)).fetchall()
         if any(row["state"] == "building" for row in rows):
             return None
-        ordered = newest_first(rows)
-        ready = [row["version"] for row in ordered if row["state"] == "ready"]
-        current = ready[0] if ready else None
-        keep = {current, previous_of(rows, current)}
         return [
             (str(row["version"]), str(row["lima_name"]))
-            for row in ordered
-            if row["state"] == "retired" and not row["used"] and row["version"] not in keep
+            for row in newest_first(rows)
+            if row["state"] == "retired" and not row["used"]
         ]
 
     async def _remove(self, version: str, name: str) -> bool:

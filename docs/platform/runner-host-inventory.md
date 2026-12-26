@@ -238,6 +238,13 @@ Seen on the device of the stall, not installed by this repository; ADR-2020 O-20
 - Scripts of the operator.
 - Remote login (SSH) and the operating system itself (A25 point 4).
 
+Rule E-96, amendment of 2026-12-26, point 4 leaves none of these installed for good except the operating system; what each needs before it can go:
+
+- The metrics exporter and the log and metrics agent: 31 alert rules of `deploy/monitoring/alerting/agent-platform.yaml` read the runner's textfile through them, so the hub serves those figures first, from what each device already reports to it.
+- The Cloudflare client: the packet filter lets a work VM out through its tunnel alone (`workvm/firewall.py`), so it waits for O-2020-2.
+- Remote login and its tunnel: a release reaches a device over SSH alone (`scripts/release/runner_update.py`), so they wait for the launcher and its updates (ML-08, ML-12) and for O-2020-3.
+- Screen sharing, printing, `cron`, a second PostgreSQL, a console session: nothing of this repository uses them.
+
 ## Placement of work on any device (E-78 point 6)
 
 Rule [E-78](KONZEPT.md#e-78) point 6 (2026-12-11, „Keine Arbeit hängt an einem Gerät“) says that sessions, work VMs, tests, CI checks and image builds run on any device.

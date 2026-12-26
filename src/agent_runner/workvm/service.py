@@ -27,9 +27,10 @@ by `decisions.browser.live_max_kbps`) that posts sealed frames to the hub with t
 workgroup's current key (`HubLink`) and runs the screencast over the slot's `limactl shell`.
 
 Work images: in self mode the stopped image instance in the runner's Lima home is the clone base of every slot. With
-slot accounts each slot keeps its own base `<prefix>wbase-<image hash>` in its Lima home, created from the image's
-exported disk in `IMAGES_DIR` (readable by the slot accounts) on first use (`image.base_suffix`); the daemon deletes
-the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
+slot accounts a slot with a VM has its own base `<prefix>wbase-<image hash>` in its Lima home, created from the image's
+exported disk in `IMAGES_DIR` (readable by the slot accounts) before the clone (`image.base_suffix`); the daemon deletes
+it with the slot's last VM (`WorkVms._end_bases`), and the base of an image `image build` retired
+(`WorkVms._delete_orphans`, HOT-60).
 """
 
 from __future__ import annotations
