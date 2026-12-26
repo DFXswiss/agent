@@ -302,6 +302,25 @@ def test_an_approval_from_the_future(bench: Bench) -> None:
     bench.refused(bench.ask(), "approval_future")
 
 
+def test_an_approval_that_runs_out_during_the_checks_starts_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The download may take minutes: the approval must still count when the installation starts."""
+    checked = su.check
+
+    def slow(*args: Any) -> Any:
+        found = checked(*args)
+        bench.now = ISSUED + timedelta(hours=24)
+        bench.confirm()  # the hub still names the order
+        return found
+
+    monkeypatch.setattr(su, "check", slow)
+    bench.now = ISSUED + timedelta(hours=24) - timedelta(minutes=5)
+    found = bench.run(bench.ask())
+    assert (found["state"], found["reason"], found["floor"]) == ("failed", "approval_expired", None)
+    assert bench.calls() == []
+
+
 def test_the_last_second_of_an_approval_counts(bench: Bench) -> None:
     bench.now = ISSUED + timedelta(hours=24) - timedelta(seconds=1)
     assert bench.run(bench.ask())["state"] == "done"
