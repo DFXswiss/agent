@@ -392,19 +392,29 @@ def test_the_command_works_while_the_hub_offers_no_start_action(tmp_path: Path, 
 
 
 def test_the_command_ends_while_the_hub_offers_the_start_action(tmp_path: Path) -> None:
-    """The one activation turns `ci_start_action` on: a new command is handled and starts nothing, also not after the
-    switch is off again; the light check starts as without a command, and a later command applies again."""
+    """The one activation turns `ci_start_action` on: the comments are not read, a command starts nothing, also not
+    after the switch is off again; the light check starts as without a command, and a later command applies again."""
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    reads: list[str] = []
+
+    async def commands(repository: Any) -> Commands:
+        if link.action:
+            reads.append(repository.key)
+        return Commands(tuple(orders))
+
+    control.commands = commands
     link.action = True
     github.open = [Pull(7, SHA, "develop")]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     for _ in range(3):
         _tick(control)
     assert _started(link) == [(7, SHA, "lint")]
-    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    assert reads == []  # the comments cost no request while they start nothing (ADR-2032 S10)
     assert control.pending == {}
+    assert _ledger(control)["seeding"] == [REPO]
     link.action = False  # the way back
     _tick(control)
+    assert "ci.orders_seeded commands=1" in logs
     assert _started(link) == [(7, SHA, "lint")]  # the ended command never applies
     orders.append(Order(2, 7, SHA, ("suite",), WALL + 2))
     _tick(control)
@@ -481,8 +491,7 @@ def test_a_command_of_another_head_read_while_the_action_is_on_never_applies(tmp
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     for _ in range(2):
         _tick(control)
-    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
-    assert "ci.order_dropped number=7 reason=not_the_head" not in logs
+    assert not any(line.startswith("ci.order_dropped") for line in logs)
     link.action = False  # the way back
     github.open = [Pull(7, SHA, "develop")]  # the head pushed back
     for _ in range(3):
