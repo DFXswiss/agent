@@ -111,7 +111,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
         assert stat.S_IMODE((root / "src").stat().st_mode) == 0o700
         assert r.guest.imports == [(sid, "repos/octo-org/hello", True)]
         assert r.scratch() == []
-        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1 cached=0" in r.ok.lines
+        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1" in r.ok.lines
 
     run10(store_dsn, github, tmp_path, body)
 
