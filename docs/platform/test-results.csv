@@ -397,7 +397,7 @@ tool/sessions,2026-12-25T04:36:35Z,156.246,4,pass,
 
 tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
 
-tool/subscriptions,2026-12-25T12:02:11Z,358.848,4,pass,
+tool/subscriptions,2026-12-26T18:44:39Z,332.497,4,pass,
 
 tool/tasks,2026-12-25T04:38:13Z,122.001,4,pass,
 
@@ -415,7 +415,7 @@ web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
 
 web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
-web core/crypto and log,2026-12-26T17:00:42Z,19.828,2,pass,
+web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
 web core/monitoring and release,2026-12-26T14:18:21Z,2.339,2,pass,
 
@@ -495,7 +495,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T17:36:03Z,80.120,4,pass,
+web ui/basics,2026-12-26T18:47:48Z,88.154,4,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 
