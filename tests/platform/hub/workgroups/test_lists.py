@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device import runner_version
+from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.events.paging import encode_cursor
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS as MEASUREMENT_KEYS
@@ -403,6 +405,8 @@ def test_org_devices_with_and_without_the_retired_ones(desk: Desk) -> None:
     [
         ({"before": ""}, "/before"),
         ({"before": "x"}, "/before"),
+        pytest.param({"before": b64u_encode(b"[" * 12000)}, "/before", id="nested deeper than the JSON reader goes"),
+        pytest.param({"before": "A" * 257}, "/before", id="longer than the contract admits"),
         ({"limit": ""}, None),
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
@@ -415,6 +419,27 @@ def test_a_malformed_page_of_a_device_list_is_refused(desk: Desk, params: dict[s
         assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
         if pointer is not None:
             assert refused.json()["detail"] == {"pointers": [pointer]}
+
+
+def test_a_cursor_is_bounded_before_it_is_decoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cursor over the bound never reaches the decoder, one of the bound does; JSON nested deeper than the parser
+    reads (a `RecursionError`, reached here only without the length bound) is refused as well."""
+    deep = b64u_encode(b"[" * 12000)
+
+    def undecodable(*_args: Any) -> Any:
+        raise AssertionError("decoded")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(paging, "decode_cursor", undecodable)
+        with pytest.raises(HubError) as refused:
+            read.device_window("A" * (read.CURSOR_MAX + 1), None)
+        assert refused.value.detail == {"pointers": ["/before"]}
+        with pytest.raises(AssertionError, match="decoded"):
+            read.device_window("A" * read.CURSOR_MAX, None)
+    monkeypatch.setattr(read, "CURSOR_MAX", len(deep))
+    with pytest.raises(HubError) as refused:
+        read.device_window(deep, None)
+    assert refused.value.detail == {"pointers": ["/before"]}
 
 
 def test_org_devices_name_the_live_vms_of_readable_workgroups(desk: Desk) -> None:
@@ -434,7 +459,7 @@ def test_org_devices_name_the_live_vms_of_readable_workgroups(desk: Desk) -> Non
             desk.hub.clock(),
             desk.hub.clock(),
         )
-    pages = {}
+    pages: dict[str, Any] = {}
     before: dict[str, str] = {}
     for _ in range(2):
         body = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/devices", params={"limit": "1", **before}).json()

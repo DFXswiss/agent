@@ -5,17 +5,21 @@ request within 100 ms at the hub.
 The estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (300 devices of one organization, 100,000
 tasks, 520,000 sessions), half of the devices retired, one live VM per device and `DELETED` deleted VMs of the
 organization's workgroup, whose rows stay for good. Measured: the preview of ten devices, a page of two hundred and
-the list without a page. The candidates are `CANDIDATES` certified platform devices, all online. Measured: ten of them
-without a search, with one that every device matches and with one that none does, and a page of two hundred."""
+the list without a page, and `org_devices` without a page `KEPT` times on one connection. The candidates are
+`CANDIDATES` certified platform devices, all online. Measured: ten of them without a search, with one that every device
+matches and with one that none does, a page of two hundred and the list without a page."""
 
 from __future__ import annotations
 
+import time
 from functools import partial
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.workgroups import read as read_devices
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -36,6 +40,9 @@ from tests.platform.hub.tasks.support import Desk
 
 DELETED = 200_000
 CANDIDATES = 2_000
+KEPT = 40
+"""The uses of one connection: psycopg prepares a statement after five and PostgreSQL may keep one plan for all values
+after five more, so a kept plan that reads the deleted VMs shows here."""
 _VMS = """
 WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device)
 INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
@@ -81,6 +88,23 @@ def test_the_devices_of_an_organization_answer_within_100_ms(
         figures[name], client = _at_hub(hub_time, partial(read, params))
         slowest = f"{max(figures[name]) * 1000:.1f} ms; client {max(client) * 1000:.1f} ms"
         print(f"GET /v1/orgs/{{org}}/devices {name}: {slowest}")
+    # the requests above spread over the pool's connections; here one connection alone takes every use
+    kept: list[float] = []
+    with hub.pool.connection() as connection:
+        for _ in range(KEPT):
+            started = time.perf_counter()
+            read_devices.org_devices(
+                connection,
+                UUID(desk.org),
+                now,
+                hub.config.device_online_seconds,
+                user=UUID(scene.writer.id),
+                window=read_devices.device_window(None, None),
+            )
+            connection.commit()  # as the pool ends a request: a prepared statement and its plan stay
+            kept.append(time.perf_counter() - started)
+    figures["one kept connection"] = kept
+    print(f"org_devices, no page, {KEPT} uses of one connection: {max(kept) * 1000:.1f} ms")
     preview = browser.get(url, params=asked["limit=10&retired=none"]).json()
     whole = browser.get(url).json()["devices"]
     assert (len(preview["devices"]), preview["total"]) == (10, len(whole) - DEVICES // 2)
@@ -106,11 +130,12 @@ def test_the_searched_candidates_answer_within_100_ms(
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    asked: dict[str, tuple[dict[str, str], tuple[int, int]]] = {
+    asked: dict[str, tuple[dict[str, str], tuple[int, int | None]]] = {
         "limit=10": ({"limit": "10"}, (10, CANDIDATES)),
         "limit=10, every device matches": ({"limit": "10", "search": "-"}, (10, CANDIDATES)),
         "limit=10, no device matches": ({"limit": "10", "search": "none"}, (0, 0)),
         "limit=200": ({"limit": "200"}, (200, CANDIDATES)),
+        "no page": ({}, (CANDIDATES, None)),
     }
 
     def read(params: dict[str, str]) -> None:
@@ -122,5 +147,5 @@ def test_the_searched_candidates_answer_within_100_ms(
         slowest = f"{max(figures[name]) * 1000:.1f} ms; client {max(client) * 1000:.1f} ms"
         print(f"GET /v1/workgroups/{{wg}}/device-candidates {name}: {slowest}")
         body = browser.get(url, params=params).json()
-        assert (len(body["candidates"]), body["total"]) == expected, name
+        assert (len(body["candidates"]), body.get("total")) == expected, name
     assert all(max(found) < BOUND for found in figures.values()), figures

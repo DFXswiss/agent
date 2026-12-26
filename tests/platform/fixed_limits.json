@@ -1072,6 +1072,7 @@
    "MAX_SEQ": "integer"
   },
   "src/agent_hub/workgroups/read.py": {
+   "CURSOR_MAX": "size",
    "DEVICES_MAX": "page",
    "DEVICES_TOTAL_MAX": "page",
    "SEARCH_MAX": "size"
