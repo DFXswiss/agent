@@ -86,6 +86,7 @@
     "task_modes": "execution:session",
     "task_wipe": "execution:support",
     "vm_switch": "execution:VM",
+    "work_placements": "execution:VM",
     "workvm": "execution:VM",
     "wraps": "execution:support"
   },
@@ -105,6 +106,7 @@
     "session.control": "execution:session",
     "session.orchestrator": "execution:session",
     "session.start": "execution:session",
+    "work.call": "execution:VM",
     "wraps": "execution:support"
   },
   "routes": {
@@ -331,6 +333,9 @@
     },
     "agent_runner.workvm.placed_source": {
       "/v1/device/work-placements/cancel": "execution:VM"
+    },
+    "agent_runner.workvm.placed_target": {
+      "/v1/device/work-placements/report": "execution:VM"
     },
     "agent_runner.workvm.service": {
       "/v1/device/guest-links": "execution:VM",

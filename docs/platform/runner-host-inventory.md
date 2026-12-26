@@ -457,8 +457,13 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
     - `agent_runner/workvm/placed_source.py`: the start, the calls, the end and the daemon pass `workvm_placed` of a placed VM
     - `HubLink.start_request` takes `placed`, `_central_start` makes no local `attempt()` for it, `Deps.shell_for` returns its `PlacedShell` over `RemoteShell`
     - the record of the VM names its placement, target and sealed call key (runner migration `20261226101500_workvm_placed`)
-  - Left, after the fourth part:
-    - the target carrying out `work_placements` through `WorkVms._obtain`, and the announcement of `work.placed`
+  - Covered by, fifth part, the target: pull request #2802, inert until a device announces `work.placed`
+    - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
+    - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
+    - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
+  - Left, after the fifth part:
+    - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature
+    - the scratch files of `remote.RemoteServer` sealed with the task's key (`agent_runner.sealfile`), so the target can bind a placement's scratch directory to its task (ADR-776 section 2b)
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 ([contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md)); left is the target's wiring, `Calls.add` with `spawn`
     - before the switch is widened: the 4 places of a device socket (`ENDS_PER_SOCKET` of `agent_hub.runplace.stream`) are too few for placed VMs
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both

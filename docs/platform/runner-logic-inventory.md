@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 91 | 207 |
 | total | 424 | 69 | 109 | 602 |
 
-602 items in 1014 modules; 511 modules decide nothing (their line in the module table names why).
+602 items in 1015 modules; 512 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -104,6 +104,8 @@ They were counted again on 2026-12-24 by #2399 from the summary and the module t
 On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
 On 2026-12-26 #2804 (ML-18, the session's device of a placed work VM) added the module line of `src/agent_runner/workvm/placed_source.py`, which names no item.
 They were counted again on 2026-12-26 by #2804 after its merge of develop at 86dcb36, which had brought in the items VM-59 and VM-60 (both low, stays) and module lines no count above included: 602 items, 1014 module lines, of which 511 name no item.
+On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the module line of `src/agent_runner/workvm/placed_target.py`, which names no item.
+They were counted again on 2026-12-26 by #2804 after its merge of develop at ff30b89 with #2802: 602 items, 1015 module lines, of which 512 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4691,7 +4693,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (63), `run_workvm_health` (101), `INTERVAL` (32), `HEALTH_INTERVAL` (98), `run_workvm_disk` (118), `DISK_INTERVAL` (114), `run_workvm_placed` (131)
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (63), `run_workvm_health` (102), `INTERVAL` (32), `HEALTH_INTERVAL` (99), `run_workvm_disk` (119), `DISK_INTERVAL` (115), `run_workvm_placed` (132)
   - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs every 60 s beside them, and health every 30 s.
   - Package: -
 - ID: WV-47
@@ -6790,6 +6792,8 @@ covers that.
   - Items: WV-39
 - Module: `src/agent_runner/workvm/placed_source.py`
   - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM and ends the VM when the hub says that the placement ended; the idle time is the hub's figure (WV-15)
+- Module: `src/agent_runner/workvm/placed_target.py`
+  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
 - Module: `src/agent_runner/workvm/reconcile.py`
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
