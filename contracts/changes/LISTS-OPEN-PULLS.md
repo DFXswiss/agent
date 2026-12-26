@@ -1,7 +1,7 @@
 # LISTS-OPEN-PULLS – short pages of the open pull requests and of the repositories
 
 The owner's order of 2026-12-26: a list on a page that shows anything else as well has at most 10 entries, no more than these are read, and one link names the total and leads to the page of the list.
-The page "Pull Requests" shows two such lists the hub already answers with their totals, but only in full: every open pull request and the repositories of the setting.
+The page "Pull Requests" shows two such lists whose totals the hub already answers: every open pull request, only in pages of 50, and the repositories of the setting, always all of them.
 
 Additive contract change (ADR-027 section 3) without a feature switch.
 A request without the new parameter gets exactly the answer of before.
