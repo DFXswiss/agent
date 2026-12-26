@@ -3962,7 +3962,10 @@ row a reader does not see.
   - Also in the response since ADR-063 §6: `proof` and `anchor` (see the notes below).
   - Also in the response since the ADR-063 §3 amendment of 2026-12-18: `reads_waiting {waiting, more, oldest_at}`, the first rows of reads that are committed in `hub.audit_read_wait` but not yet in the chain (`agent_hub.audit.readwait.status`); they are no part of `head`, `unverified` or `state` until appended.
     Since the amendment of 2026-12-19 the count includes the read log's `audit.repeat` rows that wait there.
-    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`), and since the ADR-063 amendment of 2026-12-25 those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`); no other write route's rows wait there.
+    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`).
+    Since the ADR-063 amendment of 2026-12-25 it also includes those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`).
+    Since ADR-1191 V23 and V66 it also includes those of the write log for a work start and for a placed test run's report and cancel (`readwait.WORK_START_ROUTES`).
+    `readwait.ROUTES` names every write route whose rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
@@ -6030,7 +6033,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     For a found item the hub decides in the same transaction (`agent_hub.automerge.store.decide`, after the merge state was kept; the report takes the audit lock before any row of such an item) and answers `auto_merge` `{state, reason, attempt}`:
     first the outcome of the open attempt (another attempt's outcome changes nothing) - `merged` ends auto-merge of the link (`merged`), `refused` counts against the head (after three refusals of one head `stopped`, else `waiting`/`refused`, and only new facts are ordered again), `outdated` drops the attempt and the same report's facts are decided again;
     after a person's setting restarted the link while the attempt was open (`restarted`, §4.6), a `refused` or `outdated` of that attempt does not count against the head: it is audited and the link starts afresh as the setting asks (`waiting`, refusals 0, no stored facts), and the same report's facts are decided with a new attempt ID;
-    then, for a candidate without an open attempt, no fresh facts `waiting` with the reason `agent_hub.automerge.reads` names (`read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet`, with `detail`),
+    then, for a candidate without an open attempt, no fresh facts `waiting` with the reason `agent_hub.automerge.reads` names (`read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet`, with `detail`;
+    while the hub merges by itself the condition its own row of the pull request shows as missing instead of `not_read_yet`, without `detail`, ADR-2939),
     the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it
     (`not_eligible` right after the reasons without facts for a head in no class, ADR-1276, decided on the class of the hub's facts for every link, also one set `on` or of a task with the mode, with its `class_reason` kept on the state),
     or - none missing and facts other than those of the last ordered attempt - a new attempt (`merging`), which goes only to the hub's merge executor (ADR-1660 section 3, a request of origin `auto_merge` or `merge_order` keyed by the attempt); the answer's `attempt` is always null (WP-29a, RG-04: no device merges).
@@ -6155,7 +6159,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A plain read: nothing is stored, audited as an unchanged write (`request.write`)
 - Endpoint: `POST /v1/device/loki/query` **(LOKI-01, ADR-775 §1, §4, §5)**
   - Right: device:session
-  - Request → Response: `{operation_id, session_id, attempt, params}` (`attempt` 1–4, `params` of `loki.query`) → `{outcome:"ok", result}` or `{outcome:"failed", code, message, retryable}`: the hub runs one attempt of a session's `loki.query` with its own login at the log store.
+  - Request → Response: `{operation_id, session_id, attempt, params}` (`attempt` 1–4, `params` of `loki.query`) → `{outcome:"pending"}`, `{outcome:"ok", result}` or `{outcome:"failed", code, message, retryable}`: the hub runs one attempt of a session's `loki.query` with its own login at the log store.
     An operation that is unknown, not a `loki.query` of that session or not of the asking device is `404 not_found`.
     The hub refuses (`failed`, audit `loki.read` `denied`) an operation that is not `accepted`/`executing`, a session that ended or a closed task, a workgroup not released (`rights_denied`), a task with a session that has not ended outside the permitted provider families
     (an own `api_key` or `subscription` of the first program's family `claude` or the second program's family `openai`, `agent_hub.agents.combinations.LOG_PROVIDERS`, ADR-775 section 3 as amended on 2026-12-23; DFX access and every other family are outside),
@@ -6168,7 +6172,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     then it sends `GET {url}/loki/api/v1/query_range` (one total deadline of 20 s, no redirects, the answer read as a stream of at most 16 MiB - beyond: `upstream_error`), parses and shapes the answer in a worker thread, records the outcome and the number of entries and audits them in a second `loki.read` (`ok`/`failed`);
     before it relays an `ok` answer it checks the task's sessions again (ADR-775 §3): a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result - the answer is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
     the result passes through memory only.
-    With its call to the log store inside the request and the deadline of 20 s, this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+    A device that announced `loki.pending` gets `pending` as soon as the attempt is admitted (contracts/changes/LOKI-PENDING.md, ADR-1191 section 4): the query runs after the request (`agent_hub.loki.pending`), and the device asks again with the same body.
+    The answer waits for it in the memory of the hub's process at most 60 s after the query ended and is handed out once, after the check of the task's sessions; afterwards, and after a restart of the hub, the attempt is one that ran already.
+    Every request of such a device is an ordinary call of rule [E-87](../KONZEPT.md#e-87).
+    The request of an older runner, which does not know `pending`, still waits for the log store, with the deadline of 20 s: for it this route is open under that rule ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until no such runner is left.
 - Endpoint: `POST /v1/device/loki/claim` **(LOKI-02, ADR-775 §3)**
   - Right: device:session
   - Request → Response: `{session_id, position}` (`position`: the device's outbox position at the claim) → `{granted}`: while the hub sends `outside_claims` in the desired state, the device claims a start or resume of its session on a model access outside the permitted one before it makes it.
@@ -6524,10 +6531,18 @@ Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.
 Frames of a placed run's stream (ADR-1776 section 4, `agent_hub.runplace.stream`; no hints): from the device `run.open`, `run.data`, `run.credit`, `run.close`, from the hub `run.paired`, `run.data`, `run.credit`, `run.closed`, each `{placement,phase,role}` with `data,more` (a fragment of at most 40 KiB of a record sealed between the two devices, base64url), `n` (credit, at most 16) or `reason`.
-The hub checks an end once, when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints (at most 136 waiting); a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
+The hub checks an end when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints (at most 136 waiting); a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
 One socket holds at most 4 ends; a further end gets `run.closed {reason: busy}`.
+An end that leaves with `run.close` gets no `run.closed` and may open the phase again at once; the other end gets `run.closed {reason: source_left | target_left}`.
 The phase `calls` (ML-18, `agent_hub.workplace.stream`) carries the calls of a work VM the hub placed on another device with the same frames.
-Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`; the records inside (`call.open`, `call.data`, `call.out`, `call.close`) are sealed between the two devices and the hub sees fragments only.
+Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`.
+The records inside (`agent_runner.workvm.remote`) are sealed between the two devices, and the hub sees fragments only: `call.open`, `call.data`, `call.out` and `call.close`, and for the browser's screencast and the relay of a job's SSH agent also `call.started`, `call.grant` and `call.end`.
+A `call.end` in place of the rest of a call's input gives that call up, and the target drops what came of it.
+A transfer of the phases `workspace` and `result` ends after an hour (`run.closed {reason: expired}`).
+One of the phase `calls` lasts as long as its placement runs, so that the relay of a job's SSH agent is not cut: every hour the hub repeats the check of the target's end, without a hint, and ends the transfer `expired` when the placement no longer runs, its lease ran out or the switch below is off.
+A check that fails, for example because the database does not answer, ends nothing, and the hub checks again after 60 s.
+An end ignores `run.data`, `run.credit` and a `run.closed` of the reasons `source_left`, `target_left`, `flow` and `expired` until its own `run.paired`: they belong to the transfer the device left before.
+The hub ends a transfer `flow` also before its pairing, when an end sends `run.data` or `run.credit` too early; an end of the runner sends neither before its `run.paired`, nor after it left.
 The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint; switching the switch off thus ends the calls of every running placed VM, whose placement is then ended by the existing cancel path (the VM's release or stop, the session's end, `source_gone`) or its lease.
 A device acts on a record only after the peer device's signature and seal opened it.
 On (re)connect the runner first
