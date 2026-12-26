@@ -182,9 +182,10 @@ describe('catch-up job', () => {
       w.hub.stored.push({ ...rest, recipient_id: recipient, wrap, sig, wrapped_by: a.ada!.id });
     }
     const offer = (epoch: number, recipient_id: string) => ({ scope: 'cred', scope_id: w.org, epoch, recipient_id });
+    const [bob, cy, device] = [a.bob!.id, a.cy!.id, a.dev1!.id];
     w.client.on(`GET /v1/orgs/${w.org}/catch-up`, () => ({
-      // a member that is no admin and an epoch the user does not hold are dropped
-      missing: [offer(2, a.bob!.id), offer(2, a.bob!.id), offer(1, a.bob!.id), offer(1, a.cy!.id), offer(3, a.bob!.id)],
+      // a member that is no admin, an assigned device and an epoch the user does not hold are dropped
+      missing: [offer(2, bob), offer(2, bob), offer(1, bob), offer(1, cy), offer(2, device), offer(3, bob)],
     }));
     expect(await catchUp(jobContext(w), run(w))).toBe(2);
     const { wraps } = w.client.of('POST /v1/wraps')[0]!.body as {

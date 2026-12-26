@@ -431,9 +431,10 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         logs = [o.log for o in hub.orgs.values() if o.log.state.member(user) is not None]
         epoch = hub.users[user].cred_epoch
         slots += missing_cred_wraps(logs, user, user, current_epoch=epoch, existing=have, excluded=skip)
-        # the organization's own `cred` scope: every epoch the caller has a wrap of (ADR-1892)
+        # the organization's own `cred` scope: every epoch the caller has a wrap of (ADR-1892), never for a device
         for held in sorted({s.epoch for s in have if (s.scope, s.scope_id, s.recipient) == ("cred", org, user)}):
-            slots += missing_cred_wraps([log], org, user, current_epoch=held, existing=have, excluded=skip)
+            shared = missing_cred_wraps([log], org, user, current_epoch=held, existing=have, excluded=skip)
+            slots += [slot for slot in shared if log.state.principals[slot.recipient].kind != "device"]
         return 200, {"missing": [slot.to_json() for slot in slots]}
 
     def wraps_post(request: Request, body: Any) -> tuple[int, Any]:

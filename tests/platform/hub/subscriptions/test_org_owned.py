@@ -181,6 +181,9 @@ def test_the_catch_up_offers_a_new_admin_every_epoch_of_the_organizations_key(
     # the new admin holds nothing it could pass on, and a member that is no admin is never asked
     assert offered(second) == []
     assert offered(scene.reader) == []
+    # an assigned device without the key is never offered and takes no place of the bound (KM-35)
+    without = "DELETE FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s"
+    studio.execute(without, studio.org, scene.device.id)
     assert offered(admin) == [(1, second.id), (2, second.id)]
     # the bound of one answer keeps the newest epoch, the one new records are sealed under
     monkeypatch.setattr(catchup, "ORG_CRED_MAX", 1)

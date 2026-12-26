@@ -12,8 +12,8 @@
 //   or another epoch, and recipients the verified logs do not entitle (`mayWrapCred` over every verified org of the
 //   user), are dropped;
 // - the organization's own `cred` slots for an admin (`orgCredWraps`, ADR-1892): every epoch of its credential key the
-//   user opens, for the readers of the verified log (its admins, their agents and its assigned devices), so an admin
-//   added later reads the organization's subscriptions and its KAS login.
+//   user opens, for the admins of the verified log and their agents and never for a device (KM-35), so an admin added
+//   later reads the organization's subscriptions and its KAS login.
 // Nothing is sent when nothing is left; a run that started before a sign-out sends nothing. The wraps go out one request
 // after another, at most `WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191). Right before each
 // request, a run checks that the identity, the organization's verified log and the platform log are still the ones it
@@ -26,7 +26,7 @@ import type { Secret } from '../crypto/secret';
 import { unwrapKey, verifyWrap } from '../crypto/wrap';
 import { buildWraps, catchUpWraps } from '../log/catchup';
 import { excludedFor } from '../log/platform';
-import type { OrgState } from '../log/state';
+import { DEVICE, type OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { compareSlots, CRED, mayWrapCred, slotKey, type WrapRecord, type WrapSlot } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
@@ -129,7 +129,8 @@ export async function credWraps(
   return buildWraps(identity, slots, () => own.key, verifiedStates(context));
 }
 
-/** The wraps of the organization's own credential key the verified log confirms (module comment). */
+/** The wraps of the organization's own credential key the verified log confirms (module comment); a slot of a device is
+ *  dropped, whatever the hub offers. */
 export async function orgCredWraps(
   context: JobContext,
   log: VerifiedLog,
@@ -143,7 +144,8 @@ export async function orgCredWraps(
   const held = await import('../credentials/orgkeys').then((orgkeys) => orgkeys.orgKeys(context, state.org));
   const keys = new Map(held.map(({ epoch, key }) => [epoch, key]));
   const excluded = excludedFor(verifiedPlatform(context.store), state);
-  const unique = new Map(shared.map((slot) => [slotKey(slot), slot]));
+  const persons = shared.filter((slot) => state.principals.get(slot.recipient)?.kind !== DEVICE);
+  const unique = new Map(persons.map((slot) => [slotKey(slot), slot]));
   const slots = [...unique.values()]
     .filter((slot) => keys.has(slot.epoch) && mayWrapCred([state], slot, userId, slot.epoch, excluded))
     .sort(compareSlots);

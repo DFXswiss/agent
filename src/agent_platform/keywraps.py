@@ -5,9 +5,9 @@ of `web/src/core/jobs/catch-up.ts` and `confirmedSlots` of `web/src/core/log/cat
 user may create. Only what the verified logs confirm is wrapped: `org`/`wg` slots of the current epoch whose
 recipient is entitled now and that the user may wrap (W1/W2), with the scope key the user holds; the user's own `cred`
 slots of the newest `CK` epoch for devices the verified logs entitle to it; for an admin the organization's `cred` slots
-of every epoch the actor opens, for the readers of the verified log (its admins, their agents and its assigned devices,
-ADR-1892), so an admin added later reads the organization's subscriptions and its KAS login. Recipient keys come from
-the verified log, never from the hub. The wraps go out one `POST /v1/wraps` after another, at most
+of every epoch the actor opens, for the admins of the verified log and their agents and never for a device (ADR-1892,
+KM-35), so an admin added later reads the organization's subscriptions and its KAS login. Recipient keys come from the
+verified log, never from the hub. The wraps go out one `POST /v1/wraps` after another, at most
 `WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191); nothing is sent when nothing is left.
 
 `--trust "<org name>"` (ADR-082 section 9.1 as amended, `trust.org_trust`): first the person's explicit confirmation of
@@ -34,7 +34,7 @@ from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
 from agent_runner.crypto.encoding import b64u_decode
-from agent_runner.crypto.log.state import ORG, WG, OrgState, Roster
+from agent_runner.crypto.log.state import DEVICE, ORG, WG, OrgState, Roster
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, may_wrap, may_wrap_cred
 
@@ -85,13 +85,16 @@ def _cred_wraps(account: Account, mine: list[WrapSlot]) -> list[dict[str, object
 def _org_cred_wraps(
     account: Account, log: VerifiedLog, offer: list[WrapSlot], skip: Iterable[str]
 ) -> list[dict[str, object]]:
-    """The organization's `cred` slots of the epochs the actor opens, for the readers of its verified log (ADR-1892)."""
+    """The organization's `cred` slots of the epochs the actor opens, for the admins of its verified log and their
+    agents (ADR-1892); a slot of a device is dropped, whatever the hub offers (KM-35 as amended on 2026-12-21)."""
     keys = account.org_cred_keys(log.state.org)
     states = [log.state]
     return [
         make_wrap(account.signer, slot, _kem(states, slot.recipient), keys[slot.epoch])
         for slot in offer
-        if slot.epoch in keys and may_wrap_cred(states, slot, account.actor, slot.epoch, skip)
+        if slot.epoch in keys
+        and may_wrap_cred(states, slot, account.actor, slot.epoch, skip)
+        and log.state.principals[slot.recipient].kind != DEVICE
     ]
 
 

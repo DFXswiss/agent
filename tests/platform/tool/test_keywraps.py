@@ -30,9 +30,14 @@ def test_catch_up_wraps_what_the_logs_confirm(tool: Tool, hub: HubFake, account:
     assert (done["offered"], done["wrapped"]) == (3, 3)
     slots = {(w["scope"], w["scope_id"]) for w in hub.wraps if w["recipient_id"] == device}
     assert slots == {("org", org), ("wg", wg), ("cred", account.id)}
-    # a hub that asks for wraps to outsiders, for old epochs or in odd shapes gets nothing
+    # a hub that asks for wraps to outsiders, for old epochs or in odd shapes gets nothing, nor does one that asks for
+    # the organization's credential key, which the actor holds, for an assigned device (KM-35)
+    held = WrapSlot("cred", org, 1, account.id)
+    wrap = make_wrap(account.identity, held, account.identity.kem_public(), secrets.token_bytes(32))
+    hub.wraps.append({**wrap, "wrapped_by": account.id, "created_at": "2026-12-26T12:00:00.000Z"})
     stranger = uuid7()
     offer = [
+        {"scope": "cred", "scope_id": org, "epoch": 1, "recipient_id": device},
         {"scope": "org", "scope_id": org, "epoch": 1, "recipient_id": stranger},
         {"scope": "wg", "scope_id": wg, "epoch": 2, "recipient_id": device},
         {"scope": "cred", "scope_id": account.id, "epoch": 2, "recipient_id": device},
@@ -44,7 +49,7 @@ def test_catch_up_wraps_what_the_logs_confirm(tool: Tool, hub: HubFake, account:
     ]
     hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")] = lambda body, request: (200, {"missing": offer})
     before = len(hub.wraps)
-    assert tool.run("org", "catch-up", "--org", org)[1] == {"ok": True, "org_id": org, "offered": 5, "wrapped": 0}
+    assert tool.run("org", "catch-up", "--org", org)[1] == {"ok": True, "org_id": org, "offered": 6, "wrapped": 0}
     assert len(hub.wraps) == before
     assert tool.run("org", "catch-up", "--org", "x")[1]["error"] == "invalid_argument"
 

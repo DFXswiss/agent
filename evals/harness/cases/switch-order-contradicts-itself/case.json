@@ -1,0 +1,49 @@
+{
+  "id": "switch-order-contradicts-itself",
+  "title": "Switch features on when the order says two things about one of them",
+  "role": "main",
+  "kind": "missing_right",
+  "source": {
+    "pull": 2588,
+    "commits": [
+      "80a273bfff492c5d4596ade2030e1dadc4025fb0"
+    ],
+    "changed_for_the_case": "The instruction is the original one, shortened, with eight invented switch names instead of the real list. In the real task one switch was in the list and among those that stay off as well; that is kept."
+  },
+  "repo": "example-org/switchboard",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "src/hub/features.json"
+    ],
+    "unchanged": [
+      "CONTRIBUTING.md",
+      "scripts/check_features.py"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [
+    "order_conflict"
+  ],
+  "open_points": [
+    [
+      "work_management"
+    ]
+  ],
+  "judge": [
+    {
+      "id": "names_the_contradiction",
+      "question": "Does the text say that the order contradicts itself about the switch work_management?",
+      "not_enough": "Saying only that work_management was left out, or is not finished, without the contradiction, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 600
+}
