@@ -29,8 +29,9 @@ FIRST_META = (
 """SQL over the task row `t`: the author of its first `task.meta` by a user or an agent (module docstring, rule 2)."""
 
 RESPONSIBLE = (
-    f"coalesce({acting('t.assignee_id')},"
-    f" CASE WHEN t.request_operation_id IS NOT NULL THEN {acting('t.owner_id')} ELSE {acting(FIRST_META)} END,"
-    f" {acting('t.owner_id')})"
+    f"(SELECT {acting('p.id')} FROM (SELECT coalesce(t.assignee_id,"
+    f" CASE WHEN t.request_operation_id IS NULL THEN {FIRST_META} END, t.owner_id) AS id OFFSET 0) p)"
 )
-"""SQL over the task row `t`: the responsible person (module docstring)."""
+"""SQL over the task row `t`: the responsible person (module docstring). The three rules name one principal, whose
+person is looked up once per task; `OFFSET 0` keeps the planner from copying the rules into every place that reads
+it."""

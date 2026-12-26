@@ -300,10 +300,10 @@ def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs) -> N
         # shard 54), a hub statement over the budget that only this test's planner switch makes; the hub's own reads
         # turn JIT off the same way where it costs more than it saves (`agent_hub.monitoring.capacity._no_jit`)
         connection.execute("SET LOCAL jit = off")
-        for statement in (read._BASES, read._VERSIONS):
+        for statement in (read.BASES, read._VERSIONS):
             plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + base + statement, params))
             assert "HashAggregate" in plan, plan
-        rows = read._gather(connection, base, read._RATES, params)
+        rows = read.gather(connection, base, read._RATES, params)
         rates = read._rates(connection, rows, params, admin=True)
     assert rates["token_bases"] == sorted(BASES)
     assert rates["price_list_versions"] == sorted(VERSIONS)

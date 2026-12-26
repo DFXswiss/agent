@@ -14,13 +14,17 @@ Two kinds of cost, never added together (ADR-1010 section 1):
 - **real**: the charges of `hub.charge` booked in the span (`at`), `tokens` and `runtime`; the charges without a task
   belong to no person (`without_task`) but count in the organization's totals, its split by type, models and course.
 
-Every sum is SQL over the same base relations (`_BASE`): `cost` (the hour rows with their amount and bucket), `paid`
-(the charges with their quantity, model and bucket) and `resp` (the responsible person of every task of the span,
-`agent_hub.costs.attribution.RESPONSIBLE`); a person's answer restricts all three to that person's tasks. The hub
-computes every figure, share and order (CONTRIBUTING "The frontend shows what the database holds", E-58).
+Every sum is SQL over the same base relations (`_base`): `cost` (the hour rows with their amount and bucket), `paid`
+(the charges with their quantity, model and bucket), their sums `cg` and `pg` per task, bucket and model, and `tf` (the
+sums of every task with its responsible person, `agent_hub.costs.attribution.RESPONSIBLE`); a person's answer restricts
+them to that person's tasks (`mine`). The hub computes every figure, share and order (CONTRIBUTING "The frontend shows
+what the database holds", E-58).
 
-The base relations cost far more than any figure over them, so an answer reads all its figures in one statement
-(`_gather`), which computes them once (ADR-1191: 100 ms for every request and statement).
+An answer reads all its figures in one statement (`gather`). Its time is what the statement does per hour row, not the
+reading of the rows (ADR-1191: 100 ms for every request and statement), therefore: the hour rows and the charges are
+read once and summed in that one pass by every key the answer needs (`grouped`), never kept and read again per figure;
+the person is looked up once per task, after the sums; and the exact `numeric` amount of a priced row is computed only
+where `double precision` could round otherwise (`_AMOUNT`).
 
 `limit` shortens the lists of both answers; `page(...)` is one page of one list alone (`agent_hub.costs.pages`).
 
@@ -64,61 +68,111 @@ MODELS_MAX = 1000
 """Models in one answer (`contracts/api/org-costs.response.json`)."""
 TOKEN_COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
-_HOUR_OF_CHARGE = "to_timestamp(floor(extract(epoch FROM c.at) / 3600) * 3600)"
+_SAFE_MICRO_USD = 10**11
+_AMOUNT = (
+    f"CASE WHEN r.quantity * p.rate < {_SAFE_MICRO_USD} AND p.resource = r.source"
+    " AND abs(r.quantity * p.rate - floor(r.quantity * p.rate) - 0.5) > 0.001"
+    f" THEN floor(r.quantity * p.rate + 0.5)::bigint ELSE {prices.AMOUNT_SQL} END"
+)
+"""`prices.AMOUNT_SQL` of the hour row `r`, computed in `double precision` where that rounds to the same micro-USD: the
+product of the quantity and the price's `rate` (micro-USD per recorded unit) carries a relative error of a few 2^-53,
+below 0.0001 for a product below `_SAFE_MICRO_USD`, so it rounds as the exact value when it lies further than 0.001 from
+the half. Every other row takes the exact expression. No price: null, as there. `numeric` alone took 24 ms for 72 000
+rows, this 9 ms."""
+_RATES_PER_UNIT = (
+    "(SELECT m.id, m.resource, m.price_pico_usd, m.price_pico_usd::float8 / (1000000::float8 * (CASE m.resource "
+    + " ".join(f"WHEN '{resource}' THEN {divisor}::float8" for resource, divisor in prices.DIVISORS.items())
+    + " END)) AS rate FROM hub.market_price m)"
+)
+"""The market prices with their `rate` (`_AMOUNT`)."""
+_HOUR_OF_CHARGE = "date_bin('1 hour', c.at, '1970-01-01T00:00:00Z'::timestamptz)"
+_BUCKET = "width_bucket({hour}, %(edges)s::timestamptz[]) - 1 AS b"
 _CHARGE_QUANTITY = (
     "CASE WHEN c.kind = 'tokens' THEN "
     + " + ".join(f"coalesce((c.quantity ->> '{name}')::bigint, 0)" for name in TOKEN_COUNTS)
     + " ELSE coalesce((c.quantity ->> 'runtime_ms')::bigint, 0) END"
 )
-_BASE = (
-    "WITH cost AS (SELECT r.session_id, r.task_id, r.source, r.model_id, r.quantity, r.spread,"
-    " width_bucket(extract(epoch FROM r.hour)::float8, %(edges)s::float8[]) - 1 AS b,"
-    " CASE WHEN r.source = 'tokens' THEN r.value_micro_usd WHEN r.source = 'held' THEN 0"
-    f" ELSE {prices.AMOUNT_SQL} END AS amount"
-    " FROM (SELECT c.*, c.source AS resource FROM hub.cost_hour c WHERE c.org_id = %(org)s"
-    " AND c.hour >= %(start)s AND c.hour < %(end)s) r LEFT JOIN hub.market_price p ON p.id = r.price_id),"
-    " paid AS (SELECT c.task_id, c.kind, c.amount_micro_usd AS amount, c.price_version,"
-    f" {_CHARGE_QUANTITY} AS quantity, c.quantity ->> 'model' AS model,"
-    f" width_bucket(extract(epoch FROM {_HOUR_OF_CHARGE})::float8, %(edges)s::float8[]) - 1 AS b"
-    " FROM hub.charge c WHERE c.org_id = %(org)s AND c.at >= %(start)s AND c.at < %(end)s),"
-    " resp AS (SELECT t.id AS task_id, {responsible} AS user_id FROM hub.task t"
-    " WHERE t.id IN (SELECT task_id FROM cost UNION SELECT task_id FROM paid)),"
-    " rc AS (SELECT cost.*, resp.user_id FROM cost JOIN resp USING (task_id) {person}),"
-    " rp AS (SELECT paid.*, resp.user_id FROM paid LEFT JOIN resp USING (task_id) {person}),"
-    " tf AS (SELECT x.task_id, x.user_id,"
-    " coalesce(sum(x.amount) FILTER (WHERE x.k = 'c'), 0) AS computed,"
-    " coalesce(sum(x.amount) FILTER (WHERE x.k = 'r'), 0) AS real,"
-    + "".join(f" coalesce(sum(x.amount) FILTER (WHERE x.k = 'c' AND x.type = '{t}'), 0) AS c_{t}," for t in COMPUTED)
-    + "".join(f" coalesce(sum(x.amount) FILTER (WHERE x.k = 'r' AND x.type = '{t}'), 0) AS r_{t}," for t in REAL)
-    + " coalesce(sum(x.quantity) FILTER (WHERE x.k = 'c' AND x.type = 'held'), 0) AS held,"
-    " coalesce(sum(x.quantity) FILTER (WHERE x.k = 'c' AND x.type = 'tokens'), 0) AS tokens"
-    " FROM (SELECT 'c' AS k, task_id, user_id, source AS type, amount, quantity FROM rc"
-    " UNION ALL SELECT 'r', task_id, user_id, kind, amount, quantity FROM rp WHERE task_id IS NOT NULL) x"
-    " GROUP BY x.task_id, x.user_id HAVING coalesce(sum(x.amount), 0) > 0)"
-)
-"""The base relations of every statement (module docstring); `{person}` restricts them to one person's tasks. `tf`
-holds the tasks that have a cost in the span - a real or a computed amount above 0; a task with only held time or only
-quantities without a price has none and is neither counted nor listed (its quantities stay in the totals)."""
+_TYPES = {"task_id": "uuid", "b": "integer", "price_version": "integer", "without": "boolean"}
+"""The types of the columns `grouped` sums by that are no text."""
+
+
+def grouped(relation: str, sets: Mapping[str, Sequence[str]], wanted: Sequence[str], sums: str) -> str:
+    """SQL: the `sums` of the rows of `relation` by several keys in one pass (`GROUPING SETS`). `sets` names every set
+    with its columns, of which the first belongs to that set alone; only the `wanted` ones are summed. Column `by` is
+    the name of a row's set, a column outside of its set is null."""
+    columns = dict.fromkeys(column for name in sets for column in sets[name])
+    present = {column for name in wanted for column in sets[name]}
+    by = " ".join(f"WHEN GROUPING({sets[name][0]}) = 0 THEN '{name}'" for name in wanted)
+    shown = ", ".join(
+        column if column in present else f"NULL::{_TYPES.get(column, 'text')} AS {column}" for column in columns
+    )
+    keys = ", ".join(f"({', '.join(sets[name])})" for name in wanted)
+    return f"SELECT CASE {by} END AS by, {shown}, {sums} FROM {relation} GROUP BY GROUPING SETS ({keys})"
+
+
+_COST_SETS = {"task": ("task_id",), "bucket": ("b", "source"), "model": ("model_id", "source")}
+_PAID_SETS = {
+    "task": ("task_id",),
+    "bucket": ("b", "kind", "without"),
+    "model": ("model", "kind"),
+    "version": ("price_version",),
+}
+"""The keys the hour rows and the charges are summed by (`grouped`)."""
 _SPLIT = ", ".join([*(f"c_{t}" for t in COMPUTED), *(f"r_{t}" for t in REAL)])
+_COST_SUMS = (
+    "sum(amount) AS amount, sum(quantity) AS quantity, sum(quantity) FILTER (WHERE amount IS NULL) AS unpriced,"
+    " sum(amount) FILTER (WHERE spread) AS spread, "
+    + "".join(f"sum(amount) FILTER (WHERE source = '{t}') AS c_{t}, " for t in COMPUTED)
+    + "sum(quantity) FILTER (WHERE source = 'held') AS held, sum(quantity) FILTER (WHERE source = 'tokens') AS tokens"
+)
+_PAID_SUMS = "sum(amount) AS real, sum(quantity) AS quantity, count(*) AS charges, " + ", ".join(
+    f"sum(amount) FILTER (WHERE kind = '{t}') AS r_{t}" for t in REAL
+)
+_HOURS = "c.org_id = %(org)s AND c.hour >= %(start)s AND c.hour < %(end)s"
+_BOOKED = "c.org_id = %(org)s AND c.at >= %(start)s AND c.at < %(end)s"
+_MINE = (
+    f"mine AS (SELECT t.id AS task_id FROM hub.task t WHERE {RESPONSIBLE} = %(user)s AND t.id IN"
+    f" (SELECT c.task_id FROM hub.cost_hour c WHERE {_HOURS}"
+    f" UNION SELECT c.task_id FROM hub.charge c WHERE {_BOOKED})), "
+)
+"""The tasks of the span of one person (`user`): the first relation of a person's answer."""
+_OF_MINE = " AND c.task_id IN (SELECT m.task_id FROM mine m)"
+_BASE = (
+    "WITH {mine}cost AS (SELECT r.task_id, r.source, r.model_id, r.quantity, r.spread,"
+    f" {_BUCKET.format(hour='r.hour')},"
+    " CASE WHEN r.source = 'tokens' THEN r.value_micro_usd WHEN r.source = 'held' THEN 0"
+    f" ELSE {_AMOUNT} END AS amount"
+    f" FROM (SELECT c.*, c.source AS resource FROM hub.cost_hour c WHERE {_HOURS}{{of_mine}}) r"
+    f" LEFT JOIN {_RATES_PER_UNIT} p ON p.id = r.price_id),"
+    " paid AS (SELECT c.task_id, c.task_id IS NULL AS without, c.kind, c.amount_micro_usd AS amount, c.price_version,"
+    f" {_CHARGE_QUANTITY} AS quantity, coalesce(c.quantity ->> 'model', '') AS model,"
+    f" {_BUCKET.format(hour=_HOUR_OF_CHARGE)} FROM hub.charge c WHERE {_BOOKED}{{of_mine}}),"
+    " cg AS ({cost}), pg AS ({paid}),"
+    " tf AS (SELECT t.id AS task_id, t.number, t.wg_id, t.state, t.status, {responsible} AS user_id,"
+    " coalesce(s.amount, 0)::bigint AS computed"
+    + "".join(f", coalesce(s.{name}, 0)::bigint AS {name}" for name in ("real", *_SPLIT.split(", "), "held", "tokens"))
+    + " FROM (SELECT * FROM (SELECT * FROM cg WHERE by = 'task') c"
+    " FULL JOIN (SELECT * FROM pg WHERE by = 'task' AND task_id IS NOT NULL) r USING (task_id)) s"
+    " JOIN hub.task t ON t.id = s.task_id WHERE coalesce(s.amount, 0) + coalesce(s.real, 0) > 0)"
+)
+"""The base relations of every statement (module docstring, `_base`). `tf` holds the tasks that have a cost in the span
+- a real or a computed amount above 0; a task with only held time or only quantities without a price has none and is
+neither counted nor listed (its quantities stay in the totals)."""
 _TOTALS_COMPUTED = (
-    " SELECT source, coalesce(sum(amount), 0), coalesce(sum(quantity), 0),"
-    " coalesce(sum(quantity) FILTER (WHERE amount IS NULL), 0), coalesce(sum(amount) FILTER (WHERE spread), 0)"
-    " FROM rc GROUP BY source"
+    " SELECT source, coalesce(sum(amount), 0), sum(quantity), coalesce(sum(unpriced), 0), coalesce(sum(spread), 0)"
+    " FROM cg WHERE by = 'bucket' GROUP BY source"
 )
 _TOTALS_REAL = (
-    " SELECT kind, task_id IS NULL, coalesce(sum(amount), 0), coalesce(sum(quantity), 0), count(*)"
-    " FROM rp GROUP BY kind, task_id IS NULL"
+    " SELECT kind, without, sum(real), sum(quantity), sum(charges) FROM pg WHERE by = 'bucket' GROUP BY kind, without"
 )
 _COUNTS = " SELECT (SELECT count(*) FROM tf), (SELECT count(DISTINCT user_id) FROM tf)"
 _SERIES = (
-    " SELECT 'c', source, b, sum(amount) FROM rc WHERE amount IS NOT NULL GROUP BY source, b"
-    " UNION ALL SELECT 'r', kind, b, sum(amount) FROM rp GROUP BY kind, b"
+    " SELECT 'c', source, b, amount FROM cg WHERE by = 'bucket' AND amount IS NOT NULL"
+    " UNION ALL SELECT 'r', kind, b, sum(real) FROM pg WHERE by = 'bucket' GROUP BY kind, b"
 )
 _MODEL_SPLIT = (
-    " FROM (SELECT model_id AS key, sum(quantity) AS tokens, sum(amount) AS amount FROM rc WHERE source = 'tokens'"
-    " GROUP BY model_id) c"
-    " FULL JOIN (SELECT coalesce(model, '') AS key, sum(amount) AS amount FROM rp WHERE kind = 'tokens'"
-    " GROUP BY coalesce(model, '')) r ON r.key = c.key"
+    " FROM (SELECT model_id AS key, quantity AS tokens, amount FROM cg WHERE by = 'model' AND source = 'tokens') c"
+    " FULL JOIN (SELECT model AS key, real AS amount FROM pg WHERE by = 'model' AND kind = 'tokens') r ON r.key = c.key"
 )
 """The computed (`c`) and the real (`r`) split per model."""
 _MODELS = (
@@ -139,19 +193,19 @@ _PEOPLE = (
 )
 PEOPLE_SORTS = {"computed": "sum(computed)", "real": "sum(real)", "tasks": "count(*)"}
 """The orders of the people (`people_sort`): their computed or real amount or their number of tasks."""
-TASK_SORTS = {"computed": "tf.computed", "real": "tf.real", "number": "t.number"}
+TASK_SORTS = {"computed": "tf.computed", "real": "tf.real", "number": "tf.number"}
 """The orders of the tasks (`tasks_sort` of the overview, `sort` of a person's tasks): their computed or real amount
 or the task's number."""
 DIRECTIONS = {"asc": "ASC", "desc": "DESC"}
 DEFAULT_SORT = ("computed", "desc")
 """Every order goes on by the computed amount (descending), the real amount (descending) and the ID, so it is total."""
-_TASK_COLUMNS = f"tf.task_id, t.number, t.wg_id, t.state, t.status, tf.user_id, tf.real, tf.computed, {_SPLIT}"
+_TASK_COLUMNS = f"tf.task_id, tf.number, tf.wg_id, tf.state, tf.status, tf.user_id, tf.real, tf.computed, {_SPLIT}"
 _TASKS = (
-    f" SELECT {_TASK_COLUMNS} FROM tf JOIN hub.task t ON t.id = tf.task_id"
+    f" SELECT {_TASK_COLUMNS} FROM tf"
     " ORDER BY {key} {direction}, tf.computed DESC, tf.real DESC, tf.task_id LIMIT %(tasks)s"
 )
 _PAGE = (
-    f" SELECT {_TASK_COLUMNS}, tf.held, tf.tokens, {{key}} FROM tf JOIN hub.task t ON t.id = tf.task_id"
+    f" SELECT {_TASK_COLUMNS}, tf.held, tf.tokens, {{key}} FROM tf"
     " WHERE %(after)s::boolean IS NOT TRUE OR {key} {beyond} %(key)s OR ({key} = %(key)s"
     " AND (tf.computed < %(computed)s OR (tf.computed = %(computed)s"
     " AND (tf.real < %(real)s OR (tf.real = %(real)s AND tf.task_id > %(task)s)))))"
@@ -168,8 +222,8 @@ _LISTED = {
     ),
     pages.TASKS: (
         "SELECT tf.task_id AS id, false AS ends, {key} AS k, tf.computed AS a, tf.real AS b, tf.task_id::text AS token,"
-        f" t.number, t.wg_id, t.state, t.status, tf.user_id, tf.real, tf.computed, {_SPLIT}, tf.held, tf.tokens"
-        " FROM tf JOIN hub.task t ON t.id = tf.task_id"
+        f" tf.number, tf.wg_id, tf.state, tf.status, tf.user_id, tf.real, tf.computed, {_SPLIT}, tf.held, tf.tokens"
+        " FROM tf"
     ),
     pages.MODELS: (
         "SELECT coalesce(c.key, r.key) AS id, coalesce(c.key, r.key) = '' AS ends, {key} AS k,"
@@ -184,12 +238,13 @@ PARTS = (pages.PEOPLE, pages.TASKS, pages.MODELS)
 """The lists of the overview a page reads (`part`)."""
 PERSON_PARTS = (pages.TASKS, pages.MODELS)
 """The lists of a person's answer a page reads (`part`)."""
-_BASES = (
-    " SELECT DISTINCT u.cost_basis FROM hub.usage_counter u"
-    " WHERE u.session_id IN (SELECT session_id FROM rc WHERE source = 'tokens') AND u.cost_basis IS NOT NULL"
-    " ORDER BY 1"
+BASES = (
+    " SELECT DISTINCT u.cost_basis FROM hub.usage_counter u WHERE u.session_id IN"
+    f" (SELECT c.session_id FROM hub.cost_hour c WHERE {_HOURS} AND c.source = 'tokens')"
+    " AND u.cost_basis IS NOT NULL ORDER BY 1"
 )
-_VERSIONS = " SELECT DISTINCT price_version FROM rp ORDER BY 1"
+"""The token bases of an organization's span (also of the AI value overview); it reads no base relation."""
+_VERSIONS = " SELECT price_version FROM pg WHERE by = 'version' ORDER BY 1"
 _PRICE_COLUMNS = (
     "m.id, m.resource, m.unit, m.price_pico_usd, m.provider, m.product, m.region, m.price_page, m.read_on,"
     " m.valid_from, m.created_at"
@@ -203,21 +258,21 @@ _IN_FORCE = (
 starting before its end."""
 
 
-_WHOLE = (
-    "(SELECT coalesce(sum(amount), 0) FROM rp)",
-    "(SELECT coalesce(sum(amount), 0) FROM rc)",
-    "(SELECT coalesce(sum(amount), 0) FROM rc WHERE source = 'tokens')",
-)
-"""The sums beside a page (`pages.read`), the wholes of its shares: the real and the computed amount and the computed
-amount of the tokens."""
+_WHOLE: dict[str, tuple[str, ...]] = {
+    pages.PEOPLE: ("(SELECT coalesce(sum(real), 0) FROM pg)", "(SELECT coalesce(sum(computed), 0) FROM tf)"),
+    pages.TASKS: (),
+    pages.MODELS: ("(SELECT coalesce(sum(computed), 0) FROM listed)",),
+}
+"""The sums beside a page (`pages.read`), the wholes of the shares of its rows: of the people the real and the computed
+amount, of the models the computed amount of the tokens."""
 _FIGURES = {
     "computed": (_TOTALS_COMPUTED, 5),
     "real": (_TOTALS_REAL, 5),
     "counts": (_COUNTS, 2),
     "series": (_SERIES, 4),
 }
-"""The statements of every whole answer with their number of columns (`_gather`)."""
-_RATES = {"bases": (_BASES, 1), "versions": (_VERSIONS, 1)}
+"""The statements of every whole answer with their number of columns (`gather`)."""
+_RATES = {"bases": (BASES, 1), "versions": (_VERSIONS, 1)}
 _MODELS_WIDTH = 5
 _PEOPLE_WIDTH = 4 + len(COMPUTED) + len(REAL)
 _TASKS_WIDTH = 8 + len(COMPUTED) + len(REAL)
@@ -225,7 +280,7 @@ _PAGE_WIDTH = _TASKS_WIDTH + 3
 Found = dict[str, list[list[Any]]]
 
 
-def _gather(
+def gather(
     connection: Connection, base: str, statements: Mapping[str, tuple[str, int]], params: Mapping[str, Any]
 ) -> Found:
     """The rows of several statements over the base relations `base`, by name, each with its number of columns: read in
@@ -243,8 +298,17 @@ def _gather(
     return dict(zip(statements, found, strict=True))
 
 
-def _base(person: bool) -> str:
-    return _BASE.format(responsible=RESPONSIBLE, person="WHERE resp.user_id = %(user)s" if person else "")
+def _base(person: bool, part: str | None = None) -> str:
+    """The base relations of an answer (`_BASE`), restricted to one person's tasks with `person`; summed by every key
+    or, for one page of `part`, by that list's key alone."""
+    only = None if part is None else ("model",) if part == pages.MODELS else ("task",)
+    return _BASE.format(
+        mine=_MINE if person else "",
+        of_mine=_OF_MINE if person else "",
+        responsible="%(user)s::uuid" if person else RESPONSIBLE,
+        cost=grouped("cost", _COST_SETS, only or tuple(_COST_SETS), _COST_SUMS),
+        paid=grouped("paid", _PAID_SETS, only or tuple(_PAID_SETS), _PAID_SUMS),
+    )
 
 
 def span_params(org: UUID, span: Span, user: UUID | None) -> dict[str, Any]:
@@ -254,7 +318,7 @@ def span_params(org: UUID, span: Span, user: UUID | None) -> dict[str, Any]:
         "org": org,
         "start": span.start,
         "end": span.end,
-        "edges": [edge.timestamp() for edge in span.edges],
+        "edges": list(span.edges),
         "user": user,
     }
 
@@ -515,7 +579,7 @@ def overview(
         "tasks": (tasks_sql, _TASKS_WIDTH),
     }
     limits = {"people": people_limit, "tasks": tasks_limit, "models": limit or MODELS_MAX}
-    found = _gather(connection, base, statements, params | limits)
+    found = gather(connection, base, statements, params | limits)
     figures = Figures(found)
     totals = figures.totals() | {
         "people": figures.people,
@@ -599,7 +663,7 @@ def person(
     page_sql = _PAGE.format(
         key=TASK_SORTS[key], beyond="<" if direction == "desc" else ">", direction=DIRECTIONS[direction]
     )
-    found = _gather(
+    found = gather(
         connection,
         base,
         {**_FIGURES, "models": _models_by(models_sort), "tasks": (page_sql, _PAGE_WIDTH)},
@@ -651,15 +715,14 @@ def page(
     rows of the whole answer in its order `sort`, the total and the next cursor (`pages.read`). A share stays that of
     the whole span."""
     part = str(wanted.part)
-    base, params = _base(person is not None), span_params(org, span, person)
+    base, params = _base(person is not None, part), span_params(org, span, person)
     statement = _LISTED[part].format(key=_SORTS[part][sort[0]])
-    found = pages.read(connection, base, statement, params, wanted, descending=sort[1] == "desc", whole=_WHOLE)
-    real_total, computed_total, tokens_total = found.whole
+    found = pages.read(connection, base, statement, params, wanted, descending=sort[1] == "desc", whole=_WHOLE[part])
     rows: list[Row]
     if part == pages.MODELS:
-        field, rows = "models", [_model_row(row, tokens_total) for row in found.rows]
+        field, rows = "models", [_model_row(row, found.whole[0]) for row in found.rows]
     elif part == pages.PEOPLE:
-        field, rows = "by_person", [_person_row(row, real_total, computed_total) for row in found.rows]
+        field, rows = "by_person", [_person_row(row, *found.whole) for row in found.rows]
     else:
         readable = _readable(connection, org, caller)
         field, task_row = ("top_tasks", _task_row) if person is None else ("tasks", _own_task_row)

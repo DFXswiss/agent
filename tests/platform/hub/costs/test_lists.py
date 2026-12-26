@@ -5,6 +5,7 @@ monitoring, of a person's costs and of the AI value overview.
 - `part`: the pages of a list, joined, are the whole list in every order, also where a page ends between rows that tie
   on every amount; the total is that of the whole list on every page;
 - the refusals of the parameters, the rights, a list without a row, a model that left the span;
+- the amounts the hub computes in `double precision` are those of the exact expression;
 - one snapshot without JIT compilation, and every request within 100 ms at volume (ADR-1191).
 """
 
@@ -19,6 +20,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_hub.consumption import prices
 from agent_hub.costs import pages, read, routes, value
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub import statement_budget
@@ -35,8 +37,9 @@ AMOUNTS = [(100, 10), (100, 20), (300, 20), (300, 20), (300, 20), (200, 5)]
 """`(computed, real)` per task: ties on the first amount, on the second and on both."""
 CURSOR = "1_1_1_0193000d-0000-7000-8000-00000000000d"
 DIGEST = "1_1_1_" + "0" * 32
-VOLUME_TASKS, VOLUME_CHARGES = 1200, 2000
-"""The tasks with consumption of the volume data set (`scripts/hub_test_volume.py`), three token hours each."""
+VOLUME_TASKS, VOLUME_CHARGES = 6000, 10_000
+"""Five times the tasks with consumption of the volume data set (`scripts/hub_test_volume.py`), three token hours each,
+and five times its charges."""
 
 
 @pytest.fixture
@@ -296,11 +299,32 @@ def test_who_reads_a_page(ai: Value) -> None:
         assert (response.status_code, response.json()) == (404, {"error": "not_found"})
 
 
+def test_the_fast_amount_of_an_hour_row_is_the_exact_one(costs: Costs) -> None:
+    """`read._AMOUNT` computes in `double precision` only what rounds to the micro-USD of `prices.AMOUNT_SQL`: at
+    products of exactly a half, next to it, beyond the safe bound and with the price of another resource."""
+    now = costs.now()
+    costs.price("vcpu", "1.8", now)  # half a micro-USD per vCPU-ms: every odd quantity is a half
+    costs.price("memory", "0.000000000001", now)
+    costs.price("disk", "0.022902171234", now)
+    costs.price("mac", "1000", now)
+    costs.price("egress", "0.09", now)
+    quantities = [*range(2_000), *(10**power + step for power in range(4, 16) for step in range(-3, 4)), 2**53 - 1]
+    with costs.hub.pool.connection() as connection:
+        found = connection.execute(
+            f"SELECT count(*), count(DISTINCT p.resource), count(*) FILTER (WHERE {read._AMOUNT} IS DISTINCT FROM"
+            f" {prices.AMOUNT_SQL}) FROM (SELECT q AS quantity, s AS source, s AS resource"
+            f" FROM unnest(%s::bigint[]) AS q, unnest(%s::text[]) AS s) r CROSS JOIN {read._RATES_PER_UNIT} p",
+            (quantities, list(prices.PRICED)),
+        ).fetchone()
+    assert found == (len(quantities) * len(prices.PRICED) ** 2, len(prices.PRICED), 0)
+
+
 def test_the_snapshot_of_a_read_compiles_nothing(costs: Costs) -> None:
     with costs.hub.pool.connection() as connection, connection.transaction():
         routes._snapshot(connection)
-        shown = [connection.execute(f"SHOW {name}").fetchone() for name in ("transaction_isolation", "jit")]
-    assert shown == [("repeatable read",), ("off",)]
+        names = ("transaction_isolation", "jit", "work_mem")
+        shown = [connection.execute(f"SHOW {name}").fetchone() for name in names]
+    assert shown == [("repeatable read",), ("off",), (routes.WORK_MEM,)]
 
 
 @pytest.fixture

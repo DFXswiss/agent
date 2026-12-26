@@ -77,12 +77,18 @@ def _asked(
     return wanted
 
 
+WORK_MEM = "32MB"
+"""The memory of the sums of these reads (`agent_hub.costs.read.grouped`), as `agent_hub.monitoring.capacity.WORK_MEM`:
+with the default of 4 MB the planner sorted the hour rows by task first (15 of 60 ms for 90 000 rows)."""
+
+
 def _snapshot(connection: read.Connection) -> None:
-    """One snapshot for every statement of the transaction, and no JIT compilation: the planner's estimate of the
-    joined base relations grows far faster than their rows, and compiling then took more than a second, against the
-    bound of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
+    """One snapshot for every statement of the transaction, the sums in memory (`WORK_MEM`) and no JIT compilation: the
+    planner's estimate of the joined base relations grows far faster than their rows, and compiling then took more than
+    a second, against the bound of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
     connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
     connection.execute("SET LOCAL jit = off")
+    connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
 
 
 def _overview(

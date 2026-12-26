@@ -24,12 +24,13 @@ A request without one of the new parameters gets exactly the answer of before.
 - The total is counted in the statement of its rows, under the same condition, up to 10001: 10001 means more than 10000.
 - `part=subscriptions` is an admin's; another member gets `403 forbidden`, as from the settings.
 - `people=all` or `tasks=all` together with `limit` or `part` is `400 request_invalid`.
-- The figures of the cost monitoring come from one statement instead of nine, and the reads of both overviews run without JIT compilation: an overview of 30 days otherwise took longer than 100 ms at the volume of the test data set.
+- An amount may still grow while the list is read: a row that rises above the cursor is missing until the list is read again.
+- Both overviews read their figures in one statement each, which sums the hour rows once for all of them, and run without JIT compilation: an overview of 30 days otherwise took longer than 100 ms at twice the volume of the test data set.
   The figures and their order are the same.
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters.
-- A hub without this change refuses the new parameters with `400 request_invalid`, so the hub part is deployed first.
+- The hub image contains the web client and both ship in one release: the web part merges after its hub part and needs no fallback.
 
 ## Fixtures
 - `org-costs.request`, `org-costs-person.request` and `org-costs-value.request`: `valid/limited.json`, `valid/part.json`, `valid/part-models.json`, `invalid/part-unknown.json`, `invalid/limit-over.json`.
