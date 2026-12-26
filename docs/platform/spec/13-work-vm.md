@@ -508,12 +508,14 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   After each build only the
   newest `ready` image stays (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
   and the template an earlier version kept beside it and becomes `retired`; one that cannot be removed stays `ready` until the next build.
-  A start that read an image just before it was retired is made from the one that is ready now (`WorkVms._base`).
+  A start whose image is retired before its clone ended is made once more, from the one that is ready now (`WorkVms._replaced`).
   The
   daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
   that image.
   An exported image keeps no build instance: `workvm.image.drop_exported` deletes it once the image is registered.
   A slot has a clone base only while it has a VM: the base is made from the exported disk before the clone and deleted with the slot's last VM or pool entry (`WorkVms._end_bases`); the sweep repeats a deletion that failed.
+  A start creates its base and clones it under the slot's base lock, and a cancelled start gives that lock back only once the running `limactl` call ended (`lima.settled`), so no base is deleted under a clone.
+  The template of a base lies beside the exported disk only while the base is created; one that a crash of the daemon left goes at its next start (`service.Bases.clear_templates`).
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
   `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
   for every disk attached later) to `write through`, so the guest sends no flush requests.
@@ -598,6 +600,8 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
   (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
   it; docker, containerd and the platform browser stop while their directories move.
+  The loop device under the volume writes with direct I/O, set before each mount: through the page cache of the VM's disk a commit on the volume waited for what every other process had written, more than 100 ms under load (measured on 2026-12-26).
+  A device that does not take direct I/O is refused (`direct_io`).
   What the task installs - `/usr`, `/opt`, `/srv`, `/var/cache`, `/var/lib/apt`, `/var/lib/dpkg` - is overlaid with its
   upper layer on the volume (the image's tree below, nothing copied), so the task's installs and its files share one
   encrypted pool; beside the volume grow only the journal (capped at 256 MiB by the image), the other logs, `/etc` and
