@@ -752,8 +752,9 @@ def _reached(
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
     decision is (`reach.admin_subscriptions`, ADR-1907): then a session pinned to the second program's subscription
     (`reach.Walk.further`) is judged as well. While the rule serves no organization on any usable candidate, or the
-    organization is not private, the session is judged as before; while the switch is off the statements are the ones
-    before (`ORG_OF`)."""
+    organization is not private, a session of the first program is judged by its organization's reach
+    (`reach.subscriptions`) and a session pinned to the second program's subscription is not judged (None); while the
+    switch is off the statements are the ones before (`ORG_OF`)."""
     if owner is None or len(found) < 2:
         return None
     walk = reach.walked(connection, task, owner)

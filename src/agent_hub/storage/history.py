@@ -323,6 +323,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
+                excluded=("record_digest",),
                 when="OLD.kind = 'personal_rules'",
                 suffix="history_rules",
                 timing="BEFORE",
@@ -330,7 +331,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct",),
+                excluded=("ct", "record_digest"),
                 when="OLD.kind <> 'personal_rules'",
                 timing="BEFORE",
             ),
@@ -1004,6 +1005,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "an open decision per occasion, subject and trigger, made open again by the next change and closed by its"
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
+        ),
+        "access_candidate": (
+            "3c",
+            "derived from the records, uses and logs (ADR-1963, job access.candidate_rows): a rebuild overwrites a"
+            " row and removes the row of a release that no longer exists, owner's decision of 2026-12-22 (migration"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "3c",
+            "the versions of a prepared candidate list, overwritten by its rebuild (ADR-1963, migration"
+            " 20261222133005_access_candidate)",
         ),
         "device_decision_carry": (
             "additive",
