@@ -179,8 +179,14 @@ export function hiddenKeys(sources: readonly Source[], keys: Iterable<string>): 
     const file = parse(source);
     const names = new Names(file);
     walk(file, (node) => {
-      if (ts.isFunctionDeclaration(node) && node.name !== undefined && component(node.name.text)) {
-        if (node.body !== undefined) add(components, node.name.text, shownBy(node, names));
+      // an overload has no body: the implementation says where its props are shown
+      if (
+        ts.isFunctionDeclaration(node) &&
+        node.body !== undefined &&
+        node.name !== undefined &&
+        component(node.name.text)
+      ) {
+        add(components, node.name.text, shownBy(node, names));
       }
       if (ts.isIdentifier(node) && isUse(node)) add(uses, names.of(node.text), placeOf(node, names));
       if (ts.isStringLiteralLike(node) && known.has(node.text) && !noText(node)) {

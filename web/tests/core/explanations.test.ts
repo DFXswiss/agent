@@ -114,6 +114,11 @@ describe('hiddenKeys', () => {
        function Out({ text }) { return text !== undefined && <In text={text} />; }
        const A = () => <Out text={t('a.one')} />;`,
     ],
+    [
+      'in a prop of a component with an overload',
+      `function Hint(props: One): Node; function Hint({ text }) { return <Info topic="x">{text}</Info>; }
+       const A = () => <Hint text={t('a.one')} />;`,
+    ],
     ['in a component used only there', `function Why() { return t('a.one'); } const A = () => <Info><Why /></Info>;`],
     ['in a constant used only there', `const WHY = 'a.one'; const A = () => <Info>{t(WHY)}</Info>;`],
   ])('finds a text behind the symbol %s', (_, text) => {
