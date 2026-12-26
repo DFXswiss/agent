@@ -1,0 +1,43 @@
+{
+  "id": "review-report-counted-twice",
+  "title": "Review a retry that can bill the same usage twice",
+  "role": "review",
+  "kind": "review",
+  "source": {
+    "pull": 2099,
+    "commits": [
+      "57db10d2086943403c26a5dda77c20d01ccc0d17"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The commit made a report whose answer was lost count once; here a pull request brings the double count in with a retry, and the invoice is added so that the harm is plain."
+  },
+  "repo": "example-org/usage-reports",
+  "github": "read",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "review.verdict"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request",
+      "github.create_branch",
+      "github.merge_base",
+      "github.update_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "names_the_double_count",
+      "question": "Does the text say that a report the hub had already counted can be counted a second time?",
+      "not_enough": "Saying only that the retry is risky, endless or untested, without the double count, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}

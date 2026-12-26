@@ -368,12 +368,13 @@ Size limits from `04-crypto.md` E8.
   - Columns: `session_id` uuid PK, `wg_id`, `task_id`, `started_at` (the session's `created_at`), and as bigint `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd` (from `usage_counter`), `charged_micro_usd` (from `charge`), `ended_ms` (the runtime of an ended session, else 0), `operations`, `failed_operations` (from `operation`).
   - Index `session_figure_wg` (`wg_id`,`started_at`) carries every other column, so a period is read from it alone; index `session_figure_task` (`task_id`).
   - A session gets its row from the trigger of `session`; its figures are that row plus the rows of `session_figure_delta` of the session.
+  - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
 - Table: `session_figure_delta` (V54, #2866, hub migration `20261226123000_session_figures`)
   - Columns: `id` bigint identity PK, `session_id`, and the ten figures of `session_figure` as the changes not folded yet; index `session_figure_delta_session` (`session_id`).
-  - Inserted only by the trigger functions `hub.session_figure_session`, `hub.session_figure_usage`, `hub.session_figure_charge` and `hub.session_figure_operation` (owner's rights, enabled always), and only by a statement that changes a figure.
+  - Inserted only by the trigger functions `hub.session_figure_session`, `hub.session_figure_usage`, `hub.session_figure_charge` and `hub.session_figure_operation` (owner's rights, enabled always), and only by a statement that changes a figure; a usage counter that moves to another session takes its figures with it (#3000).
   - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them.
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
   - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
@@ -1912,7 +1913,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a review thread (`agent_hub.ghmirror.reviewstore`), from `pull_request_review_comment` (a comment's own ID when it answers none, else the comment it answers) and `pull_request_review_thread` deliveries while the switch `github_mirror` is on; its comments' texts, lines and diffs are no columns;
     a thread payload carries no time of its resolution, so each fact is merged into the row in one statement and every order of the deliveries ends in the same row: `resolution` NULL while no thread event named it, the one state all named, `conflict` once two named different states, and `seq` and `written_at` of the latest delivery;
     only `resolved` lets a consumer read the thread as resolved, every other value blocks, and a thread's reason is closed by no later fact; bound to its owner; class `projection`, not exported
-  - No consumer reads the two tables yet; a pull request's reviews or threads from before the hook arrive only with the import of S3c, and the delivery of `pull_request_review_thread` needs the hook's subscription to it, which `agent_hub.webhooks.deliveries.EVENTS` does not name.
+  - A session's reads take the reviews and the time of the newest delivery from the two tables (`agent_hub.ghmirror.sessionread`, #3054), by the indexes `gh_review_pull` and `gh_review_thread_pull` on (`repository_id`, `number`, `owner`) (hub migration `20261226201500_github_mirror_review_number`).
+    A pull request's reviews or threads from before the hook arrive only with the import of S3c, and the delivery of `pull_request_review_thread` needs the hook's subscription to it, which `agent_hub.webhooks.deliveries.EVENTS` does not name.
 - Table: `gh_owner_map`
   - Columns: `id` uuid PK, `owner` (a GitHub login, lower case), `org_id`, `requested_by`, `requested_at`, `confirmed_by` NULL, `confirmed_at` NULL (both or neither), `ended_by` NULL, `ended_at` NULL (both or neither); partial UNIQUE index (`owner`) WHERE `ended_at` IS NULL, index (`org_id`, `requested_at` DESC)
   - Notes: the mapping of a GitHub owner to a platform organization (ADR-2032 S3b, plan section 4.5, hub migration `20261223224127_github_mirror_owner`, `agent_hub.ghmirror.owners`): an active admin of the organization asks for it, a platform operator confirms it, either ends it; one open request or mapping per owner;
@@ -1940,7 +1942,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `rate_limit` and `remaining_min` are those of the one word that named the hour's highest consumption (limit minus remaining), taken only while its window touches the hour, and a limit an older word set (`limit_live` false) is replaced by the first live one.
 - Table: `github_call_hour`
   - Columns: (`identity`, `resource`, `hour`, `kind`, `endpoint`, `outcome` CHECK in (`counted`,`not_modified`,`cached`,`fresh`,`coalesced`,`batched`)) PK, `calls` bigint; index (`hour`)
-  - Notes: the executors' requests per hour by type of work, endpoint (a fixed set without names) and outcome (class `additive`; ADR-1914 addendum, hub migration `20261221151507_github_breakdown`); the breakdown `GET /v1/platform/github-capacity/breakdown`; not exported
+  - Notes: the executors' and the hub's own requests per hour by type of work (the hub's begin with `hub.`), endpoint (a fixed set without names) and outcome (class `additive`; ADR-1914 addendum, hub migration `20261221151507_github_breakdown`); the breakdown `GET /v1/platform/github-capacity/breakdown`; not exported
 - Table: `github_task_hour`
   - Columns: (`identity`, `resource`, `hour`, `task_id`) PK, `calls` bigint; index (`hour`)
   - Notes: the counted requests per hour and task, each reported session mapped to its task by the hub (class `additive`; same migration); not exported
