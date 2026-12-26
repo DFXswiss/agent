@@ -1405,6 +1405,14 @@ class Estate:
                 " target_id, detail, chained_seq) VALUES (%s, %s, 'user', 'read.org', 'ok', %s, 'org', %s, %s, 1)",
                 (now, writer.id, org, str(org), Jsonb({})),
             ),
+            # the pieces of an upload with their positions (ADR-063 section 1, amendment of 2026-12-25): hub-wide;
+            # already written, so no sweeper of the scene writes its row while the suite reads
+            (
+                "INSERT INTO hub.audit_piece_window (route, object_id, actor_id, actor_kind, org_id, wg_id, opened_at,"
+                " last_at, positions, requests, repeated, ended_at, written_at) VALUES ('/v1/workgroups/{wg}"
+                "/attachments/{object}/chunks/{index}', %s, %s, 'user', %s, %s, %s, %s, '{[0,3)}', 4, %s, %s, %s)",
+                (new_id(), writer.id, org, wg, now, now, Jsonb({"2": 1}), now, now),
+            ),
             # the community (ADR-069): hub-wide, one row in every table
             (
                 "INSERT INTO hub.community_epoch (epoch, key_check, created_by, created_at) VALUES (1, %s, %s, %s)",
