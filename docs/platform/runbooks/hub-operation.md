@@ -406,6 +406,16 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
   Such a choice is also the installation the hub would act with for that organization (ADR-1759 section 1), and the provider accepts only an installation on an account of type Organization, so an account of a person can be chosen for the deliveries but never acted with.
   From then on the acceptance query of step 5 of the steps 1 to 7 above names an acceptance an organization gives after this step, for a chosen installation; an acceptance given before it, in step 8, was refused and is never stored, and step 8's check at GitHub stays its only check.
 
+*A further installation of the App on another GitHub account ([ADR-2842](../adr/2842-the-hub-acts-through-further-installations-of-its-app.md)).*
+The hub then also acts for the repositories of that account; it needs no key, no setting and no restart, and it is independent of the steps above.
+
+1. The owner of the other account installs the App at GitHub for exactly the repositories the hub should reach ("Only select repositories") and notes the installation's ID, the number at the end of the address of its settings page.
+2. The ID of the account is `id` in `https://api.github.com/orgs/<login>`.
+3. An active admin of the provider's organization sends the choice as it stands (the choices query above) with the whole list of further installations, for example with `agent-platform api PUT /v1/github-identities/<id>/installation --body '{"installation_id": <unchanged>, "account_id": <unchanged>, "further": [{"installation_id": <new>, "account_id": <new>}]}'`.
+   The answer shows the choice and the list as the hub keeps them.
+4. Check, within five minutes, in the hub's log: `dfx_app.further ok installation_id=<new> account_id=<new> repositories=<count>`; `dfx_app.further refused` names the reason.
+   Way back: the same request with the list without that entry; the first installation is untouched either way.
+
 Never:
 
 - change or clear the installation choice of the provider's organization (`PUT /v1/github-identities/{id}/installation` on its company record of the App), and never give that organization a second company record of the App with another choice;

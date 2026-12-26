@@ -79,6 +79,7 @@ names the update."""
 KEPT = "refs/release/approved"
 """The last fetched commit, so the next fetch loads only what is new."""
 SKEW = timedelta(minutes=5)
+"""How far the clock of this device may be behind the one that dated the approval."""
 SHA = re.compile(r"[0-9a-f]{40}")
 REQUEST = re.compile(r"[0-9a-f]{64}")
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
@@ -528,6 +529,15 @@ def check_commit(place: Place, config: Config, order: Order, release: Release, f
 # --- one run ------------------------------------------------------------------------------------------------------
 
 
+def in_time(place: Place, release: Release) -> None:
+    """That the approval counts now; `run` asks again right before the installation, after the download."""
+    now = place.now()
+    if release.issued > now + SKEW:
+        raise Refused("approval_future")
+    if now >= release.not_after:
+        raise Refused("approval_expired")
+
+
 def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any]) -> tuple[Order, bytes]:
     """Every check of an order (module docstring); the order and the release's `runner_update.py`."""
     order = parse_order(content)
@@ -535,11 +545,8 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
         raise Refused("other_device")
     if order.request == last.get("ran"):
         raise Refused("already_run")
-    release, now = parse_release(order.text), place.now()
-    if release.issued > now + SKEW:
-        raise Refused("approval_future")
-    if now >= release.not_after:
-        raise Refused("approval_expired")
+    release = parse_release(order.text)
+    in_time(place, release)
     check_signatures(place, config, order)
     return order, check_commit(place, config, order, release, last.get("floor"))
 
@@ -597,6 +604,7 @@ def run(place: Place) -> dict[str, Any] | None:
         order, script = check(place, config, content, last)
         if confirmed(place, config.order) != content:
             return None  # the hub gave it up or changed it during the checks; the next run looks again
+        in_time(place, parse_release(order.text))
         result = {**result, "ran": order.request, "request": order.request, "state": "started", "floor": order.commit}
         store_result(place, result)
         install(place, order.commit, script)

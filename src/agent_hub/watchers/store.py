@@ -97,6 +97,15 @@ def add(connection: Connection, task: TaskRow, user: UUID, source: str, *, actor
     return True
 
 
+def watches(connection: Connection, task_id: UUID, user: UUID) -> bool:
+    """Whether `user` has an open watch of the task, read without a lock (the routes answer a repeat with it before they
+    lock the task; `add` and `end` decide again under the lock)."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.task_watcher WHERE task_id = %s AND user_id = %s AND ended_at IS NULL", (task_id, user)
+    ).fetchone()
+    return found is not None
+
+
 def end(connection: Connection, task: TaskRow, user: UUID, *, actor: Actor, now: datetime) -> bool:
     """End the open watch of `user` on the task (the row stays, E-66); whether there was one."""
     ended = connection.execute(
