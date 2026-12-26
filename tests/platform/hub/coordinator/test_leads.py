@@ -468,3 +468,46 @@ def test_two_tasks_never_drive_the_same_pull_request(ops: Ops, responsible: int 
     _off(ops, driving)
     _sweep(ops, _now(ops))
     assert _state(ops, idle).order is not None
+
+
+def test_a_start_that_is_late_is_logged_audited_and_named_once(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    """The addendum "A review needs no fresh read" of ADR-1417: no run of the light checks after a clean Review 1."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _checks(ops, repo, "none", built=now, light_missing=True)
+    _sweep(ops, now)
+    assert _state(ops, task).late is None
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+    _checks(ops, repo, "none", built=after, light_missing=True)
+    caplog.clear()
+    _sweep(ops, after)
+    _sweep(ops, after + timedelta(minutes=1))
+    assert _state(ops, task).late == "light_missing"
+    rows = [row[3]["reason"] for row in audit_rows(ops.desk, "task.mode_driver") if "reason" in row[3]]
+    assert rows.count("light_late") == 1
+    assert [record.message for record in caplog.records if "light_late" in record.message] == [
+        f"coordinator task={task} pull={REPO}#{NUMBER} light_late cause=light_missing"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("repo", "rollup", "kept", "unreadable", "absent"),
+    [
+        # the platform runs the checks: the rollup of the head
+        ("DFXswiss/backend", "none", None, False, True),
+        ("DFXswiss/backend", "none", None, True, False),
+        ("DFXswiss/backend", "pending", {"light_missing": True}, False, False),
+        # GitHub runs them: the facts of the head
+        (REPO, "none", None, False, False),
+        (REPO, "none", {"light_missing": True}, True, True),
+        (REPO, "none", {"light_missing": True, "light_unread": True}, False, False),
+        (REPO, "none", {"light_missing": False}, False, False),
+    ],
+)
+def test_the_light_checks_are_absent_only_where_the_hub_knows_it(
+    repo: str, rollup: str, kept: dict[str, Any] | None, unreadable: bool, absent: bool
+) -> None:
+    assert store.light_absent(repo, rollup, kept, unreadable) is absent

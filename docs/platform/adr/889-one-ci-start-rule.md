@@ -237,6 +237,9 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
 2. **Drafts.**
    A pull request that is a draft without the label `ci` is not even attributed: no audit row, no status,
    no archive, no VM (`controller.light_allowed`).
+   Amended on 2026-12-26: where records decide, a Review 1 record of its head without a merge blocker takes the place of the label (`Controller._recorded`).
+   Nobody sets the label there and Ready waits for the light checks, so DFXswiss/backend#6068 stood without `agent/format`, `agent/checks` and `agent/ci` after both of its reviews.
+   The head of a release rule keeps the label as its condition.
 3. **Light checks** of a head start while its pull request is not a draft or carries the label `ci`, also on a release
    rule's head.
    Setting the label starts them on the next poll; a light check still queued when the pull request

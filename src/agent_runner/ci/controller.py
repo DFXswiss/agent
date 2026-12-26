@@ -53,10 +53,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    **The CI start rule** (ADR-889) comes before this step: a pull request that is a draft without the label `ci`
    (`light_allowed`; the label compared without case) is not even attributed - no audit, no status, no archive, no VM -
    unless a person's manual command names its head (step 2a) or the ledger names checks of exactly that head that were
-   open at a restart (`_orphaned`, "The ledger" below). Once accepted, a head gets runs only for what it may start
-   (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries the label
-   `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held" below,
-   ADR-902); a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
+   open at a restart (`_orphaned`, "The ledger" below) - or, while the review records decide, the hub names a clean
+   Review 1 record of exactly that head (`_recorded`; not for a release rule's pull request): there the record starts
+   the light checks and the label is no condition, so such a head counts below like one under the label.
+   Once accepted, a head gets runs only for what it may start (`_grow`): its **light** checks
+   (`definition.Check.kind`) while its pull request is not a draft or carries the label `ci`, also a release
+   rule's head - queued, they start only once the head's Review 1 comment exists ("held" below, ADR-902);
+   a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
    comment and no other release rule starts one. The one exception (ADR-1929, the owner's decision of 2026-12-21):
    the head of a release pull request of the rule `staging` -> `main` (`RELEASE_HEAVY`, `Head.release_heavy`) queues
    every heavy check of the base's definition once, as a person's command without names would, but like the light
@@ -737,7 +740,11 @@ class Head:
     checks: tuple[Check, ...] = ()
     """Every check of the base's definition; `runs` holds those started for the head (`Controller._grow`)."""
     light: bool = True
-    """The pull request is not a draft or carries the label `ci` (`light_allowed`), as of the last poll."""
+    """The pull request is not a draft or carries the label `ci` (`light_allowed`), or its head is `recorded`, as of
+    the last poll."""
+    recorded: bool = False
+    """The light checks of this head started from its clean Review 1 record on a draft without the label `ci`
+    (`Controller._recorded`); kept for the head."""
     orders: set[str] = field(default_factory=set)
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check)."""
     started: bool = False
@@ -2614,10 +2621,11 @@ class Controller:
             pending = None
         if await self._followed(repository, pull, key) or self.refused.get(key) == pull.head_sha:
             return
-        if pending is None and not light_allowed(pull) and not self._start_waits(key, pull.head_sha):
+        allowed = light_allowed(pull) or await self._recorded(repository, pull)
+        if pending is None and not allowed and not self._start_waits(key, pull.head_sha):
             version = await self._waiting_version(repository, pull)
             if not self._orphaned(repository, pull, version):
-                return  # ADR-889 rule 1: a draft without the label `ci` starts nothing - no attribution, status or VM
+                return  # ADR-889 rule 1: such a draft starts nothing - no attribution, status or VM
         release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
         if release is not None:
             await self._accept(repository, pull, release)
@@ -2647,7 +2655,26 @@ class Controller:
                 reason=decision.reason,
             )
             return
-        await self._accept(repository, pull, decision)
+        await self._accept(repository, pull, decision, light=allowed)
+
+    async def _recorded(self, repository: Repository, pull: Pull) -> bool:
+        """The light checks of a draft without the label `ci` may start: the hub answers that the review records decide
+        and that exactly this head has a clean Review 1 record (the runner's `review`, no read at GitHub). There the
+        record is the start of the light checks, the label is no condition and nobody sets it, and the draft leaves
+        draft only once these checks passed. Never a release rule's pull request, which starts without a Review 1. Asked
+        once per poll until the head is followed for it (`Head.recorded`); every other answer, or none, is False, and
+        the next poll asks again."""
+        if repository.release(pull.head_ref, pull.base_ref, pull.same_repository):
+            return False
+        head = self.heads.get((repository.key, pull.number))
+        if head is not None and head.sha == pull.head_sha and head.recorded:
+            return True
+        try:
+            answer = await self._call("review", repo=repository.repo, sha=pull.head_sha, number=pull.number)
+        except (LinkDown, LinkRefused) as error:
+            self.log(f"ci.review_unknown number={pull.number} error={type(error).__name__}")
+            return False
+        return answer.get("records") is True and answer.get("unread") is None and answer.get("first") is True
 
     def _orphaned(self, repository: Repository, pull: Pull, version: str | None) -> bool:
         """The ledger names open checks of exactly the pull request's head that need this start (`orphans`,
@@ -2675,6 +2702,9 @@ class Controller:
         read, raw = await self._definition(repository, pull.base_ref)
         if not read or raw == head.definition:
             head.light = light_allowed(pull)
+            if not head.light:
+                # kept for the head once true: a runner that does not answer never stops a check that runs
+                head.light = head.recorded = await self._recorded(repository, pull)
             await self._pause(head)
             self._take_orders(key, head)
             if await self._grow(head):
@@ -2726,7 +2756,11 @@ class Controller:
         ]
         self.heads[(head.repository.key, head.number)] = head
 
-    async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
+    async def _accept(
+        self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
+    ) -> None:
+        """Follow the head; `light`: its light checks may start (`light_allowed` or `_recorded`; None: as
+        `light_allowed` says, for a release rule's head)."""
         read, raw = await self._definition(repository, pull.base_ref)
         if not read:
             return
@@ -2743,7 +2777,8 @@ class Controller:
             reviewed_at=self.clock() if attribution.release else None,
             reviewed_by=BY_RELEASE if attribution.release else None,
             accepted_at=self.clock(),
-            light=light_allowed(pull),
+            light=light_allowed(pull) if light is None else light,
+            recorded=light is True and not light_allowed(pull),
             # ADR-1929: the head of a release pull request `staging` -> `main` runs its heavy checks by itself
             release_heavy=attribution.release and (pull.head_ref, pull.base_ref) == RELEASE_HEAVY,
         )

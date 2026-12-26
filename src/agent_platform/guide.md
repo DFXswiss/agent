@@ -1213,7 +1213,8 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `question` for a person, `merge` when all its open pull requests are finished and wait for a person's merge, `pull` when
 one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`, `closed`, `none`
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
-pull request furthest from its merge: `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+pull request furthest from its merge: `pull_not_started` (the hub did not start its review or light checks in time, an
+error of the hub), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a

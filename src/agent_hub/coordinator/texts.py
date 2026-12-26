@@ -445,13 +445,13 @@ def _printable(path: str) -> str:
 
 def _conflict(order: Order, call: str) -> list[str]:
     """The conflict job: with the hub's list of the files both sides changed (ADR-1469), else that of ADR-1417; or the
-    base merge of a head whose merge state stayed unknown (`machine.MERGE_UNKNOWN`, point 4a)."""
+    base merge of a head whose last known merge state was a conflict (`machine.MERGE_UNKNOWN`, point 4a)."""
     if order.reason == machine.MERGE_UNKNOWN:
         minutes = int(machine.MERGE_WAIT.total_seconds() // 60)
         first = (
-            f"1. GitHub has not reported whether this head merges into its base for {minutes} minutes, so the hub"
-            f" orders no review: call github.merge_base with {call}. When it answers up_to_date, change nothing, say so"
-            " and end your turn."
+            "1. GitHub's last answer for this head was a merge conflict, and it has not reported for"
+            f" {minutes} minutes whether the head merges into its base now, so the hub orders no review: call"
+            f" github.merge_base with {call}. When it answers up_to_date, change nothing, say so and end your turn."
         )
         return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:

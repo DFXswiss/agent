@@ -229,7 +229,9 @@ _PULLS = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head,"
+    # what the machine decides on without a fresh read of GitHub (machine docstring, point 4a)
+    " coalesce(p.mergeable_head_sha = p.head_sha, false), p.ci FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND "
@@ -770,8 +772,9 @@ def _facts_of(
     unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
+    unreadable = pull[19] != "ok" or pull[20] is not None
     # the reader reads the repository: a judgement can come, only for the newest one (`own`)
-    reads = own and pull[19] == "ok" and pull[20] is None
+    reads = own and not unreadable
     found_runs: frozenset[int] = frozenset()
     if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
@@ -840,13 +843,28 @@ def _facts_of(
         ),
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
-        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before
+        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before; while the
+        # reader cannot count, the change of an earlier head of the pull request counts for the new one
         unchanged=pull[24] == 0 and pull[25] == head,
-        change_read=pull[25] == head,
+        change_read=pull[25] == head or (unreadable and (pull[24] or 0) > 0),
+        merge_last=mergeable if pull[26] else None,
+        unreadable=unreadable,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
         **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
     )
+    if found.leads and light_absent(repo, pull[27], kept, unreadable):
+        found = replace(found, light_absent=True)
     return found, device
+
+
+def light_absent(repo: str, rollup: str | None, kept: dict[str, Any] | None, unreadable: bool) -> bool:
+    """The hub knows that no light check of the head has a run (`machine.Facts.light_absent`). Where the platform's CI
+    controller runs them (`light.platform_runs`), the head has no check at all (`rollup`, `hub.core_pull.ci`), read
+    while the reader reads; elsewhere the usable facts of the head name a required workflow without a run
+    (`light_missing`) and their build could read the runs (`hubfacts.LIGHT_UNREAD`)."""
+    if light.platform_runs(repo):
+        return rollup == "none" and not unreadable
+    return kept is not None and kept.get("light_missing") is True and kept.get(hubfacts.LIGHT_UNREAD) is not True
 
 
 def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
@@ -1340,12 +1358,27 @@ def step(
 
 
 def _log_silent(task_id: UUID, decisions: list[Decision]) -> None:
-    """An error in the hub's log for every pull request that began to wait without a named reason (`machine.SILENT`);
-    its audit row names the reason `silent` as well (`_rows`)."""
+    """An error in the hub's log for every pull request that began to wait without a named reason (`machine.SILENT`) and
+    for every one whose review job or light checks became late (`machine.State.late`); the audit rows name the reasons
+    `silent`, `review_late` and `light_late` as well (`_rows`)."""
     for item in decisions:
+        pull = f"{item.after.repo}#{item.after.number}"
         if item.after.wait_reason == machine.SILENT and item.before.wait_reason != machine.SILENT:
-            pull = f"{item.after.repo}#{item.after.number}"
             LOG.error("coordinator task=%s pull=%s step=%s waits without a reason", task_id, pull, item.after.step)
+        if _became_late(item.before, item.after):
+            late = _LATE.get(cast(str, item.after.late), REVIEW_LATE)
+            LOG.error("coordinator task=%s pull=%s %s cause=%s", task_id, pull, late, item.after.late)
+
+
+REVIEW_LATE, LIGHT_LATE = "review_late", "light_late"
+"""The audit reasons of a late start (`machine.State.late`): the head's review job, or its light checks after a clean
+Review 1."""
+_LATE = {machine.LIGHT_MISSING: LIGHT_LATE}
+
+
+def _became_late(before: machine.State, after: machine.State) -> bool:
+    """The start of the pull request's head became late with this decision (logged and audited once)."""
+    return after.late is not None and (before.late is None or before.head != after.head)
 
 
 def _closing_records(
@@ -1600,6 +1633,10 @@ def _rows(before: machine.State, after: machine.State, *, extra: dict[str, int])
             reason["read_code"] = named[1]
         reason.update(named[2])
         rows.append({**reason, **extra})
+    if _became_late(before, after):  # an error of its own, beside the reason of the wait
+        rows.append(
+            {"mode": MODE, "step": after.step, "reason": _LATE.get(cast(str, after.late), REVIEW_LATE), **extra}
+        )
     if order is not None and order.woken is not None and (old is None or new_job or old.woken is None):
         rows.append({"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED, **extra})
     return rows, new_job or overdue

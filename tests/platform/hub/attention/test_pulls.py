@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.attention import jobs, pulls
 from agent_hub.attention.derive import MERGE, PULL_LACKS
@@ -36,6 +37,8 @@ def _codes(*codes: str) -> dict[str, Any]:
     ("fields", "expected"),
     [
         ({"kept": False}, "pull_unread"),
+        # a review or light checks the hub did not start: its own error before everything else
+        ({"late": True, "draft": True, "conflict": True}, "pull_not_started"),
         # a draft first, then a conflict, then a failed check, whatever else holds
         ({"draft": True, "conflict": True, "ci": "failure", **CLEAN}, "pull_draft"),
         ({"conflict": True, "ci": "failure", **CLEAN}, "pull_conflict"),
@@ -98,7 +101,7 @@ def test_the_task_names_the_pull_request_furthest_from_its_merge() -> None:
     for code in PULL_LACKS:
         assert furthest(["merge", code]) == code
     assert furthest(["pull_checks_running", "pull_review_missing", "pull_hub_merge"]) == "pull_review_missing"
-    assert furthest(reversed(PULL_LACKS)) == "pull_draft"
+    assert furthest(reversed(PULL_LACKS)) == "pull_not_started"
 
 
 class Pulls:
@@ -272,6 +275,28 @@ def test_only_a_finished_pull_request_waits_for_the_merge(kept: Pulls) -> None:
     assert kept.kind() == ("done", "pull_undecided")
     kept.decide(1, "person")
     assert kept.kind() == WAITS
+
+
+def test_a_review_the_hub_did_not_start_is_named(kept: Pulls) -> None:
+    """The coordinator's state of the pull request at exactly the head, as the task's own one or one of its others."""
+    kept.pull(1, draft=True)
+    late = {"repo": REPO, "number": 1, "head": HEAD, "late": "merge_unknown"}
+    kept.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        " VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s, %s)",
+        kept.task,
+        kept.situation.scene.writer.id,
+        kept.situation.hub.clock(),
+        Jsonb(late),
+    )
+    assert kept.kind() == ("done", "pull_not_started")
+    for state, named in (
+        ({**late, "late": None}, "pull_draft"),
+        ({**late, "head": OLD_HEAD}, "pull_draft"),
+        ({"repo": REPO, "number": 2, "head": HEAD, "others": {f"{REPO}#1": late}}, "pull_not_started"),
+    ):
+        kept.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), kept.task)
+        assert kept.kind() == ("done", named)
 
 
 def test_a_decision_counts_only_for_exactly_the_current_head(kept: Pulls) -> None:

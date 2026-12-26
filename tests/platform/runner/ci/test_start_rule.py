@@ -1,4 +1,5 @@
-"""The CI start rule in the CI controller (ADR-889, ADR-902): a draft without the label `ci` starts nothing; the label
+"""The CI start rule in the CI controller (ADR-889, ADR-902): a draft without the label `ci` starts nothing before a
+clean Review 1 record of its head (where the review records decide); the label
 `ci` or a pull request that is no draft queues only the light checks, which start once the head's Review 1 comment
 exists; a heavy check never starts by itself - not after a Review 1
 comment, not on the head of a release rule other than `staging` -> `main`, not when the draft becomes ready - only on a
@@ -81,6 +82,50 @@ def test_a_draft_without_the_label_starts_nothing(tmp_path: Path) -> None:
     assert github.statuses == []
     assert link.audits == []
     assert control.heads == {}
+
+
+def test_a_clean_review_1_record_starts_the_light_checks_of_a_draft(tmp_path: Path) -> None:
+    """DFXswiss/backend#6068 at b1da9ed7 (2026-12-26): where the review records decide nobody sets the label `ci`, and
+    the draft leaves draft only once these checks passed, so the record alone starts them - never a heavy one."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    link.records = True
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.first[SHA] = False
+    _tick(control)
+    link.unread = "timeout"
+    _tick(control)
+    link.unread = None
+    link.fail["review"] = [LinkDown("x")]
+    _tick(control)
+    assert (link.ops("pull"), github.statuses, control.heads) == ([], [], {})  # no record: as before
+    link.first[SHA] = True
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert {context for _sha, context, *_ in github.statuses} == {"agent/lint", "agent/ci"}
+    # a runner that does not answer afterwards never stops the running check
+    link.fail["review"] = [LinkDown("x")] * 3
+    _tick(control)
+    assert link.ops("cancel") == []
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/ci")[-1] == ("success", "1 of 1 passed")
+    # a newer head needs its own record
+    link.fail["review"] = []
+    link.first[NEW] = False
+    github.open = [Pull(7, NEW, "develop", draft=True)]
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+def test_a_draft_labelled_first_keeps_its_checks_once_its_record_counts(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    link.records = True
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert link.ops("cancel") == []
 
 
 def test_the_label_ci_on_a_draft_starts_only_the_light_checks(tmp_path: Path) -> None:

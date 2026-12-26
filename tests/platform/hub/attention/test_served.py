@@ -94,6 +94,7 @@ BY_RECORD = {
     "done/closed": "closed",
     "done/unstarted": "none",
     # what an open pull request of the resting task lacks (contracts/changes/PULL-LACKS.md)
+    "done/pull_not_started": "pull",
     "done/pull_draft": "pull",
     "done/pull_conflict": "pull",
     "done/pull_checks_red": "pull",

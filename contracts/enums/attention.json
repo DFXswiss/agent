@@ -55,6 +55,7 @@
         "idle",
         "closed",
         "unstarted",
+        "pull_not_started",
         "pull_draft",
         "pull_conflict",
         "pull_checks_red",

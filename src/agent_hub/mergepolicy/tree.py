@@ -291,6 +291,8 @@ class Driver:
     """The kind of the job the session has or gets next (`machine.Order.kind`)."""
     reason: str | None = None
     """Why it waits (`machine.State.wait_reason`)."""
+    late: str | None = None
+    """Why its review job or its light checks start late, an error of the hub (`machine.State.late`)."""
 
 
 @dataclass(frozen=True)
@@ -420,6 +422,8 @@ DRIVER_WAITS = (
     "review2_unread", "silent", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
+DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
+"""The causes of a late start (`machine.LATE_CAUSES`)."""
 DRIVER_PERSON = frozenset({"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait"})
 """What only a person ends."""
 
@@ -427,6 +431,7 @@ FOUND: frozenset[str] = frozenset(
     {
         "driver_none", "driver_idle", "driver_waits",
         *(f"driver_job_{job}" for job in DRIVER_JOBS), *(f"driver_waits_{reason}" for reason in DRIVER_WAITS),
+        *(f"driver_late_{cause}" for cause in DRIVER_LATE),
         "unread", "part", "more", "checks_part",
         "open", "closed", "no_draft", "draft", "not_held", "held",
         "waits_for_nobody", "waits_for_person", "none_earlier", "earlier_open",
@@ -871,10 +876,14 @@ class Tree:
 
     def driver(self, *, finished: bool) -> Node:
         """What the hub does or waits for to bring the pull request to its merge (`Driver`). It is no condition of the
-        merge: once every other one holds (`finished`) it needs nothing, so it never holds a pull request."""
+        merge: once every other one holds (`finished`) it needs nothing, so it never holds a pull request. A late start
+        is open: nothing works on the pull request."""
         driver = self.source.driver
         if driver is None:
             return Node("driver", NOT_NEEDED, "driver_none", read_at=self.source.now)
+        if driver.late in DRIVER_LATE:
+            late = NOT_NEEDED if finished else OPEN
+            return Node("driver", late, f"driver_late_{driver.late}", read_at=self.source.now)
         if driver.reason is not None:
             found = f"driver_waits_{driver.reason}" if driver.reason in DRIVER_WAITS else "driver_waits"
         else:

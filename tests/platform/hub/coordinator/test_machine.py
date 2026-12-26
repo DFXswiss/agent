@@ -1849,12 +1849,49 @@ def test_every_question_names_its_reason() -> None:
     assert set(reasons) == set(machine.REASONS)
 
 
-def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
+def test_a_review_needs_no_fresh_read_of_the_merge_state() -> None:
+    """DFXswiss/app#2458 at 0cc70315 (2026-12-26): a push to the base left the clean answer of a finished head not
+    current, the reader was throttled, and Review 1 waited for its answer. The last answer for the head decides, for
+    both runs and for the second start of a run; without any answer the machine waits only while the reader can read,
+    at most `MERGE_WAIT`."""
+    kept = facts(mergeable="unknown", merge_last="clean")
+    throttled = facts(mergeable="unknown", unreadable=True)
+    for known in (kept, replace(kept, unreadable=True), throttled):
+        first = step(known, State())
+        assert first.order is not None
+        assert (first.order.kind, first.wait_reason) == ("review_1", None)
+        second = step(replace(known, review1=clean(1)), State())
+        assert second.order is not None
+        assert second.order.kind == "review_2"
+        again = step(known, delivered(first), machine.REVIEW_WAIT + timedelta(hours=1))
+        assert again.order is not None
+        assert (again.order.kind, again.tries) == ("review_1", 2)
+        # a conflict the hub learns later takes over
+        conflict = step(facts(mergeable="conflict"), delivered(first), timedelta(minutes=1))
+        assert conflict.order is not None
+        assert conflict.order.kind == "conflict"
+    unread = facts(mergeable="unknown")
+    waiting = step(unread, State())
+    assert (waiting.order, waiting.wait_reason) == (None, machine.MERGE_UNKNOWN)
+    assert step(unread, waiting, machine.MERGE_WAIT).order is None
+    late = step(unread, waiting, machine.MERGE_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert late.order.kind == "review_1"  # no answer at all is no conflict: the review, not a merge of the base
+    # the head waited for that answer once: Review 2 does not wait for it again
+    then = step(replace(unread, review1=clean(1)), delivered(late), timedelta(minutes=20))
+    assert then.order is not None
+    assert then.order.kind == "review_2"
+    # a known conflict is never reviewed because the reader is throttled
+    assert step(replace(throttled, merge_last="conflict"), State()).wait_reason == machine.MERGE_UNKNOWN
+
+
+def test_no_review_is_ordered_while_the_last_known_merge_state_is_a_conflict() -> None:
     """Evidence run of #2149 (2026-12-22, head bc96745): the hub ordered Review 1 on a head that conflicted with the
     moved base, because an `unknown` merge state (no answer yet after the push, or one for an older head or base tip)
-    counted as clean. Now no review job while it is unknown: the machine waits with `merge_unknown`, a conflict once
+    counted as clean. While it is unknown and the last answer for the head was a conflict there is no review job: the
+    machine waits with `merge_unknown`, a conflict once
     known is the job `conflict` (ADR-1469), and a clean one orders the review."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     waiting = step(unknown, State())
     assert (waiting.step, waiting.order, waiting.wait_reason) == (machine.OBSERVE, None, machine.MERGE_UNKNOWN)
     assert step(unknown, waiting, timedelta(minutes=5)) == waiting  # the same reason: nothing new to audit
@@ -1865,7 +1902,7 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
     assert reviewed.order is not None
     assert (reviewed.step, reviewed.order.kind, reviewed.wait_reason) == ("review_1", "review_1", None)
     # Review 2 after a clean Review 1 waits too, and so does the second start of a review
-    second = step(facts(mergeable="unknown", review1=clean(1)), State())
+    second = step(facts(mergeable="unknown", merge_last="conflict", review1=clean(1)), State())
     assert (second.order, second.wait_reason) == (None, machine.MERGE_UNKNOWN)
     again = step(unknown, delivered(reviewed), machine.REVIEW_WAIT + timedelta(hours=1))
     assert again.order == delivered(reviewed).order  # no second start of Review 1 on an unknown merge state
@@ -1886,7 +1923,8 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
         None,
     )
     text = texts.text(merging.order, REPO, 7)
-    assert f"for {int(machine.MERGE_WAIT.total_seconds() // 60)} minutes, so the hub orders no review" in text
+    minutes = int(machine.MERGE_WAIT.total_seconds() // 60)
+    assert f"for {minutes} minutes whether the head merges into its base now" in text
     assert "2. When github.merge_base lists no conflict" in text
     assert "3. Commit with merge: true" in text
     # the base merge is given once: the machine waits for its push, then asks the person (`no_push`)
@@ -1900,7 +1938,7 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
     assert known.order is not None
     assert (known.order.kind, known.merge_since) == ("review_1", None)
     # the turn that runs meanwhile keeps the wait's start
-    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    busy = step(facts(mergeable="unknown", merge_last="conflict", turn_ended=False), waiting, timedelta(minutes=1))
     assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
     # the audit takes the reason, in the hub's detail schema and in the contract
     [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
@@ -1927,21 +1965,21 @@ def _unknown_again(waiting: State, known: Facts, unknown: Facts) -> None:
 def test_a_merge_state_known_while_the_turn_runs_ends_the_wait() -> None:
     """Review 2 of #2159: the start and the reason of the wait `merge_unknown` are cleared as soon as the merge state is
     known, not only by a new job - here while the session's turn runs, which decides nothing else (`_merge_known`)."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     _unknown_again(step(unknown, State()), facts(turn_ended=False), unknown)
 
 
 def test_a_merge_state_known_while_the_head_awaits_its_scope_ends_the_wait() -> None:
     """Review 2 of #2159: a known merge state while the newly observed head awaits the hub's scope of Review 1
     (`_awaits_carry`, within `CARRY_WAIT`) gives no review job, and ends the wait all the same."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     _unknown_again(step(unknown, State()), facts(scopable=True, scope_on=True), unknown)
 
 
 def test_a_merge_state_known_while_review_2_is_unread_ends_the_wait() -> None:
     """Review 2 of #2159: a known merge state while the head's Review 2 waits for its model to be read
     (`Facts.review2_unread`) gives no review job, and ends the wait all the same."""
-    review2 = facts(mergeable="unknown", review1=clean(1))
+    review2 = facts(mergeable="unknown", merge_last="conflict", review1=clean(1))
     _unknown_again(step(review2, State()), facts(review1=clean(1), review2_unread=True), review2)
 
 
@@ -1949,10 +1987,10 @@ def test_a_merge_state_known_under_the_reason_turn_open_ends_the_wait() -> None:
     """Review 2 of #2159 at 02e81c6: the wait `merge_unknown` whose reason the open turn replaced (`turn_open`) keeps
     its start; a known state seen while the turn still runs clears that start and leaves the reason `turn_open`
     (`_merge_known`, the arm without the reason `merge_unknown`), so a later `unknown` waits anew."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     waiting = step(unknown, State())
     assert (waiting.wait_reason, waiting.merge_since) == (machine.MERGE_UNKNOWN, NOW)
-    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    busy = step(facts(mergeable="unknown", merge_last="conflict", turn_ended=False), waiting, timedelta(minutes=1))
     assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
     known = step(facts(turn_ended=False), busy, timedelta(minutes=5))
     assert (known.wait_reason, known.merge_since, known.order) == (machine.TURN_OPEN, None, None)
@@ -2150,9 +2188,10 @@ def test_auto_fix_has_a_bounded_time_then_the_session_gets_the_conflict() -> Non
     asked = step(fixing, delivered(late), machine.FIX_WAIT + timedelta(seconds=1))
     assert asked.order is not None
     assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")  # no new head: the person, as without auto-fix
-    unknown = step(facts(mergeable="unknown"), left, timedelta(minutes=1))
+    gone = facts(mergeable="unknown", merge_last="conflict")
+    unknown = step(gone, left, timedelta(minutes=1))
     assert (unknown.step, unknown.order, unknown.wait_reason) == ("conflict", None, "merge_unknown")
-    merged = step(facts(mergeable="unknown"), unknown, timedelta(minutes=1) + machine.MERGE_WAIT + timedelta(seconds=1))
+    merged = step(gone, unknown, timedelta(minutes=1) + machine.MERGE_WAIT + timedelta(seconds=1))
     assert merged.order is not None
     assert (merged.order.kind, merged.order.reason) == ("conflict", "merge_unknown")
 
