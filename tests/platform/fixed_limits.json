@@ -2576,7 +2576,8 @@
    "CHANGES_MAX": "answer",
    "PULLS_MAX": "answer",
    "ROWS_MAX": "page",
-   "TOTAL_MAX": "page"
+   "TOTAL_MAX": "page",
+   "limit": "page"
   },
   "src/agent_hub/pulls/linked.py": {
    "NAMES_MAX": "answer",
