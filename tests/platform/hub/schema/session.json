@@ -73,13 +73,15 @@
     ["subagent_setting_model", "text"],
     ["retry_of", "uuid"],
     ["active_at", "timestamp with time zone"],
-    ["parent_device_id", "uuid"]
+    ["parent_device_id", "uuid"],
+    ["join_vm_id", "text"]
   ],
   "unique": [
     "task_id, agent_path",
     "moved_from) WHERE (moved_from IS NOT NULL"
   ],
   "indexes": [
+    "(vm_id) WHERE ((state = 'suspended'::text) AND (vm_id IS NOT NULL))",
     "(wg_id, created_at DESC, id DESC)",
     "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)",
     "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)",
