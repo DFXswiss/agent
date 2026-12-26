@@ -1097,29 +1097,43 @@ def disk_measured_of(
         disks.append(diskfit.Disk(in_flight() * GIB_BYTES, None, work_volume=False))
         # the work VMs - also a stopped one, whose resume is judged by nobody else (`_resume_queued`), so what it
         # may still take stays reserved for it - and the pool entries, each beside its slot's base of its image
-        by_slot: dict[int, list[tuple[str, int, str | None]]] = {}
-        for slot, name, gib, of_image in [
-            *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image")) for w in works),
+        by_slot: dict[int, list[tuple[str, int, str | None, bool]]] = {}
+        for slot, name, gib, of_image, boots in [
+            *(
+                (int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image"), w["state"] == "starting")
+                for w in works
+            ),
             # a pool entry with the disk its clone really got (#1858: one of an older, larger base keeps it), as
             # `records.disk_in_use` books it; `pool_gib` only for an entry made before the runner recorded it
             *(
-                (entry.slot, entry.lima_name, pool_gib if entry.disk_gib is None else int(entry.disk_gib), entry.image)
+                (
+                    entry.slot,
+                    entry.lima_name,
+                    pool_gib if entry.disk_gib is None else int(entry.disk_gib),
+                    entry.image,
+                    entry.state == "starting",
+                )
                 for entry in pool
             ),
         ]:
-            by_slot.setdefault(slot, []).append((name, gib, None if of_image is None else base_of(str(of_image))))
+            base = None if of_image is None else base_of(str(of_image))
+            by_slot.setdefault(slot, []).append((name, gib, base, boots))
+        # the VMs being started, whose blocks the free space does not show yet (`diskfit.Figures.room_mib`)
+        starting: list[tuple[int, bool]] = [(in_flight(), False)]
         for slot, entries in by_slot.items():
             where = work_home(slot)
             on_work = where is not None and where.startswith(work_root + "/")
             # each instance and base once, in the order the rows came (a slot's call names them all at once)
             names = list(
-                dict.fromkeys([*(name for name, _, _ in entries), *(b for _, _, b in entries if b is not None)])
+                dict.fromkeys([*(name for name, _, _, _ in entries), *(b for _, _, b, _ in entries if b is not None)])
             )
             if slot_allocated is not None:
                 found = dict(slot_allocated(slot, names))
             else:
                 found = {name: None if where is None else measure(where, name) for name in names}
-            for name, gib, base in entries:
+            for name, gib, base, boots in entries:
+                if boots:
+                    starting.append((diskfit.start_gib(gib), on_work))
                 shared = None if base is None else found.get(base)
                 disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
         # the container's size from the same read (FREE-FIGURE.md): the whole of the hub's disk share, measured only
@@ -1128,6 +1142,7 @@ def disk_measured_of(
             work[1] if limited and work is not None else None,
             disks,
             None if container is None else container[0],
+            starting,
         )
 
     async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:
@@ -1152,7 +1167,7 @@ class SlotAllocations:
     directories as the slot's wrapper last answered them (`SlotCommand.allocated`).
 
     Reading (`__call__`) never starts a process: the figures are asked also under the device's one admission lock
-    (`WorkVms._disk_fits`, `Pool.disk_room_gib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
+    (`WorkVms._disk_fits`, `Pool.disk_room_mib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
     `du` per slot would hold every start of the device. It answers the last known value - None for a name never
     answered, which counts in full - and notes the name as wanted. `refresh` asks the wrappers for the wanted names
     whose answer is older than `ttl`, outside every lock: the daemon task `workvm_disk` runs it every

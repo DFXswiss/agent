@@ -39,45 +39,34 @@ that fails one point is no candidate, whatever its score:
    chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would
    run the access default instead (`agent_hub.scheduler.load.with_model`); a task without a chosen model goes anywhere;
 4. **a fresh score** (`Load.fresh`);
-5. **room for the session** (`Candidate.fit`): for each candidate the hub knows the workgroup's live VMs on that device
-   with their occupying sessions (`Vm`) and the sessions of the workgroup placed there without a VM yet (`pending`).
-   The *room* of a VM is unbounded: the runner measures the VM's free resources itself (ADR-075 addendum 2). Only an
-   older runner that still reports a fixed `capacity.sessions_per_vm` bounds it to that number minus its sessions.
-   Pending sessions use the room of the running VMs first, then of VMs in another state, then of stopped ones; what is
-   left needs new VMs (one per `sessions_per_vm` sessions, a single one without that number), each taking a free slot.
-   A live VM of a runner that measures its room takes the session without new disk: the runner clones another VM when
-   it finds that one full, and refuses the session when its measured disk does not hold the clone.
-   The device has room when a VM of the workgroup has room left or a new VM is possible: a ready pool VM or a free slot
-   (after the pending sessions' new VMs) and, when the device reports `disk_free_mib`, at least `NEW_VM_DISK_MIB` free.
-   No fixed number of VMs per workgroup exists: the free resources of the devices decide. Which case applies gives the
-   countdown estimate (`Candidate.estimate_ms`: a running VM 2500 ms, a stopped one 6500 ms, another state or a new VM
-   3000 ms with `pool_ready > 0` and 8000 ms without) and nothing else. For a new session (`choose`) of a device with a
-   free figure while the switch `placement_free_figure` is on, the room also holds the work VMs the sessions placed
-   there let expect, this one included (ML-22, `Candidate.expected_work_vms`: one work VM of 1 core of the device's
-   class each, KONZEPT E-84 point 2): their disk beside the session VMs' and their RAM within `memory_free_mib` less
-   the queue - so a device whose CPU and RAM are free but whose disk cannot hold the session VM and its work VM gets no
-   new session;
-6. **not refused since its last report** (`Candidate.refused`, KOR-14, ADR-049): a device that refused a session of the
-   workgroup for lack of capacity is no candidate for the workgroup until its next heartbeat; then it is judged from
-   its report like every other device. There is no last resort: when no device is eligible the session waits.
+5. **room for the session** (`Candidate.fit`): **one question, the same for every device** (KONZEPT E-78 and E-84
+   point 1, ADR-2928): do its really free CPU, its really free RAM and its really free disk hold one new session VM of
+   the workgroup's size?
+   - *CPU* (`Candidate.cpu_short`): the device's cores times the share its fresh load measurement leaves free hold the
+     VM's cores;
+   - *RAM* (`Candidate.memory_short`): the measured free RAM beyond the host's reserve, less the RAM of the work VMs
+     waiting in the device's queue and of everything the hub promised there since the measurement, holds the VM's RAM;
+   - *disk* (`Candidate.disk_short`, `agent_hub.scheduler.diskroom`): the measured free space less the reserve and less
+     every promise holds what a new VM takes at its start.
+   No number decides: no slot, no pool VM, no session and no VM is counted, no promise of RAM or disk already in a
+   measurement is weighed again, and no worst case is assumed. A VM of the workgroup on the device, running or stopped,
+   neither helps nor hinders: it only gives the countdown estimate (`Candidate.estimate_ms`: a running VM 2500 ms, a
+   stopped one 6500 ms, another state or a new VM 3000 ms with a ready pool VM and 8000 ms without). A figure the
+   device does not report is not judged and never guessed;
+6. **not refused since its last report** (`Candidate.refused`, KOR-14, ADR-049, ADR-2928): a device that refused a
+   session of any workgroup for lack of capacity is no candidate until its next heartbeat; then it is judged from its
+   report like every other device. There is no last resort: when no device is eligible the session waits.
 7. **room for the session's work while another device has it** (ADR-819 section 5 point 8, ADR-910, the owner's
-   decision of 2026-12-10; only for a new session, `choose`): a device that is *strained* (`Capacity.strain`) - work VMs
-   wait in its queue (`queue`: `vms_queued` above 0, or the queued RAM leaves too little, the reason `queued`), it has
-   neither a free VM slot after the new VMs of its pending sessions (`Fit.slots_free`) nor a ready pool VM (`slots`),
-   or its really free or promisable RAM is short (`memory`: the reasons `memory` and `promised`; `slots` also for an
-   older runner's reason `slots`), or its disk holds not even the smallest work VM now (`disk`, `STRAIN_DISK`,
-   contracts/changes/WORK-DISK.md: so a new session goes to a device with work storage, such as one that reports no
-   disk figure, while there is one) - is no candidate while at least one device that passed the points above is not
-   strained. Every work VM of a session starts on the session's device (ADR-059 decision 11), so a session placed there
-   would wait in that queue with every test run it asks for. When every device that passed the points above is
-   strained, all of them stay eligible, so nothing waits that waited not before, and the least strained one comes first
-   (`room_key`, ADR-1284, the owner's rule of 2026-12-15): a device with a free VM slot or a ready pool VM before one
-   without, one whose RAM is not short before one whose RAM is, the shorter queue (`vms_queued`) before the longer, and
-   only then the score - so a full device with ten queued VMs never takes a new session while another device has a free
-   slot, however their scores compare. Devices that are alike keep their order. The targets of ADR-631
-   (`agent_hub.capacity.room.eligible`: a move, a child) judge without this point: their own room test
-   (`agent_hub.capacity.room.has_room`) already asks for the RAM the start needs, and this point must not take a
-   strained device with that room from them.
+   decision of 2026-12-10; only for a new session, `choose`): a device that is *strained* (`Capacity.strain`) - RAM is
+   asked for by work VMs that wait in its queue (`queue`, `memory_queued_mib`), its really free RAM is short (`memory`),
+   or its disk holds not even the smallest work VM now (`disk`, contracts/changes/WORK-DISK.md) - is no candidate while
+   at least one device that passed the points above is not strained. This is an order, not a refusal: when every device
+   that passed the points above is strained, all of them stay eligible, so nothing waits that has room, and the least
+   strained one comes first (`room_key`, ADR-1284, the owner's rule of 2026-12-15): one whose RAM is not short before
+   one whose RAM is, then the disk alike, then the less RAM waiting in the queue, and only then the occupancy. Devices
+   that are alike keep their order. The targets of ADR-631 (`agent_hub.capacity.room.eligible`: a move, a child) judge
+   without this point: their own room test (`agent_hub.capacity.room.has_room`) already asks for the RAM the start
+   needs, and this point must not take a strained device with that room from them.
 8. **no repeated start failures while another device has fewer** (rule E-78 point 6; `agent_hub.scheduler.health`): a
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
    candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
@@ -117,11 +106,11 @@ log).
 new VM, from the inputs the runner reports (contracts/changes/CAPACITY-STATE.md), each figure short below a tenth of
 the RAM above the reserve: `memory` - the RAM really free (`memory_measured_free_mib`); `promised` - the RAM is really
 free, but the room the promise leaves (`memory_free_mib` below the measured figure) is not; `queued` - the work and CI
-VMs waiting in the device's queue leave too little once they have their RAM (`memory_free_mib - memory_queued_mib`;
-alone when the RAM itself is free). A runner before CAPACITY-STATE reports only `memory_free_mib`, already less its
-queue: `memory` then means that figure. A runner that reports no free memory: `slots` - `vm_slots_free` is under 10 %
-of `vm_slots_total` (a device without them is low). The warning shows room, not load, and orders nothing; its reasons
-do make a device strained for a new session (point 7 above, `Capacity.strain`).
+VMs waiting in the device's queue leave too little once they have their RAM (alone when the RAM itself is free). A
+runner before CAPACITY-STATE reports only `memory_free_mib`, already less its queue: `memory` then means that figure. A
+runner that reports no free memory: `slots` - `vm_slots_free` is under 10 % of `vm_slots_total` (a device without them
+is low). The warning is shown and decides no placement; `promised` and `slots`, a promise and a count, decide nothing
+anywhere (`Capacity.ram_short` is what the moves of ADR-631 and ADR-1284 read).
 Every device list serves the warning with its reasons and the figures behind it, and the load (`Capacity.fields`:
 `capacity_low`, `capacity_reasons`, `memory_use`, `load`, `session_limit`), so no client judges the inputs a second
 time.
@@ -239,16 +228,14 @@ REASON_SLOTS = "slots"
 CAPACITY_REASONS = (REASON_MEMORY, REASON_PROMISED, REASON_QUEUED, REASON_SLOTS)
 """Every reason of the capacity warning, in the order a device's reasons are listed (`Capacity.reasons`)."""
 STRAIN_QUEUE = "queue"
-"""Work or CI VMs wait in the device's queue (`vms_queued` above 0, or the reason `queued`)."""
-STRAIN_SLOTS = "slots"
-"""The device has neither a free VM slot nor a ready pool VM (or, before DEVICE-CPU, the reason `slots`)."""
+"""Work or CI VMs wait in the device's queue for their RAM (`memory_queued_mib` above 0)."""
 STRAIN_MEMORY = "memory"
-"""The really free or the promisable RAM is short (the reasons `memory` and `promised`)."""
+"""The really free RAM is short, alone or once the queue has its RAM (`Capacity.ram_short`)."""
 STRAIN_DISK = "disk"
-"""The device reports its work VM disk figures and not even the smallest work VM of the class sold fits its disk now
-(`workvm_disk_room_mib` plus `workvm_disk_reclaim_mib` below `WORK_DISK_MIN_MIB`, contracts/changes/WORK-DISK.md): a
-new session placed there could start no work VM. A device that reports no figure is never strained by its disk."""
-STRAINS = (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY, STRAIN_DISK)
+"""The device reports its disk figures and not even the smallest work VM of the class sold fits its disk now
+(`_disk_strained`): a new session placed there could start no work VM. A device that reports no figure is never strained
+by its disk."""
+STRAINS = (STRAIN_QUEUE, STRAIN_MEMORY, STRAIN_DISK)
 """Every strain of a device, in the order `Capacity.strain` lists them (module docstring, point 7 of its list)."""
 WORK_DISK_MIN_MIB = disk_gib(SIZES[0], SOLD) * 1024
 """The disk of the smallest work VM of the class sold (1 core, 15 GiB): the bound of `STRAIN_DISK`."""
@@ -256,7 +243,6 @@ CAPACITY_FIELDS = ("capacity", "capacity_low", "capacity_reasons", "memory_use",
 """The fields `Capacity.fields` gives every device row of the API."""
 MAX_COUNT = 9007199254740991
 """The largest `count` of the contracts (2^53 - 1)."""
-UNBOUNDED = MAX_COUNT
 WAITING_FOR_CAPACITY = "waiting_for_capacity"
 WAITING_FOR_DEVICE = "waiting_for_device"
 WAITING_FOR_CREDIT = "waiting_for_credit"
@@ -327,8 +313,8 @@ def free_share(
     three free shares of the whole device, each clamped to 0..1 and kept in thousandths, rounded down so no rounding
     calls a device freer than it is. CPU `1 - cpu_use_pct / 100` and memory `1 - memory_use_pct / 100`, the load
     measurement of the same heartbeat (`LOAD_KEYS`); disk the room a new session VM may still be promised in the
-    container (`diskroom.session_room_mib`: the measured free space less the growth of every disk less the hub's
-    `reserved` disk on the device) divided by the container's size (`DISK_SIZE`). The binding resource is the one with
+    container (`diskroom.session_room_mib`: the measured free space less the reserve less the hub's `reserved` disk on
+    the device) divided by the container's size (`DISK_SIZE`). The binding resource is the one with
     the smallest share, the first of `FREE_BINDINGS` among equal ones. Without the size (or a size of 0), without the
     disk figures or with incomplete ones (`diskroom.incomplete`) the disk share is unknown and the figure is None;
     beside figures the reservation was not judged against (`diskroom.REFUSED`) the disk share is 0. The device
@@ -336,10 +322,10 @@ def free_share(
     cpu = _share_milli(LOAD_FULL_PCT - cpu_use_pct, LOAD_FULL_PCT)
     memory = _share_milli(LOAD_FULL_PCT - memory_use_pct, LOAD_FULL_PCT)
     size = figures.get(DISK_SIZE)
-    room = None if diskroom.incomplete(figures) else diskroom.session_room_mib(figures, reserved)
-    if not isinstance(size, int) or isinstance(size, bool) or size <= 0 or room is None:
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0 or not diskroom.complete(figures):
         return Free(None, None, cpu, memory, None)
-    disk = 0 if isinstance(room, diskroom.Refusal) else _share_milli(room, size)  # refused: no room is offered
+    room = diskroom.session_room_mib(figures, reserved)
+    disk = _share_milli(room, size) if isinstance(room, int) else 0  # refused: no room is offered
     shares = dict(zip(FREE_BINDINGS, (cpu, memory, disk), strict=True))
     binding = min(FREE_BINDINGS, key=lambda name: shares[name])
     return Free(shares[binding], binding, cpu, memory, disk)
@@ -381,7 +367,7 @@ class Capacity:
     vm_slots_free: int = 0
     pool_ready: int = 0
     sessions_per_vm: int = 0
-    """Occupying sessions per VM an older runner reports; 0 = no limit (every current runner: it measures the room)."""
+    """Occupying sessions per VM an older runner reports; 0 = none. Shown (`session_limit`), decides nothing."""
     disk_free_mib: int | None = None
     optional: Mapping[str, int] = field(default_factory=dict)
     """The reported optional counters and settings (for the device lists)."""
@@ -404,12 +390,20 @@ class Capacity:
         return max(self.vm_memory_budget_mib - self.vm_memory_used_mib, 0)
 
     @property
+    def measured_ram_mib(self) -> int | None:
+        """The RAM the real host has free for a new VM beyond its reserve, as the device measured it
+        (`memory_measured_free_mib`; a runner before CAPACITY-STATE reports only `memory_free_mib`); None for a runner
+        that reports neither. Never the room a promise leaves."""
+        found = self.optional
+        return found.get("memory_measured_free_mib", found.get("memory_free_mib"))
+
+    @property
     def host_free_mib(self) -> int:
-        """The RAM the real host has free for a new VM beyond its reserve (`memory_free_mib`, ADR-364), less what the
-        work VMs waiting in its queue will take (`memory_queued_mib`, contracts/changes/CAPACITY-STATE.md: the reason
-        `queued` of the capacity warning); 0 for a runner that does not report it. A runner before CAPACITY-STATE
-        reports no queue and took it out of `memory_free_mib` itself, so the figure is the same for both."""
-        return max(self.optional.get("memory_free_mib", 0) - self.optional.get("memory_queued_mib", 0), 0)
+        """The measured free RAM (`measured_ram_mib`) less what the work VMs waiting in the device's queue will take
+        (`memory_queued_mib`, contracts/changes/CAPACITY-STATE.md); 0 for a runner that does not report it. A runner
+        before CAPACITY-STATE reports no queue and took it out of `memory_free_mib` itself, so the figure is the same
+        for both."""
+        return max((self.measured_ram_mib or 0) - self.optional.get("memory_queued_mib", 0), 0)
 
     def _short(self, free_mib: int) -> bool:
         """`free_mib` is less than a tenth of the RAM above the reserve (exact integer form; a device without that RAM
@@ -449,26 +443,23 @@ class Capacity:
         """The capacity warning (module docstring): something is short (`reasons`)."""
         return bool(self.reasons)
 
-    def strain(self, slots_free: int | None = None) -> tuple[str, ...]:
+    @property
+    def ram_short(self) -> bool:
+        """The really free RAM is short, alone or once the queue has its RAM (the reasons `memory` and `queued`): what
+        a decision may read of the capacity warning. The promise and the slots of the warning are shown only."""
+        return not {REASON_MEMORY, REASON_QUEUED}.isdisjoint(self._memory_reasons())
+
+    def strain(self) -> tuple[str, ...]:
         """Why a new session's work would wait on this device (module docstring, point 7 of its list; `STRAINS`):
-        `queue` while VMs wait in its queue (`vms_queued` above 0, or the reason `queued`), `slots` without a free VM
-        slot and a ready pool VM (or with an older runner's reason `slots`), `memory` while the really free or the
-        promisable RAM is short (the reasons `memory`, `promised`). `slots_free` is the free slots left after the new
-        VMs of the device's pending sessions (`Fit.slots_free`, which `judge` passes); without it the reported
-        `vm_slots_free`. Empty for a device with room for the work."""
-        reasons = self.reasons
+        `queue` while work VMs wait there for their RAM, `memory` while the really free RAM is short (`ram_short`),
+        `disk` while its disk holds not even the smallest work VM. Empty for a device with room for the work."""
         found: list[str] = []
-        free = self.vm_slots_free if slots_free is None else slots_free
-        if self.optional.get("vms_queued", 0) > 0 or REASON_QUEUED in reasons:
-            found.append(STRAIN_QUEUE)
-        if free + self.pool_ready <= 0 or REASON_SLOTS in reasons:
-            found.append(STRAIN_SLOTS)
-        if REASON_MEMORY in reasons or REASON_PROMISED in reasons:
-            found.append(STRAIN_MEMORY)
         figures = self.optional
-        # the ready agent pool's disk is no headroom here: a new session goes where its work fits without evicting it
-        smallest = max(WORK_DISK_MIN_MIB, figures.get("workvm_disk_base_mib", 0))
-        if _disk_strained(figures, smallest):
+        if figures.get("memory_queued_mib", 0) > 0:
+            found.append(STRAIN_QUEUE)
+        if self.ram_short:
+            found.append(STRAIN_MEMORY)
+        if _disk_strained(figures, max(WORK_DISK_MIN_MIB, figures.get(diskroom.BASE, 0))):
             found.append(STRAIN_DISK)
         return tuple(found)
 
@@ -517,12 +508,8 @@ class Capacity:
     @property
     def disk_ok(self) -> bool:
         """Room on the disk for a new VM of an unknown size (always when the device does not report its free disk): the
-        bound of a device's own list, never of a placement, which knows its need (`Candidate.disk_fits`)."""
+        bound of a device's own list, never of a placement, which knows its need (`Candidate.disk_short`)."""
         return self.disk_free_mib is None or self.disk_free_mib >= NEW_VM_DISK_MIB
-
-    def room(self, sessions: int) -> int:
-        """The room of a VM with `sessions` occupying sessions."""
-        return UNBOUNDED if self.sessions_per_vm == 0 else max(self.sessions_per_vm - sessions, 0)
 
     def json(self) -> dict[str, Any]:
         """The capacity object of the API (the optional counters only when reported)."""
@@ -539,36 +526,32 @@ class Vm:
     state: str
     sessions: int = 0
     disk_mib: int = 0
-    """Its disk (`hub.vm.disk_gib`); 0 when unknown. A restart of a stopped VM grows it again (`Candidate.fit`)."""
+    """Its disk (`hub.vm.disk_gib`); 0 when unknown."""
 
 
 def _disk_strained(figures: Mapping[str, int], smallest: int) -> bool:
-    """`STRAIN_DISK`: not even the smallest work VM fits the device's disk now. From the measured figures (#1855: the
-    room per volume, `diskroom.binding_room_mib`; incomplete ones count as no room), else from the former figure of a
-    runner before DISK-MEASURED.md (`workvm_disk_room_mib` plus what a start reclaims); a device without either is never
+    """`STRAIN_DISK`: not even the smallest work VM fits the device's disk now. From the measured figures (the room per
+    volume, `diskroom.binding_room_mib`; incomplete ones count as no room), else from the former figure of a runner
+    before DISK-MEASURED.md (`workvm_disk_room_mib` plus what a start reclaims); a device without either is never
     strained by its disk."""
     if any(key in figures for key in diskroom.MEASURED):
         measured = diskroom.binding_room_mib(figures, work=True)
-        # what a start takes back by itself counts as room, as for an older runner (review 2 of #1855)
-        return measured is None or measured + figures.get("workvm_disk_reclaim_mib", 0) < smallest
-    room = figures.get("workvm_disk_room_mib")
-    return room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest
+        return measured is None or measured < diskroom.start_mib(smallest)
+    room = figures.get(diskroom.ROOM)
+    return room is not None and room + figures.get(diskroom.RECLAIM, 0) < smallest
 
 
 @dataclass(frozen=True)
 class Fit:
-    """Whether and how a candidate has room for one more session: its level (1 a running VM of the workgroup with
-    room, 2 a stopped one, 3 a VM in another state or a new VM; 0 = no room), whether that needs a new VM, the free
-    slots after the pending sessions' new VMs, and the new VMs the pending sessions need. The level says yes or no
-    (`level > 0`) and gives the countdown estimate; it orders nothing (ADR-819 section 5)."""
+    """Whether a candidate has room for one more session and where it would start: its level (1 a running VM of the
+    workgroup, 2 a stopped one, 3 a VM in another state or a new VM; 0 = no room) and whether that needs a new VM. The
+    level says yes or no (`level > 0`) and gives the countdown estimate; it orders nothing (ADR-819 section 5)."""
 
     level: int
     new_vm: bool
-    slots_free: int
-    pending_new_vms: int
-
-
-_ORDER = {RUNNING: 0, OTHER: 1, STOPPED: 2}
+    short: str = field(default="", compare=False)
+    """What was short where there is no room (level 0), for the placement log: `cpu need=… free=…` in cores,
+    `memory need_mib=… free_mib=…` or `disk need_mib=… free_mib=…`; not part of the decision."""
 
 
 @dataclass(frozen=True)
@@ -580,10 +563,11 @@ class Candidate:
     capacity: Capacity
     vms: tuple[Vm, ...] = ()
     pending: int = 0
-    """Sessions of the workgroup placed on this device that have no VM yet."""
+    """Sessions of the workgroup placed on this device that have no VM yet: only whether a new VM is awaited there
+    already (`Fit.new_vm`, the placement log); never whether there is room."""
     refused: bool = False
-    """The device refused a session of the workgroup with `capacity_exhausted` and has not reported since: no
-    candidate for the workgroup until its next heartbeat (ADR-819 section 5, point 7)."""
+    """The device refused a session of any workgroup with `capacity_exhausted` and has not reported since: no
+    candidate until its next heartbeat (ADR-819 section 5, point 7, ADR-2928)."""
     keys: bool = True
     """False for a device assigned only through the organization that lacks a wrap it needs (workgroup, org or owner
     credential key)."""
@@ -593,7 +577,7 @@ class Candidate:
     """False for a device that opens none of the subscriptions the session may run on while another candidate does
     (point 2a, `agent_hub.scheduler.load.with_reach`)."""
     pinned_vm: str | None = None
-    """A chosen VM (only its room counts); None when no VM is chosen or the chosen one is gone."""
+    """A chosen VM (its state gives the estimate); None when no VM is chosen or the chosen one is gone."""
     unpaid: bool = False
     """A platform device while the org's credit is used up (KOR-31, ADR-062): never chosen."""
     load: Load | None = None
@@ -617,153 +601,68 @@ class Candidate:
     """The cores of the workgroup's session VM (`hub.wg.session_vm_cpus`); 0 when unknown."""
     session_disk_mib: int = 0
     """The disk of one new session VM of the workgroup on this device: 15 GiB per core of its class
-    (`agent_hub.vm_size.disk_gib`); 0 when unknown (then the former bound `NEW_VM_DISK_MIB` applies)."""
+    (`agent_hub.vm_size.disk_gib`); 0 when unknown (then `NEW_VM_DISK_MIB` stands in)."""
+    session_memory_mib: int = 0
+    """The RAM of one new session VM of the workgroup on this device (`agent_hub.vm_size.memory_mib` of its class); 0
+    when unknown."""
     reserved: diskroom.Reserved = diskroom.NONE
-    """What the hub promised on the device that its last measurement does not hold (`diskroom.reservations`), less
-    the pending sessions of the candidate's own workgroup; read again after the placement lock (`load.refreshed`)."""
-    wg_id: str = ""
-    """The workgroup of the placement (`load.candidates`): its own pending sessions are left out of `reserved`."""
+    """What the hub promised on the device that its last measurement does not hold (`diskroom.reservations`), of every
+    workgroup alike; read again after the placement lock (`load.refreshed`)."""
     read_at: datetime | None = None
     """The hub clock of `load.candidates`: `load.refreshed` reads `reserved` again at it; None: kept as given."""
     free_milli: int | None = None
     """The device's stored free figure in thousandths (`hub.device.free_milli`, ADR-2020 D-2020-15), which the order
     takes in the place of the score (`order`, ML-22); None for a device without a figure and while the switch
     `placement_free_figure` is off (`agent_hub.scheduler.load.candidates`): then the device is ordered as before."""
-    work_disk_mib: int = 0
-    """The disk of the work VM a new session lets expect on this device (one VM of `vm_size.DEFAULT_CPUS` cores of the
-    device's class, KONZEPT E-84 point 2; ADR-2020 D-2020-15, ML-22); 0 while it is not counted (the switch is off, the
-    device has no free figure or no class): then the room test is the one before."""
-    work_memory_mib: int = 0
-    """The RAM of that expected work VM (`vm_size.memory_mib` of the class); 0 while it is not counted."""
 
-    def expected_work_vms(self) -> int:
-        """The work VMs the sessions placed here let expect once this one is placed too (ML-22): this session, the
-        workgroup's pending sessions and those of the other workgroups (`Reserved.sessions`), each one work VM until it
-        has its session VM; 0 while the expected work VM is not counted (`work_disk_mib` and `work_memory_mib` 0)."""
-        if not self.work_disk_mib and not self.work_memory_mib:
-            return 0
-        return self.pending + 1 + self.reserved.expected_sessions
+    def cpu_short(self, cpus: int) -> str:
+        """The CPU the device lacks for a VM of `cpus` cores, as `Fit.short` names it; empty when its cores times the
+        share its load measurement leaves free hold them (exact integer form). A device that does not report its cores
+        or whose CPU use is not known is not judged by it (`judge` asks for a fresh measurement of its own)."""
+        used = None if self.load is None else self.load.cpu_use_pct
+        if self.cores <= 0 or used is None:
+            return ""
+        free_pct = self.cores * max(LOAD_FULL_PCT - used, 0)
+        if cpus * LOAD_FULL_PCT <= free_pct:
+            return ""
+        return f"cpu need={cpus} free={free_pct // LOAD_FULL_PCT}.{free_pct % LOAD_FULL_PCT:02d}"
 
-    def work_fits(self) -> bool:
-        """Whether the device's RAM holds the expected work VMs (`expected_work_vms`, ML-22): the RAM a new VM may still
-        take beyond the reserve and the queue (`Capacity.host_free_mib`) holds their RAM. A device that does not report
-        its free RAM is not judged by it, as before (no figure is guessed)."""
-        need = self.expected_work_vms() * self.work_memory_mib
-        if need == 0 or "memory_free_mib" not in self.capacity.optional:
-            return True
-        return need <= self.capacity.host_free_mib
+    def memory_short(self, need_mib: int) -> str:
+        """The RAM the device lacks for a VM of `need_mib`, as `Fit.short` names it; empty when the measured free RAM
+        less the queue (`Capacity.host_free_mib`) and less every promise since the measurement
+        (`diskroom.Reserved.memory_mib`) holds it. A device that does not report its free RAM is not judged by it (no
+        figure is guessed)."""
+        if self.capacity.measured_ram_mib is None:
+            return ""
+        free = self.capacity.host_free_mib - self.reserved.memory_mib
+        return "" if need_mib <= free else f"memory need_mib={need_mib} free_mib={free}"
 
-    def disk_fits(self, new_vms: int, extra_mib: int = 0) -> bool:
-        """Whether the device's disk holds the session VMs a placement here adds (#1855): `new_vms` new VMs - the
-        pending sessions' and this one -, of which the ready agent pool VMs of the workgroup's size need no new disk
-        (the runner hands them out only when their cores are the session VM's, `vm_pool_cpus`). A device that reports
-        the measured figures is judged by the container's room less what the hub granted there since
-        (`diskroom.session_room_mib`: no work image base, no legacy work volume); an older runner by its free disk
-        against the exact need, and without a known need by `NEW_VM_DISK_MIB`.
-
-        The ready pool VMs serve every workgroup's new VMs of their cores once, until the next heartbeat names what is
-        left (`pool_ready`): the other workgroups' pending new VMs are reserved as clones (`reserved.pending`), so of
-        all those claims and this placement's only the ones beyond the pool need disk - what the pool takes of theirs
-        comes back here, and one pool VM is never counted for two placements. A VM taken from the pool whose row
-        exists holds its whole disk in `reserved` until a measurement holds it, and a work start's `grant_yield`
-        promises the pool's disk to itself (`reserved.work_mib`): both leave no room for a claim on that pool VM.
-        `extra_mib`: disk that must fit beside them, the expected work VMs of a new session (ML-22, `fit`)."""
-        capacity = self.capacity
-        disk = self.session_disk_mib or NEW_VM_DISK_MIB
-        pooled = capacity.optional.get("vm_pool_cpus")
-        need = new_vms * disk
-        if pooled is not None:
-            mine = new_vms if pooled == self.session_cpus else 0
-            other_vms, other_mib = self.reserved.pool_claims(pooled)
-            per_vm = other_mib // other_vms if other_vms else disk
-            cloned = max(mine + other_vms - capacity.pool_ready, 0)
-            need = (new_vms - mine) * disk + cloned * per_vm - other_mib
-        return self._disk_holds(need + extra_mib)
-
-    def restart_fits(self, vm: Vm, extra_mib: int = 0) -> bool:
-        """Whether the device's disk holds the restart of the workgroup's stopped VM `vm` (review 2 of #1855): a stopped
-        session VM is not in the measured growth (`agent_runner.vm.diskfit.session_disks`), so its restart grows its
-        disk again - its whole disk, the blocks it holds counted as possibly shared - and never from the pool. Nothing
-        more when the hub already reserves that restart for an occupying session that names the VM
-        (`Reserved.restarts`): the disk is promised once. `extra_mib` as for `disk_fits`."""
-        if self.reserved.restarting(vm.vm_id):
-            return self._disk_holds(extra_mib)
-        return self._disk_holds((vm.disk_mib or self.session_disk_mib or NEW_VM_DISK_MIB) + extra_mib)
-
-    def _disk_holds(self, need: int) -> bool:
-        """`need` MiB fit the container's room less every reservation (`diskroom.session_room_mib`), an older runner's
-        free disk less them; incomplete figures never, nor figures the reservation was not judged against
-        (`diskroom.REFUSED`, answered before any comparison: `need` may be negative); a device that reports no disk
-        always."""
-        capacity = self.capacity
-        figures = capacity.optional
-        if any(key in figures for key in diskroom.MEASURED) and diskroom.incomplete(figures):
-            return False  # incomplete figures are never read as room
-        room = diskroom.session_room_mib(figures, self.reserved)
+    def disk_short(self) -> str:
+        """The disk the device lacks for one new session VM (`diskroom.start_mib` of its disk), as `Fit.short` names it;
+        empty when it fits: the container's room less every reservation (`diskroom.session_room_mib`), for an older
+        runner its free disk less the reserve and them. Incomplete figures never fit, nor figures the reservation was
+        not judged against (`diskroom.REFUSED`, `free_mib=unknown`); a device that reports no disk always does."""
+        need = diskroom.start_mib(self.session_disk_mib or NEW_VM_DISK_MIB)
+        room = diskroom.session_room_mib(self.capacity.optional, self.reserved)
         if isinstance(room, diskroom.Refusal):
-            return False  # never a room, whatever the need
-        if room is not None:
-            return need <= room
-        return capacity.disk_free_mib is None or need <= capacity.disk_free_mib - self.reserved.container_mib
+            return f"disk need_mib={need} free_mib=unknown"
+        if room is None:
+            if self.capacity.disk_free_mib is None:
+                return ""
+            room = self.capacity.disk_free_mib - diskroom.reserve_mib() - self.reserved.container_mib
+        return "" if need <= room else f"disk need_mib={need} free_mib={room}"
 
-    def considered(self) -> list[Vm]:
-        """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
-        found = [vm for vm in self.vms if self.pinned_vm is None or vm.vm_id == self.pinned_vm]
-        return sorted(found, key=lambda vm: (_ORDER[vm.state], vm.vm_id))
-
-    def fit(self, *, expect_work: bool = False) -> Fit:
-        """The room for one more session (module docstring, point 5). `expect_work`: a new session (`choose`), whose
-        room also holds the work VMs it and the sessions placed before it let expect (`expected_work_vms`, ML-22): their
-        disk beside the session VMs' and their RAM (`work_fits`)."""
-        extra = self.expected_work_vms() * self.work_disk_mib if expect_work else 0
-        if expect_work and (not self.work_fits() or (extra and not self._disk_holds(extra))):
-            return Fit(0, False, self.capacity.vm_slots_free, 0)
-        return self._fit(extra)
-
-    def _fit(self, extra: int) -> Fit:
-        """`fit` with `extra` MiB of disk that must fit beside the session VMs (the expected work VMs, ML-22)."""
-        capacity = self.capacity
-        remaining = self.pending
-        left: dict[str, int] = {RUNNING: 0, OTHER: 0, STOPPED: 0}
-        for vm in self.considered():
-            room = capacity.room(vm.sessions)
-            used = min(room, remaining)
-            remaining -= used
-            left[vm.state] += room - used
-        pending_new = 0
-        if remaining > 0 and self.pinned_vm is None:
-            per_vm = capacity.sessions_per_vm
-            pending_new = 1 if per_vm == 0 else -(-remaining // per_vm)
-            left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
-        slots = capacity.vm_slots_free - pending_new
-        # on a runner that measures each VM's room (`sessions_per_vm` 0) a live VM of the workgroup takes the session
-        # without new disk. The runner may find it full and clone another (05-runner.md section 3.3): it does so only
-        # where its own measured disk holds the clone and refuses the session otherwise, which the hub then places
-        # elsewhere (`refused`) - as for the RAM of that clone. Asking for that VM's whole disk beforehand refused every
-        # device with less than one whole new VM of room, also beside running VMs with room (2026-12-26: 60 GiB per
-        # session of a 4-core workgroup). Without a live VM the one new VM the session or the pending ones need, also
-        # the one a stopped VM without room may turn into, must fit: the hub reserves it (`diskroom.pending_vms`, #1855)
-        live = any(vm.state != STOPPED for vm in self.vms)
-        if (
-            capacity.sessions_per_vm == 0
-            and self.pinned_vm is None
-            and not live
-            and not self.disk_fits(max(pending_new, 1), extra)
-        ):
-            return Fit(0, False, slots, pending_new)
-        if left[RUNNING] > 0:
-            return Fit(1, False, slots, pending_new)
-        if left[STOPPED] > 0:
-            # the session restarts the first stopped VM with room (the order of `considered`): its disk must fit, since
-            # the measured figures leave a stopped VM out (review 2 of #1855)
-            restarted = next(vm for vm in self.considered() if vm.state == STOPPED and capacity.room(vm.sessions) > 0)
-            return Fit(2 if self.restart_fits(restarted, extra) else 0, False, slots, pending_new)
-        if left[OTHER] > 0:
-            return Fit(3, False, slots, pending_new)
-        # a new VM takes a ready pool VM (no further slot) or a free slot
-        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and self.disk_fits(pending_new + 1, extra):
-            return Fit(3, True, slots, pending_new)
-        return Fit(0, False, slots, pending_new)
+    def fit(self) -> Fit:
+        """The room for one more session (module docstring, point 5): whether the device's free CPU, RAM and disk hold
+        one new session VM. The VMs of the workgroup there only choose the level of a yes (ADR-2928)."""
+        short = self.cpu_short(self.session_cpus) or self.memory_short(self.session_memory_mib) or self.disk_short()
+        if short:
+            return Fit(0, False, short)
+        states = {vm.state for vm in self.vms if self.pinned_vm is None or vm.vm_id == self.pinned_vm}
+        for level, state in ((1, RUNNING), (2, STOPPED), (3, OTHER)):
+            if state in states:
+                return Fit(level, False)
+        return Fit(3, self.pending == 0)
 
     def estimate_ms(self, fit: Fit) -> int:
         """The countdown estimate when this device is chosen with `fit`."""
@@ -848,23 +747,23 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
-def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False, expect_work: bool = False) -> Judged:
+def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
     the minimum runner version, KONZEPT E-89), `keys`, `subscriptions` (it opens no subscription the session may run
     on while another candidate does, point 2a), `unpaid`, `outdated` (it does not run
     the task's chosen model), `none` (the device never
-    reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full` (no room for the
-    session), `refused` (it refused the workgroup since its last report), and with `strain` (a new session, `choose`)
-    `strained(<strains>)` (its work would wait while another device that passed the points before has room for it,
-    point 7 of the module docstring, ADR-910; the strains joined by `+`). Without `strain` (the targets of ADR-631,
-    `agent_hub.capacity.room.eligible`) that point is left out: their own room test decides. Then `failing(<n>)` (point
-    8, with and without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452).
-    `expect_work`: the room of a new session also holds the work VMs it lets expect (`Candidate.fit`, ML-22)."""
+    reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full(<what>)` (no room for
+    the session, and what is short with the need and what is free, `Fit.short`), `refused` (it refused a session
+    since its last report), and with `strain` (a new session, `choose`) `strained(<strains>)` (its work would wait while
+    another device that passed the points before has room for it, point 7 of the module docstring, ADR-910; the strains
+    joined by `+`). Without `strain` (the targets of ADR-631, `agent_hub.capacity.room.eligible`) that point is left
+    out: their own room test decides. Then `failing(<n>)` (point 8, with and without `strain`). The eligible ones are in
+    the order of the decision (`order`, ADR-1452)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
-        fit = item.fit(expect_work=expect_work)
+        fit = item.fit()
         load = item.load
         reason = _absent(item)
         if reason is not None:
@@ -874,13 +773,13 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
         elif not load.fresh(now):
             others.append((item, f"stale({load.age_seconds(now)})"))
         elif fit.level == 0:
-            others.append((item, "full"))
+            others.append((item, f"full({fit.short})"))
         elif item.refused:
             others.append((item, "refused"))
         else:
             eligible.append((load.score, item, fit))
     # a strained device only while every device that passed the points before is strained (ADR-910)
-    strains = {row[1].device_id: row[1].capacity.strain(row[2].slots_free) for row in eligible} if strain else {}
+    strains = {row[1].device_id: row[1].capacity.strain() for row in eligible} if strain else {}
     if strain and not all(strains.values()):
         others.extend(
             (item, f"strained({'+'.join(strains[item.device_id])})")
@@ -944,31 +843,21 @@ NOT_STRAINED = (0, 0, 0)
 """The `room_key` of a device that is not strained: every such device is ordered by its score alone."""
 
 
-def room_key(item: Candidate, fit: Fit) -> tuple[int, int, int]:
+def room_key(item: Candidate, _fit: Fit | None = None) -> tuple[int, int, int]:
     """How strained a device is for a new session's work (ADR-1284, the owner's rule of 2026-12-15 "always where the
-    device is least loaded"), smaller first: whether it has neither a free VM slot after the new VMs of its pending
-    sessions nor a ready pool VM (`slots`), whether its really free or promisable RAM is short (`memory`), and how many
-    work and CI VMs wait in its queue (`vms_queued`). `NOT_STRAINED` for a device that is not strained
-    (`Capacity.strain` empty). So among devices that are all strained, a device with a free slot and RAM and a short
-    queue comes before a full one with a long queue, whatever their scores; the score orders only what this key
-    leaves equal."""
-    return strain_key(item.capacity, fit.slots_free)
+    device is least loaded"), smaller first (`strain_key` of its capacity). `NOT_STRAINED` for a device that is not
+    strained (`Capacity.strain` empty). So among devices that are all strained, one with RAM and a short queue comes
+    before a full one, whatever their scores; the occupancy and the score order only what this key leaves equal."""
+    return strain_key(item.capacity)
 
 
-def strain_key(capacity: Capacity, slots_free: int | None = None) -> tuple[int, int, int]:
-    """`room_key` of a device's capacity alone: `slots_free` the free slots after its pending sessions' new VMs, the
-    reported `vm_slots_free` without them (a device a task waits on, `agent_hub.capacity.stuck`). A strained device
-    never has the key `NOT_STRAINED`: one strained by its queue counts at least one queued VM, also when only the reason
-    `queued` says so (an older runner without `vms_queued`)."""
-    strains = capacity.strain(slots_free)
+def strain_key(capacity: Capacity) -> tuple[int, int, int]:
+    """`room_key` of a device's capacity alone (also of a device a task waits on, `agent_hub.capacity.stuck`): whether
+    its really free RAM is short, whether its disk holds no work VM now, and the RAM its queue waits for in MiB."""
+    strains = capacity.strain()
     if not strains:
         return NOT_STRAINED
-    queued = int(capacity.optional.get("vms_queued", 0))
-    if STRAIN_QUEUE in strains:
-        queued = max(queued, 1)
-    # a device whose disk holds no work VM now ranks with one whose RAM is short: neither can start the session's work
-    short = STRAIN_MEMORY in strains or STRAIN_DISK in strains
-    return (int(STRAIN_SLOTS in strains), int(short), queued)
+    return (int(STRAIN_MEMORY in strains), int(STRAIN_DISK in strains), capacity.optional.get("memory_queued_mib", 0))
 
 
 def _not_eligible(judged: Judged) -> str:
@@ -1054,7 +943,7 @@ def choose(
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     elif any(item.device_id == preferred for item in items):
-        judged = judge(items, now, strain=True, expect_work=True)
+        judged = judge(items, now, strain=True)
         for row in judged.eligible:
             if row[1].device_id == preferred:
                 # the chosen device first, every other candidate as judged
@@ -1068,7 +957,7 @@ def choose(
         left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
-    judged = judge(items, now, strain=True, expect_work=True)
+    judged = judge(items, now, strain=True)
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)

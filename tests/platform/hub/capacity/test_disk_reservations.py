@@ -1,10 +1,11 @@
 """What the hub granted on a device since it measured its disk (#1855, `agent_hub.scheduler.diskroom.reservations`).
 
 The review of #1855 at 89f8827: no caller passed what the hub had granted since the device's last heartbeat, so a
-grant closed before the next heartbeat - its VM not in the measured growth yet - left its disk free on paper, and a
+grant closed before the next heartbeat - its VM not in the measured free space yet - left its disk free on paper, and a
 second start could be granted on the same disk. Now every work start granted and every session VM created since the
 device's capacity last changed counts once - not after the measurement that holds it (never twice), not beyond
-`WINDOW`, and never the ticket judged now (a ticket judged again loses its grant time).
+`WINDOW`, and never the ticket judged now (a ticket judged again loses its grant time). Since ADR-2928 each VM counts
+with what it takes at its start (`start_mib`) and with its RAM, and a session without a VM for at most `PENDING`.
 """
 
 from __future__ import annotations
@@ -20,6 +21,9 @@ from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
 
 GIB = 1024
+START = diskroom.START_MIB
+SESSION_RAM = 8 * GIB
+"""The RAM of the session VM of 4 cores of the workgroup on these devices."""
 
 
 @pytest.fixture
@@ -56,18 +60,27 @@ def reserved(scene: Moves) -> diskroom.Reserved:
     return found[str(scene.short.id)]
 
 
+def vm_ram(scene: Moves, vm: str) -> int:
+    [(ram,)] = scene.desk.rows("SELECT coalesce(memory_mib, 0) FROM hub.vm WHERE id = %s", vm)
+    return int(ram)
+
+
 def test_grants_and_new_session_vms_count_once_until_the_device_measures_them(scene: Moves) -> None:
     now = scene.now()
     measured_at = now - timedelta(seconds=30)
     scene.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", measured_at, scene.short.id)
     _task, session = scene.task()
     grant(scene, session, 1, gib=15, granted=now - timedelta(seconds=10))  # open, granted after the measurement
-    grant(scene, session, 2, gib=30, granted=now - timedelta(seconds=5), closed=now)  # closed before the next heartbeat
+    grant(scene, session, 2, gib=30, granted=now - timedelta(seconds=5), closed=now)  # closed since
     grant(scene, session, 3, gib=60, granted=measured_at - timedelta(seconds=1), closed=now)  # in the measurement
     grant(scene, session, 4, gib=120, granted=None)  # judged again: its grant is void, it never counts itself
     vm = scene.desk.vm(scene.short, "running")  # a session VM created now with its 20 GiB
     scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)  # the runner named it
-    assert reserved(scene) == diskroom.Reserved(work_mib=45 * GIB, session_mib=20 * GIB)
+    # the VM of 30 GiB and the session VM of 20 GiB are charged with their start, the one of 15 GiB whole
+    found = reserved(scene)
+    assert (found.work_mib, found.work_memory_mib) == (15 * GIB + START, 2 * 2048)
+    assert (found.session_mib, found.session_memory_mib) == (START, vm_ram(scene, vm))
+    assert (found.pending, found.restarts) == ((), ())
 
     # the next heartbeat measures them: its changed capacity moves `updated_at`, and nothing counts twice
     scene.desk.execute(
@@ -86,7 +99,7 @@ def test_a_reservation_ends_with_its_window(scene: Moves) -> None:
     grant(scene, session, 1, gib=15, granted=now - diskroom.WINDOW - timedelta(seconds=1), closed=now)
     grant(scene, session, 2, gib=30, granted=now - diskroom.WINDOW + timedelta(seconds=10), closed=now)
     found = reserved(scene)
-    assert (found.work_mib, found.session_mib) == (30 * GIB, 0)
+    assert (found.work_mib, found.session_mib) == (START, 0)
 
 
 def test_a_heartbeat_measured_before_a_grant_never_ends_its_reservation(scene: Moves) -> None:
@@ -109,56 +122,85 @@ def test_a_heartbeat_measured_before_a_grant_never_ends_its_reservation(scene: M
 
 
 def test_placed_sessions_reserve_their_session_vm_until_the_runner_names_it(scene: Moves) -> None:
-    """Review 2 of #1855: a session placed on the device whose VM the runner has not named yet reserves the disk of a
-    session VM of its workgroup; its own placement counts it itself (`Reserved.without`)."""
-    _task, session = scene.task()
+    """Review 2 of #1855: a workgroup with sessions placed on the device whose VM the runner has not named yet reserves
+    the start and the RAM of its one session VM, however many of its sessions wait and whatever VM of it runs there
+    (ADR-2928: every placement counts it, also one of the same workgroup)."""
+    scene.desk.vm(scene.short, "running")  # a live VM of the workgroup changes nothing
+    scene.desk.execute(
+        "UPDATE hub.vm SET created_at = %s WHERE device_id = %s", scene.now() - timedelta(hours=1), scene.short.id
+    )
+    _task, first = scene.task()
+    _task, second = scene.task()
     found = reserved(scene)
-    [(wg, mib)] = found.pending
-    assert mib > 0
-    assert found.container_mib == mib
-    # the claim a ready pool VM of its cores may serve instead (review 1 of #1855 at 8dc1bfc)
-    [(claim_wg, cpus, vms)] = found.claims
-    assert (claim_wg, vms) == (wg, 1)
-    assert found.pool_claims(cpus) == (1, mib)
-    assert found.pool_claims(cpus + 1) == (0, 0)
-    assert found.without(wg) == diskroom.Reserved()
-    assert found.without("another") == found
+    assert found.pending == ((str(scene.desk.wg), START, SESSION_RAM),)
+    assert found.container_mib == START
+    assert (found.memory_mib, found.unbooked_memory_mib) == (SESSION_RAM, SESSION_RAM)
     vm = scene.desk.vm(scene.short, "running")
-    scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
+    scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = ANY(%s)", vm, [first, second])
     assert reserved(scene).pending == ()
 
 
-def test_a_session_placed_beside_a_live_vm_of_its_workgroup_reserves_no_new_vm(scene: Moves) -> None:
-    """2026-12-26: every such session kept the disk of a whole new session VM reserved until the runner named its VM,
-    so other workgroups and work starts found no room on a device with room. The live VM takes them; the sessions stay
-    counted for the work VMs they let expect. A stopped or a deleted VM is no such VM."""
-    vm = scene.desk.vm(scene.short, "running")
-    scene.task()
-    scene.task()
+def test_a_session_that_hangs_without_a_vm_frees_its_room_after_the_fixed_time(scene: Moves) -> None:
+    """ADR-2928: a placed session whose VM never comes holds no room longer than `PENDING_SECONDS`, by its placement
+    time (`placed_at`), else the time it was created."""
+    now = scene.now()
+    _task, session = scene.task()
+    for column, other in (("placed_at", "created_at"), ("created_at", None)):
+        if other is None:
+            scene.desk.execute("UPDATE hub.session SET placed_at = NULL WHERE id = %s", session)
+        else:
+            scene.desk.execute(f"UPDATE hub.session SET {other} = %s WHERE id = %s", now - timedelta(hours=1), session)
+        for age, held in ((diskroom.PENDING_SECONDS - 1, True), (diskroom.PENDING_SECONDS, False)):
+            scene.desk.execute(
+                f"UPDATE hub.session SET {column} = %s WHERE id = %s", now - timedelta(seconds=age), session
+            )
+            assert bool(reserved(scene).pending) is held, (column, age)
+
+
+def test_a_restarted_vm_reserves_its_start_for_the_fixed_time(scene: Moves) -> None:
+    """A stopped session VM that a session just placed or resumed names is in no measurement as running: its start and
+    its RAM are reserved, for at most `PENDING_SECONDS` from the placement or the session's newest transition."""
+    _task, session = scene.task(state="working")
+    vm = scene.desk.vm(scene.short, "stopped")
+    scene.desk.execute(
+        "UPDATE hub.vm SET created_at = %s, disk_gib = 60, memory_mib = 8192 WHERE id = %s",
+        scene.now() - timedelta(hours=1),
+        vm,
+    )
+    scene.desk.execute("UPDATE hub.session SET vm_id = %s, placed_at = %s WHERE id = %s", vm, scene.now(), session)
+    held = ((vm, START, 8192),)
     found = reserved(scene)
-    assert (found.pending, found.claims) == ((), ())
-    with scene.desk.hub.pool.connection() as connection:
-        [counted] = diskroom.reservations(connection, [str(scene.short.id)], scene.now(), sessions=True).values()
-    assert [count for _wg, count in counted.sessions] == [2]
-    for state in ("stopped", "deleted"):
-        scene.desk.execute("UPDATE hub.vm SET state = %s WHERE id = %s", state, vm)
-        found = reserved(scene)
-        [(wg, mib)] = found.pending  # two sessions of one workgroup: one new VM by the placement's count
-        assert mib > 0
-        assert found.without(wg).pending == ()  # its own placement counts it in its own fit
+    assert (found.restarts, found.container_mib, found.memory_mib) == (held, START, 8192)
+    scene.desk.hub.clock.advance(diskroom.PENDING_SECONDS + 1)
+    assert reserved(scene).restarts == ()
+    # resumed now: a transition of the session, whose placement is long ago
+    scene.desk.transition(session, "idle")
+    scene.desk.execute("UPDATE hub.session SET state = 'resuming' WHERE id = %s", session)
+    assert reserved(scene).restarts == held
 
 
-def test_the_new_vms_follow_the_placement_s_count() -> None:
-    """`pending_vms`: for a runner that measures each VM's room none beside a live VM, else one; for an older one one
-    per `sessions_per_vm` sessions - the number `Candidate.fit` counts as `pending_new`; `_pending` names the disk of
-    the workgroup's session VM."""
-    assert [diskroom.pending_vms(n, 0) for n in (0, 1, 5)] == [0, 1, 1]
-    assert [diskroom.pending_vms(n, 0, live=True) for n in (0, 1, 5)] == [0, 0, 0]
-    assert [diskroom.pending_vms(n, 2) for n in (1, 2, 3, 4)] == [1, 1, 2, 2]
-    assert diskroom.pending_vms(3, 2, live=True) == 2
-    assert diskroom._pending(["wg:4:3:0"], "M6", 0) == (("wg", 60 * GIB),)
-    assert diskroom._pending(["wg:4:3:1"], "M6", 0) == ()
-    assert diskroom._pending(["wg:4:3:0"], "M6", 1) == (("wg", 3 * 60 * GIB),)
+def test_the_pending_session_vm_has_the_size_of_the_device_s_class() -> None:
+    assert diskroom._pending(["wg:4"], "M6", 65536) == (("wg", START, SESSION_RAM),)
+    assert diskroom._pending(["b:1", "a:4"], "M6", 65536) == (("a", START, SESSION_RAM), ("b", 15 * GIB, 2 * GIB))
+    assert diskroom._pending(["wg:4"], None, 65536) == ()  # a device without a class takes no placement
+    assert diskroom._restarts(["vm-0a1b2c3d:20:4096"]) == (("vm-0a1b2c3d", START, 4096),)
+    assert diskroom._restarts(["vm-0a1b2c3d:15:4096"]) == (("vm-0a1b2c3d", 15 * GIB, 4096),)
+
+
+def test_every_promise_counts_in_both_sums() -> None:
+    """The disk of all of them lies in the container; the RAM the bookings hold already is only the work's."""
+    found = diskroom.Reserved(
+        work_mib=1,
+        session_mib=2,
+        pending=(("a", 4, 100),),
+        restarts=(("vm", 8, 200),),
+        work_memory_mib=400,
+        session_memory_mib=800,
+        image_memory_mib=1600,
+    )
+    assert found.container_mib == 15
+    assert found.unbooked_memory_mib == 2700
+    assert found.memory_mib == 3100
 
 
 def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene: Moves) -> None:
@@ -181,15 +223,5 @@ def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene
     grant(scene, session, 1, gib=45, granted=now, closed=now)  # committed by another transaction meanwhile
     with scene.desk.hub.pool.connection() as connection, connection.transaction():
         after = {item.device_id: item for item in load.refreshed(connection, list(before.values()))}
-    assert after[device].reserved.work_mib == 45 * GIB
-    assert after[device].reserved.pending == ()  # its own workgroup's placed session stays its own fit's
-
-
-def test_a_device_without_a_class_reserves_no_session_vm() -> None:
-    assert diskroom._pending(["wg:4:1:0"], None, 0) == ()
-    assert diskroom._pending(["wg:4:1:0"], "M6", 0) == (("wg", 60 * GIB),)
-    assert diskroom._restarts(["vm-0a1b2c3d:20"]) == (("vm-0a1b2c3d", 20 * GIB),)
-    assert diskroom._claims(["wg:4:1:0"], None, 0) == ()
-    assert diskroom._claims(["wg:4:3:0"], "M6", 0) == (("wg", 4, 1),)
-    assert diskroom._claims(["wg:4:3:1"], "M6", 0) == ()
-    assert diskroom._claims(["wg:4:3:0"], "M6", 2) == (("wg", 4, 2),)
+    assert after[device].reserved.work_mib == START
+    assert len(after[device].reserved.pending) == 1  # its own workgroup's placed session counts like every other

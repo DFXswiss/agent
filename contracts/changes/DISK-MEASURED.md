@@ -1,5 +1,8 @@
 # DISK-MEASURED – contract changes
 
+Amended by [DISK-FREE](DISK-FREE.md) (ADR-2928): the free space with a reserve decides, no longer the growth, and what a
+start would take back or the pool would give back is no room.
+
 Owner order of 2026-12-19 (#1855): the runners report every usable disk to the hub, measured; the hub alone allocates.
 The aggregate disk quota of the work VMs (`WORKVM_DISK_QUOTA_GIB`, the APFS quota of the work volume) and every disk
 model of the device's own (`workvm_disk_room_mib` with its host reserve of 40 GiB) are retired; the runner keeps only
@@ -33,8 +36,8 @@ device that the measurement does not hold (`agent_hub.scheduler.diskroom.reserva
 `disk_measured_s` less a margin of
 60 seconds (clocks, the time from a grant to the runner's row) - for a runner without it, after the hub received its
 capacity -, and for every workgroup with sessions placed on the device whose VM is not known yet the disk of the new
-session VMs they need by the placement's own count: one for a runner that measures each VM's room, and none beside a
-live VM of the workgroup, which takes them.
+session VMs they need by the placement's own count (one for a runner that measures each VM's room), also beside a live
+VM of the workgroup: the runner clones a new VM when that one is full, which the hub cannot see.
 A placed test run has live attempts only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`); while it is off the job `runplace.switched_off` ends every live attempt.
 A placement reads them again after the placement lock (`scheduler.load.refreshed`), so nothing placed meanwhile is
 promised twice.
@@ -49,14 +52,9 @@ No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is alre
   sessions' and its own, 15 GiB per core of the workgroup's session VM on the device's class -, of which a ready agent
   pool VM of the same cores needs none; the work image's base never binds it, and its own workgroup's pending session
   VM is not reserved a second time.
-  Beside a live VM of the workgroup (neither stopped nor deleted) a session of a runner that measures each VM's room
-  (`sessions_per_vm` 0) needs no new disk: that VM takes it.
-  When the runner finds that VM full, it clones another only where its own last physical check holds the clone's disk
-  and refuses the session otherwise; the hub then places it elsewhere, as for the RAM of such a clone.
-  Until 2026-12-26 the hub asked for the whole disk of that possible clone and reserved it for every such session, which
-  refused devices whose running VMs had room (60 GiB per session of a 4-core workgroup).
-  Beside a stopped or pending VM alone the one new VM must fit: the disk is promised once, whichever placement comes
-  first.
+  Beside a live, stopped or pending VM of the workgroup a session of a runner that measures each VM's room
+  (`sessions_per_vm` 0) needs the disk of the one new VM it may cause too, since the runner clones one when that VM is
+  full and the reservations hold it: the disk is promised once, whichever placement comes first.
   The ready pool VMs serve the new VMs of their cores of every workgroup once until the next heartbeat: the other
   workgroups' pending VMs are reserved as clones, and only the claims beyond the pool need disk, so one pool VM is never
   promised to two placements.
