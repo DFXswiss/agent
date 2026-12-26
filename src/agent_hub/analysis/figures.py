@@ -39,9 +39,10 @@ FIGURES = (
 """The figures of a session, a task and the total in the order every read here answers them."""
 FOLD_SECONDS = 10.0
 """The interval of the job `analysis.session_figures` (`run_fold`)."""
-FOLD_ROWS = 5_000
-"""At most this many delta rows per step of the fold (`hub.session_figure_fold`)."""
-FOLD_STEPS = 200
+FOLD_ROWS = 1_000
+"""At most this many delta rows per step of the fold (`hub.session_figure_fold`): each may write another session's row
+and its index entries again, and a step of 5,000 took up to 142 ms (ADR-1191)."""
+FOLD_STEPS = 1_000
 """At most this many steps per pass of the job, each its own transaction: a million delta rows, so the hub catches up
 after a restore or a standstill of the job."""
 _KEPT = tuple("ended_ms" if name == "runtime_ms" else name for name in FIGURES)

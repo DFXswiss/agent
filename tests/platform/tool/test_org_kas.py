@@ -751,12 +751,44 @@ def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
 
 
 def test_the_list_names_the_signature_checks_the_hub_has_not_made_yet(hub: Hub) -> None:
-    alice, waiting = person(hub, "alice"), uuid7()
-    for unchecked, named in ((None, None), ([], None), ([waiting], [waiting])):
+    alice, waiting, most = person(hub, "alice"), uuid7(), [uuid7() for _ in range(401)]
+    for unchecked, named in ((None, None), ([], None), ([waiting], [waiting]), (most, most)):
         hub.unchecked = unchecked
         listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
         assert listed.get("unchecked") == named
         assert ("unchecked" in listed) is (named is not None)
+
+
+@pytest.mark.parametrize(
+    "unchecked",
+    [
+        None,
+        "none",
+        {},
+        {"count": 0},
+        {"subscriptions": []},
+        {"count": 2, "subscriptions": [uuid7()]},
+        {"count": False, "subscriptions": []},
+        {"count": 1, "subscriptions": ["one"]},
+        {"count": 402, "subscriptions": [uuid7() for _ in range(402)]},
+        {"count": 0, "subscriptions": [], "more": True},
+        {"count": 1, "subscriptions": [7]},
+        {"count": 1, "subscriptions": "one"},
+    ],
+)
+def test_a_malformed_list_of_open_checks_is_refused_like_every_malformed_answer(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, unchecked: Any
+) -> None:
+    alice, answered = person(hub, "alice"), hub.call
+
+    def malformed(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        answer = answered(caller, method, path, body)
+        return {**answer, "unchecked": unchecked} if path.endswith("?records=sealed") else answer
+
+    monkeypatch.setattr(hub, "call", malformed)
+    with pytest.raises(PlatformError) as refusal:
+        orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert refusal.value.fields["reason"] == "response_invalid"
 
 
 def test_a_kas_login_whose_author_left_is_read_and_rotated_by_the_remaining_admin(hub: Hub) -> None:

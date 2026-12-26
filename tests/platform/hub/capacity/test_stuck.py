@@ -547,14 +547,14 @@ FULL_MINI = {
     "memory_queued_mib": 40960,
     "vms_queued": 10,
 }
-"""The Mac mini M6 of 2026-12-15: capacity warning on, 0 of 3 VM slots free, 10 VMs in its queue."""
+"""The Mac mini M6 of 2026-12-15: capacity warning on, 1 GiB of RAM free, 40 GiB of RAM waited for by its queue."""
 EARLY = stuck.EARLY_QUEUE_SECONDS + 1
 """A wait just over the bound of an early move (60 s)."""
 
 
-def test_a_start_on_a_full_device_moves_as_soon_as_another_device_has_a_free_slot(moves: Moves) -> None:
-    """ADR-1284 addendum, the finding of 2026-12-15: the start waits on the full Mac mini (0 of 3 slots, 10 queued)
-    while the other device has free slots - the task moves after 60 s, not after 600 s."""
+def test_a_start_on_a_full_device_moves_as_soon_as_another_device_has_free_ram(moves: Moves) -> None:
+    """ADR-1284 addendum, the finding of 2026-12-15: the start waits on the full Mac mini (1 GiB of RAM free, 40
+    GiB queued) while the other device has free RAM - the task moves after 60 s, not after 600 s."""
     task, session = moves.task()
     moves.desk.online(moves.short, FULL_MINI)
     moves.queue(moves.short, task, waited=EARLY)
@@ -567,18 +567,18 @@ def test_a_start_on_a_full_device_moves_as_soon_as_another_device_has_a_free_slo
 def test_without_a_reported_queue_count_an_early_move_needs_the_runner_alarm(moves: Moves) -> None:
     """A start that waited only a moment behind a clone never moves."""
     task, session = moves.task()
-    moves.desk.online(moves.short, {**FULL_MINI, "vms_queued": 0})
+    moves.desk.online(moves.short, {**FULL_MINI, "vms_queued": 0, "memory_queued_mib": 0})
     moves.queue(moves.short, task, waited=stuck.EARLY_QUEUE_SECONDS)
     assert moves.run() == 0
     assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
 
 
-def test_an_early_move_goes_only_to_a_device_with_a_free_slot(moves: Moves) -> None:
-    """The other device is full as well (no free slot, no ready pool VM): before 600 s nothing moves and nothing is
+def test_an_early_move_goes_only_to_a_device_with_free_ram(moves: Moves) -> None:
+    """The other device is full as well (no free RAM): before 600 s nothing moves and nothing is
     recorded - no flapping between two full devices; from 600 s on the rule of ADR-953 judges as before."""
     task, session = moves.task()
     moves.desk.online(moves.short, FULL_MINI)
-    moves.desk.online(moves.room, {**ROOM, "vm_slots_free": 0, "pool_ready": 0})
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 0})
     moves.queue(moves.short, task, waited=EARLY)
     assert moves.run() == 0
     assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
@@ -618,8 +618,8 @@ def test_an_early_start_whose_last_request_went_unanswered_writes_nothing_until_
     assert [detail["outcome"] for detail in waits(moves, task)] == ["moving", "held"]
 
 
-def test_a_start_on_a_device_with_a_free_slot_keeps_the_bound_of_600_s(moves: Moves) -> None:
-    """Only a full device moves early: on the device of `SHORT` (one free slot) a start of 120 s stays."""
+def test_a_start_on_a_device_with_free_ram_keeps_the_bound_of_600_s(moves: Moves) -> None:
+    """Only a full device moves early: on the device of `SHORT` (RAM free) a start of 120 s stays."""
     task, session = moves.task()
     moves.queue(moves.short, task, waited=120)
     assert moves.run() == 0
@@ -627,16 +627,18 @@ def test_a_start_on_a_device_with_a_free_slot_keeps_the_bound_of_600_s(moves: Mo
 
 
 def test_the_candidates_of_an_early_move() -> None:
-    """`early_candidates`: a device with a free slot that is strictly less strained than the full device stays, a full
-    one goes, whatever their order in the plan."""
+    """`early_candidates`: a device with free RAM that is strictly less strained than the full device stays, a full
+    one goes - slots decide nothing -, whatever their order in the plan."""
     full_mini = Capacity.of(FULL_MINI)
     assert stuck.full(full_mini)
     assert not stuck.full(Capacity.of(ROOM))
     assert not stuck.full(None)
     roomy = Candidate(device_id="b", online=True, capacity=Capacity.of(ROOM))
-    no_slot = Capacity.of({**ROOM, "vm_slots_free": 0, "pool_ready": 0})
-    other_full = Candidate(device_id="c", online=True, capacity=no_slot)
-    queued = Candidate(device_id="d", online=True, capacity=Capacity.of({**ROOM, "vms_queued": 12}))
+    no_ram = Capacity.of({**ROOM, "memory_free_mib": 0})
+    assert stuck.full(no_ram)
+    assert not stuck.full(Capacity.of({**ROOM, "vm_slots_free": 0, "pool_ready": 0}))
+    other_full = Candidate(device_id="c", online=True, capacity=no_ram)
+    queued = Candidate(device_id="d", online=True, capacity=Capacity.of({**ROOM, "memory_queued_mib": 1024}))
     plan = room.Plan(
         "t",
         "a",
@@ -864,9 +866,9 @@ def test_the_wait_of_a_flag_without_its_held_row(moves: Moves) -> None:
 
 
 def test_first_report_of_work_waiting_with_free_agent_slots_moves_the_turn(moves: Moves) -> None:
-    """dfx02: a work start waits despite three free agent slots and ample measured RAM."""
+    """dfx02: a work start waits for RAM despite three free agent slots and ample measured RAM."""
     task, session = moves.task(state="working")
-    moves.desk.online(moves.short, {**ROOM, "vm_slots_free": 3, "vms_queued": 11})
+    moves.desk.online(moves.short, {**ROOM, "vm_slots_free": 3, "memory_queued_mib": 2048})
     moves.queue(moves.short, task, waited=0)
     assert moves.run() == 1
     mark = moves.mark(session)

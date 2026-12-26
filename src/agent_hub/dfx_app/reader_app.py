@@ -23,6 +23,9 @@ public repository's issues are readable without it, so only private repositories
 - The rate guard is the provider's one guard of the installation, shared with every other operation of the App; the
   provider measures its requests and holds in the hub's meter (`agent_hub.github_budgets.hub_meter`), and a GraphQL
   rate limit this client reads from an answer is measured here.
+- A repository of a further installation (ADR-2842) is read under that installation's own guard and meter. A hold there
+  is `unavailable` with the provider's code as the message, never `throttled` or `rate_limited`: these end a pass of
+  the reader and of every job that reads with it, and the other account's repositories are not held.
 - A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers of at most `ETAGS_MAX_BYTES`
   bytes together, `github_app.KeptAnswers`; `keep` false keeps nothing, E-67); GraphQL keeps the reader's rules
   (`rateLimit` asked, never `markPullRequestReadyForReview`) and the provider adds its own (no mutation at all for the
@@ -86,10 +89,14 @@ PASSED = frozenset(
 """The provider's codes the reader knows as they are; every other one is `forbidden` with its code as the message."""
 _REPO_PATH_RE = re.compile(r"/repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)(?:/.*)?")
 _ENCODED_SLASH_RE = re.compile(r"%2[Ff]")
+HOLDING = frozenset({"throttled", "rate_limited"})
+"""The codes of a hold, which end a pass of the reader; of a further installation never passed on (module docstring)."""
 _T = TypeVar("_T")
 
 
-def _mapped(error: DfxAppError) -> GitHubAppError:
+def _mapped(error: DfxAppError, further: bool = False) -> GitHubAppError:
+    if further and error.code in HOLDING:
+        return GitHubAppError("unavailable", error.status, reset_at=error.reset_at, message=f"dfx_app {error.code}")
     if error.code in PASSED:
         return GitHubAppError(error.code, error.status, reset_at=error.reset_at, message=error.message)
     return GitHubAppError("forbidden", error.status, message=f"dfx_app {error.code}")
@@ -135,7 +142,12 @@ class ReaderApp(GitHubApp):
             await asyncio.sleep(0)
             return run()
         except DfxAppError as error:
-            raise _mapped(error) from None
+            raise _mapped(error, self._further(repo) is not None) from None
+
+    def _further(self, repo: str) -> int | None:
+        """The further installation that reads `repo`, from memory; None for the provider's own."""
+        found = self._provider.further_on(repo.partition("/")[0])
+        return None if found is None else found.installation_id
 
     def _refused(self, answer: Answer) -> GitHubAppError:
         return GitHubAppError(_code(answer.status), answer.status, message=answer.message)
@@ -152,9 +164,12 @@ class ReaderApp(GitHubApp):
         answer = await self._call(f"{owner}/{name}", lambda client: client.graphql(query, found))
         if not 200 <= answer.status < 300:
             raise self._refused(answer)
-        return self._parsed(answer)
+        return self._parsed(answer, self._further(f"{owner}/{name}"))
 
-    def _parsed(self, answer: Answer) -> GraphQLAnswer:
+    def _parsed(self, answer: Answer, further: int | None = None) -> GraphQLAnswer:
+        """The answer of the query, its rate read into the guard of the installation that read it (`further`, None for
+        the provider's own)."""
+        guard = self.guard if further is None else self._provider.guard_of(further)
         found = answer.data
         if not isinstance(found, dict):
             raise GitHubAppError("invalid_answer", answer.status)
@@ -163,12 +178,16 @@ class ReaderApp(GitHubApp):
         if isinstance(data, dict):
             rate = _rate(data)
             if rate is not None:
-                self.guard.observe(rate[0], _bounded(rate[1], now))
+                guard.observe(rate[0], _bounded(rate[1], now))
         types = tuple(issue.type for issue in issues)
         if "RATE_LIMITED" in types:
-            reset_at = self.guard.reset_at
+            reset_at = guard.reset_at
             until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
-            self.guard.hold(until)
+            guard.hold(until)
+            if further is not None:
+                self._provider.held(GRAPHQL, until, now, installation=further)
+                limited = DfxAppError("rate_limited", answer.status, reset_at=until)
+                raise _mapped(limited, further=True)
             self._held(GRAPHQL, until, now)
             raise GitHubAppError(
                 "rate_limited", answer.status, reset_at=until, types=types, message=_first_message(issues)

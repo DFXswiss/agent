@@ -6,6 +6,9 @@
   This hub always sends it; it is empty when every check is made.
   None of these subscriptions is in `owner_requests`, and none counts as verified: whether one waits for an admin's login is not known in that answer.
   The hub makes the checks right after the answer, and the next read names the outcome.
+  An answer with `unchecked` always has `owner_requests` beside it, which the schema requires; that no subscription is in both is a rule the schema cannot state.
+  The web client never shows a subscription named in `unchecked` as waiting, and both clients refuse a malformed `unchecked` as they refuse any other malformed answer.
+  Malformed is every form the schema refuses, so a hub may send a further field inside `unchecked` only once no client that refuses it is in use.
 - No other field changes, and no other route names `unchecked`.
 
 Roll-out: the hub first, then the agent tool and the web client, in any order.

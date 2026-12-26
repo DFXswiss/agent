@@ -216,21 +216,25 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     repo = pulls_store.Repo(
         repo_id, ORG, "dfxswiss/repo-25", None, "develop", None, "ok", 60, None, ("develop", "staging", "main")
     )
-    supervised = (True, TASK, list(facts.HEAD_ROLES), FIXED_NOW - timedelta(days=1))
-    assert owner.execute(facts._PULLS[True], supervised).fetchall()  # the task's open pull requests
+    moved_since = FIXED_NOW - timedelta(days=1)
+    with owner.transaction():
+        assert facts.pulls_of(owner, TASK, moved_since, guard=True, records=True)  # the task's open pull requests
     # with the comments only, every pull request's runs rest on the source that does not count, and the reconciliation
-    # reads each again (`review_source.stale`, both lookups per run); with the records none
+    # reads each again (`review_source.stale`); with the records none
     stale = {stored.stale_source for stored in pulls_store.stored_pulls(owner, repo, records=True).values()}
     assert stale == {comments}
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
         "openpulls.store._REVIEW2": lambda c: c.execute(openpulls_store._REVIEW2[True], pull).fetchall(),
-        "supervision.facts._PULLS": lambda c: c.execute(facts._PULLS[True], supervised).fetchall(),
+        # as the supervision runs it, with its own step before the statement
+        "supervision.facts._PULLS": lambda c: facts.pulls_of(c, TASK, moved_since, guard=True, records=True),
         "pulls.store.stored_pulls (the reader's reconciliation)": lambda c: pulls_store.stored_pulls(
             c, repo, records=True
         ),
-        "ghmirror.compare.REVIEWS": lambda c: c.execute(compare.REVIEWS, (compare.FIRST, compare.PAGE)).fetchall(),
+        "ghmirror.compare.REVIEWS": lambda c: c.execute(
+            compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
+        ).fetchall(),
     }
 
 
