@@ -633,6 +633,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # its steps per owner (migration 20261224091001_subscription_step)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the samples among them whose steps the job subscriptions.fill_gaps has still to write (migration
+    # 20261226092037_subscription_step_gap): a restored hub completes them
+    TableRule(
+        "subscription_step_gap",
+        "(credential_id, bucket) IN (SELECT s.credential_id, s.bucket FROM hub.subscription_sample s"
+        " WHERE s.owner_id = ANY(%(users)s) OR s.owner_id = %(org)s)",
+    ),
     # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
     TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
@@ -657,6 +664,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
     TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
+    TableRule("operator_step_gap", DEVICE_ROWS),  # the gaps of its steps (20261226092037_subscription_step_gap)
     TableRule("operator_newest", DEVICE_ROWS),  # its newest figures (migration 20261224221700_subscription_newest)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
