@@ -25,7 +25,7 @@ GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,
 
 GET /github/{owner}/{repo}/pull/{number}/ci-starts/{wg},0.7,2026-12-26T09:30:36.614Z,
 
-GET /github/{owner}/{repo}/pull/{number}/notes/{org},0,0,
+GET /github/{owner}/{repo}/pull/{number}/notes/{org},1.2,2026-12-26T15:51:49.410Z,
 
 GET /icons/{name},0.4,2026-12-26T10:15:19.631Z,
 
@@ -473,7 +473,7 @@ PUT /v1/device/model-credentials/{owner}/{kind},3.0,2026-12-26T09:30:36.091Z,
 
 GET /v1/device/moved-target-rule,1.0,2026-12-26T09:29:35.899Z,
 
-GET /v1/device/notices,8.4,2026-12-26T11:12:09.921Z,
+GET /v1/device/notices,13.9,2026-12-26T15:52:12.596Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
