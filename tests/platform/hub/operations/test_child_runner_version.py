@@ -69,6 +69,7 @@ def test_no_child_on_a_parent_device_below_the_minimum(ops: Ops, moving: bool) -
         assert _children(ops, operation) == [(ops.scene.other_device.id,)]
         # without room there (rule E-92) the child waits without a device, never on OLD nor on the full NEW
         _room(ops, ops.scene.other_device, children=0.5)
+        ops.unawaited()
         operation, answer = ops.decide(parent, SUBAGENT)
         assert ops.state(operation) == "accepted"
         assert _children(ops, operation) == [(None,)]
@@ -174,6 +175,7 @@ def test_no_child_on_a_parent_device_below_the_minimum_switch_off(ops: Ops, movi
         assert ops.state(operation) == "accepted"
         assert _children(ops, operation) == [(ops.scene.other_device.id,)]
         _room(ops, ops.scene.other_device, children=0.5)
+        ops.unawaited()
         operation, answer = ops.decide(parent, SUBAGENT)
     _assert_denied(ops, operation, answer)
     # once OLD's runner meets the minimum, the child starts there again

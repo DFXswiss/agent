@@ -386,7 +386,7 @@ def test_a_child_stays_with_its_parent_only_while_the_parent_is_as_little_occupi
     busier = dev(A, units=5)
     assert placement.balance_key((busier, busier.fit()), weights) > placement.balance_key((other, other.fit()), weights)
     strained = dev(B, units=0, queued=1024)
-    assert placement.balance_key((strained, strained.fit()), weights)[0] == room_key(strained, strained.fit())
+    assert placement.balance_key((strained, strained.fit()), weights)[1] == room_key(strained, strained.fit())
     assert placement.balance_key(pair, weights) < placement.balance_key((strained, strained.fit()), weights)
 
 

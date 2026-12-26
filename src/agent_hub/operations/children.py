@@ -71,6 +71,7 @@ from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
+from agent_hub.scheduler import sessionvms
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import AGENT_KIND, START_HINT
@@ -180,15 +181,25 @@ def create_child(
     elsewhere = target != parent.device_id
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
+    # the running session VM of its workgroup and program the child joins there, its parent's first (ADR-3028); the
+    # registration holds the placement lock
+    program = combination.program if combination is not None else sessionvms.program_of(connection, task.id)
+    joins = (
+        None
+        if target is None
+        else sessionvms.join(
+            connection, task.wg_id, target, program, now, parent_vm=None if elsewhere else parent.vm_id
+        )
+    )
     # `parent_device_id`: the device the parent runs on, kept with every child it requests (a session's device never
     # changes once it is set); the partial index `session_waiting_parent_device` holds the waiting first children by it,
     # the bound of `placement.device_full`
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " parent_device_id, origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity,"
-        " agent_profile, requested_model, requested_by_role, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s,"
-        " %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session"
-        " WHERE id = %s)), %s, %s, %s, %s)",
+        " agent_profile, requested_model, requested_by_role, subagent_setting_model, join_vm_id) VALUES (%s, %s, %s,"
+        " %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity"
+        " FROM hub.session WHERE id = %s)), %s, %s, %s, %s, %s)",
         (
             child,
             task.id,
@@ -196,7 +207,7 @@ def create_child(
             task.wg_id,
             task.owner_id,
             target,
-            None if elsewhere else parent.vm_id,
+            joins if not elsewhere and joins == parent.vm_id else None,
             parent.id,
             parent.device_id,
             operation_id,
@@ -210,6 +221,7 @@ def create_child(
             requested_model,
             requested_by_role,
             from_setting,
+            joins,
         ),
     )
     if waits is None:

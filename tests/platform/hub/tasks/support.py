@@ -36,6 +36,8 @@ CAPACITY = {
 LOAD = (25, 13)
 """The load measurement a device of these suites reports unless a test says otherwise: CPU use and RAM use in percent
 (its score is 25; devices with the same occupancy and score take turns, no device ID is preferred, ADR-1452)."""
+CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
+"""The combination of a task of the second program: its sessions share no VM with the ones of the first (ADR-3028)."""
 HINT_SCHEMAS = {
     "session.start": "ws/device/session.start.json",
     "session.control": "ws/device/session.control.json",
@@ -149,6 +151,13 @@ class Desk:
         )
         return vm_id
 
+    def full_vm(self, device: Actor) -> str:
+        """A running VM of the workgroup that takes no further session: it runs for longer than its first minute and
+        no sample says what it has free (ADR-3028)."""
+        vm_id = self.vm(device, "running")
+        self.execute("UPDATE hub.vm SET created_at = created_at - interval '1 hour' WHERE id = %s", vm_id)
+        return vm_id
+
     # --- browser API ---
 
     def task_events(self, actor: Actor, task: str, wg: str | None = None) -> list[Json]:
@@ -164,15 +173,18 @@ class Desk:
         *,
         wg: str | None = None,
         events: list[Json] | None = None,
+        program: Json | None = None,
         **options: Any,
     ) -> httpx.Response:
+        """`POST /v1/tasks`; `program`: the combination the task is pinned to (`CODEX`)."""
         task_id = task or new_id()
         body = {"task_id": task_id, "wg_id": wg or self.wg, "events": events or self.task_events(actor, task_id, wg)}
+        body |= program or {}
         return actor.browser.post("/v1/tasks", json=body, **options)
 
-    def started(self, actor: Actor | None = None) -> tuple[str, str]:
+    def started(self, actor: Actor | None = None, *, program: Json | None = None) -> tuple[str, str]:
         """A created task and its main session (the caller made a device available)."""
-        response = self.create(actor or self.scene.writer)
+        response = self.create(actor or self.scene.writer, program=program)
         assert response.status_code == 200, response.text
         body = response.json()
         return body["task"]["task_id"], body["session"]["session_id"]

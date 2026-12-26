@@ -7,8 +7,9 @@
 - `session_vm_order` (ADR-1872): the hub's decision which running session VMs of the device take a new session of a
   workgroup and in which order, by its soft target of open sessions (`agent_hub.placement.density`: per workgroup
   `{order, withheld}`, one statement for the whole device, only while the device has a session in `sessions`; empty
-  otherwise). The runner takes its running VMs in that order through its room check and passes the withheld ones over
-  (`agent_runner.vm.lifecycle`); an older runner reads past the field and keeps the order by VM ID.
+  otherwise). The runner takes its running VMs in that order through its room check; `withheld` is always empty, because
+  no running VM is kept from a new session (ADR-3028, `agent_runner.vm.lifecycle`); an older runner reads past the field
+  and keeps the order by VM ID.
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
   set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
@@ -103,7 +104,10 @@
     its task has (`agent_guest.draftpr`); runner raise `PR-2444`.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
-  subagent has none) and `task_closed: true` while its task is closed (the runner deletes
+  subagent has no such choice), else the running session VM the hub named for the session when it placed it
+  (`hub.session.join_vm_id`, `agent_hub.scheduler.sessionvms`, ADR-3028), for a main session and a subagent, while that
+  VM runs and the session's own VM is not known yet - a preference: the runner measures the VM before it takes it -
+  and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM; the runner
@@ -404,6 +408,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     elif row[10] is not None and row[1] in mains.pinned:
         # only an operator's stored choice counts (rule E-78 point 6, `load.pinned_tasks`)
         item["vm_id_pref"] = row[10]
+    elif row[28] is not None:
+        item["vm_id_pref"] = row[28]  # the VM the hub named for the session (ADR-3028)
     if row[13]:
         item["task_closed"] = True
     if row[22]:
@@ -445,7 +451,10 @@ SESSIONS_SQL = (
     " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
     " COALESCE(sc.model_id, t.model_id),"
     " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
-    f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
+    f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id),"
+    # the running VM the hub named with the placement, until the session's VM is known (ADR-3028)
+    " (SELECT v.id FROM hub.vm v WHERE v.id = s.join_vm_id AND v.device_id = s.device_id AND v.wg_id = s.wg_id"
+    " AND v.state = 'running' AND s.vm_id IS NULL)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -527,7 +536,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     device = cast(device_row.DeviceRow, request.device())
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
     # device has a session of the hub (no session, no placement)
-    order = density.section(request.connection, request.device_id, request.now, device.capacity) if sessions else {}
+    order = density.section(request.connection, request.device_id, request.now) if sessions else {}
     # ADR-1882 amendments of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, and those
     # that cannot start the preferred model at all - one statement for both, only while the device has a session
     fell_back, task_models = (

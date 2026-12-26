@@ -436,6 +436,9 @@ class VmEnv:
     """Resumes placed on a VM whose guest does not run them yet, by VM and session, with the `clock` of the placement
     (`VmManager.ensure_vm`, `vm.room.checker`): each holds room there until its guest reports it working, at most
     `vm.room.HOLD_S` (review of ADR-364 addendum 1: concurrent resumes all saw the same room)."""
+    programs: dict[str, str] = field(default_factory=dict)
+    """The agent program of each session placed on a VM and not provisioned yet (`VmManager.ensure_vm`, ADR-3028):
+    until the device recorded it (`runner.session.agent_program`), the next placement knows it from here."""
     admission: Admission = field(default_factory=_admission)
     """The device's one admission (`agent_runner.admission`, shared with the work VMs): its transaction (`lock`, the
     pool's slot lock), the order of the kinds (fewest active first), CPU; default: idle CPU."""

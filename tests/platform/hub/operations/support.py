@@ -16,6 +16,7 @@ import httpx
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.operations.placement import CHILD_MIB
+from agent_hub.scheduler import sessionvms
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -86,6 +87,14 @@ class Ops:
     def session(self, device: Actor | None = None) -> tuple[str, str]:
         """A task of `writer` and its `working` main session on the device."""
         return self.outbox.session(device)
+
+    def unawaited(self) -> None:
+        """The sessions placed so far wait longer for their VM than others wait to join it (`sessionvms.AWAIT`,
+        ADR-3028): the next one asks for a VM of its own, while theirs stay booked."""
+        self.desk.execute(
+            "UPDATE hub.session SET placed_at = %s WHERE vm_id IS NULL AND device_id IS NOT NULL",
+            self.hub.clock() - sessionvms.AWAIT - timedelta(seconds=1),
+        )
 
     def occupy(self, device: Actor, count: int) -> None:
         """`count` working main sessions of other tasks on the device (ADR-1452): it counts that much more occupied, so

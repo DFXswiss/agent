@@ -24,7 +24,7 @@ from agent_hub.storage.textfile import render
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.failover.test_sweep import operation
 from tests.platform.hub.orgs.support import Actor, World, new_id
-from tests.platform.hub.scheduler.test_core import NOW, ROOT, A, B, C, dev
+from tests.platform.hub.scheduler.test_core import CROWDED, NOW, ROOT, A, B, C, dev
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
 FULL = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
@@ -91,8 +91,8 @@ def test_avoiding_a_device_never_makes_a_failing_one_eligible() -> None:
 
 
 def test_avoiding_a_device_never_makes_a_strained_one_eligible() -> None:
-    """VMs wait for RAM on B (strained `queue`) while A has room: A takes the attempt again."""
-    found = choose([dev(A, load=10), dev(B, load=5, vm="running", host_free=60000, queued=1024)], now=NOW, avoid=A)
+    """VMs wait for RAM on B (strained `queue`), whose VM has no room, while A has some: A takes the attempt again."""
+    found = choose([dev(A, load=10), dev(B, load=5, vms=CROWDED, host_free=60000, queued=1024)], now=NOW, avoid=A)
     assert isinstance(found, Placement)
     assert found.device_id == A
     assert "avoided=" not in found.detail
