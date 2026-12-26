@@ -1,0 +1,7 @@
+{
+  "repo": "example-org/example-repo",
+  "list": "response-times",
+  "entry": "GET /v1/tasks/{task}",
+  "title": "Repair the test run hub: tasks and sessions",
+  "text": "The run is red on the base branch as well.\nTwo tests of the queue fail since the last release."
+}

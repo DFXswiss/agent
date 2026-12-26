@@ -628,7 +628,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: per kind (`04-crypto.md` §4.3)
   - Request → Response: `{events:[{event,notify?:bool}]}` (≤ 100) → `{results:[{id,scope_id,scope_seq,replayed}]}`; all-or-nothing; `author` = the caller (an own-identity agent: the agent; stored with `author_kind` `agent`, audited as its user);
     a `prompt`, `task.meta`, `task.fields` or `task.agent_name` names a task of the event's workgroup (`scope_id`) – for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID –, else `400 header_invalid` – the same holds for these kinds on every other way into the event store (`POST /v1/tasks`, the device outbox,
-    the registration of `person.request`)
+    the registration of `person.request` or `task.capture`)
 - Endpoint: `GET /v1/scopes/{scope_id}/events`
   - Right: org:member (org scope) / wg:read (wg scope)
   - Request → Response: `?after=&limit=&kinds=a,b&task=&session=&ref=` (`kinds`: at most 64, ADR-1049) → `{events:[{scope_seq,received_at,event}],next_after,head}`; newest first with `before=<scope_seq>` instead of `after` (both: `400 request_invalid`;
@@ -771,12 +771,14 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
   - Right: wg:read / wg:write / wg:write / wg:write
   - Request → Response: → `{booking, can_end, agents, hours, mac_hour_micro_usd, minimum_charge_micro_usd}` / `{session_id, hours}` → the same / `{booking_id, session_id}` → the same / `{booking_id}` → `{booking}`.
-    `can_end` is true while the booking is active and its minimum period passed (the client computes nothing).
+    `can_end` is true while the booking is active and its minimum period passed, or while a member's booking still waits for its box (the client computes nothing).
     `booking` is the workgroup's live booking of a dedicated Mac (`hub.mac_booking`: `state`, `device_id`, `booked_by`, `minimum_hours`, `created_at`, `started_at`, `minimum_until`, `ends_at`, `ended_at`, `ended_by`, `minimum_charged`, and `holders` with `assigned_by`: the newest 100, oldest first, and `holders_truncated` true when older ones exist), `null` without one.
     `agents` are the live sessions of the workgroup with `takes_mac` (newest first, at most 200), `hours` the hours a member books (24 to 168), and the prices those of the list in force (null without one); read audit `read.workgroup.mac_booking`.
     A member books the Mac for a live session of the workgroup (`400 request_invalid` at `/session_id` otherwise; `409 conflict` with `exists` while a booking lives, `no_mac` when the session's device carries no booking); audit `mac_booking.book {booking_id, session_id, hours}`.
     A member gives the live booking's Mac to another session of the workgroup (`404` for another booking ID; `409 conflict` with `other_device` for a session on another device, `booking_pending` while the booking waits for the `mac.request` that created it); audit `mac_booking.assign {booking_id, session_id}`, also when the session already holds it.
-    The end is a member's, only for the live booking of the workgroup (`404` for any other ID), never on an archived workgroup (`403`), and only once the minimum period passed (`409 conflict`, `detail.reason` `minimum_not_passed`); audit `mac_booking.end {booking_id, minimum_until}`
+    The end is a member's, only for the live booking of the workgroup (`404` for any other ID), never on an archived workgroup (`403`), and only once the minimum period passed (`409 conflict`, `detail.reason` `minimum_not_passed`).
+    A member's booking that still waits for its box is cancelled at once (`state` `void`, `ended_by`, nothing charged); one pending on the `mac.request` that created it is `409 conflict` with `booking_pending`.
+    Audit `mac_booking.end {booking_id, minimum_until, cancelled}`.
 - Endpoint: `POST /v1/workgroups/{wg}/vms/{vm}/switch`
   - Right: wg:read + org:admin
   - Request → Response: `{}` → `{vm_id,device_id,golden_version,requested,requested_at|null,upgrade|null}`: a member with administration rights asks the device to switch the workgroup VM to the newest golden now (`404 not_found`: no live VM of the workgroup; `403 forbidden` without `org:admin`);
@@ -1092,7 +1094,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: org:member (tasks and sessions of readable workgroups only)
   - Request → Response: `?task=` → `{generated_at,tasks:[{task:task_row,pinned_at,creator,group}],more,sessions:[{session_id,task_id,parent_session_id,model_id,created_at}],sessions_cut,totals:{sessions,models:[{model,count}]},creators}` (`totals`: the head's figures, counted by the hub over every session of the listed tasks, also the cut ones; owner rule 2026-12-10): who started whom in one read.
     The tasks that have a session – open, closed within 24 hours, or pinned by the caller; with `task` only that task (`404 not_found` when the caller cannot read it or it has no session) – pinned first (newest pin first), then `last_activity_at DESC, task_id DESC`, at most 200 (`more` counts the rest);
-    `creator` (`{kind: user|agent, id, session}`) of a task a session captured with `person.request` is the person it acted for (the task's owner, `user`) with the asking session, else the author of the task's first `task.meta` written by a user or an agent with, for an agent, the orchestrator session it is bound to; `session` only when the caller reads its workgroup, else null;
+    `creator` (`{kind: user|agent, id, session}`) of a task a session captured with `person.request` or `task.capture` is the person it acted for (the task's owner, `user`) with the asking session, else the author of the task's first `task.meta` written by a user or an agent with, for an agent, the orchestrator session it is bound to; `session` only when the caller reads its workgroup, else null;
     null without either, looked up for the listed tasks only; the sessions of the listed tasks oldest first, at most 5000, taken task by task in the list's order, so a cut (`sessions_cut`) leaves out the last tasks' sessions.
     Each `task_row` carries the task's `attention` record as in the rows of `GET /v1/workgroups/{wg}/tasks` (the same serializer, one read for the answer, null without a record; only listed tasks, so only of workgroups the caller reads), and each task its `group` on the page (`waiting` for merge and waiting, `running` for working, `noagent`, `finished` for done; null without a record or state).
     `creators` (`[{creator, tasks, groups}]`, in the order of each creator's first task) are the figures of each creator's card: its distinct listed tasks, never main sessions, and its tasks per group (`groups` null while a task of the creator has no group); null in a cut read (`more` above 0 or `sessions_cut`).
@@ -1104,7 +1106,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Watching is for the members of the workgroup: a caller who reads the task without being an active member with access to its workgroup (a support person, ADR-096) is `403 forbidden`.
     A task has at most 200 open watches: one more is `413 quota_exceeded` with `detail.quota {scope: task, limit, used}`.
     Audit `task.watch {user_id, source: manual}` / `task.unwatch {user_id}` on the task.
-    **Automatic watchers** (the same table, `source` `creator`, `assignee`, `mention`): the creator of a task, each person a task is assigned to (at its creation by `POST /v1/tasks` or by an accepted `person.request` of a session, §9, and by `PUT /v1/tasks/{task}/fields`) and each person named as mentioned watch it from that moment,
+    **Automatic watchers** (the same table, `source` `creator`, `assignee`, `mention`): the creator of a task, each person a task is assigned to (at its creation by `POST /v1/tasks` or by an accepted `person.request` or `task.capture` of a session, §9, and by `PUT /v1/tasks/{task}/fields`) and each person named as mentioned watch it from that moment,
     with the audit row `task.watch` of the act's actor (for `person.request` the asking session; the task's owner counts as its creator) – only a person who reads the task, never a person who stopped watching it themselves (watching again by choice lifts that), and beyond the bound the automatic watch is left out, so the act that caused it never fails.
     While the feature is off no watcher row is written for anybody
 - Endpoint: `GET /v1/tasks/{task}/watchers?before&limit` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
@@ -1169,6 +1171,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: → `{todos:[task_todo],next_before}`: the to-dos the pull request left, newest first, 50 a page (`before` the ID of the last to-do of the page before), one range of `task_todo_item_pull`; members only, also for a public repository; read log `read.org.pull_todos`;
     a repository that is not a listed and coordinated core repository of the organization `404 not_found` (ADR-1516 section 2);
     while `pull_records_all_repositories` is on as well, a repository the organization does not list at all is read through the pull request's row of `hub.pull_record_pull` (one row by key, then one range of `task_todo_item_outside`); without a row `404 not_found` `repo`
+- Endpoint: `GET /v1/orgs/{org}/repairs/{owner}/{name}?after` **(new, [ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))**
+  - Right: org:member
+  - Request → Response: → `{repairs:[{list,entry,target,assigned_at}],next}`: who repairs the ignored entries of a core repository's lists, by list and entry (`target` as the result of `task.capture`, §9); only assignments whose target is open, so an entry without one is assigned to nobody;
+    one range of the key of `entry_repair` of at most 200 rows, of which the open ones are answered: a page may hold fewer rows, or none, and still name `next` (`<list>,<entry>`, the next `after`); a task of a workgroup the caller does not read has `task_id` null; read log `read.org.repairs`;
+    a repository that is not a listed and coordinated core repository of the organization `404 not_found` (`repo`)
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -2663,7 +2670,7 @@ Where the database still ends a transaction
 for a deadlock or a serialization failure (only beside the previous hub code during a rollout or after a rollback,
 which takes the triggers' locks after its audit row or its task's row), and where the trigger refuses what the route's
 check missed, the fields route, the start of keys and every inserter of a task - the create of a task with or without
-a topic, and the registration of a `person.request` after its one retry of a deadlock (§4.6.12) - answer `409
+a topic, and the registration of a `person.request` or `task.capture` after its one retry of a deadlock (§4.6.12) - answer `409
 conflict` with `detail.reason` `hierarchy`, never a failure; the request may be sent again.
 What serializes: hierarchy requests of
 one workgroup among themselves; requests with `topic_id` or `parent_id`, creates with a topic and starts of keys of
@@ -2854,7 +2861,7 @@ and where that does not pass its organization's last head one above it, the offs
 organization's own source, exported and restored with it); the existing tasks were ranked by their creation.
 So no rank depends on another organization, and after a jump of the source ahead of the clock (a restore onto a clock behind, an explicit head written from outside; no route brings that about) the heads follow the clock again from the next create on.
 A head written from outside the hub's moves - a restore, a statement with an explicit rank - raises the organization's source in the same trigger, so after a restore the next create and a move to the end are answered as before and the new task stands last.
-From the last head on (the year 2085, also for a source at the type's maximum), and when a create's head is held already by a task a writer stored bypassing the trigger, `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
+From the last head on (the year 2085, also for a source at the type's maximum), and when a create's head is held already by a task a writer stored bypassing the trigger, `POST /v1/tasks` and the registration of a `person.request` or `task.capture` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
 Every head is a fixed boundary: a move takes its rank right after its lower neighbour and below the next head above it, and a spread shifts only moved tasks between two neighbouring heads.
 A move's gap lies between the tasks the mover reads, and a person's move appends three digits of the moved task's own ID to the midpoint, so where the moved task stands among the tasks the mover reads depends on nothing the mover cannot read.
 So a new task, committed or still in flight, stands after every task that stood before it when it took its value; a move "to the end" (after the last task the mover sees) stands before a create that commits later.
@@ -2901,7 +2908,7 @@ lock, before the task's row) and `POST /v1/tasks/rank` before the rows it moves.
 So every gap is read as the previous move left it and no two moves take one rank.
 No insert takes it: the trigger `task_rank_assign` gives a new task its head on the row of its organization's task
 counter, which the insert locks already, and a move never takes a rank at or above the next head above its gap.
-A create of a task and the registration of a `person.request` therefore wait for no move, in either state of the
+A create of a task and the registration of a `person.request` or `task.capture` therefore wait for no move, in either state of the
 switch, and close no circle with a writer that takes the audit lock first - the previous hub code included; creates of
 one organization still follow each other from their insert to their commit on the row of its task counter, as before
 this release.
@@ -6301,7 +6308,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{wrap}`
   - Effect: as `POST /v1/device/wraps`
 - `item_kind`: `runtime`
-  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?}`
+  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?,booking_id?}` (`booking_id`: only on an item of a dedicated Mac held for a workgroup's booking, from `billing.api` 4, ADR-1106)
   - Effect: runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7);
     at most one hour per item: `to - from` ≤ 1 h (the runner sends a longer gap in pieces), a longer interval is refused `request_invalid` (ADR-1010 §4: it bounds the hour rows of `hub.cost_hour` one item writes)
 - `item_kind`: `operator_quota`
@@ -6883,6 +6890,7 @@ expired → `duplicate`; H6 accept: take the slot with `expires_at = now + windo
 stored as `rejected` without H2–H6 (still audited).
 Every outcome writes `operation` + transition + audit.
 Mac booking (ADR-1106, only while the switch `mac_booking` is on and the device announced `mac.booking`): a `mac.request` that passed names `mac_booking:{duration_minutes?}` in plaintext; an accepted one of a workgroup whose booked box is in another device's stock, or whose booking is `pending` on the `mac.request` that created it, is `rejected` with `workvm_unavailable` (asked again).
+Such a refusal names its reason `mac_booking_refused` (`elsewhere` or `pending`) to a device that announced `mac.refusal`, not on a repetition (contracts/changes/MAC-BOOKING-REFUSED.md).
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
 H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
 It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (whether the workflow file on the head is one the default branch held as its own state: `same`, `changed`, `new`; absent without a pull request).
@@ -7609,6 +7617,16 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`), owned by the task owner; the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task)
+- Type: `task.capture` ([ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
+  - Params: `{repo,list,entry}` and exactly one of `{title,text}` (a new task), `{task_id}` (an existing task) and `{number}` (an existing pull request of `repo`)
+  - Formal checks (runner): `repo` as `github.get_pull_request`, `list` `test-results`/`response-times`, `entry` 1–200 printable ASCII without a space at either end, title 1–120 chars single line, text 1–4000 chars, one target; class `ask`, also a subagent; the registration carries
+    `task_capture` `{repo,list,entry}` in the clear with `task_id`, `number` or `new` `{task_id,meta_event}`: a new task ID and the task's `task.meta` sealed by the device, whose description ends with a line that names the entry;
+    the hub refuses `params_invalid` without it or without exactly one target, `not_found` for a repository that is no listed and coordinated core repository of the organization and for a named target that is not open or not of the asking task's workgroup (a pull request by its responsible task),
+    and `denied` `limit_exceeded` a new assignment while 50 the asking task made have an open target; an entry with an open target is answered in every one of these cases but the first two
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{target, existing?}` – the hub's answer when it accepted (`capture`): while the entry's target is open that one (`existing` true, nothing written), else the one assigned; `target` `{kind: "task", task_id}` (`task_id` null for a task of a workgroup the task owner does not read) or `{kind: "pull", repo, number}`;
+    a new task is in the workgroup of the asking task, owned by its owner, without an assignee; a repetition answers what the operation assigned, else the entry's target as it stands; the asking task never waits for it
 - Type: `mail.find` (KOR-74, ADR-099 §4)
   - Params: `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}`
   - Formal checks (runner): `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0)

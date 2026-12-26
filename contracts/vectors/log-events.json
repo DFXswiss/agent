@@ -5193,7 +5193,7 @@
           "wg": "scope_id"
         },
         "kind": "task.meta",
-        "note": "only as result of the operation task.set_title or person.request",
+        "note": "only as result of the operation task.set_title, person.request or task.capture",
         "right": "device_assigned_wg",
         "scope": "wg"
       },

@@ -31,6 +31,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `person_request` (ADR-351): for a `person.request` that passed the local checks, the task the hub captures for the
   person when it accepts (`person_request`): a new task ID, the person, the urgency and the task's `task.meta`
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`);
+- `task_capture` (ADR-2778): for a `task.capture` that passed the local checks, the ignored entry - repository, list and
+  name - in plaintext, and who repairs it (`task_capture`): the task or pull request the request names, else a new task
+  ID and the task's `task.meta` sealed by this device. The hub's answer names the entry's target (`capture`,
+  `Decision.capture`), another one with `existing` when one was open already;
 - `label_ci` (ADR-983): for a type that sets labels (`github.label_ci.LABEL_TYPES`) that passed the local checks, the
   facts its pre-check read - whether the labels it leaves contain `ci`, whether the target carries `ci` now and
   whether a defect-free Review 1 names the pull request's current head -, and for a `web.request` whether it would put
@@ -151,6 +155,7 @@ from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import (
     contentfree,
+    failures,
     local_ci_record,
     notice_record,
     record_fields,
@@ -185,6 +190,12 @@ ORIGINAL_STATES = frozenset(
 )
 REFUSED = "refused"
 PERSON_REQUEST = "person.request"
+TASK_CAPTURE = "task.capture"
+REQUEST_TASK = "request_task_id"
+"""The key of the task the hub captured for a `person.request` in the registration answer."""
+CAPTURE_ANSWER = "capture"
+"""The key of the hub's answer to an accepted `task.capture` in the registration answer and in the operation's `checked`
+(the pipeline stores it, the executor returns it)."""
 MAC_REQUEST = "mac.request"
 MAC_TYPES = frozenset({MAC_REQUEST, "mac.release"})
 MAC_BOOKING = "mac_booking"
@@ -225,6 +236,8 @@ class Decision:
     """HTTP status of a `refused` request."""
     request_task_id: str | None = None
     """`person.request` (ADR-351): the task the hub captured for the person."""
+    capture: dict[str, Any] | None = None
+    """`task.capture` (ADR-2778): the target of the entry, `{target, existing?}`."""
     child_access: Order | None = None
     """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
     decision (`child_access_named` tells the two apart)."""
@@ -296,6 +309,10 @@ class Decision:
     pull_page: str | None = None
     """`github.create_pull_request` / `github.update_pull_request` (PR-2279): the address of the pull request's page
     without its number, which the executor puts first in the text it writes; None when the hub answers none."""
+    mac_refused: str | None = None
+    """A refusal `workvm_unavailable` of a `mac.request` by the hub's step 5c (`mac_booking_refused`,
+    contracts/changes/MAC-BOOKING-REFUSED.md): `pending` or `elsewhere`, whose sentence the session reads
+    (`failures.MAC_REFUSALS`); None without it, the neutral reason."""
 
 
 OUTDATED = "runner_outdated"
@@ -304,6 +321,9 @@ OUTDATED = "runner_outdated"
 REVIEW_ENDED = "review_ended"
 """The flag of a refusal by check H3b of a review comment the review record replaces (`Decision.review_ended`),
 answered only to a runner that announced `review.ended` (`agent_runner.sync.ws.FEATURES`)."""
+MAC_REFUSED = "mac_booking_refused"
+"""The reason of a refusal `workvm_unavailable` of a `mac.request` (`Decision.mac_refused`), answered only to a runner
+that announced `mac.refusal` (`agent_runner.sync.ws.FEATURES`)."""
 NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -485,8 +505,7 @@ async def build(
             models=review_models,
         )
         body.update(reviews if review_facts else {})
-        if op.type == PERSON_REQUEST:
-            body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
+        body.update(await capture_field(conn, sealer, op, at=at, params=params))
         body.update(mac_field(op.type, params) if mac_facts else {})
         body.update(
             milestone_fields(op.type, params, workgroup_key=key, epoch=epoch)
@@ -588,12 +607,34 @@ def described(params: Mapping[str, Any]) -> str:
     return text if not isinstance(reason, str) else text + REASON_LINE.format(reason=reason)
 
 
+async def capture_field(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The task an accepted registration captures, as the field of its type; empty for every other type."""
+    if op.type == PERSON_REQUEST:
+        return {"person_request": await person_request(conn, sealer, op, at=at, params=params)}
+    if op.type == TASK_CAPTURE:
+        return {"task_capture": await task_capture(conn, sealer, op, at=at, params=params)}
+    return {}
+
+
 async def person_request(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """The `person_request` of a checked `person.request` (ADR-351): a new task ID, the person, the urgency and the
-    task's `task.meta` `{title, description}` sealed and signed by this device (the description with the request's
-    reason, `described`), written once with the registration so that every retry names the same task."""
+    """The `person_request` of a checked `person.request` (ADR-351): a new task (`new_task`; the description with the
+    request's reason, `described`), the person and the urgency."""
+    found = await new_task(conn, sealer, op, at=at, title=params["title"], description=described(params))
+    found["assignee_id"] = params["person"]
+    if "urgency" in params:
+        found["urgency"] = params["urgency"]
+    return found
+
+
+async def new_task(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, title: object, description: str
+) -> dict[str, Any]:
+    """The task a registration asks the hub to capture: a new task ID and the task's `task.meta` `{title, description}`
+    sealed and signed by this device, written once with the registration so that every retry names the same task."""
     task_id = uuid7()
     draft = event_draft(
         id=uuid7(),
@@ -604,14 +645,27 @@ async def person_request(
         task=task_id,
         kind="task.meta",
         ts=at,
-        body={"title": params["title"], "description": described(params)},
+        body={"title": title, "description": description},
     )
     meta = await sealer.seal(conn, draft)
     if meta is None:
         raise NoKey(op.wg_id)
-    found: dict[str, Any] = {"task_id": task_id, "assignee_id": params["person"], "meta_event": meta}
-    if "urgency" in params:
-        found["urgency"] = params["urgency"]
+    return {"task_id": task_id, "meta_event": meta}
+
+
+ENTRY_LINE = "\n\nIgnored entry: `{entry}` in the {list} list of {repo}."
+"""The end of the description of a task that repairs an ignored entry: whoever works on it reads what it is about."""
+
+
+async def task_capture(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The `task_capture` of a checked `task.capture` (module docstring, ADR-2778): the entry and the target the request
+    names, else a new task (`new_task`; the description ends with the entry, `ENTRY_LINE`)."""
+    found = {name: params[name] for name in ("repo", "list", "entry", "task_id", "number") if name in params}
+    if "title" in params:
+        described_entry = str(params["text"]) + ENTRY_LINE.format_map(params)
+        found["new"] = await new_task(conn, sealer, op, at=at, title=params["title"], description=described_entry)
     return found
 
 
@@ -735,11 +789,12 @@ DECISION_FIELDS = frozenset(
         "child_profile",
         "child_access",
         "child_model",
-        "request_task_id",
+        REQUEST_TASK,
         "child_elsewhere",
         "child_vm_cpus",
         "milestone",
         TODO_ANSWER,
+        CAPTURE_ANSWER,
         merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
@@ -751,9 +806,10 @@ DECISION_FIELDS = frozenset(
         pull_page.DATA,
         OUTDATED,
         REVIEW_ENDED,
+        MAC_REFUSED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED, MAC_REFUSED}
 """The fields of an accepted decision."""
 REFUSED_FIELDS = frozenset(
     {
@@ -768,6 +824,7 @@ REFUSED_FIELDS = frozenset(
         release_record.DATA,
         OUTDATED,
         REVIEW_ENDED,
+        MAC_REFUSED,
     }
 )
 """The fields of a rejected or denied decision; `local_ci_record` names the refusal of H3g while the record alone
@@ -802,8 +859,8 @@ def parse_booking(value: object) -> dict[str, Any] | None:
 
 
 def _mapping(value: object) -> Mapping[str, Any] | None:
-    """An answer object of the decision (`milestone`, `todo`, `merge_request`), None when absent; ValueError for one
-    that is no object."""
+    """An answer object of the decision (`milestone`, `todo`, `merge_request`, `capture`), None when absent; ValueError
+    for one that is no object."""
     if value is not None and not isinstance(value, Mapping):
         raise ValueError("decision")
     return value
@@ -820,13 +877,13 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             raise ValueError("decision")
         child = data.get("child_session_id")
         named = "child_profile" in data
-        captured = data.get("request_task_id")
+        captured = data.get(REQUEST_TASK)
         ordered = data.get("child_access")
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
-        milestone, todo, merged = (
-            _mapping(data.get(name)) for name in ("milestone", TODO_ANSWER, merge_release.ANSWER)
+        milestone, todo, merged, assigned = (
+            _mapping(data.get(name)) for name in ("milestone", TODO_ANSWER, merge_release.ANSWER, CAPTURE_ANSWER)
         )
         booked = parse_booking(data.get(MAC_BOOKING))
         recorded, unrecorded = review_record.parse(data.get(review_record.DATA))
@@ -848,6 +905,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             milestone=None if milestone is None else dict(milestone),
             todo=None if todo is None else dict(todo),
             merge_request=None if merged is None else dict(merged),
+            capture=None if assigned is None else dict(assigned),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),
@@ -884,6 +942,11 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     ended = data.get(REVIEW_ENDED)
     if REVIEW_ENDED in data and (ended is not True or (state, code) != ("rejected", "params_invalid")):
         raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
+    mac_refused = data.get(MAC_REFUSED)
+    if MAC_REFUSED in data and (
+        mac_refused not in failures.MAC_REFUSALS or (state, code) != ("rejected", "workvm_unavailable")
+    ):
+        raise ValueError("decision")  # the contract: pending or elsewhere, only on a rejection workvm_unavailable
     return Decision(
         str(state),
         error_code=known_code(code),
@@ -895,6 +958,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         notice_refused=notice_record.parse_refused(data.get(notice_record.DATA)),
         release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),
         review_ended=ended is True,
+        mac_refused=None if mac_refused is None else str(mac_refused),
     )
 
 

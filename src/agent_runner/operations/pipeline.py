@@ -242,6 +242,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[register.MILESTONE_ANSWER] = decision.milestone
     if decision.todo is not None:
         kept[register.TODO_ANSWER] = decision.todo  # a to-do type's answer, or the refusal of a `task.complete`
+    if decision.capture is not None and op.type == register.TASK_CAPTURE:
+        kept[register.CAPTURE_ANSWER] = decision.capture  # ADR-2778: the executor returns it
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:
@@ -1216,6 +1218,9 @@ class Pipeline:
         elif (recorded := record_fields.refusal(op.type, decision)) is not None:
             # the hub's checks H3f, H3g and H3h (pull request records): the record it refused, by its kind's sentence
             text = recorded
+        elif decision.mac_refused is not None:
+            # the hub's step 5c (ADR-1106), named by the hub itself: which of its two refusals `workvm_unavailable`
+            text = failures.MAC_REFUSALS[decision.mac_refused]
         elif decision.review_ended and op.type in failures.REVIEW_TYPES:
             # the hub's check H3b while `records_decide` is on, named by the hub itself: the record replaces the comment
             text = failures.REVIEW_ENDED
