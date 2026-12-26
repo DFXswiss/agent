@@ -96,7 +96,8 @@ _COLUMNS = "r.session_id, r.task_id, r.source, r.model_id, r.quantity, r.spread"
 def _hour_rows(*spans: tuple[str, str]) -> str:
     """The hour rows between each pair of parameters, with their bucket and amount."""
     found = " UNION ALL ".join(
-        "SELECT c.*, c.source AS resource FROM hub.cost_hour c{of} WHERE c.org_id = %(org)s"
+        "SELECT c.session_id, c.task_id, c.source, c.model_id, c.quantity, c.spread, c.hour, c.price_id,"
+        " c.value_micro_usd, c.source AS resource FROM hub.cost_hour c{of} WHERE c.org_id = %(org)s"
         f" AND c.hour >= %({start})s AND c.hour < %({end})s{{also}}"
         for start, end in spans
     )
@@ -233,7 +234,8 @@ def _person_buckets() -> str:
     )
     return (
         f"{_ORG_BUCKETS} AND (SELECT side.most FROM side)"
-        f" UNION ALL SELECT w.b, v.* FROM (SELECT p.b, {sums} FROM hub.cost_day_task c JOIN {_PIECES}"
+        " UNION ALL SELECT w.b, v.source, v.amount, v.quantity, v.unpriced, v.spread"
+        f" FROM (SELECT p.b, {sums} FROM hub.cost_day_task c JOIN {_PIECES}"
         f" ON p.day = c.day AND p.until = {DAY_HOURS} CROSS JOIN side WHERE {_WHOLE}{_OF_PART}"
         f" GROUP BY p.b, side.most) w CROSS JOIN LATERAL (VALUES {days})"
         " AS v(source, amount, quantity, unpriced, spread)"
@@ -462,7 +464,8 @@ _PLACE = (
 )
 _FOLD = (
     "WITH moved AS (DELETE FROM hub.cost_day_delta WHERE id IN (SELECT d.id FROM hub.cost_day_delta d ORDER BY d.id"
-    f" LIMIT %s) RETURNING *), r AS (SELECT {_PLACE}, c.spread, c.quantity, c.amount, c.unpriced FROM moved c),"
+    " LIMIT %s) RETURNING org_id, hour, session_id, task_id, source, model_id, spread, quantity, amount, unpriced),"
+    f" r AS (SELECT {_PLACE}, c.spread, c.quantity, c.amount, c.unpriced FROM moved c),"
     f" {_ADDED} SELECT count(*) FROM moved"
 )
 _UNIT = "c.org_id = %(org)s AND c.hour >= %(from)s AND c.hour < %(to)s"

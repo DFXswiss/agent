@@ -37,11 +37,11 @@ PRINCIPAL = (
 
 
 def responsible(tasks: str, columns: str) -> str:
-    """SQL: the rows of `tasks` (a FROM item with the task row `t`, possibly with a condition) with `columns` and the
-    responsible person `user_id` (module docstring). The principal is computed once per row (`OFFSET 0` keeps the
-    planner from copying the rules into every place that reads it), and its person is joined, not looked up per row: a
-    subquery per task took 10 ms more for 18 400 tasks."""
+    """SQL, a subquery in parentheses: the rows of `tasks` (a FROM item with the task row `t`, possibly with a
+    condition) with `columns` and the responsible person `user_id` (module docstring). The principal is computed once
+    per row (`OFFSET 0` keeps the planner from copying the rules into every place that reads it), and its person is
+    joined, not looked up per row: a subquery per task took 10 ms more for 18 400 tasks."""
     return (
-        f"SELECT p.*, coalesce(a.user_id, p.principal) AS user_id FROM (SELECT {columns}, {PRINCIPAL} AS principal"
-        f" FROM {tasks} OFFSET 0) p LEFT JOIN hub.agent a ON a.id = p.principal"
+        f"(SELECT p.*, coalesce(a.user_id, p.principal) AS user_id FROM (SELECT {columns}, {PRINCIPAL} AS principal"
+        f" FROM {tasks} OFFSET 0) p LEFT JOIN hub.agent a ON a.id = p.principal)"
     )

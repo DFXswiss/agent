@@ -44,8 +44,8 @@ _UUID = re.compile(_VALUES + r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
 _DIGEST = re.compile(_VALUES + r"([0-9a-f]{32})")
 _AFTER_UUID = "%(after_id)s::uuid"
 _AFTER_MODEL = "coalesce((SELECT m.id FROM listed m WHERE md5(m.id) = %(after_id)s LIMIT 1), '')"
-FIXED = 6
-"""The number of columns every statement of a list begins with: `id`, `ends` (the row of no known model), `k` (the sort
+FIXED = ("id", "ends", "k", "a", "b", "token")
+"""The columns every statement of a list has: `id`, `ends` (the row of no known model), `k` (the sort
 value), `a` and `b` (the further values) and `token` (the ID as the cursor names it)."""
 
 
@@ -109,11 +109,12 @@ def read(
     params: Mapping[str, Any],
     wanted: Wanted,
     *,
+    columns: Sequence[str],
     descending: bool,
     whole: Sequence[str] = (),
 ) -> Page:
-    """One page of the list `rows` (a SELECT over the relations of `base`, whose columns begin with those of
-    `FIXED`), beside the sums `whole` (SQL) of the same relations, which the shares of the rows are of."""
+    """One page of the list `rows` (a SELECT over the relations of `base` with the columns `FIXED` and
+    `columns`), beside the sums `whole` (SQL) of the same relations, which the shares of the rows are of."""
     direction, beyond = ("DESC", "<") if descending else ("ASC", ">")
     after = "true"
     values = {**params, "bound": TOTAL_MAX + 1, "limit": wanted.limit + 1}
@@ -125,20 +126,23 @@ def read(
             f" AND (l.b < %(after_b)s::numeric OR (l.b = %(after_b)s::numeric AND l.id > {ident}))))))"
         )
         values |= dict(zip(("after_k", "after_a", "after_b", "after_id"), wanted.after, strict=True))
+    beside = ["(SELECT least(count(*), %(bound)s) FROM listed)", *whole]
+    named = [*(f"t.w{place}" for place in range(len(beside))), *(f"r.{name}" for name in (*FIXED, *columns))]
     found = connection.execute(
         f"{base}, listed AS ({rows})"
-        f" SELECT t.*, r.* FROM (SELECT {', '.join(('(SELECT least(count(*), %(bound)s) FROM listed)', *whole))}) AS t"
+        f" SELECT {', '.join(named)}"
+        f" FROM (SELECT {', '.join(f'{value} AS w{place}' for place, value in enumerate(beside))}) AS t"
         f" LEFT JOIN LATERAL (SELECT l.* FROM listed l WHERE {after}"
         f" ORDER BY l.ends, l.k {direction}, l.a DESC, l.b DESC, l.id LIMIT %(limit)s) AS r ON true"
         f" ORDER BY r.ends, r.k {direction}, r.a DESC, r.b DESC, r.id",
         values,
         prepare=False,
     ).fetchall()
-    beside = 1 + len(whole)
-    listed, more = paging.cut([row[beside:] for row in found if row[beside] is not None], wanted.limit)
+    width = len(beside)
+    listed, more = paging.cut([row[width:] for row in found if row[width] is not None], wanted.limit)
     following = None
     if more:
-        _ident, _ends, value, first, second, token = listed[-1][:FIXED]
+        _ident, _ends, value, first, second, token = listed[-1][: len(FIXED)]
         following = cursor(int(value), int(first), int(second), token)
-    total, *sums = (int(value) for value in found[0][:beside])
-    return Page([(row[0], *row[FIXED:]) for row in listed], total, following, tuple(sums))
+    total, *sums = (int(value) for value in found[0][:width])
+    return Page([(row[0], *row[len(FIXED) :]) for row in listed], total, following, tuple(sums))

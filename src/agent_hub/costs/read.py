@@ -121,13 +121,13 @@ _PAID_SUMS = f"{kept.SUM}(amount) AS real, {kept.SUM}(quantity) AS quantity, cou
 _BOOKED = "c.org_id = %(org)s AND c.at >= %(start)s AND c.at < %(end)s"
 _MINE = (
     "who AS MATERIALIZED (SELECT w.task_id, w.number, w.wg_id, w.state, w.status,"
-    " CASE WHEN w.user_id = %(user)s THEN true ELSE false END AS own FROM ("
+    " CASE WHEN w.user_id = %(user)s THEN true ELSE false END AS own FROM "
     + responsible(
         "({tasks} UNION SELECT c.task_id FROM hub.charge c"
         f" WHERE {_BOOKED} AND c.task_id IS NOT NULL) s LEFT JOIN hub.task t ON t.id = s.task_id",
         "s.task_id, t.number, t.wg_id, t.state, t.status",
     )
-    + ") w),"
+    + " w),"
     " mine AS (SELECT * FROM who w WHERE w.own),"
     " side AS MATERIALIZED (SELECT 2 * count(*) FILTER (WHERE w.own) > count(*) AS most FROM who w),"
     " part AS (SELECT w.task_id FROM who w CROSS JOIN side WHERE w.own <> side.most), "
@@ -230,6 +230,17 @@ _LISTED = {
     ),
 }
 """The lists of a page (`pages.read`), each in the order of the whole answer (`_PEOPLE`, `_TASKS`, `_MODELS`)."""
+_PARTS_READ = tuple(_SPLIT.split(", "))
+_READ: dict[str, tuple[str, ...]] = {
+    pages.PEOPLE: ("real", "computed", "tasks", *_PARTS_READ),
+    pages.TASKS: (
+        *("number", "wg_id", "state", "status", "user_id", "real", "computed"),
+        *_PARTS_READ,
+        *("held", "tokens"),
+    ),
+    pages.MODELS: ("tokens", "computed", "real"),
+}
+"""The columns a page reads of each list after its `pages.FIXED` ones, in the order its rows take them."""
 _SORTS = {pages.PEOPLE: PEOPLE_SORTS, pages.TASKS: TASK_SORTS, pages.MODELS: MODEL_SORTS}
 PARTS = (pages.PEOPLE, pages.TASKS, pages.MODELS)
 """The lists of the overview a page reads (`part`)."""
@@ -306,10 +317,11 @@ def _sums(source: str, wanted: Sequence[str], of: str) -> str:
     rows one pass by every key (`cg`), of the kept sums the table kept by that key with the rows of `cost`; the
     join `of` restricts them to a person's tasks."""
     if source == kept.HOURS:
-        found = {name: f"SELECT * FROM cg WHERE by = '{name}'" for name in wanted}
+        found = {name: f"(SELECT * FROM cg WHERE by = '{name}')" for name in wanted}
         if "model" in found:
             found["model"] = (
-                "SELECT model_id, quantity AS tokens, amount AS value FROM cg WHERE by = 'model' AND source = 'tokens'"
+                "(SELECT model_id, quantity AS tokens, amount AS value FROM cg"
+                " WHERE by = 'model' AND source = 'tokens')"
             )
         before = f" cg AS ({grouped('cost', _COST_SETS, wanted, _COST_SUMS)}),"
     else:
@@ -318,8 +330,8 @@ def _sums(source: str, wanted: Sequence[str], of: str) -> str:
             "bucket": kept.per_bucket(person=bool(of)),
             "model": kept.tokens_per_model("cost", person=bool(of)),
         }
-        found, before = {name: kept_by[name] for name in wanted}, ""
-    return before + ",".join(f" {_RELATIONS[name]} AS ({statement})" for name, statement in found.items())
+        found, before = {name: f"({kept_by[name]})" for name in wanted}, ""
+    return before + ",".join(f" {_RELATIONS[name]} AS {statement}" for name, statement in found.items())
 
 
 def _base(source: str, person: bool, part: str | None = None) -> str:
@@ -329,14 +341,14 @@ def _base(source: str, person: bool, part: str | None = None) -> str:
     of = _OF_MINE if person else ""
     columns, rows = _TASK_ROWS
     if person:
-        tasks = f"SELECT {columns}, %(user)s::uuid AS user_id FROM {rows.format(tasks='mine', id='task_id')}"
+        tasks = f"(SELECT {columns}, %(user)s::uuid AS user_id FROM {rows.format(tasks='mine', id='task_id')})"
     else:
         tasks = responsible(rows.format(tasks="hub.task", id="id"), columns)
     return _BASE.format(
         mine=_MINE.format(tasks=kept.TASKS[source]) if person else "",
         rows=kept.ROWS[source].format(of=of, also=""),
         of_mine=of,
-        tasks=f", tf AS ({tasks})" if "task" in only else "",
+        tasks=f", tf AS {tasks}" if "task" in only else "",
         sums=_sums(source, only, of),
         paid=grouped("paid", _PAID_SETS, only if part else tuple(_PAID_SETS), _PAID_SUMS),
     )
@@ -753,7 +765,16 @@ def page(
     base = _base(kept.source(connection, org, span), person is not None, part)
     params = span_params(org, span, person, buckets=False)
     statement = _LISTED[part].format(key=_SORTS[part][sort[0]])
-    found = pages.read(connection, base, statement, params, wanted, descending=sort[1] == "desc", whole=_WHOLE[part])
+    found = pages.read(
+        connection,
+        base,
+        statement,
+        params,
+        wanted,
+        columns=_READ[part],
+        descending=sort[1] == "desc",
+        whole=_WHOLE[part],
+    )
     rows: list[Row]
     if part == pages.MODELS:
         field, rows = "models", [_model_row(row, found.whole[0]) for row in found.rows]

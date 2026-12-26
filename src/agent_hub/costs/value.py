@@ -148,13 +148,9 @@ def _base(source: str, *sets: str) -> str:
             )
             if key in sets
         )
-    tasks = (
-        ", tf AS ("
-        + responsible(
-            "tt s JOIN hub.task t ON t.id = s.task_id",
-            "s.task_id, t.number, t.wg_id, s.tokens::bigint AS tokens, s.api::bigint AS api",
-        )
-        + ")"
+    tasks = ", tf AS " + responsible(
+        "tt s JOIN hub.task t ON t.id = s.task_id",
+        "s.task_id, t.number, t.wg_id, s.tokens::bigint AS tokens, s.api::bigint AS api",
     )
     return (
         f"WITH tok AS (SELECT r.*, 1 AS all_rows FROM ({kept.TOKEN_ROWS[source]}) r),{sums}"
@@ -197,6 +193,12 @@ _LISTED = {
     ),
 }
 """The lists of a page (`pages.read`), each in the order of the whole answer (`_TASKS`, `_PEOPLE`, `_MODELS`)."""
+_READ = {
+    pages.TASKS: ("number", "wg_id", "user_id", "tokens", "api"),
+    pages.PEOPLE: ("tasks", "tokens", "api"),
+    pages.MODELS: ("tokens", "api"),
+}
+"""The columns a page reads of each list after its `pages.FIXED` ones, in the order its rows take them."""
 _SORTS = {
     pages.TASKS: (TASK_SORTS, _spread("tf.tokens")),
     pages.PEOPLE: (PEOPLE_SORTS, _spread("sum(tokens)")),
@@ -679,7 +681,14 @@ def page(
         descending = sort[1] == "desc"
         base = _base(kept.source(connection, org, span), "model" if part == pages.MODELS else "task", "whole")
         found = pages.read(
-            connection, base, statement, params | {"cost": cost}, wanted, descending=descending, whole=_WHOLE
+            connection,
+            base,
+            statement,
+            params | {"cost": cost},
+            wanted,
+            columns=_READ[part],
+            descending=descending,
+            whole=_WHOLE,
         )
         total, following, whole = found.total, found.next_before, Whole(cost, *found.whole)
         if part == pages.TASKS:
