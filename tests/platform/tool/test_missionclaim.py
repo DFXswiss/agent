@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 
 from agent_platform import missionclaim, relay
+from agent_platform.errors import PlatformError
+from agent_platform.hub import refused as refused_by_hub
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.ids import uuid7
 
@@ -158,6 +160,8 @@ class Stub:
 
     def call(self, _method: str, path: str) -> Any:
         self.asked.append(path)
+        if isinstance(self.answer, Exception):
+            raise self.answer
         return self.answer
 
 
@@ -168,10 +172,15 @@ def test_the_lead_of_a_pull_request_concerns_a_named_caller(monkeypatch: pytest.
     assert missionclaim.lead_of_pull(named, "a/b", 1) == LEAD  # type: ignore[arg-type]
     own = Stub("orchestrator", {**READ, "leads": [{**LEAD, "own": True}]})
     assert missionclaim.lead_of_pull(own, "a/b", 1) is None  # type: ignore[arg-type]
-    # in the hosted session the hub names the caller; an ordinary session has none and is not held back
+    # in the hosted session the hub names the caller; it refuses the read to any other session, which no lead holds back
     monkeypatch.setattr(relay, "relay_path", lambda: "/run/relay")
     assert missionclaim.lead_of_pull(Stub(None), "a/b", 1) == LEAD  # type: ignore[arg-type]
-    assert missionclaim.lead_of_pull(Stub(None, {**READ, "caller": None}), "a/b", 1) is None  # type: ignore[arg-type]
+    for code, status in (("mode_needs_instruction", 403), ("not_found", 404)):
+        refused = Stub(None, refused_by_hub(code, status))
+        assert missionclaim.lead_of_pull(refused, "a/b", 1) is None  # type: ignore[arg-type]
+        assert len(refused.asked) == 1
+    with pytest.raises(PlatformError):
+        missionclaim.lead_of_pull(Stub(None, refused_by_hub("internal", 500)), "a/b", 1)  # type: ignore[arg-type]
 
 
 def test_the_commands_run_in_the_hosted_session_as_well() -> None:

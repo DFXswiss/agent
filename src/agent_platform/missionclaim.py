@@ -50,14 +50,16 @@ def declare(account: Account, args: Any, context: Context) -> None:
 
 def lead_of_pull(account: Account, repo: str, number: int) -> dict[str, Any] | None:
     """The lead of another orchestrator that decides for this pull request, for a step whose request does not name the
-    pull request to the hub (`pr ready`, whose order is sealed); None for a caller without a name."""
+    pull request to the hub (`pr ready`, whose order is sealed); None for a caller no lead holds back: one without a
+    name, and in a session every agent but the hosted orchestrator, which alone the hub lets read the leads there."""
     if relay.relay_path() is None and account.client.lead is None:
         return None
     try:
         answer = account.call("GET", f"{PATH}?{urlencode({'repo': repo, 'number': number})}")
     except PlatformError as error:
-        if error.fields.get("hub_error") == "not_found":
-            return None  # a hub from before the leads
+        # `not_found`: a hub from before the leads; `mode_needs_instruction`: the agent of an ordinary session
+        if error.fields.get("hub_error") in ("not_found", "mode_needs_instruction"):
+            return None
         raise
     leads = answer.get("leads")
     if not isinstance(leads, list) or not all(isinstance(lead, dict) for lead in leads):

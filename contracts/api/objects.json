@@ -12115,7 +12115,7 @@
     },
     "step_confirmation_fields": {
       "type": "object",
-      "description": "ADR-1750 gap G1: the decisive fields of the confirmed request's body, shown to the person before the passkey confirmation (for example allow, confirm, business, task_id, minutes): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then each field the handler fills in with its default when the body leaves it out (for example minutes and confirm of PUT /v1/vault/items/{id}/vm), at most 16; text and nested values are left out, so no secret is answered, and the request stays bound to the SHA-256 of its exact body",
+      "description": "ADR-1750 gap G1: the decisive fields of the confirmed request's body, shown to the person before the passkey confirmation (for example allow, confirm, business, task_id, minutes): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then each field the handler fills in with its default when the body leaves it out (for example minutes and confirm of PUT /v1/vault/items/{id}/vm), at most 16; a request of an agent paired to a session that makes an admin of an organization also names makes_admin (true) and, except for an invitation, account (the account's ID); text and other nested values are left out, so no secret is answered, and the request stays bound to the SHA-256 of its exact body",
       "maxProperties": 16,
       "propertyNames": {
         "pattern": "^[a-z][a-z0-9_]{0,63}$"

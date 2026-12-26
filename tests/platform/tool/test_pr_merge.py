@@ -7,11 +7,12 @@ again, and `--all --repo` reports merged, blocked and pending pull requests. Not
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_platform import mergerequests, prmerge, relay, tasks
+from agent_platform import mergerequests, missionclaim, prmerge, relay, tasks
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -737,6 +738,25 @@ def test_pr_ready_leaves_a_pull_request_another_orchestrator_leads(
     assert tool.run("pr", "ready", f"{REPO}#42", "--as", "orchestrator")[1]["outcome"] == "handed"
     leads[0] = {"own": False}
     assert tool.run("pr", "ready", f"{REPO}#42")[1]["outcome"] == "handed"
+
+
+def test_pr_ready_of_an_ordinary_session_is_held_by_no_lead(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A main orchestrator made from a session (ADR-082 section 6) may not read the leads (Review 1 of a48c75c): the
+    hub's refusal of that read never stops its order."""
+    sent = handed(monkeypatch)
+    scene.keep(row(draft=True, task={"id": uuid7()}))
+    asked: list[dict[str, str]] = []
+
+    def read(body: Any, req: Any) -> tuple[int, Any]:
+        asked.append(req.query)
+        return 403, {"error": "mode_needs_instruction"}
+
+    scene.hub.hooks[("GET", "/v1/me/orchestration")] = read
+    monkeypatch.setattr(missionclaim, "relay", SimpleNamespace(relay_path=lambda: "/run/relay"))
+    assert tool.run("pr", "ready", f"{REPO}#42")[1]["outcome"] == "handed"
+    assert (len(asked), len(sent)) == (1, 1)
 
 
 @pytest.mark.parametrize(

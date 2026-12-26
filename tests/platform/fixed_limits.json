@@ -1022,9 +1022,11 @@
    "RECONCILE_MAX": "page"
   },
   "src/agent_hub/tasks/links.py": {
-   "LIST_MAX": "open"
+   "LIST_MAX": "open",
+   "PAGE_MAX": "page"
   },
   "src/agent_hub/tasks/queue.py": {
+   "PAGE_MAX": "page",
    "QUEUE_MAX": "open",
    "WITHDRAWALS_MAX": "open"
   },
@@ -1480,6 +1482,7 @@
   "src/agent_runner/inbox/pull.py": {
    "MAX_ROUNDS": "answer",
    "MAX_SEEN": "answer",
+   "MAX_SEQ": "integer",
    "PAGE_LIMIT": "time"
   },
   "src/agent_runner/install/build.py": {
@@ -2564,6 +2567,7 @@
    "ESTIMATE_MAX": "integer",
    "LIST_MAX": "page",
    "LIVE_MAX": "open",
+   "LOGS_TOTAL_MAX": "page",
    "LOG_MAX": "time"
   },
   "src/agent_hub/glance/read.py": {
@@ -2648,7 +2652,12 @@
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external",
    "SETTLED_MAX": "size",
-   "SETTLED_MAX_BYTES": "size"
+   "SETTLED_MAX_BYTES": "size",
+   "SHAPES_MAX": "size",
+   "max_pages": "external"
+  },
+  "src/agent_hub/pulls/told.py": {
+   "KEYS_MAX": "size"
   },
   "src/agent_hub/automerge/hubdecide.py": {
    "SCAN_LIMIT": "size",
@@ -5690,6 +5699,7 @@
    "/properties/hours/maximum": "setting"
   },
   "contracts/api/task-worklogs.response.json": {
+   "/properties/total/maximum": "integer",
    "/properties/worklogs/maxItems": "page"
   },
   "contracts/api/org-costs-value-settings-put.request.json": {
