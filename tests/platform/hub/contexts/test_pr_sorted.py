@@ -14,7 +14,7 @@ import pytest
 from agent_hub.contexts import store
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
-from tests.platform.hub.contexts.test_pr_person_filter import read, scene_of_links
+from tests.platform.hub.contexts.test_pr_person_filter import ONE_PAGE_OFF, read, scene_of_links
 from tests.platform.hub.contexts.test_pr_stale_people import linked, path
 
 FRESH = 30.0
@@ -230,3 +230,17 @@ def test_the_first_persons_and_their_number(checkpoints: Checkpoints) -> None:
         assert first["stale_people_total"] == len(whole["stale_people"])
         assert first["open_people_total"] == len(whole["open_people"])
         assert first["counts"] == whole["counts"]
+
+
+@pytest.mark.parametrize("switches", [ONE_PAGE_OFF], ids=["one-page-off"])
+def test_people_without_the_one_page_names_the_old_ones_only(checkpoints: Checkpoints) -> None:
+    """With `pulls_one_page` off and `pulls_stale_by_person` on, `people` shortens `stale_people` and gives its number;
+    `open_people` belongs to the one page, so neither it nor its number is in the answer."""
+    scene_of_links(checkpoints)
+    whole = read(checkpoints, state="open")[1]
+    assert len(whole["stale_people"]) > 1
+    status, first = read(checkpoints, state="open", people="1")
+    assert status == 200
+    assert first["stale_people"] == whole["stale_people"][:1]
+    assert first["stale_people_total"] == len(whole["stale_people"])
+    assert not {"open_people", "open_people_total"} & set(first)

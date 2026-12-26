@@ -1134,12 +1134,14 @@ def _conditions(
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
-        # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links")
+        # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links");
+        # the workgroup is compared with the links, not a condition of its own: else the planner also read the index
+        # entries of every involvement row of the workgroup (ADR-1191)
         where += (
-            " AND (task_id = %s OR ((epoch, tag) IN (SELECT i.epoch, i.tag FROM hub.pr_involvement i"
-            f" WHERE i.wg_id = %s AND i.task_id = %s) AND {watch.watched_for('pr_link')}))"
+            " AND (task_id = %s OR ((wg_id, epoch, tag) IN (SELECT i.wg_id, i.epoch, i.tag FROM hub.pr_involvement i"
+            f" WHERE i.task_id = %s) AND {watch.watched_for('pr_link')}))"
         )
-        params = [*params, task_id, wg_id, task_id, task_id]
+        params = [*params, task_id, task_id, task_id]
     if open_only and task_id is not None:
         where += OPEN_FILTER
     if obligation_only:
@@ -1190,8 +1192,8 @@ def _items(
 
 
 def _total(connection: Connection, source: str, where: str, params: Sequence[object]) -> int:
-    """The number of the links of a list, `LINKS_TOTAL_MAX` + 1 for every number above `LINKS_TOTAL_MAX`: the count
-    ends there, however many links a workgroup ever had (ADR-1191)."""
+    """The number of the links of a list that is no task's, `LINKS_TOTAL_MAX` + 1 for every number above
+    `LINKS_TOTAL_MAX`: the count ends there, however many links a workgroup ever had (ADR-1191)."""
     statement = f"SELECT count(*) FROM (SELECT 1 FROM {source} WHERE {where} LIMIT %s) counted"
     found = cast(tuple[int], connection.execute(statement, (*params, LINKS_TOTAL_MAX + 1)).fetchone())
     return found[0]
@@ -1252,6 +1254,8 @@ def list_links(
         wg_id, task_id=task_id, open_only=open_only, obligation_only=obligation_only, person=person, bound=bound
     )
     source = "hub.pr_link"
+    if of_workgroup or total:
+        connection.execute(NO_JIT)
     if of_workgroup:
         # a pull request linked under several key epochs is one row of the workgroup's open list: the link that stands
         # for it (`same.counted_link`), with the age of its oldest link that has not ended (`same.opened`) as the row's
@@ -1259,7 +1263,6 @@ def list_links(
         # a task's list keeps each of the task's links. `OFFSET 0` keeps the person and the age, lookups per link,
         # behind the open links: else the planner asked them of every link without an outcome first (ADR-1191: 3,620
         # for 620)
-        connection.execute(NO_JIT)
         source = (
             "(SELECT wg_id, epoch, tag, sealed, task_id, session_id, linked_by,"
             f" {same.opened('pr_link')} AS created_at, outcome, outcome_at, assignee_id FROM hub.pr_link"
@@ -1294,10 +1297,16 @@ def list_links(
         rows = every[: limit + 1]
     else:
         after = "" if place is None else ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)'
+        # a task's list is counted by the statement of its rows (index 11), so its condition is answered once; the
+        # other lists can hold every link of a workgroup, whose count ends early (`_total`)
+        with_total = total and cursor is None and task_id is not None
+        columns = f"{_LINK_COLUMNS}, assignee_id, {column}{', count(*) OVER ()' if with_total else ''}"
         rows = every = connection.execute(
-            f"SELECT {_LINK_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{after}{_LINK_ORDER} LIMIT %s",
+            f"SELECT {columns} FROM {source} WHERE {where}{after}{_LINK_ORDER} LIMIT %s",
             (*params, *(() if place is None else place[:3]), limit + 1),
         ).fetchall()
+        if with_total:
+            matching = rows[0][11] if rows else 0
     last = rows[limit - 1] if len(rows) > limit else None
     rank = 0 if facts is None or last is None else facts.rank(last)
     page = rows[:limit]

@@ -1,7 +1,8 @@
 """The ordered, filtered and counted lists of linked pull requests answer within 100 ms (KONZEPT E-87, ADR-1191 section
 6; contracts/changes/LISTS-LINKED-PULLS.md): `GET /v1/workgroups/{wg}/pr-links` with `sort`, `kept`, `auto`, `total` and
 `people` - the preview of 10 rows of a page, every page of a list page in each order and with each filter, alone, with a
-person and with an age -, the total of every link a workgroup ever had, and the preview of the open obligations.
+person and with an age -, the total of every link a workgroup ever had, the total of a task's list with more links than
+a page holds, and the preview of the open obligations.
 
 The volume is the one of `test_pr_age_filter_timing` (620 open links over 1000 tasks of several persons and agents,
 beside 6000 links that ended, with involvement rows), here with `INVOLVED` involvement rows for every link and every
@@ -11,8 +12,9 @@ three of four open links and a stored auto-merge state for every third. The open
 volume, and with `BESIDE` further workgroups of the same links and involvement rows beside it, where the planner probes
 the index instead and the number of the looks decides the time. `MORE` further ended links come after the open lists
 are measured, so the count of every link meets its end (`agent_hub.contexts.store.LINKS_TOTAL_MAX`): with them in the
-table the planner no longer chose the first plan, and the open lists would not be held to it. The obligations are the
-volume of `test_merge_obligations_timing`.
+table the planner no longer chose the first plan, and the open lists would not be held to it. Last, one open task gets
+links of its own and works on links of closed tasks (`task_links`), more than a page holds, so the `total` of its list
+and of the open part of it is counted. The obligations are the volume of `test_merge_obligations_timing`.
 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
 the bound - no percentile and no second round (ADR-1191 section 2); one read of the preview before is checked and not
@@ -55,6 +57,10 @@ BESIDE = 4
 """Further workgroups with the links and involvement rows of the measured one (662,000 involvement rows in all)."""
 MORE = 6000
 """Links that ended beside those of `seed`: more than `LINKS_TOTAL_MAX` in all."""
+OWN = 200
+"""Open links the measured task gets, and as many that ended."""
+ADOPTED = 100
+"""Open links of closed tasks the measured task worked on last, so its list holds them as well."""
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 PREVIEW = {"state": "open", "limit": "10", "total": "true", "people": "10"}
 Read = Callable[[dict[str, str]], tuple[dict[str, Any], float]]
@@ -120,6 +126,37 @@ def ended(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
         (scene.wg, MORE),
     )
     owner.execute("ANALYZE hub.pr_link")
+
+
+def task_links(owner: psycopg.Connection[Any], checkpoints: Checkpoints, task: str) -> None:
+    """`OWN` open and `OWN` ended links of the workgroup become the task's, and it worked last on them and on `ADOPTED`
+    open links of closed tasks (`agent_hub.contexts.watch.watched_for`), `INVOLVED` times on each."""
+    wg = checkpoints.scene.wg
+    owner.execute(
+        "CREATE TEMP TABLE task_link AS (SELECT epoch, tag, true AS own FROM open_link ORDER BY n LIMIT %s)"
+        " UNION ALL (SELECT epoch, tag, true FROM hub.pr_link WHERE wg_id = %s AND outcome IS NOT NULL"
+        " ORDER BY created_at DESC, tag LIMIT %s)",
+        (OWN, wg, OWN),
+    )
+    owner.execute(
+        "INSERT INTO task_link SELECT o.epoch, o.tag, false FROM open_link o JOIN hub.pr_link l ON l.wg_id = %s"
+        " AND l.epoch = o.epoch AND l.tag = o.tag JOIN hub.task t ON t.id = l.task_id"
+        " WHERE t.state = 'closed' AND NOT EXISTS (SELECT 1 FROM task_link k WHERE k.epoch = o.epoch AND k.tag = o.tag)"
+        " ORDER BY o.n LIMIT %s",
+        (wg, ADOPTED),
+    )
+    owner.execute(
+        "UPDATE hub.pr_link l SET task_id = %s FROM task_link k"
+        " WHERE k.own AND l.wg_id = %s AND l.epoch = k.epoch AND l.tag = k.tag",
+        (task, wg),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT gen_random_uuid(), i.wg_id, i.epoch, i.tag, %s, i.session_id, i.role, i.sealed,"
+        " i.at + interval '1 day', i.created_at FROM hub.pr_involvement i JOIN task_link k USING (epoch, tag)"
+        " WHERE i.wg_id = %s",
+        (task, wg),
+    )
 
 
 def reader(checkpoints: Checkpoints) -> Read:
@@ -197,12 +234,12 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     # the seed writes as the owner of the tables, outside the hub's pool: its bulk statements are no hub statements
     with monkeypatch.context() as seeding:
         seeding.setattr(checkpoints.outbox.desk, "execute", lambda query, *params: owner.execute(query, params))
-        seed(checkpoints, TAG)
+        task = seed(checkpoints, TAG)
     owner.execute(
         "UPDATE hub.task t SET state = 'closed', closed_at = now() FROM"
         " (SELECT id, row_number() OVER (ORDER BY id) AS n FROM hub.task WHERE wg_id = %s) c"
-        " WHERE c.id = t.id AND c.n %% 2 = 0",
-        (checkpoints.scene.wg,),
+        " WHERE c.id = t.id AND c.n %% 2 = 0 AND t.id <> %s",
+        (checkpoints.scene.wg, task),
     )
     involve(owner, checkpoints, INVOLVED)
     facts(owner, checkpoints)
@@ -217,6 +254,7 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     measured: dict[str, list[float]] = {"previews": [], "of a person": [], "of an age": [], "pages": [], "every": []}
+    measured["of a task"] = []
     open_lists(read, persons, measured)
     beside(owner, checkpoints)
     quiet(migrated_db, *SEEDED, *tables)
@@ -227,6 +265,17 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
         answer, ms = read({"limit": "10", "total": "true"})
         assert answer["total"] == store.LINKS_TOTAL_MAX + 1
         measured["every"].append(ms)
+    task_links(owner, checkpoints, task)
+    quiet(migrated_db, "hub.pr_link", "hub.pr_involvement")
+    for query, least in (({"task": task}, 2 * OWN + ADOPTED), ({"task": task, "state": "open"}, OWN + ADOPTED)):
+        count, took = pages(read, query)  # `total` is the number of the rows
+        assert count >= least > LIMIT, query
+        measured["of a task"] += took
+        for limit in ("10", str(LIMIT)):
+            for _ in range(RUNS):
+                answer, ms = read({**query, "limit": limit, "total": "true"})
+                assert answer["total"] == count
+                measured["of a task"].append(ms)
     hold(figures, measured)
 
 

@@ -42,7 +42,7 @@ Both ship in one hub image and one release, so there is no separate deployment a
   The number of open links is bounded by the open work of a workgroup, not by its history.
 - `counts` of every first page of the open list come from the same facts, by the same rules as the aggregates of before, which are gone: `untold_count_of` and `_open_counts` of `agent_hub.contexts.store`, named in PULLS-ONE-PAGE.md, and the statement of `open_counts` in PR-AGE-RESPONSIBLE.md.
   So the condition of the counted link (PR-LINK-SAME.md) is answered once per request, and `agent_hub.contexts.same.counted` compares a link only with other links of its pull request; no answer changes (`docs/platform/hub-call-inventory/V36.md`).
-- `total` of the open list is the number of rows read anyway; of another list it is the number of its rows when it ends on the first page, else one count that ends at 10,001 links (`LINKS_TOTAL_MAX`), so no counter is stored and no migration is needed.
+- `total` of the open list is the number of rows read anyway; a task's list is counted by the statement of its rows; of another list it is the number of its rows when it ends on the first page, else one count that ends at 10,001 links (`LINKS_TOTAL_MAX`), so no counter is stored and no migration is needed.
 - `src/agent_hub/contexts/watch.py` and `src/agent_hub/automerge/store.py`, protected paths of auto-merge, are not changed.
 - Tests: `tests/platform/hub/contexts/test_pr_sorted.py`, the timing in `test_pr_sorted_timing.py`.
 
