@@ -24,6 +24,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
@@ -42,6 +43,7 @@ from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_placement_routes_timing import _ENDED, _seed
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, HubTime, _estate, _ok
+from tests.platform.hub.scheduler_hold import unwaited
 from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
@@ -191,6 +193,75 @@ def _measured(
     return hub
 
 
+class Watched:
+    """The routes of one test measured with one set of watchers (`watched`): the seconds of every request at the hub by
+    name (`requests`) and of every hold of the audit lock by name and owner (`held`)."""
+
+    def __init__(self, hub_time: HubTime, holds: LockHolds, starts: Starts) -> None:
+        self._hub_time, self._holds, self._starts = hub_time, holds, starts
+        self.requests: dict[str, list[float]] = {}
+        self.held: dict[str, list[float]] = {}
+
+    def measured(self, name: str, route: str, call: Callable[[], str]) -> None:
+        """`_measured` of `route` under `name`; at least one of its transactions and one of the worker's held the lock,
+        so a hold the watchers no longer see fails here."""
+        self.requests[name] = _measured(
+            name, route, call, hub_time=self._hub_time, holds=self._holds, starts=self._starts
+        )
+        found = {owner: list(held) for owner, held in self._holds.held.items()}
+        assert {route, WORKER} <= set(found), f"{name}: the audit lock was held by {sorted(found)}"
+        self.held.update({f"{name}, audit lock held by {owner}": held for owner, held in found.items()})
+
+    def over(self, bound: float) -> dict[str, list[float]]:
+        """Every request and every hold of `bound` seconds or more, in ms, by name."""
+        every = {**self.requests, **self.held}
+        found = {name: [round(value * 1000, 1) for value in values if value >= bound] for name, values in every.items()}
+        return {name: values for name, values in found.items() if values}
+
+
+@contextmanager
+def watched(app: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Watched]:
+    """The watchers of the module docstring on `app` until the block ends (the patches until the test ends)."""
+    stack = app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(app, "middleware_stack", hub_time)
+    holds = LockHolds()
+    _watched(monkeypatch, holds)
+    starts = Starts(publish.LIVE)
+    starts.behind = publish.set_publisher(starts)
+    try:
+        yield Watched(hub_time, holds, starts)
+    finally:
+        publish.set_publisher(starts.behind)
+
+
+def test_a_call_measured_at_the_client_ends_with_its_answer_not_with_the_placement(
+    world: World, *, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`tests/platform/hub/scheduler_hold.unwaited`: the call returns while the worker still places its session, and the
+    placement is there once the block ended. The placement waits here for the test, so the order needs no clock: a
+    client that waited for the worker would never return (the wait below then ends it, and the test fails)."""
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device)
+    returned = threading.Event()
+    in_time: list[bool] = []
+    work = scheduler_signals.run
+
+    def run(where: str, params: tuple[Any, ...]) -> None:
+        in_time.append(returned.wait(10))
+        work(where, params)
+
+    monkeypatch.setattr(scheduler_signals, "run", run)
+    with unwaited():
+        response = desk.create(desk.scene.writer)
+        returned.set()
+    _ok(response)
+    assert in_time
+    assert all(in_time), "the client waited for the worker's placement"
+    assert desk.session(response.json()["session"]["session_id"])["device_id"] is not None
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement_after_the_answer(
@@ -206,14 +277,6 @@ def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement
     _estate(desk, owner)
     _seed(desk, owner)
     quiet(migrated_db, *SEEDED, "hub.credential", "hub.access_limit", "hub.audit")
-    stack = hub.app.middleware_stack
-    assert stack is not None
-    hub_time = HubTime(stack)
-    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    holds = LockHolds()
-    _watched(monkeypatch, holds)
-    starts = Starts(publish.LIVE)
-    starts.behind = publish.set_publisher(starts)
     writer = desk.scene.writer
     tasks: list[str] = []
 
@@ -223,9 +286,8 @@ def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement
         tasks.append(response.json()["task"]["task_id"])
         return str(response.json()["session"]["session_id"])
 
-    figures: dict[str, list[float]] = {}
-    try:
-        figures[CREATE] = _measured(CREATE, CREATE, created, hub_time=hub_time, holds=holds, starts=starts)
+    with watched(hub.app, monkeypatch) as placements:
+        placements.measured(CREATE, CREATE, created)
         for task in tasks:
             desk.execute(_ENDED, hub.clock(), task)
         remaining = iter(tasks)
@@ -235,15 +297,12 @@ def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement
             _ok(response)
             return str(response.json()["session_id"])
 
-        name = f"{PROMPT} (new main session)"
-        figures[name] = _measured(name, PROMPT, prompted, hub_time=hub_time, holds=holds, starts=starts)
-    finally:
-        publish.set_publisher(starts.behind)
+        placements.measured(f"{PROMPT} (new main session)", PROMPT, prompted)
     placed = desk.rows(
         "SELECT count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND device_id IS NOT NULL"
         " AND state <> 'stopped'",
         tasks,
     )
     assert placed[0][0] == TRIES, "every follow-up's main session is placed"
-    over = {name: max(values) for name, values in figures.items() if max(values) > BOUND}
+    over = {name: max(values) for name, values in placements.requests.items() if max(values) > BOUND}
     assert not over, over

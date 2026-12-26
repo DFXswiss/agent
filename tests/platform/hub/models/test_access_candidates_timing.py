@@ -1,10 +1,17 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, pull request #1942): the two requests that decide the
-model access of a session in their transaction - the creation of a task with its main session (`POST /v1/tasks`,
-`agent_hub.sessions.lifecycle.place`) and the registration of a child session (`POST /v1/device/operations` with
-`subagent.request`, `agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further
-subscriptions released for it, each with a complete reading, of one owner and of ten owners). Each request is timed by
-the hub itself as section 2 measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over
-of the request to the last byte of its answer) and by the client, every single request.
+"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, pull request #1942): the two requests whose session gets
+its model access decided over the organization's candidates - the creation of a task with its main session (`POST
+/v1/tasks`) and the registration of a child session (`POST /v1/device/operations` with `subagent.request`,
+`agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further subscriptions released
+for it, each with a complete reading, of one owner and of ten owners). The child's access is decided in its request;
+since #2763 (ADR-2431 decision 9 as amended) the main session's is decided by the scheduler's worker right after the
+answer (`agent_hub.sessions.lifecycle.place`), as a follow-up's that creates one. Each request is timed by the hub
+itself as section 2 measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over of the
+request to the last byte of its answer) and by the client, every single request; the client does not wait for the
+worker (`tests/platform/hub/scheduler_hold.unwaited`).
+
+What the worker's placement costs at that volume - its statements, how long it holds the global audit lock and when the
+device is told its session - is measured by
+`test_the_placement_after_the_answer_at_a_thousand_candidates` for both calls that create a main session.
 
 Three series per request (`STATES`): warm; right after a restart whose job `subscriptions.warm_signatures` has run
 (the hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, then the job); and
@@ -61,6 +68,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
 from agent_hub.http import pipeline, timing
+from agent_hub.models import jobs
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
 from agent_hub.sessions import review2
@@ -75,6 +83,9 @@ from tests.platform.hub.models.test_access import T0, _settings
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.orgs.support import REGISTERED, insert_identity
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_placement_after_answer_timing import CREATE, PROMPT, watched
+from tests.platform.hub.scheduler.test_placement_routes_timing import _ENDED
+from tests.platform.hub.scheduler_hold import unwaited
 from tests.platform.hub.usage.support import window
 
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
@@ -305,9 +316,10 @@ def _timed(
         before()
         decided = _decided(keys)
         caplog.clear()
-        started = time.perf_counter()
-        call()
-        client = time.perf_counter() - started
+        with unwaited():  # the client's time ends with the answer, not with the worker's placement after it
+            started = time.perf_counter()
+            call()
+            client = time.perf_counter() - started
         lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
         assert len(lines) == 1, [record.getMessage() for record in caplog.records]
         assert _decided(keys) == decided + 1
@@ -403,3 +415,43 @@ def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_c
     )
     known_rows_hold()  # again right before the verdict: the rows that decide what it leaves out, as held now
     assert broken == [], f"at 100 ms or more and not in KNOWN_OVER: {broken}"
+
+
+@pytest.mark.usefixtures("estate")
+def test_the_placement_after_the_answer_at_a_thousand_candidates(
+    keys: Keys, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`POST /v1/tasks` and a follow-up that creates a main session, warm as a start leaves the hub (every signature
+    checked and the candidate lists prepared, both `at_start`): the worker decides each new session over every candidate
+    after the answer. `Watched` prints, for each of 20 calls per route, the request at the hub, the statements of the
+    route and of the worker, each hold of the global audit lock and the time until the device is told. No request and
+    no hold reaches `BOUND`: every other writer waits for that lock in one statement, which would last as long. No row
+    of `KNOWN_OVER` covers a figure of this test."""
+    desk = _desk(keys)
+    desk.online(keys.device, ROOM)
+    desk.set_capacity(keys.device, ROOM)
+    assert verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key) == CANDIDATES
+    jobs.candidate_rows_pass(keys.hub)
+    quiet(migrated_db, "hub.access_candidate", "hub.access_candidate_list")
+    writer = keys.bill.scene.writer
+    tasks: list[str] = []
+
+    def created() -> str:
+        response = desk.create(writer)
+        assert response.status_code == 200, response.text
+        tasks.append(str(response.json()["task"]["task_id"]))
+        return str(response.json()["session"]["session_id"])
+
+    def followed() -> str:
+        response = desk.prompt(writer, tasks.pop(0))
+        assert response.status_code == 200, response.text
+        return str(response.json()["session_id"])
+
+    decided = _decided(keys)
+    with watched(keys.hub.app, monkeypatch) as placements:
+        placements.measured(f"{CREATE} (1,000 candidates)", CREATE, created)
+        for task in tasks:
+            keys.execute(_ENDED, keys.hub.clock(), task)
+        placements.measured(f"{PROMPT} (new main session, 1,000 candidates)", PROMPT, followed)
+    assert _decided(keys) == decided + 2 * TRIES, "the worker decided each new main session over every candidate"
+    assert placements.over(BOUND) == {}

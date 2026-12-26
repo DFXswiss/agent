@@ -1,11 +1,13 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, ADR-1963): the two requests that decide the model access
-of a session in their transaction - the creation of a task with its main session (`POST /v1/tasks`,
-`agent_hub.sessions.lifecycle.place`) and the registration of a child session (`POST /v1/device/operations` with
-`subagent.request`, `agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further
-subscriptions released for it, each with a complete reading, of one owner and of ten owners), with the organization's
-prepared candidate list (`agent_hub.models.candidate_rows`). Each request is timed by the hub itself as section 2
-measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over of the request to the last byte
-of its answer) and by the client, every single request.
+"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, ADR-1963): the two requests whose session gets its model
+access decided over the organization's candidates - the creation of a task with its main session (`POST /v1/tasks`,
+decided since #2763 by the scheduler's worker right after the answer, `agent_hub.sessions.lifecycle.place`) and the
+registration of a child session (`POST /v1/device/operations` with `subagent.request`, decided in the request,
+`agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further subscriptions released
+for it, each with a complete reading, of one owner and of ten owners), with the organization's prepared candidate list
+(`agent_hub.models.candidate_rows`). Each request is timed by the hub itself as section 2 measures it
+(`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over of the request to the last byte of its
+answer) and by the client, every single request; the client does not wait for the worker
+(`tests/platform/hub/scheduler_hold.unwaited`).
 
 Three series per request (`STATES`): warm; right after a restart, before the job `access.candidate_rows` has run (the
 hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, as #1942's timing test
@@ -45,6 +47,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler_hold import unwaited
 
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
 
@@ -205,9 +208,10 @@ def _timed(
         decided = _decided(keys)
         caplog.clear()
         judged.verdicts = judged.releases = 0
-        started = time.perf_counter()
-        call()
-        client = time.perf_counter() - started
+        with unwaited():  # the client's time ends with the answer, not with the worker's placement after it
+            started = time.perf_counter()
+            call()
+            client = time.perf_counter() - started
         lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
         assert len(lines) == 1, [record.getMessage() for record in caplog.records]
         assert _decided(keys) == decided + 1
