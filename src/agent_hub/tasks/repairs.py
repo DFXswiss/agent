@@ -62,7 +62,7 @@ from agent_hub.tasks import requests
 
 Connection = psycopg.Connection[Any]
 MAX_OPEN = 50
-"""The most open assignments the sessions of one task may have made (module docstring)."""
+"""The open ones among the newest `COUNTED` assignments of a task at which a new one is refused (module docstring)."""
 COUNTED = 200
 """The newest assignments of a task among which its open ones are counted."""
 PAGE = 200
