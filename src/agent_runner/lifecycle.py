@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from agent_runner import files, registry, rlimits, service, taskkeys, vm_size
+from agent_runner import files, loopselect, registry, rlimits, service, taskkeys, vm_size
 from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
@@ -194,7 +194,7 @@ def run_daemon(
             interval = sys.getswitchinterval()
             sys.setswitchinterval(SWITCH_INTERVAL_S)  # HOT-52 stage 4: file walks in threads beside the loop
             try:
-                code = asyncio.run(serve())
+                code = asyncio.run(serve(), loop_factory=loopselect.new_loop)
                 closed = True
                 return code
             except Exception as error:
