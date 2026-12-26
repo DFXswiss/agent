@@ -1935,7 +1935,10 @@ for one workgroup.
 There is no default: without a setting no session gets skills.
 Every session of the organization -
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
-GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+GitHub connection, and gets the names and descriptions of the listed skills in its instructions; it reads a skill and
+its other files with the platform tool `read_skill` when its work needs them, so a description says when a skill applies
+(at most 1,024 characters each, all of them together at most 16 Ki characters with their names).
+Only the listed directories are read,
 each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
 platform writes (the sender line, a session or ping notice).
 The session's chat and the org audit
@@ -2748,12 +2751,14 @@ Only an admin of the organization moves it (for a user who is none, `move-kas` i
 it, the row's and `own_kas`'s, follows one rule: for an admin `move-kas --org <org>`, for a user who is none an admin's
 `set-kas` and then `credentials delete --kind kas`, in either case after `credentials rotate --force` when a replaced
 agent of your user wrote it.
-With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
-organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
+With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else the team organization
+the rule below takes); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
 Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
-Without `--org` the commands take your user's only team organization (whatever its role there), among several the
-only one your user is an admin of, never the private organization; `kas_org_missing` - no team organization,
-`kas_org_ambiguous` - several and an admin of several of them or of none: name the organization with `--org`.
+Without `--org` the commands take only a team organization your user joined itself: the only one (whatever its role
+there), among several the only one your user is an admin of, never the private organization; `kas_org_missing` - no team
+organization, `kas_org_unconfirmed` - an admin added your user to each of them, or an agent replaced since joined it: ask
+the person which organization the login belongs to, `kas_org_ambiguous` - several and an admin of several of them or of
+none: name the organization with `--org`.
 The other answers of the KAS login:
 `org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
 login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
@@ -2975,8 +2980,11 @@ operation `task.mode` with the quote of your user's instruction).
 The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
 person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
 your user's own computer, and the hub decides them.
+Making somebody an admin of an organization (`org invite`, `org admit` or `member role` with `--role admin`) needs your
+user's confirmation as well, but only here, not on your user's own computer: one admin per request (ADR-1528
+section 3).
 While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
-`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+`confirmation_required` for a step of the person, and you for a new admin too: tell your user to confirm it in the web (Settings, "Confirmations", with the
 passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
 Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
 code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and

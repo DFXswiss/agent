@@ -54,6 +54,7 @@ from typing import Any
 
 from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
+from agent_runner.contexts import store as context_store
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
@@ -1184,6 +1185,19 @@ def disk_measured_of(
     return disk_measured_now
 
 
+def checkpointed_of(db: Any) -> Callable[[Sequence[str], datetime | None], Awaitable[bool]]:
+    """`Deps.checkpointed`: nothing holds the newest checkpoint of any of the sessions (`checkpoint_holds` of
+    `contexts.store`), and with `since` each was taken after it (`saved_since`)."""
+
+    async def checkpointed(session_ids: Sequence[str], since: datetime | None) -> bool:
+        async with db.connection() as conn:
+            holds = await context_store.checkpoint_holds(conn, list(session_ids))
+            saved = since is None or await context_store.saved_since(conn, list(session_ids), since)
+        return saved and all(reason is None for reason in holds.values())
+
+    return checkpointed
+
+
 ALLOCATED_TTL_S = 30.0
 """How old an answer of a slot's wrapper may be before `SlotAllocations.refresh` asks again. A running disk only grows,
 so an older answer deducts less and counts more growth - the safe side; a disk that gave blocks back (a trim in the
@@ -1506,6 +1520,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         spawn=spawn,
         audit=audit,
         port_free=manager_port_free,
+        checkpointed=checkpointed_of(db),
     )
     return install(context, WorkVms(deps))
 

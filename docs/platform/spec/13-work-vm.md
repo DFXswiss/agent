@@ -864,6 +864,10 @@ refused address-independently; private ranges are in the table.
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
   with `# retired slot account` and one `block return out quick user U` per such account.
+  An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
+  With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
+  With `--check-running`, for a runner that is not restarted, it refuses such a change whether a VM runs or not (`workvm_slots_changed`).
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings, it refuses with `workvm_slots_busy` and `unknown`.
   `check` accepts such
   block-all rules of accounts that are not slots.
   At its start the daemon reads these UIDs from
@@ -1026,8 +1030,7 @@ machine-id at first boot (cloud-init new instance-id).
   `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
   without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
-  §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `decisions.idle.workvm_s` or gave its
-  slot to a waiting request; no longer written), `resized` (the VM was smaller than the resource declaration of a
+  §13.2), `session_paused` (the stopped VM of a suspended session that held nothing unsaved, "Paused sessions" below), `resized` (the VM was smaller than the resource declaration of a
   job's script and was replaced by a larger one, §2.1), `placement_ended` (the hub's placement of the VM on this
   device ended, §12.2d).
   Runs still `running` at teardown are recorded with
@@ -1039,6 +1042,26 @@ machine-id at first boot (cloud-init new instance-id).
 - **Paused sessions** (KOR-43, ADR-080 §4): a session the guest reports `suspended` stops the VMs it works in
   (`limactl stop`, state `stopped`, `workvm.state` `stopped` with reason `session_paused`) – its session VM, and the
   task VM when no other session of the task is active – unless a job still runs in it.
+  Its disk is given back before the keep time (#2959): right before every stop of a task or session VM the runner looks
+  for unsaved work in it (`agent_runner.workvm.unsaved`), and the pass `give_back_pass` of the daemon task deletes
+  (reason `session_paused`) a stopped VM that held none, once every session that could still use it is suspended, its
+  session VM - where the workspace lies - is still the one of the last exchange of files, and its newest checkpoint is
+  complete and later than that exchange.
+  Unsaved is every file outside `/workspace` written since the VM got its task volume (also in `/tmp`; not hidden entries
+  nor the trees of the system, its packages and its services), every `.git` below `/workspace` (also in a git-ignored
+  directory), and every file there that `workvm_sync` would bring back and that differs from the workspace: changed or
+  new in the VM, or deleted there.
+  What `workvm_sync` never brings back goes with the VM: git-ignored files, protected names such as `AGENTS.md`, links,
+  special files, names the helper does not take and what lies deeper than 128 directories.
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table of
+  the task, or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the stop, a missing
+  or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
+  file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
+  A VM the hub placed here (§12.2d) is never given back this way: its placement ends it.
+  The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|outside_workspace|changed_files|deleted_files|unreadable`).
+  After the resume the next call gets a new VM with the workspace; installed packages and the output of old jobs are
+  gone with the old one.
+  The VM of an idle session stays, since it may wait for a test run or a review.
   On a platform device the
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
   `credit_exhausted`; while the volume of the slot homes is away, §6.1, only a VM on another device, which it deletes, below).
@@ -1785,7 +1808,9 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
   other tool answers `ok:false` with that notice and the blank page.
   `seq` continues; idle still closes such a
   session after `idle_seconds`.
-- **A person on the screen** (ADR-106 section 4a): from the offer of the screen until the connection ended, the idle pass leaves the browser open and its idle time starts again at the end, every action of the session answers `ok:false` with a sentence that a person has the screen (the record keeps the attempt), and `browser.close` is `failed upstream_error` with that sentence.
+- **A person on the screen** (ADR-106 section 4a): from the offer of the screen until the connection ended, the idle pass leaves the browser open and its idle time starts again at the end.
+  Every action of the session meanwhile answers `ok:false` with a sentence that a person has the screen (the record keeps the attempt), and `browser.close` and a `browser.open` with a `url` are `failed upstream_error` with that sentence.
+  A refused action never goes to the browser VM, so it counts neither as in flight nor as an effect of the task (ADR-631 section 6).
   An action that already runs ends first.
   The end of the session, of its task and of the credit still close the browser session.
 - Log lines `runner.browser opened browser_id= ready_ms= workvm_id=`, `runner.browser restarted browser_id=`,
@@ -1883,6 +1908,7 @@ search is not switched on: open a search page with url, like a person."
   `"••••"` for a password field), url (≤ 8192), title (≤ 1024), tab, ok, error (≤ 2048 or null), notice (≤ 1024 or
   null), at, duration_ms}` – text only, no other field: the entry carries no picture of the page (the hub stores no
   pictures, [ADR-085](../adr/085-browser-as-platform-operation.md) amendment of 2026-12-12).
+  The text of a `browser_type` that did not succeed is `"••••"` as well, because nobody can say then whether the field was a password field.
   The body is sealed under
   the workgroup key: the hub cannot read it, so the runner, which writes it, holds the rule.
   **Readers** (the web

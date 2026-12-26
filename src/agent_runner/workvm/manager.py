@@ -206,6 +206,7 @@ from agent_runner.workvm import (
     resultfiles,
     sshagent,
     sync,
+    unsaved,
     work_cap,
 )
 from agent_runner.workvm import test_rule as tests_rule
@@ -928,6 +929,16 @@ class Deps:
     warm_pool_unreadable: Callable[[], bool] = field(default_factory=lambda: _readable)
     """Whether the device state names `warm_pool` with a value that is no boolean (`vm.pool.warm_pool_unreadable`):
     `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
+    checkpointed: Callable[[Sequence[str], datetime | None], Awaitable[bool]] = field(
+        default_factory=lambda: _not_checkpointed
+    )
+    """The newest checkpoint of each of these sessions is complete (`contexts.store.checkpoint_holds` names no hold)
+    and, with a time, was taken after it (`contexts.store.saved_since`): only then is the VM of a suspended session
+    given back (`WorkVms.give_back_pass`). Default: no."""
+
+
+async def _not_checkpointed(_session_ids: Sequence[str], _since: datetime | None) -> bool:
+    return False
 
 
 def _readable() -> bool:
@@ -1360,6 +1371,12 @@ class WorkVms:
         self.claimed: set[str] = set()
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
         self.volumes = TaskVolumes()  # the task volumes of the VMs (ADR-776 section 4)
+        self.nothing_unsaved: set[str] = set()
+        """The stopped VMs that held nothing their session's workspace lacks when they were stopped (`stop`,
+        `_unsaved`); a resume forgets it. In memory: after a restart of the runner a VM stopped before is kept as long
+        as any stopped one."""
+        self.baselines: dict[str, unsaved.Baseline] = {}
+        """Per VM what the workspaces hold of its `/workspace` (`_mirror`, `_sync`); in memory, as `nothing_unsaved`."""
         self.ci_checks: dict[str, Mapping[str, str]] = {}
         """Per CI VM whose check runs now: the check it carries (`check_id`, `check`, and `sha` when the controller
         named the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
@@ -3394,6 +3411,7 @@ class WorkVms:
         by: str | None = None,
         keep_for: LocalSession | None = None,
         holders: set[str] | None = None,
+        only_saved: bool = False,
     ) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
         its runtime. Shielded: a cancelled caller never leaves a VM half torn down. True when this call deleted it (a
@@ -3404,13 +3422,18 @@ class WorkVms:
         stays as it was. A job still running ends with the VM and keeps why (`lost_jobs`; `by`: the releasing
         session). `keep_for` (a release, `release`): what holds the VM for another session (`_held_by`) is looked at
         under the VM's lock before the VM is marked, and the calls again after; whatever holds it goes into `holders`,
-        the VM stays as it was and the answer is False."""
-        return await asyncio.shield(
-            asyncio.create_task(
-                self._delete(vm, reason=reason, unless_busy=unless_busy, by=by, keep_for=keep_for, holders=holders),
-                name=f"{TEARDOWN}{vm.id}",
-            )
+        the VM stays as it was and the answer is False. With `only_saved` (`give_back_pass`) only a VM that is still
+        stopped with nothing unsaved and without a call goes, looked at under the VM's lock; else False."""
+        work = self._delete(
+            vm,
+            reason=reason,
+            unless_busy=unless_busy,
+            by=by,
+            keep_for=keep_for,
+            holders=holders,
+            only_saved=only_saved,
         )
+        return await asyncio.shield(asyncio.create_task(work, name=f"{TEARDOWN}{vm.id}"))
 
     async def _delete(
         self,
@@ -3421,11 +3444,12 @@ class WorkVms:
         by: str | None = None,
         keep_for: LocalSession | None = None,
         holders: set[str] | None = None,
+        only_saved: bool = False,
     ) -> bool:
         found: set[str] = set() if holders is None else holders
         async with self._lock(vm.id):
             current = await records.get(self.deps.db, vm.id)
-            if current is None or current.state == "deleted":
+            if current is None or current.state == "deleted" or (only_saved and not self._saved(current)):
                 return False
             if keep_for is not None and (held := await self._held_by(current, keep_for)):
                 found.update(held)
@@ -3594,6 +3618,8 @@ class WorkVms:
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
+        self.nothing_unsaved.discard(vm.id)
+        self.baselines.pop(vm.id, None)
         self.ci_checks.pop(vm.id, None)
         self.placed_jobs.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
@@ -3819,8 +3845,9 @@ class WorkVms:
     async def pause(self, session: LocalSession, *, reason: str, when_idle: bool = False) -> list[str]:
         """Stop the VMs a paused session works in (ADR-080 section 4): its own session VM, and the task VM when no
         other session of the task is active - with `when_idle` only a VM in which no job runs. Their slot, RAM and
-        runtime end; they are deleted after `decisions.idle.workvm_keep_stopped_s` stopped unless a call or request of
-        the session starts them again. Returns the stopped IDs."""
+        runtime end; they are deleted once nothing in them is unsaved and the checkpoint is complete
+        (`give_back_pass`), else after `decisions.idle.workvm_keep_stopped_s` stopped, unless a call or request of the
+        session starts them again. Returns the stopped IDs."""
         found: list[WorkVm] = []
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None:
@@ -3903,8 +3930,10 @@ class WorkVms:
         """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
         `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
         `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
-        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. A VM on another device
-        has no stopped state (`placed_source`): it is deleted with the reason of the stop."""
+        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. Before the stop, once no
+        call can begin in it, a task or session VM is looked through for unsaved work (`_unsaved`): only one without
+        any is given back while its session is suspended (`give_back_pass`). A VM on another device has no stopped
+        state (`placed_source`): it is deleted with the reason of the stop."""
         if vm.remote_placement is not None:
             return await self._stop_placed(vm, reason=reason, unless_busy=unless_busy or reason == "idle")
         async with self._lock(vm.id):
@@ -3922,6 +3951,7 @@ class WorkVms:
                 return False
             await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
             await self.wait_captures(vm.id)
+            kept_for = "owned" if current.scope in OWNED_SCOPES | {PLACED_SCOPE} else await self._unsaved(current)
             try:
                 await blocking(self.deps.lima_for(vm.slot).stop, vm.lima_name)
             except LimaError as error:
@@ -3931,9 +3961,11 @@ class WorkVms:
                 return False
             stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=self.deps.now())
             assert stopped is not None
+            if kept_for is None:
+                self.nothing_unsaved.add(vm.id)
             await self._emit_state(stopped, "stopped", reason=reason)
         self._wake()
-        self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason}")
+        self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}")
         return True
 
     async def _stop_placed(self, vm: WorkVm, *, reason: str, unless_busy: bool) -> bool:
@@ -3945,6 +3977,64 @@ class WorkVms:
             return await self.delete(vm, reason=reason, unless_busy=unless_busy)
         except InUse:
             return False
+
+    async def _unsaved(self, vm: WorkVm) -> str | None:
+        """Why the running VM may hold work its session's workspace lacks (`unsaved`), None when it holds none; called
+        under the VM's lock while no call can begin in it. Whatever cannot be read counts as unsaved, and no failure
+        here holds up the stop, nor do the looks for longer than `unsaved.LOOK_SECONDS`: a VM that does not answer or
+        whose task volume is not open is not asked."""
+        if self.calls[vm.id]:  # begun before the stop: it may still write
+            return unsaved.IN_USE
+        if vm.id in self.silent or vm.id not in self.volumes.opened:
+            return unsaved.UNREADABLE
+        try:
+            async with asyncio.timeout(unsaved.LOOK_SECONDS):
+                cause = await self._look_through(vm)
+        except Exception as error:
+            self.deps.log(f"runner.workvm unsaved_unreadable workvm_id={vm.id} {describe(error)}")
+            return unsaved.UNREADABLE
+        return unsaved.IN_USE if self.calls[vm.id] else cause
+
+    async def _look_through(self, vm: WorkVm) -> str | None:
+        """The looks of `_unsaved`, in the order of `unsaved`: once nothing runs any more, nothing is written after
+        them."""
+        shell = self.deps.shell_for(vm)
+        first = await shell(unsaved.first_argv(), stdin=None, timeout=unsaved.FIND_TIMEOUT, limit=4096)
+        if first.returncode != 0:
+            return unsaved.UNREADABLE
+        if (cause := unsaved.cause_of(first.stdout)) is not None:
+            return cause
+        outside = await shell(unsaved.outside_argv(), stdin=None, timeout=unsaved.FIND_TIMEOUT, limit=4096)
+        if outside.returncode != 0:
+            return unsaved.UNREADABLE
+        if outside.stdout:
+            return unsaved.OUTSIDE
+        async with bulkio.scratch_dir(self.deps.scratch, _task_of(vm.task_id)) as scratch:
+            packed = Path(scratch) / "vm.tar"
+            result = await shell(
+                ["sudo", "-n", jobs.HELPER, "pack", "."],
+                stdin=None,
+                timeout=unsaved.PACK_TIMEOUT,
+                limit=SYNC_LIMIT,
+                out=packed,
+            )
+            if result.returncode != 0 or result.truncated:
+                return unsaved.UNREADABLE
+            pack = await bulkio.run(sync.read_pack, packed)
+        saved: dict[str, str] = {}
+        if (baseline := self.baselines.get(vm.id)) is not None:
+            mirrored = await records.mirror(self.deps.db, vm.id, baseline.pushed_by, ".")
+            saved = {**(mirrored or {}), **baseline.brought}
+        return unsaved.in_workspace(pack, saved)
+
+    def _saved(self, vm: WorkVm) -> bool:
+        """The VM is stopped with nothing unsaved (`nothing_unsaved`), and no call or start of it is in flight."""
+        return (
+            vm.state == "stopped"
+            and vm.id in self.nothing_unsaved
+            and not self.calls[vm.id]
+            and not self._start_in_flight(vm)
+        )
 
     async def _resume(self, vm: WorkVm, session_id: str | None = None, *, wait: bool = True) -> WorkVm | None:
         """Start a stopped VM again with its disk (what the session installed is still there) through the queue: in
@@ -3963,6 +4053,7 @@ class WorkVms:
         is a start in flight of the VM (`_resuming`, `_held_by`) until it returns - also after it left the queue -,
         and a call counts itself in `calls` right after, without a wait between (`_call`)."""
         self.volumes.opened.discard(vm.id)  # a start leaves the task volume closed (`volume_ready`)
+        self.nothing_unsaved.discard(vm.id)  # whatever is written from now on is looked for at the next stop
         with self._resuming(vm.id):
             await self._volume_back(wait=wait)
             return await self._resume_queued(vm, session_id)
@@ -4267,6 +4358,33 @@ class WorkVms:
                 return
             running = again
         if not running and await self.stop(vm, reason="idle"):
+            changed.append(vm.id)
+
+    async def give_back_pass(self) -> list[str]:
+        """Delete the stopped VMs only suspended sessions could use (`session_paused`), so their disk is free before
+        `decisions.idle.workvm_keep_stopped_s` passed: a VM that held nothing unsaved when it was stopped (`_unsaved`),
+        while the session VMs whose workspaces hold its files are still there (after the loss of one, `vm_lost` of
+        `sessions.service`, the work VM may hold the only copy), once the newest checkpoint of the sessions that work
+        in it is complete and later than the last exchange of files (`Deps.checkpointed`). The next call after the
+        resume gets a new VM with the workspace. The VM of a session that is not suspended stays - an idle one may wait
+        for a test run or a review -, and so does a subagent's, which has no checkpoint of its own. Returns the deleted
+        IDs; nothing while the volume of the slot homes is away (`volume_away`)."""
+        if await self.volume_away():
+            return []
+        changed: list[str] = []
+        for vm in await records.live(self.deps.db, "stopped"):
+            if self._saved(vm):
+                await self._step("give_back_pass", f"workvm_id={vm.id}", self._give_disk_back(vm, changed))
+        return changed
+
+    async def _give_disk_back(self, vm: WorkVm, changed: list[str]) -> None:
+        users = await records.suspended_users(self.deps.db, vm.task_id, session_id=vm.session_id)
+        baseline = self.baselines.get(vm.id)
+        if not users or (baseline is not None and not baseline.held_by(users)):
+            return
+        if not await self.deps.checkpointed(list(users), None if baseline is None else baseline.at):
+            return
+        if await self.delete(vm, reason="session_paused", only_saved=True):
             changed.append(vm.id)
 
     async def _running_again(self, vm: WorkVm) -> list[dict[str, Any]] | None:
@@ -6099,6 +6217,11 @@ class WorkVms:
             if applied.returncode != 0:
                 raise WorkVmError("workvm_sync_failed")
         await records.set_mirror(self.deps.db, vm.id, session.id, root, manifest=plan.manifest, at=self.deps.now())
+        if root == ".":
+            holders = {session.id: session.vm_id}
+            self.baselines[vm.id] = unsaved.Baseline(session.id, self.deps.now(), holders)
+        else:  # a part of the workspace: what the whole one holds is known again with its next mirror
+            self.baselines.pop(vm.id, None)
         return {"files": files, "bytes": size, "deleted": len(plan.deleted)}
 
     async def _sync(self, env: Any, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -6110,6 +6233,7 @@ class WorkVms:
         if path is None:
             raise CallFailed("params_invalid", "from_vm needs path: a directory of the workspace.")
         root = str(path)
+        baseline = self.baselines.get(vm.id)  # before the pack: a mirror meanwhile begins a new one
         async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
             packed, workspace, merged = (Path(scratch) / name for name in ("vm.tar", "ws.tar", "merged.tar"))
             shell = self.deps.shell_for(vm)
@@ -6129,6 +6253,9 @@ class WorkVms:
             prefixed = None if mirrored is None else _below(mirrored, root)
             outcome = await bulkio.run(sync.merge_from_vm, workspace, packed, prefixed, merged)
             await _import(env, session, root, merged)
+            if baseline is not None:
+                held = unsaved.values(await bulkio.run(sync.read_pack, packed), root)
+                baseline.bring(session.id, session.vm_id, held, self.deps.now())
         return {
             "direction": direction,
             "path": root,

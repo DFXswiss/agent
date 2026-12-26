@@ -535,6 +535,33 @@ async def working_sessions(db: Any, task_id: str, *, session_id: str | None = No
     return int(rows[0]["n"])
 
 
+async def suspended_users(db: Any, task_id: str, *, session_id: str | None = None) -> dict[str, str | None]:
+    """The suspended main sessions that work in the VM - `session_id` for its own session VM, else those of the task -
+    when every session that may use it and has not ended is suspended, each with the session VM its workspace lies on
+    (None: deleted); empty when one is not suspended, or none is left. A subagent is never named: it has no checkpoint
+    of its own, so nothing saves its VM."""
+    rows = await _rows(
+        db,
+        "SELECT s.id::text AS id, s.state, s.parent_id IS NULL AS main, v.id AS vm_id FROM runner.session s"
+        " LEFT JOIN runner.vm v ON v.id = s.vm_id AND v.state <> 'deleted' WHERE s.task_id = %s"
+        " AND s.state NOT IN ('stopped', 'failed') AND (%s::uuid IS NULL OR s.id = %s::uuid) ORDER BY s.id",
+        (task_id, session_id, session_id),
+    )
+    if any(row["state"] != "suspended" for row in rows):
+        return {}
+    return {str(row["id"]): row["vm_id"] for row in rows if row["main"]}
+
+
+async def ended_sessions(db: Any, session_ids: Sequence[str]) -> list[str]:
+    """Those of `session_ids` this device holds in a final state (`stopped`, `failed`)."""
+    rows = await _rows(
+        db,
+        "SELECT id::text AS id FROM runner.session WHERE id = ANY(%s::uuid[]) AND state IN ('stopped', 'failed')",
+        (list(session_ids),),
+    )
+    return [str(row["id"]) for row in rows]
+
+
 async def live_main_sessions(db: Any, task_id: str, *, except_id: str) -> int:
     """Main sessions (no parent) of the task on this device, other than `except_id`, that are not final: only they can
     work in the task VM (a subagent works in its own session VM)."""
