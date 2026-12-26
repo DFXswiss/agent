@@ -68,6 +68,7 @@ from agent_cli.account_login import Mailbox
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
+from agent_runner.httpshare import AsyncClient
 from agent_runner.login import automation, container, program_login
 from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
 from agent_runner.login.full_login import FullLogin
@@ -591,7 +592,7 @@ async def _probe(flow: Flow, kind: str) -> bool:
         _line(flow, f"credential_unavailable reason={unavailable.reason}")
         raise Failed("credential_missing") from None
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False) as client:
+        async with AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False) as client:
             answer = await client.post(
                 f"{config.model_upstream_anthropic}/v1/messages/count_tokens", headers=headers, json=payload
             )
