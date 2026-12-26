@@ -543,7 +543,7 @@ GET /v1/device/tasks/{task},8.6,2026-12-25T07:39:00.674Z,
 
 GET /v1/device/tasks/{task}/ci,4.3,2026-12-25T07:39:05.644Z,
 
-PUT /v1/device/tasks/{task}/modes/{mode},3.5,2026-12-26T09:29:16.344Z,
+PUT /v1/device/tasks/{task}/modes/{mode},8.4,2026-12-26T22:17:44.507Z,
 
 PUT /v1/device/tasks/{task}/modes/{mode}/driver,2.7,2026-12-26T10:55:59.026Z,
 
@@ -955,7 +955,7 @@ GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,3.0,2026-12-26T10:19:07.319Z,
 
-GET /v1/orgs/{org}/release-reviews,0,0,
+GET /v1/orgs/{org}/release-reviews,4.0,2026-12-26T22:16:19.038Z,
 
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 
@@ -1173,7 +1173,7 @@ GET /v1/sessions/{session}/orchestrator,2.9,2026-12-26T10:55:24.326Z,
 
 POST /v1/sessions/{session}/orchestrator,4.8,2026-12-26T11:05:25.566Z,
 
-GET /v1/sessions/{session}/terminal/{request},11.8,2026-12-26T10:20:09.135Z,
+GET /v1/sessions/{session}/terminal/{request},8.2,2026-12-26T22:18:03.243Z,
 
 GET /v1/stream,5.7,2026-12-26T11:10:32.194Z,
 
@@ -1189,7 +1189,7 @@ GET /v1/subscriptions/{id}/limits,2.2,2026-12-26T11:03:00.889Z,
 
 GET /v1/support/releases,2.4,2026-12-26T09:30:15.964Z,
 
-POST /v1/tasks,50.3,2026-12-26T14:06:05.561Z,
+POST /v1/tasks,33.1,2026-12-26T22:17:07.839Z,
 
 POST /v1/tasks/rank,5.8,2026-12-26T09:30:30.663Z,
 
@@ -1235,7 +1235,7 @@ POST /v1/tasks/{task}/model-consent,7.0,2026-12-26T10:21:00.747Z,
 
 DELETE /v1/tasks/{task}/modes/{mode},73.9,2026-12-26T14:01:31.829Z,
 
-PUT /v1/tasks/{task}/modes/{mode},6.2,2026-12-26T11:12:09.893Z,
+PUT /v1/tasks/{task}/modes/{mode},7.8,2026-12-26T22:17:35.168Z,
 
 GET /v1/tasks/{task}/monitor,4.2,2026-12-26T11:11:10.623Z,
 
