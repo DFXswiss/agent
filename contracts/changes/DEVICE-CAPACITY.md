@@ -62,7 +62,8 @@ Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of
 - Before, such a host made every step null: it sends samples but reports no cores.
 - Nothing stored changes: `hub.device_capacity_step`, `hub.metric_rollup` and `hub.metric_rollup_2h` hold one row per device and step or bucket, and the total is computed per request, so the past steps show the figure of the runner devices with the hub's release.
 - New required field `total_missing`, null when every step with an available device has a total.
-  Else an object: `steps`, the number of steps that have an available device but no total; `all`, true when no step of the window has a total; `devices`, at most 10 devices without a figure in those steps (most steps first, then in the order of `devices`), each with `device_id`, `name_hint` (absent while none is known), `reason` and `steps`; and `devices_total`, the number of such devices before the cut.
+  Else an object: `steps`, the number of steps that have an available device but no total; `all`, true when no step of the window has a total; `devices` and `devices_total`.
+  `devices` lists at most 10 devices without a figure in those steps (most steps first, then in the order of `devices`), each with `device_id`, `name_hint` (absent while none is known), `reason` and `steps`; `devices_total` is the number of such devices before the cut.
   `reason` is `no_cores` when the device's reported capacity names no positive number of cores, and `no_measurement` when it has cores but its samples of the step gave no CPU or memory share.
 - A step in which an available device has no figure stays null, as before.
 - `agent-platform monitoring --capacity` prints the field as it came and reads a missing one as null, so the hub and the clients may be updated in any order.

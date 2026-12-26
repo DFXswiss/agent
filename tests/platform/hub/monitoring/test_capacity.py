@@ -163,7 +163,7 @@ def test_a_device_without_cpus_has_no_figure(watch: Watch) -> None:
     assert body["total_missing"] == {
         "steps": 1,
         "all": True,
-        "devices": [{"device_id": watch.own.id, "reason": "no_cores", "steps": 1}],
+        "devices": [{"device_id": watch.own.id, **hinted(body, watch.own.id), "reason": "no_cores", "steps": 1}],
         "devices_total": 1,
     }
 
@@ -572,6 +572,15 @@ def central(watch: Watch, host: Any, by: str) -> None:
 
 RUNNER_CPUS = (8, 4, 16, 2)
 """The cores of the runner devices of the central-host scenes, in the order `org_devices` gives them."""
+HISTORY_CPUS = (8, 12, 16, 24)
+"""The cores of the runner devices of the scene with a history (`fill_history`), above its highest CPU average."""
+
+
+def hinted(body: dict[str, Any], device_id: str) -> dict[str, str]:
+    """The `name_hint` of a device of the answer's device list, as `total_missing` names it (absent while none is
+    known; the scene's devices of `World.device` reported one)."""
+    listed = next(device for device in body["devices"] if device["device_id"] == device_id)
+    return {"name_hint": listed["name_hint"]} if "name_hint" in listed else {}
 
 
 def expected_total(counts: tuple[int, ...]) -> float:
@@ -617,7 +626,7 @@ def test_the_central_host_is_no_device_of_the_chart_raw(
     assert before["total_missing"] == {
         "steps": 3,
         "all": True,
-        "devices": [{"device_id": host.id, "reason": "no_cores", "steps": 3}],
+        "devices": [{"device_id": host.id, **hinted(before, host.id), "reason": "no_cores", "steps": 3}],
         "devices_total": 1,
     }
     central(watch, host, by)
@@ -671,7 +680,9 @@ def test_past_rolled_up_steps_with_stored_rows_of_the_central_host_show_the_runn
     of the host, and once it is known as the central host every rolled-up range reads the runner devices alone - the
     total is computed per request."""
     devices = org_devices(watch, migrated_db, runners)
-    for device, count in zip(devices, RUNNER_CPUS, strict=False):
+    # the history's CPU averages reach 7.3 cores (`fill_history`): each runner device has more, so a rolled-up step of
+    # it has a figure; with fewer cores its share would be null for using more than it has
+    for device, count in zip(devices, HISTORY_CPUS, strict=False):
         cpus(watch, device, count)
     host = host_member(watch, migrated_db)
     rolled_to(watch, watch.now())
@@ -770,9 +781,7 @@ def test_total_missing_names_at_most_ten_devices(
         # even: no cores; odd: cores, but no CPU measured; device `order` is available in the first `order + 1` steps
         cpus(watch, device, None if order % 2 == 0 else 4)
         for index in range(order + 1):
-            device_sample(
-                watch, device, found.start + timedelta(seconds=300 * index), None if order % 2 else 1.0, 1000
-            )
+            device_sample(watch, device, found.start + timedelta(seconds=300 * index), None if order % 2 else 1.0, 1000)
     body = both_paths(watch, monkeypatch, "1h")
     assert body["device_points"] is False
     missing = body["total_missing"]
@@ -983,7 +992,7 @@ def fill_history(watch: Watch, entities: list[tuple[str, str]], days: int) -> No
     no round numbers, sample counts from 1 to 25 (above 20 the bucket covers only 300 s) and some gaps.
 
     The test's own seed runs in the test's call between steps of the hub, so it cannot move into a fixture: it writes
-    one week of buckets per statement (`FILL_BUCKETS`), each far below the statement budget, where one statement of
+    one day of buckets per statement (`FILL_BUCKETS`), each far below the statement budget, where one statement of
     91 days took over 100 ms (`tests/platform/hub/statement_budget.py`). The rows are the same."""
     now = watch.now()
     total = days * 288
@@ -1011,8 +1020,9 @@ def fill_history(watch: Watch, entities: list[tuple[str, str]], days: int) -> No
                 )
 
 
-FILL_BUCKETS = 7 * 288
-"""The 5-minute buckets `fill_history` writes per statement: one week."""
+FILL_BUCKETS = 288
+"""The 5-minute buckets `fill_history` writes per statement: one day (a statement of one week took 139.7 ms once in a
+test VM, in the seed of 51 devices of `test_capacity_timing.py`)."""
 
 
 def rolled_to(watch: Watch, moment: datetime) -> None:

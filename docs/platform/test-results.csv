@@ -103,7 +103,7 @@ hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
 hub/deploy and release,2026-12-26T21:25:39Z,659.564,2,fail,2027-01-24T00:00:00Z
 
-hub/devices,2026-12-26T17:12:56Z,418.435,2,fail,2027-01-10T00:00:00Z
+hub/devices,2026-12-26T22:09:50Z,325.829,2,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
@@ -153,7 +153,7 @@ hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 
 hub/monitoring,2026-12-26T18:03:06Z,267.214,4,pass,
 
-hub/monitoring: capacity and delivery,2026-12-26T16:34:49Z,407.550,2,fail,2027-01-24T00:00:00Z
+hub/monitoring: capacity and delivery,2026-12-26T21:58:17Z,325.193,2,fail,2027-01-24T00:00:00Z
 
 hub/monitoring: fleet and devices,2026-12-26T17:51:30Z,287.968,4,fail,2027-01-09T00:00:00Z
 
@@ -177,7 +177,7 @@ hub/outbox,2026-12-26T18:13:52Z,347.415,4,pass,
 
 hub/placement,2026-12-26T18:06:51Z,67.711,4,fail,2027-01-10T00:00:00Z
 
-hub/platform,2026-12-26T17:56:06Z,83.640,4,fail,2027-01-09T00:00:00Z
+hub/platform,2026-12-26T22:16:57Z,113.237,2,fail,2027-01-09T00:00:00Z
 
 hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
@@ -381,7 +381,7 @@ runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
-tool/attention and boards,2026-12-26T12:04:22Z,70.989,4,pass,
+tool/attention and boards,2026-12-26T22:04:36Z,101.108,2,pass,
 
 tool/basics,2026-12-26T17:27:41Z,42.692,2,pass,
 

@@ -14,6 +14,7 @@ from agent_hub.errors import HubError
 from agent_hub.monitoring.capacity import (
     MISSING_MAX,
     RANGES,
+    Counted,
     Measured,
     Member,
     Window,
@@ -151,7 +152,7 @@ def test_total_missing_is_null_while_every_step_with_a_device_has_a_total() -> N
 )
 def test_total_missing_names_the_reason_of_each_device(cpus: int | None, reason: str) -> None:
     devices = [_member(0, 4, "Mac mini M6"), _member(1, cpus)]
-    steps = [([(4, 0.5), (cpus, None)], [1]), ([(4, 0.5)], [])]
+    steps: list[Counted] = [([(4, 0.5), (cpus, None)], [1]), ([(4, 0.5)], [])]
     assert total_missing(devices, steps, [None, 50.0]) == {
         "steps": 1,
         "all": False,
@@ -163,7 +164,9 @@ def test_total_missing_names_the_reason_of_each_device(cpus: int | None, reason:
 def test_total_missing_orders_by_steps_then_by_the_device_list_and_cuts() -> None:
     devices = [_member(index, None if index % 2 else 4, "M6" if index == 0 else None) for index in range(13)]
     # device `index` has no figure in the first `index % 4 + 1` of four steps; none of them has a total
-    steps = [([(None, None)] * 13, [index for index in range(13) if index % 4 + 1 > step]) for step in range(4)]
+    steps: list[Counted] = [
+        ([(None, None)] * 13, [index for index in range(13) if index % 4 + 1 > step]) for step in range(4)
+    ]
     found = total_missing(devices, steps, [None] * 4)
     assert found is not None
     assert (found["steps"], found["all"], found["devices_total"]) == (4, True, 13)
