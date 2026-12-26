@@ -18,6 +18,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.orchestration import events, jobs, passes, store
 from agent_hub.orchestration.holder import HOSTED, Holder
 from agent_hub.orchestration.passes import Facts, Row
+from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orchestration.hosted_support import PASSES, Hosted
 from tests.platform.hub.orchestration.support import Crew, refusal
 
@@ -143,6 +144,27 @@ def test_an_event_of_a_watched_task_wakes_at_once(hosted: Hosted, state: str, ki
     assert f"- task {task}: {kind}" in found["text"]
     assert hosted.row().last_cause == "event"
     assert hosted.sweep(1) == 0  # an event wakes once
+
+
+def test_an_open_question_of_a_watched_task_wakes_at_once(hosted: Hosted) -> None:
+    """From the question as the session's device registers and finishes it, over the end of the turn, to the wake."""
+    outbox = hosted.crew.checkpoints.outbox
+    ops = Ops(outbox, outbox.fleet)
+    task, session = ops.session()
+    hosted.refresh(task)
+    assert hosted.crew.main.watch("add", task)[0] == 200
+    hosted.sweep()
+    hosted.passed()
+    assert hosted.sweep(1) == 0
+    question, answer = ops.decide(session, "human.question")
+    assert answer == {"state": "accepted"}
+    ops.finish(question)
+    [(_seq, status, error)] = outbox.statuses(outbox.transition(outbox.position() + 1, session, "idle"))
+    assert (status, error) == ("ok", None)
+    assert hosted.seen()["events"] == 1
+    assert hosted.sweep() == 1
+    assert f"- task {task}: question" in hosted.passed()["text"]
+    assert hosted.row().last_cause == "event"
 
 
 def test_several_events_close_together_become_one_wake(hosted: Hosted) -> None:
