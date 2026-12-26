@@ -470,6 +470,7 @@ def test_a_list_that_is_not_current_hides_no_item_of_the_gate(desk: Desk, seed: 
     one = repo(seed)
     release(seed, one)
     held(seed, one, branch="staging", seen_sha=SHA_B)
+    held(seed, one, lists.TIMES, "staging")
     entry(seed, one, "red", branch="staging", result="fail")
     check(seed, one, owner.GATE, None)
     check(seed, one, f"{owner.GATE} / heavy test runs", None)
