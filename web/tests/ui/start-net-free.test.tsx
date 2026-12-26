@@ -947,7 +947,8 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
       await waitFor(() => expect(section.querySelector('[data-part="now"]')).toBeNull());
       const [course, hours] = drawings();
       // 24 hours in 288 steps of 5 minutes: the axis ends with the last step, so the newest two points of the course
-      // stand two steps and one step before the right edge, the bar of the newest hour ends at that edge
+      // stand two steps and one step before the right edge; the newest full hour ends at the time of the newest point,
+      // so its bar ends at the same place
       const xs = [
         ...course!
           .querySelector('path')!
@@ -955,7 +956,8 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
           .matchAll(/[ML]([\d.]+) /g),
       ].map(([, x]) => x);
       expect(xs).toEqual([(1200 * 286) / 288, (1200 * 287) / 288].map((x) => x.toFixed(1)));
-      expect(hours!.querySelector('[data-part="bars"]')!.getAttribute('d')).toMatch(/ H1200\.0 V320 Z$/);
+      const bars = hours!.querySelector('[data-part="bars"]')!.getAttribute('d')!;
+      expect(/ H([\d.]+) V320 Z$/.exec(bars)?.[1]).toBe(xs.at(-1));
     },
   );
 
