@@ -285,9 +285,9 @@ once every device that holds an organization's credential key announces `model.p
 (`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. Wherever it
 is on, an organization can reach 422 records. At that volume its key is rotated in parts, the hub checks the signatures
 before its first request, and the list checks none in its request (`agent_hub.subscriptions.checks`): ADR-1882, "Built:
-a limit per program" points 5 to 7. It is on in staging and production since #2800, before point 7, whose condition the
-owner lifted for that activation (the same section). Where it was never on, an organization holds at most 222 records,
-so that volume cannot occur. No route is behind it."""
+a limit per program" points 5 to 7. The owner lifted the condition of point 7 for the activation of #2800 (the same
+section); `features.json` holds the current values. Where it was never on, an organization holds at most 222 records, so
+that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
 column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
@@ -616,10 +616,10 @@ true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
 HUB_SELF_MERGE = "hub_self_merge"
-"""The hub merges every finished pull request by itself (KONZEPT E-60, supplement of 2026-12-24;
-docs/pull-request-lifecycle.md, "The hub merges by itself"; `agent_hub.automerge.selfmerge`): on, a pull request into an
-allowed base needs no class of ADR-1276 any more - the class stays recorded information -, and the hub takes a finished
-draft no session works on out of draft by itself. Every other condition holds as before, and nothing here merges into
+"""The hub merges every finished pull request of an admin by itself (KONZEPT E-60, supplements of 2026-12-24 and
+2026-12-26; docs/pull-request-lifecycle.md, "The hub merges by itself"; `agent_hub.automerge.selfmerge`): on, a pull
+request into an allowed base needs no class of ADR-1276 any more - the class stays recorded information -, and the hub
+takes a finished draft out of draft by itself. Every other condition holds as before, and nothing here merges into
 `staging` or `main`. It acts only where the hub hands merges to its executor (`agent_hub.merging.policy.hands_over`).
 Off, every decision is as before. No route is behind it."""
 CENTRAL_IMAGES = "central_images"
@@ -635,8 +635,8 @@ and writes nothing and the occupancy runs no statement of it; every device build
 stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
 went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
-marked `timing` and run only in the job `timing` of the heavy suite platform-runner, on a manual start or in an
-ordered run of all heavy suites, and their figures of a test VM with 1 core are no measurement at the hub."""
+marked `timing` and run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`), whose last
+results docs/platform/test-results.csv holds; figures of some of them stand in docs/platform/hub-call-inventory."""
 HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,

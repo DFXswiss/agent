@@ -45,6 +45,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _pull,
     _review,
     _session,
+    _set,
     _state,
     _sweep,
     comments_decide,
@@ -74,9 +75,15 @@ def test_the_condition_on_the_source_is_written_once() -> None:
         assert "p.review2_head_sha = p.head_sha" in held
         assert "v.result = p.review2_result" in held
         assert review_source.row(records) in held
-        stale = review_source.stale(records)
-        assert review_source.held(1, records) in stale
-        assert held in stale
+        columns = review_source.held_columns(records)
+        for run in (1, 2):
+            counted = f"v.run = {run} AND v.result = p.review{run}_result AND {review_source.row(records)}"
+            assert counted in review_source.held(run, records)
+            assert f"coalesce(bool_or({counted}), false) AS held{run}" in columns
+    stale = review_source.stale("h")
+    for run in (1, 2):
+        at_head = f"p.review{run}_head_sha = p.head_sha"
+        assert f"{at_head} AND NOT ({at_head} AND h.held{run})" in stale
     # the pages: the switch is the statement's parameter, each run tested once per row by the join
     assert "%(records)s" in review_source.counted()
     assert "coalesce(r.coordinated, false)" in review_source.counted()
@@ -224,6 +231,38 @@ def test_a_pull_request_with_clean_review_records_after_the_way_back_reads_as_no
     state = _first_job(ops, task, session)
     order = cast(machine.Order, state.order)
     assert (state.step, order.kind, order.head, order.records) == ("review_1", "review_1", HEAD, False)
+
+
+STALE_CASES: list[tuple[dict[str, Any], bool | None, bool | None]] = [
+    ({}, False, True),
+    ({"head_sha": None}, None, None),
+    ({"head_sha": "0" * 40}, False, False),
+    ({"result": None}, False, False),
+]
+"""The columns both runs differ in from `REVIEWED`, and `stale` with the records counted and with the comments."""
+
+
+def test_a_run_rests_on_the_other_source_as_the_test_per_run_says(ops: Ops) -> None:
+    """`stale` over the aggregate of the head's rows (`held_columns`) answers what the test of each run (`held`)
+    answers, for a head whose rows are review records: a held run, one of the other source, a result of another head,
+    no result, and a result without a head, which stays unknown although a counted row of the head has the result."""
+    _task, _session_id, repo = _head(ops, records=True)
+    counted = cast(Any, SimpleNamespace(id=UUID(repo)))
+    for columns, *expected in STALE_CASES:
+        _set(ops, repo, **REVIEWED)
+        _set(ops, repo, **{f"review{run}_{name}": value for run in (1, 2) for name, value in columns.items()})
+        for records, answer in zip((True, False), expected, strict=True):
+            per_run = " OR ".join(
+                f"(p.review{run}_result IS NOT NULL AND p.review{run}_head_sha = p.head_sha"
+                f" AND NOT {review_source.held(run, records)})"
+                for run in (1, 2)
+            )
+            with ops.hub.pool.connection() as connection:
+                stored = pulls_store.stored_pulls(connection, counted, records=records)[NUMBER]
+                row = connection.execute(
+                    f"SELECT {per_run} FROM hub.core_pull p WHERE p.repo_id = %s", [repo]
+                ).fetchone()
+            assert (columns, records, stored.stale_source, cast(Any, row)[0]) == (columns, records, answer, answer)
 
 
 def test_the_mirror_compares_the_comment_rows_alone(ops: Ops) -> None:

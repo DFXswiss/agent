@@ -716,6 +716,13 @@
       ]
     },
     {
+      "name": "hub/measuring runs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/measuring/"
+      ]
+    },
+    {
       "name": "hub/merging",
       "kind": "platform",
       "paths": [
@@ -2700,6 +2707,7 @@
     ],
     "src/agent_guest/codex_runtime.py": [
       "tests/platform/guest/test_codex_runtime.py",
+      "tests/platform/guest/mcp_tools/test_read_skill.py",
       "tests/platform/guest/relay/test_credential_guard.py",
       "tests/platform/guest/sessions/test_codex_contexts.py",
       "tests/platform/atk/test_program_acceptance.py"
@@ -2853,6 +2861,9 @@
     ],
     "src/agent_runner/logstamp.py": [
       "tests/platform/runner/test_logstamp.py"
+    ],
+    "src/agent_runner/loopselect.py": [
+      "tests/platform/runner/test_loopselect.py"
     ],
     "src/agent_runner/procmem.py": [
       "tests/platform/runner/test_procmem.py",

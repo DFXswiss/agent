@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-96 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-100 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -75,6 +75,8 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 
 - **E1 and E2, the reader client:**
   - Job `pulls.read` → `reader.read_pulls` → `Reader._pass` → `reconcile` and `read_pull`.
+  - Job `pulls.ready` (every 5 s and at once by an event, #2939) → `ready.run` → `hubfacts.build_told`, with a client of its own under the same rate guard.
+    It sends the rows of a build of the facts, no new exit and no new request row.
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
   - Job `glance.stages` → `check_stages` → `run_pass` → `_check` → `stages.decide` → `AppSource.ask`.
@@ -147,6 +149,7 @@ One row per distinct call site: one endpoint in one function.
 | H-04 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app` | Timer `dfx_app.verify` and `_fresh` before a token | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Identity binding (App ID and slug) | ≤ `VERIFY_SECONDS` 600 s |
 | H-05 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app/installations/{id}` | Same as H-04 | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Installation, account, permissions, suspension | ≤ 600 s |
 | H-06 | src/agent_hub/dfx_app/provider.py | `_head_checked` | REST | `GET /app/installations/{id}` (head read installation) | Timer `dfx_app.verify`, switch `head_read_installation` | Once per 300 s while the switch is on (note 3) | App JWT of DFX Agent App | Verified head read installation | ≤ 600 s |
+| H-06a | src/agent_hub/dfx_app/provider.py | `verify_further` | REST | `GET /app/installations/{id}` (further installation, ADR-2842), then its H-08 and H-09 | Timer `dfx_app.verify`, once before the first `installed_repositories` | Once per 300 s and further installation | App JWT of DFX Agent App; the installation's own guard | Verified installation and its repositories | ≤ 600 s |
 | H-07 | src/agent_hub/dfx_app/provider.py | `_token` | REST | `POST /app/installations/{id}/access_tokens` with one repository | First use of an operation on a repository and renewal | Once per (role, operation, repository) per about 55 min | App JWT of DFX Agent App; provider guard | Least-privilege token in memory | Until 300 s before expiry |
 | H-08 | src/agent_hub/dfx_app/provider.py | `_installed` | REST | `POST /app/installations/{id}/access_tokens` (metadata) | `installed_repositories` from each scope, and H-06 | Once per 300 s per scope object (note 4) | App JWT of DFX Agent App; provider guard | Token for H-09, used once | Minutes |
 | H-09 | src/agent_hub/dfx_app/provider.py | `_installed` | REST | `GET /installation/repositories?per_page=100&page=` | Same as H-08 | Once per 300 s per scope × pages ≤ 10 | DFX Agent App installation token (metadata), core bucket | Scope of the reader and of the merge writer | 5 min |
@@ -237,6 +240,9 @@ One row per distinct call site: one endpoint in one function.
 | H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
 | H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
 | H-100 | src/agent_hub/pulls/reader.py | `read_lists` | GraphQL | `Lists`: the content of the changed lists of test runs and response times by blob ID (note 17, #2784) | `pulls.read` pass, once H-10 named another blob ID | ≤ 12 per hour per repository with a list (`LISTS_SECONDS` 300) | Reader guard, GraphQL points (note 1) | The rows of `hub.core_list_row` | Minutes |
+| H-101 | src/agent_hub/automerge/rules/migrations.py | `_listing` | REST | `GET …/contents/{parent of a series directory}` at the base, then `GET …/git/trees/{sha}` | Facts build of a pull that changes a migration | 2 per declared series per build | Reader, core bucket, 304 free (note 1) | Fact `migrations`: the file names of the base | Minutes |
+| H-102 | src/agent_hub/automerge/rules/migrations.py | `_required` | REST | `GET …/git/blobs/{sha}` | The same build, for the new files of an ID series | Once per blob SHA, ≤ `MAX_NEW` 500, no ETag | Reader, core bucket, always counted (note 1) | The `-- requires:` lines per blob, kept without other content | Immutable |
+| H-103 | src/agent_hub/automerge/rules/migrations.py | `judge` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
 
 Notes:
 
@@ -256,7 +262,8 @@ Notes:
    Before #2576, at most `PER_PASS` 5 builds ran per pass of 1 s.
    Amended on 2026-12-24 (#2576): a pass builds the changes first, up to `URGENT_PER_PASS` 24, then up to `PER_PASS` 24 of all, `CONCURRENT` 4 builds at once, each taking the next due pull when it starts.
    A pull that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` 480 instead of `REBUILD_S` 300.
-   Amended on 2026-12-26 (#2864): every second build takes a pull with two clean reviews whose build is older than `RENEW_S` 420 before the mere changes of others; the number of builds stays.
+   Amended on 2026-12-26 (#2864 and its follow-up): a pull with two clean reviews, or with a clean Review 1 where Review 2 follows the merge, whose build is older than `RENEW_S` 420 takes turns with the mere changes of others; the number of builds stays.
+   One that cannot be merged as it is and did not change is due only after `REBUILD_UNMERGEABLE_S` 480.
    While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
    The builds read in the lane `read` of the hub's meter, REST only (resource `core`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
@@ -276,7 +283,7 @@ Notes:
     Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
     The switch is the default predicate of `ready_writer.register` (keyword `wanted`); a later caller may pass its own, and the other conditions stay.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
-    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58 and H-60.
+    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58, H-60 and H-102.
     Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
     No answer that carries code - a comparison, a pull request's files, a commit with its files, a git blob (`github_app.carries_code`) - is kept or read with its ETag, so each such read costs budget; the configuration files at a ref stay kept.
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
@@ -444,6 +451,8 @@ A rebuild of a head that did not move sends none of the commit and comparison re
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
 | H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
+| H-101, H-103 | Builds of pulls that change a migration × (2 per series, plus 1 per series with a rename), mostly 304 |
+| H-102 | Once per blob SHA of a new migration |
 
 Notes to the formulas:
 
@@ -632,6 +641,9 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
 | H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
 | H-100 | `c-key` | No delivery carries a blob | Once per blob, its rows kept (#2784) | - |
+| H-101 | `c-event` | `push` to the base branch that names a path of a series directory | Once after such a push; the names are kept | S6 |
+| H-102 | `c-key` | No delivery carries a blob | Once per blob, only its requirements kept | S6 |
+| H-103 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
 
 Notes to the verdicts:
 
@@ -699,16 +711,16 @@ A row that ends gets no new work in any package; its verdict and package above s
 
 | Verdict | Rows |
 |---|---|
-| `a` | 22 |
+| `a` | 23 |
 | `a (conditional)` | 4 |
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
 | `b` | 8 |
-| `c-event` | 6 |
+| `c-event` | 7 |
 | `c-key` | 21 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 7 |
 | `none` | 12 |
-| Total | 94 |
+| Total | 96 |

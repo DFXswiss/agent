@@ -287,18 +287,12 @@ def test_the_settings_sample_their_meter_and_gates() -> None:
     run(body)
 
 
-# -- kept archives ---------------------------------------------------------------------------------------------------
+# -- archives --------------------------------------------------------------------------------------------------------
 
 
-def context_at(root: Path) -> Any:
-    return SimpleNamespace(config=SimpleNamespace(tmp_dir=root / "tmp"))
-
-
-def test_an_archive_is_downloaded_once_per_token_repository_and_commit(
-    start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_an_archive_leaves_only_the_plain_tar_in_the_scratch_directory(start_github: Any, tmp_path: Path) -> None:
+    """Nothing is kept for a later read (KONZEPT E-96): one download per read, and the packed file goes at once."""
     github = start_github(public=None)
-    context = context_at(tmp_path)
     scratch = tmp_path / "tmp" / "op-1"
     scratch.mkdir(parents=True)
 
@@ -306,47 +300,19 @@ def test_an_archive_is_downloaded_once_per_token_repository_and_commit(
         client, _ = make(github)
         async with client:
             sha = (await client.request("GET", f"/repos/{REPO}/commits/main")).data["sha"]
-            first = await archives.plain(context, client, REPO, sha, scratch / "a.tar")
-            again = await archives.plain(context, client, REPO.upper(), sha, scratch / "b.tar")
-            assert (first.cached, again.cached) == (False, True)
-            assert again.stats == first.stats
-            assert first.stats.files == 2
-            assert (scratch / "a.tar").read_bytes() == (scratch / "b.tar").read_bytes()
-            other, _ = make(github, token="double-other-token")
-            async with other:  # another token never gets the kept file
-                assert archives.name_of(other, REPO, sha) != archives.name_of(client, REPO, sha)
-            with monkeypatch.context() as older:  # a kept file of the format before HOT-62 is never taken
-                older.setattr(archives, "FORMAT", "")
-                assert archives.name_of(client, REPO, sha) != archives.name_of(other, REPO, sha)
-                former = archives.name_of(client, REPO, sha)
-            assert former != archives.name_of(client, REPO, sha)
-            with monkeypatch.context() as smaller:  # a kept file over the limit is refused like its download
-                smaller.setattr(archives, "ARCHIVE_LIMIT", 10)
-                with pytest.raises(snapshot.TooLarge):
-                    await archives.plain(context, client, REPO, sha, scratch / "d.tar")
-            (archives.root(context) / f"{archives.name_of(client, REPO, sha)}.tar").unlink()
-            monkeypatch.setattr(archives, "CACHE_BYTES", 0)  # nothing may stay: the new file is trimmed at once
-            with pytest.raises(snapshot.TooLarge):
-                await archives.plain(context, client, REPO, sha, scratch / "c.tar")
+            first = await archives.plain(client, REPO, sha, scratch / "a.tar")
+            again = await archives.plain(client, REPO, sha, scratch / "b.tar")
+        assert (first.path, first.stats.files) == (scratch / "a.tar", 2)
+        assert again.stats == first.stats
         assert sum("/tarball/" in path for path in github.paths()) == 2
-        assert sorted(path.name for path in archives.root(context).iterdir()) == []  # no work directory left
+        assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")) == [
+            "tmp",
+            "tmp/op-1",
+            "tmp/op-1/a.tar",
+            "tmp/op-1/b.tar",
+        ]
 
     run(body)
-
-
-def test_trim_removes_the_least_recently_used_files(tmp_path: Path) -> None:
-    import os  # noqa: PLC0415
-
-    for name, at in (("old", 100), ("mid", 200), ("new", 300)):
-        path = tmp_path / f"{name}.tar"
-        path.write_bytes(b"x" * 10)
-        os.utime(path, (at, at))
-    (tmp_path / "other.txt").write_bytes(b"x" * 100)
-    (tmp_path / "dangling.tar").symlink_to(tmp_path / "removed meanwhile")  # gone between listing and reading
-    assert archives.trim(tmp_path, 20) == 1
-    assert sorted(path.name for path in tmp_path.glob("*.tar")) == ["dangling.tar", "mid.tar", "new.tar"]
-    assert archives.trim(tmp_path, 20) == 0
-    assert not archives._take(tmp_path / "gone.tar", tmp_path / "into.tar")
 
 
 def test_a_rewritten_archive_over_the_limit_is_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -489,7 +455,7 @@ def test_an_executor_ends_retryable_when_the_quota_stays_used_up(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github: GitHub, tmp_path: Path) -> None:
+def test_a_second_checkout_of_a_commit_costs_only_its_download(store_dsn: str, github: GitHub, tmp_path: Path) -> None:
     async def body(r: R10) -> None:
         first, second = await r.session(1), await r.session(2)
         for sid in (first, second):
@@ -497,17 +463,15 @@ def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github:
             assert op.state == "succeeded", op.answer
             assert op.result is not None
             assert op.result["files"] == 2
-        assert sum("/tarball/" in path for path in r.journal()) == 1
-        assert any("cached=1" in line for line in r.ok.lines if "runner.github checkout" in line)
+        assert sum("/tarball/" in path for path in r.journal()) == 2  # no archive stays on the device (E-96)
         assert r.scratch() == []
         assert (r.guest.work(second) / "repos" / "octo-org" / "hello" / "README.md").read_text() == "hello\nworld\n"
         meter = r.ok.env.context.github_settings.meter
         counted = {key: value for key, value in meter.calls.items() if key[2] == "counted"}
-        # the second checkout: the repository was fresh (ADR-798: not even asked), the branch answered 304, the
-        # archive was kept
-        assert counted[("github.checkout", "GET /repos/{r}/tarball/*", "counted")] == 1
+        # the second checkout: the repository was fresh (ADR-798: not even asked), the branch answered 304
+        assert counted[("github.checkout", "GET /repos/{r}/tarball/*", "counted")] == 2
         assert meter.calls[("github.checkout", "GET /repos/{r}", "fresh")] >= 1
-        assert set(meter.sessions) == {first}  # the second checkout cost the account nothing
+        assert set(meter.sessions) == {first, second}
         snap = SimpleNamespace(github=sampler.github_sample(r.ok.env.context))
         lines = textfile.render(textfile._github(snap))  # type: ignore[arg-type]
         assert 'agent_runner_github_requests_total{type="github.checkout",endpoint="GET /repos/{r}"' in lines
@@ -522,7 +486,7 @@ def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github:
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_merge_with_many_missing_contents_takes_the_kept_base_archive(
+def test_a_merge_with_many_missing_contents_takes_the_base_archive(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     github = start_github(world=world())
@@ -536,13 +500,8 @@ def test_a_merge_with_many_missing_contents_takes_the_kept_base_archive(
         assert not any("/git/blobs/" in path for path in r.journal())  # one archive instead of 25 reads
         assert any("source=archive" in line for line in r.ok.lines)
         assert (root_of(r, sid) / "docs" / "07.md").read_text() == "7\n"
-        # a second session merging the same base tip downloads nothing more
-        other = await r.session(2)
-        assert (await r.run(other, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
-        tarballs = sum("/tarball/" in path for path in r.journal())
-        op = await r.run(other, "github.merge_base", {"repo": REPO, "number": 1})
-        assert op.state == "succeeded", op.answer
-        assert sum("/tarball/" in path for path in r.journal()) == tarballs
+        assert sum("/tarball/" in path for path in r.journal()) == 2  # the checkout's and the base's
+        assert not (Path(r.ok.env.context.config.tmp_dir).parent / archives.FORMER_DIRECTORY).exists()
 
     run10(store_dsn, github, tmp_path, body)
 

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs-start.response.json",
+  "title": "POST /v1/orgs/{org}/measuring-runs response",
+  "description": "body of POST /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): per repository the run that began or, with joined true, the one under way; without a run (id null) the reason names why",
+  "type": "object",
+  "properties": {
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "joined": {
+            "type": "boolean"
+          },
+          "reason": {
+            "enum": [
+              "not_read",
+              null
+            ]
+          }
+        },
+        "required": [
+          "repo",
+          "alias",
+          "id",
+          "joined",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "runs"
+  ],
+  "additionalProperties": false
+}

@@ -28,6 +28,7 @@ import type { StoreState } from '../store/store';
 import { pullEvents, type TasksContext } from '../tasks/pull';
 import { putFields, type WorkFields } from '../tasks/tickets';
 import { type Category, isCategory } from './codes';
+import { withRankResend } from './dnd';
 import { NAME_PAGES } from './names';
 import { putListReaders } from './reader';
 import { healthOf, type SprintHealth } from './sprint-forms';
@@ -233,7 +234,7 @@ export function boardViewOf(body: unknown): (BoardView & { readonly rows: readon
     sprint = body.sprint.sprint_id;
   }
   // the health of the sprint shown (WM-07): null without a sprint, and on a hub that answers none
-  const named = isRecord(body.summary) ? body.summary.sprint : undefined;
+  const named = (body.summary as Record<string, unknown>).sprint;
   const health = named === undefined || named === null ? null : healthOf(named);
   if (named != null && health === null) return null;
   const shown = columns as (ColumnView & { readonly rows: readonly TaskRow[] })[];
@@ -533,5 +534,6 @@ export async function dropOnColumn(
     ...dropFields(statuses, moves),
     ...(first !== null && first !== row.task_id && { rank: { before_task_id: first } }),
   };
-  return putFields(context, row, fields);
+  // a `409 conflict` with `rank` wrote nothing, neither the status nor the rank: the same write goes again, a few times
+  return 'rank' in fields ? withRankResend(() => putFields(context, row, fields)) : putFields(context, row, fields);
 }

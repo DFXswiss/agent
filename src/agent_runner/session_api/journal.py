@@ -4,14 +4,15 @@
 03-api.md section 8: every MCP call is journaled and every read is an audit row. Forwarded reads are recorded by the
 controller that answers them (`subagents`, RUN-08). Two kinds cover the rest:
 
-- `platform.read {tool:"get_notifications", result_count}` - the read the guest answers itself (its pings). The
-  handler records what the controller records for a forwarded read: the device event `platform.read {tool,
-  arguments:{}, result_count}` (its `ref` the session) and the outbox audit `read.session.get_notifications`
-  (`{result_count}`, result `ok`, target the session).
+- `platform.read {tool, result_count}` - a read the guest answers itself (`GUEST_READS`: `get_notifications`, its pings,
+  and `read_skill`, the organization's skills it installed, ADR-433). The handler records what the controller records
+  for a forwarded read: the device event `platform.read {tool, arguments:{}, result_count}` (its `ref` the session) and
+  the outbox audit `read.session.<tool>` (`{result_count}`, result `ok`, target the session).
 - `platform.refused {code, tool, method?}` - an MCP request the guest refused before forwarding or answering it. A
-  refused read tool (`params_invalid`, `rate_limited` or - for `get_subagent_result` asked for the session itself -
-  `not_found`, with the name of a read tool) is a read attempt: audit `read.session.<tool>` with result `rejected` and
-  `result_count` 0, no event (nothing was read). A refused size (`vm_size_invalid` of `request_operation`,
+  refused read tool (`params_invalid`, `rate_limited` or - for `get_subagent_result` asked for the session itself and
+  `read_skill` asked for a skill the set does not have - `not_found`, with the name of a read tool) is
+  a read attempt: audit `read.session.<tool>` with result `rejected` and `result_count` 0, no event (nothing was read).
+  A refused size (`vm_size_invalid` of `request_operation`,
   `workvm_exec` or `workvm_browse`, ADR-1085) is no read: only its fact line. A body over the limit (`size_exceeded`)
   names no tool. Every refusal gets one fact line `runner.session_api refused session_id=... code=... tool=...
   method=...` (KOR-10: the guest journals only the first refused read of a rate-limited stretch); `method` names the
@@ -37,12 +38,14 @@ from agent_runner.subagents.journal import READ_TOOLS
 
 READ = "platform.read"
 REFUSED = "platform.refused"
-GUEST_READS = frozenset({"get_notifications"})
+GUEST_READS = frozenset({"get_notifications", "read_skill"})
 """Read tools the guest answers itself (journal `platform.read`)."""
 PROTOCOL_CODES = frozenset({"parse_error", "invalid_request", "method_not_found", "unknown_tool", "size_exceeded"})
 PARAMS_INVALID = "params_invalid"
 RATE_LIMITED = "rate_limited"
-OWN_SESSION = ("not_found", "get_subagent_result")
+NOT_FOUND = "not_found"
+NOT_FOUND_TOOLS = frozenset({"get_subagent_result", "read_skill"})
+"""The tools whose own check refuses `not_found` before anything is forwarded."""
 METHOD_NOT_FOUND = "method_not_found"
 METHODS = frozenset(
     {
@@ -95,7 +98,7 @@ def parse_refused(body: Mapping[str, Any]) -> tuple[str, str | None, str | None]
         return str(code), None, None
     if code == PARAMS_INVALID and (tool is None or tool in TOOLS):
         return code, None if tool is None else str(tool), None
-    if (code == RATE_LIMITED and tool in READ_TOOLS) or (code, tool) == OWN_SESSION:
+    if (code == RATE_LIMITED and tool in READ_TOOLS) or (code == NOT_FOUND and tool in NOT_FOUND_TOOLS):
         return str(code), str(tool), None
     if code == VM_SIZE_INVALID and tool in SIZED_TOOLS:
         return code, str(tool), None

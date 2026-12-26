@@ -22,6 +22,7 @@ import pytest
 
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES
 from agent_hub.dfx_app.identity import load
+from agent_hub.github.identities import MAX_FURTHER
 from agent_hub.http import limits, timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
@@ -82,9 +83,13 @@ def test_the_installation_route_and_each_of_its_statements_stay_below_100_ms(
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     admin = studio.scene.admin.browser
     path = f"/v1/github-identities/{record}/installation"
-    choices = ({"installation_id": 4242, "account_id": 1001}, {"installation_id": 5353, "account_id": 2002})
+    further = [{"installation_id": 7000 + n, "account_id": 9000 + n} for n in range(MAX_FURTHER)]
+    choices: tuple[dict[str, Any], dict[str, Any]] = (
+        {"installation_id": 4242, "account_id": 1001, "further": further},
+        {"installation_id": 5353, "account_id": 2002, "further": []},
+    )
 
-    def call(choice: dict[str, int]) -> None:
+    def call(choice: dict[str, Any]) -> None:
         hub.clock.advance(1)
         response = admin.put(path, json=choice)
         assert response.status_code == 200, response.text
