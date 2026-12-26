@@ -1537,6 +1537,19 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: who repairs an ignored entry of a core repository's list, assigned by a session with `task.capture`, one target per entry for the whole organization: exactly one of `task_id` and `number` (a pull request of the same repository); the names are in the clear (04-crypto.md §7).
     Whether the target is open is read from `task.state` and `core_pull.state` and never kept here; the row passes to another target only once its own is closed or merged; `row_history` keeps the old row (E-66).
     `asking_task_id` is the task whose session assigned it (index `entry_repair_asking`): at most 50 of its assignments have an open target; `operation_id` is the operation, so its repetition answers the same.
+- Table: `measuring_run` (migration `20261226105500_measuring_runs`, [ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md))
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head` (40 hex), `night` date NULL, `started_by` uuid NULL (exactly one of both), `state` (`listing`, `measuring`, `entering`, `publishing`, `done`, `failed`, `stopped`), `reason` NULL, `stopped_by` NULL, `commit_sha` NULL, `number` NULL, `created_at`, `ended_at` NULL
+  - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC)
+  - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` and `number` are the commit and the pull request it ended with.
+    Never deleted (E-66); every overwrite of the three tables is kept by `hub.keep_row()`.
+- Table: `measuring_job` (same migration)
+  - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`list`, `test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `ended_at` NULL
+  - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
+  - Notes: one VM of a run; one the platform lost is placed once more, then the job is `unfinished`.
+- Table: `measuring_row` (same migration)
+  - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none)
+  - Keys: index (`job_id`)
+  - Notes: one row of the two lists a run renews; `report` is the line the repository's own script printed, kept as soon as it is there; the names are in the clear as in `entry_repair` (04-crypto.md §7).
 
 ### 2.6 Whiteboards and notifications
 
@@ -1672,9 +1685,15 @@ The backup exports none of them: a restored hub projects its audit again.
     `stopped_at` timestamptz NULL, `created_at`, `updated_at`;
     partial index of the waiting ones (`created_at`, `task_id`)
   - Notes: the canary task of a release request (ADR-1821 section 13, hub migration `20261224114757_release_canary`, `agent_hub.release.canary`).
-    While it is `waiting` and its task had no device yet, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`).
+    While it is `waiting`, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`); every end closes the task in the same transaction.
     The job `release.facts` alone reads the branch at GitHub; the binding and the result use the row (rule E-93).
     Bound once and ended once, never deleted (rule E-66), every update kept in `row_history` except one that changes only `read_at` or `error_at`
+- Table: `release_update`
+  - Columns: PK (`release_id` → `release_request`, `device_id`), `org_id`, `wg_id`, `commit_sha`, `state` (`ordered`, `started`, `done`, `failed`), `reason` text NULL (1-64 of `[a-z0-9_]`, exactly when `failed`), `exit_status` integer NULL (0-255), `runner_sha` text NULL (only when `done`: the release the device reports for its runner; no check reads it), `ordered_at`, `updated_at`;
+    partial index `release_update_open` (`device_id`) of the open ones
+  - Notes: the update of one runner device in a production rollout (ADR-1821 section 14, hub migration `20261225105448_release_update`, `agent_hub.release.update`).
+    Ordered by the operator command `agent-hub release update`, served to exactly that device and ended by its report or by the command's time limits.
+    One row per request and device, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_manager`
   - Columns: `id` PK, `org_id`, `person_id`, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither);
     unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, index (`org_id`, `set_at` DESC, `id` DESC)
@@ -2642,7 +2661,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
-  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, `device.launcher_order`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`), `chained_seq` bigint NULL UNIQUE
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, `device.launcher_order`, `pr.release_approval`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`), `chained_seq` bigint NULL UNIQUE
   - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
     One write route takes the same way for its rows, proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
@@ -2653,6 +2672,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     The write log's first row of a key of `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` takes the same way (ML-18, second part, `readwait.WORK_PLACEMENT_ROUTES`, migration `20261222222426_work_placement`).
     So does that of `POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll` and `POST /v1/guest/health` (ML-06, first part, `readwait.GUEST_LINK_ROUTES`, migration `20261223113814_guest_link`).
     So does that of `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` (ML-05, `readwait.IMAGE_ROUTES`, migration `20261223114500_vm_images`).
+    So does that of `POST /v1/device/release-update/report`, and every row `pr.release_approval` of a device's update is stored behind any waiting row of the same request (ADR-1821 section 14, `readwait.RELEASE_ROUTE`, migration `20261225105448_release_update`).
     So does that of a refusal of the two routes of one sealed piece, and the row of accepted pieces of `audit_piece_window` below when a sweep finds the lock held: `PUT /v1/device/contexts/{object}/chunks/{index}` and `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (`readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`).
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.

@@ -428,6 +428,9 @@ Each pass builds the changes first, then up to 24 of all after its reads, four a
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
 The reader measures what waits and logs an error for a head whose change waits longer than two minutes (`hubfacts.LATE_S`).
+Amendment of 2026-12-26 (#2864): every second build renews the facts of a pull request with two clean reviews of its head once they are older than seven minutes (`hubfacts.RENEW_S`), before the changes of others and after a merge request, a finished pull request that changed and a head without facts.
+Before, those rebuilds waited until no change was left, which on a busy day never came: the facts passed their limit of ten minutes, and the hub neither merged the finished pull requests nor took them out of draft.
+While the guard is slow, only changes are built, as before.
 Amended on 2026-12-24 (the follow-up of #2576): a build that failed with nothing changed since keeps the last rank for as long as nothing changes, and is counted as failing (`agent_hub_pull_facts_failing`), never as a late change.
 A pull request without any build waits from the later of its change and the time the hub process first found it due, so one that only now became due is not measured late for an old change.
 The measure runs also while the guard holds the reader, and the alert rule `agent-hub-pull-facts-late` fires as soon as the oldest wait passes two minutes.

@@ -8,6 +8,7 @@ It amends [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-mai
 It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the release suites and their statuses on the release pull request are gone, and a dispatched run posts the status `heavy results check`.
 Its points 4 to 9 are amended by [ADR-2663](2663-one-row-per-heavy-test-run.md): the result file holds one row per heavy test run, no longer one per test.
 Amended by [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md): a row that is ignored until a time holds no release back until then.
+Its points 1 and 2 are amended by [ADR-2852](2852-the-hub-measures-develop-every-night.md): the hub's measuring run starts the heavy test runs of `develop` by itself, in test VMs.
 Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
 Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#12-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
 

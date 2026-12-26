@@ -429,6 +429,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   The exception of 2026-12-16 for new runner devices before P6 is the owner's own change as well ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) §6, CONTRIBUTING.md), in the owner's words "do it! jetzt umsetzen!".
   It allows new runner devices of the platform before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, everything else as for a runner device, stripped by P6.
   Recording or applying exactly this exception is no defect; anything wider is.
+  The owner's own exception to point 6 of 2026-12-25 is none either ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 13): the one canary task of a production rollout stays bound to the canary device it checks, and it runs in a Lima VM.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does
@@ -445,7 +446,8 @@ Each of these is a blocking defect, whoever ordered the change:
 - A change adds to today's runner on macOS a new lookup of a user or a group, a new process started as another account, or a new periodic process.
 - A change records an exception to E-96 or weakens its text; only the owner changes the rule.
 
-Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
+Not a defect: the update service of the platform's own runner software ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), the owner's own exception of 2026-12-25; it covers that update and nothing else.
+Not a defect either: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
 ## A device decides nothing (E-76)
 
@@ -561,6 +563,8 @@ Each of these is a defect of a change:
 - The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
+Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+Anything wider is a defect.
 
 ## No work below the minimum runner version (E-89)
 

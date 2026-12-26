@@ -56,6 +56,10 @@ missing|unknown enabled=yes|no` first (HOT-60; the root maintenance builds a new
 device with work VMs), then `runner.workvm.image name=<name> state=<state> built_at=<UTC>` per row and
 `runner.workvm.images count=<n>`.
 
+A device that updates itself runs `install` through `main`, as root and from the approved commit's own source tree
+(`scripts/release/runner_update.py` `workvm_install`): this module and what `install` needs import only the standard
+library and the runner's own modules, never a package of the runner account's environment.
+
 Commands and file writes go through `Machine` (`default_machine()`, replaced by tests; legacy injection style,
 07-testing.md section 1); the effective UID comes from `Host.geteuid`.
 """
@@ -68,20 +72,20 @@ import dataclasses
 import hashlib
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-from agent_runner.config import Config
+from agent_runner.config import Config, load_config
 from agent_runner.errors import RunnerError
-from agent_runner.identity import ensure_private_dir
-from agent_runner.vm import cli as vm_cli
 from agent_runner.vm.capacity import physical_memory_mib
-from agent_runner.workvm import accounts, firewall, image, service, unquota, volume
+from agent_runner.workvm import accounts, firewall, unquota, volume
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -174,7 +178,11 @@ def default_machine() -> Machine:
     )
 
 
-image_lima = vm_cli.make_lima  # the runner's own Lima (tests replace it)
+def image_lima(config: Config, env: Any) -> Any:
+    """The runner's own Lima (tests replace it)."""
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - `main` runs without the runner's packages
+
+    return vm_cli.make_lima(config, env)
 
 
 def register(subparsers: Any) -> None:
@@ -742,6 +750,9 @@ def _left_over(machine: Machine, names: Sequence[str], group: str, *, with_volum
 
 
 def _image_log(config: Config) -> Callable[[str], None]:
+    from agent_runner.identity import ensure_private_dir  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
+
     def log(text: str) -> None:
         ensure_private_dir(config.log_dir)
         descriptor = os.open(
@@ -754,6 +765,10 @@ def _image_log(config: Config) -> Callable[[str], None]:
 
 
 def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
+    from agent_runner.identity import ensure_private_dir  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
+    from agent_runner.workvm import image, service  # noqa: PLC0415 - as above
+
     config: Config = ctx.config(require=frozenset())
     ensure_private_dir(config.home)
     ensure_private_dir(config.tmp_dir)
@@ -790,6 +805,9 @@ def work_vms_enabled(config: Config) -> bool:
 
 
 def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.workvm import image, service  # noqa: PLC0415 - as above
+
     config: Config = ctx.config(require=frozenset())
     with vm_cli.existing_store(config, ctx) as dsn:
         rows = [] if dsn is None else image.list_images(dsn)
@@ -816,3 +834,28 @@ def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
         )
     ctx.out.fact("workvm.images", {"count": len(rows)})
     return EXIT_OK
+
+
+def main(argv: Sequence[str]) -> int:
+    """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
+    refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1."""
+    parser = argparse.ArgumentParser(prog="workvm-install")
+    parser.add_argument("--runner-account", required=True)
+    given = parser.parse_args(argv)
+    args = argparse.Namespace(
+        runner_account=given.runner_account, quota_gib=None, bandwidth_mbit=BANDWIDTH_MBIT, plan=False
+    )
+
+    def fact(name: str, fields: dict[str, object]) -> None:
+        print(f"runner.{name}", *(f"{key}={value}" for key, value in fields.items()), flush=True)
+
+    ctx = SimpleNamespace(
+        host=SimpleNamespace(geteuid=os.geteuid),
+        out=SimpleNamespace(fact=fact),
+        config=lambda require: load_config(os.environ, platform=sys.platform, require=require),
+    )
+    try:
+        return cmd_install(args, ctx)
+    except RunnerError as error:
+        print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)
+        return EXIT_FAILURE

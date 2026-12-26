@@ -34,7 +34,7 @@ Top-level directories and files:
 - `images/`: no API request; the guest image build downloads two archives from `github.com` (rows X-234 and X-235); `P1` finds 1 file, the session rules text.
 - `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index).
 - `pilots/`: no request (`P1`: 0 files; `browser_use/bench.py` opens public web pages, none of GitHub's API).
-- `scripts/`: calls GitHub at run time (rows X-175 to X-194 and X-233 below).
+- `scripts/`: calls GitHub at run time (rows X-175 to X-194, X-233, X-251 and X-252 below).
 - `skills/`: no request (`P1`: 0 files).
 - `tests/`: excluded; tests run against doubles.
 - `web/`: no request; the proof is in section 2.4.
@@ -109,6 +109,7 @@ Files of `scripts/`:
 
 - `measure_pr_process.py`, `github_enforcement_inventory.py`, `probes/probe_github_app.py`, `probes/probe_github_identity.py`, `probes/probelib/github_app.py`, `probes/probelib/github_identity.py`: requests to GitHub (rows X-175 to X-190).
 - `agent_ci_check.py`, `light_consistency.py`, `release/runner_update.py`: `git` fetches (rows X-191 to X-194).
+- `release/self_update.py`: the update service of a runner device fetches its approved release with `git` (row X-251), the owner's exception of 2026-12-26 ([KONZEPT E-93](../KONZEPT.md#e-93) point 11); the script of the service itself is row X-252.
 - `release-ancestry.sh`: the two `git fetch origin` lines are text of a repair hint it prints; it runs no fetch itself.
 - `hub_test_director.py`, `hub_test_requests.py`, `hub_test_operations.py`, `hub_test_orchestrator.py`, `probes/probe_live03.py`: requests to a hub under test, none to GitHub.
 - `release/runner_update.py`, `_fetch`, called by `program_login`: downloads the pinned release archive of the second agent program from `github.com` (row X-233); the file's two Git calls are rows X-193 and X-194, and its other installs go to package registries (section 2.5).
@@ -148,6 +149,7 @@ The search was `rg -e 'curl|wget|pip install|git\+https|releases/download|codelo
 Hits that reach a GitHub host, each with its row:
 
 - `scripts/release/runner_update.py`, `program_login` through `_fetch`: the pinned release archive of the second agent program on `github.com`, named in `scripts/macos-package/lock.json` (row X-233).
+- `scripts/release/runner_update.py`, `update_service`: the script of the update service from `raw.githubusercontent.com` (row X-252).
 - `images/provision/install.sh`, `fetch`: the release archive of the second agent program on `github.com` (row X-234) and the source archive of the speech-to-text library by tag on `github.com` (row X-235), both pinned in `images/versions.json`.
 - `deploy/monitoring/test-stack/archive.sh`: the release archives of two monitoring programs on `github.com`, named in `versions.env` (row X-236).
 - `deploy/runner/Dockerfile`: the keyring and the package of the `gh` program from `cli.github.com` (row X-237).
@@ -163,7 +165,7 @@ Hits that reach no GitHub host and have no row:
 - `curl` in `images/workvm/*.sh` probes and in `deploy/monitoring/test-stack/provision.sh`: connection checks against a public trace address and the local stack.
 - `curl` in the two `agent-core` workflows: the identity token of the run and an endpoint of the operator, not GitHub's API.
 - `scripts/macos-package/lock.json` also names a Python build and a VM tool on `github.com`; no script of this part downloads them, `src/agent_runner/install/build.py` reads the file and belongs to the runner part.
-- `ghcr.io`, `codeload` and `raw.githubusercontent`: no hit outside tests.
+- `ghcr.io` and `codeload`: no hit outside tests.
 
 ## 3. The inventory
 
@@ -402,7 +404,7 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-230 | `.github/workflows/platform-pr-check.yml` | check / the step with the consistency tests | git | `git fetch --filter=blob:none origin +refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | develop's history without file contents, for the merge base | current at the judgment |
 | X-231 | `.github/workflows/platform-release-source.yml` | source / The head has one merge base with the base branch | git | `git fetch origin +refs/heads/{base}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the base branch for the ancestry check | current at the judgment |
 | X-232 | .github/workflows/ (twelve workflow files) | every job step `actions/checkout` | git | `git fetch` of the run's commit or of the one an input names (23 steps, note 11) | each run of the workflow | once per job | workflow `GITHUB_TOKEN` (note 3); not counted | the working tree of the job | immutable |
-| X-233 | `scripts/release/runner_update.py` | program_login | HTTPS download | release archive of the second agent program on `github.com`, pinned in the lock file | the release update of a device | once per device when the pinned version differs | unauthenticated, no API bucket; not counted | the program binary, checked against its digest | immutable |
+| X-233 | `scripts/release/runner_update.py` | program_login | HTTPS download | release archive of the second agent program on `github.com`, pinned in the lock file | the release command on a device, never its own update | once per device when the pinned version differs | unauthenticated, no API bucket; not counted | the program binary, checked against its digest | immutable |
 | X-234 | `images/provision/install.sh` | fetch | HTTPS download | release archive of the second agent program on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the program binary of the guest image | immutable |
 | X-235 | `images/provision/install.sh` | fetch | HTTPS download | source archive of the speech-to-text library by tag on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the source the image build compiles | immutable |
 | X-236 | `deploy/monitoring/test-stack/archive.sh` | the script | HTTPS download | release archives of two monitoring programs on `github.com`, named in `versions.env` | `fetch.sh` or `provision.sh` of the monitoring test stack, started by a person | once per archive, kept by digest | unauthenticated, no API bucket; not counted | the programs of the test stack | immutable |
@@ -420,6 +422,8 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-248 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh pr close {n} --comment {text}` | `workflow_dispatch` | per open pull request of an older run | workflow `GITHUB_TOKEN` (note 3); not counted | closes the older pull request | none (write) |
 | X-249 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh api -X DELETE repos/{repo}/git/refs/heads/{branch}` | `workflow_dispatch` | per pull request X-248 closed; once when X-245 or X-246 fails | workflow `GITHUB_TOKEN` (note 3); not counted | deletes the closed one's branch, or the one of X-244 | none (write) |
 | X-250 | `scripts/response_times_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then the contents of the needed files | every judging run of the release gate | once per judged head | anonymous (public repository); not counted | the route files and the response times of the release head | immutable |
+| X-251 | `scripts/release/self_update.py` | fetch | git | `git fetch {repository address} {sha}`, then the needed files | the hub's order to install an approved release | once per device per release, repeated only when it fails | anonymous (public repository); not counted | the approved release commit, checked against the approval's signature | immutable |
+| X-252 | `scripts/release/runner_update.py` | update_service | HTTPS download | `raw.githubusercontent.com/{repository}/{sha}/scripts/release/self_update.py` | the release update of a Mac | once per device when the script, its settings or its service differ | unauthenticated, no API bucket; not counted | the update service's script, checked against its checksum | immutable |
 
 Notes:
 
@@ -448,7 +452,8 @@ Runs on the platform or in its CI today:
 - The workflows of rows X-201 to X-232 and X-239 to X-250; they are the CI and release automation of this repository.
 - `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
 - `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
-- `scripts/release/runner_update.py` (rows X-193, X-194 and X-233): run on a device when a release is rolled out.
+- `scripts/release/runner_update.py` (rows X-193, X-194, X-233 and X-252): run on a device when a release is rolled out.
+- `scripts/release/self_update.py` (row X-251): run on a runner device when the rollout orders its update.
 - `images/provision/install.sh` (rows X-234 and X-235): run when a guest image is built.
 - The action downloads of the workflow jobs (row X-238).
 - `deploy/monitoring/agent_monitoring/actions_queue.py` (row X-200): a timer of the monitoring host, not of a runner device.
@@ -593,6 +598,7 @@ Workflows:
 - X-224: write.
 - X-230 to X-232: content read over Git.
 - X-233 to X-238: content read (a download of an archive or a package).
+- X-251: content read over Git; X-252: content read (a download of one file of the release).
 - X-239: write.
 - X-240: `pull_request`.
 - X-241: write.
@@ -817,6 +823,8 @@ A range holds only rows of the same verdict, scope and reason.
 | X-247 | `a` | `outside` | `pull_request` carries the set of open pull requests and their heads | stays; a candidate if the platform takes the job over |
 | X-248 to X-249 | `write` | `outside` | a write at GitHub | stays |
 | X-250 | `c-content` | `outside` | a Git transfer of code | stays |
+| X-251 | `c-content` | `outside` | a Git transfer of code | stays |
+| X-252 | `c-content` | `outside` | a download of one file of the release from a GitHub host | stays |
 
 The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
 The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
