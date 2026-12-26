@@ -1,12 +1,21 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/usage` answers every request within 100 ms with
 40,000 sessions of 20,000 tasks and 300,000 operations of one workgroup over the longest period of 92 days: the first
-page with the total, a later page, per task and per session. Every request is timed around the client's call, which
-includes the hub's whole answer."""
+page with the total, a later page, per task and per session. Every request, the first one after the seed as well, is
+timed around the client's call, which includes the hub's whole answer.
+
+The kept figures (`agent_hub.analysis.figures`) are measured with it, each single statement within the same bound: every
+step of the job's fold, and the writes that leave their changes behind, both spread over `WRITTEN` sessions and
+concentrated on one, while requests and steps of the job run beside them."""
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable, Iterator
+from functools import partial
+from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.analysis import figures
@@ -23,6 +32,8 @@ OPERATIONS = 300_000
 DAYS = 91
 CALLS = 20
 BOUND_MS = 100.0
+WRITTEN = 2_000
+"""The writes of each kind between two passes of the job: 200 a second, each to another session or all to one."""
 _ID = "overlay(overlay(md5('{kind}-' || {number}) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid"
 _TASKS = f"""
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
@@ -48,6 +59,43 @@ FROM generate_series(1, %(operations)s) i
 JOIN hub.session s ON s.id = {_ID.format(kind="session", number="(1 + mod(i, %(sessions)s))")}
 """
 
+_COUNT = "UPDATE hub.usage_counter SET requests = requests + 1, input_tokens = input_tokens + 5 WHERE session_id = %s"
+_SWITCH = "UPDATE hub.operation SET state = CASE state WHEN 'failed' THEN 'succeeded' ELSE 'failed' END WHERE id = %s"
+
+
+def _ms(call: Callable[[], Any]) -> float:
+    started = time.perf_counter()
+    call()
+    return (time.perf_counter() - started) * 1000
+
+
+def _steps(connection: psycopg.Connection[Any]) -> Iterator[float]:
+    """The steps of a pass of the job, each in ms."""
+    while True:
+        started = time.perf_counter()
+        folded = figures.fold(connection)
+        yield (time.perf_counter() - started) * 1000
+        if folded < figures.FOLD_ROWS:
+            return
+
+
+class _Writer(threading.Thread):
+    """Writes counters and operations as the hub does, one transaction each, until `rows` are written; the slowest
+    write in ms."""
+
+    def __init__(self, database: HubDatabase, rows: list[tuple[str, Any]]) -> None:
+        super().__init__(daemon=True)
+        self.database = database
+        self.rows = rows
+        self.slowest = 0.0
+        self.written = 0
+
+    def run(self) -> None:
+        with self.database.connect(self.database.writer_role, autocommit=True) as connection:
+            for statement, value in self.rows:
+                self.slowest = max(self.slowest, _ms(partial(connection.execute, statement, (value,))))
+                self.written += 1
+
 
 @pytest.mark.timing
 def test_every_usage_request_stays_within_100_ms_at_volume(
@@ -69,18 +117,15 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
         for statement in (_TASKS, _SESSIONS, _USAGE, _OPERATIONS):
             admin.execute(statement, params)
     quiet(migrated_db, "hub.task", "hub.session", "hub.operation", "hub.session_figure_delta")
-    steps = []
+    slowest: dict[str, float] = {}
     with reads.hub.pool.connection() as connection:
-        while True:
-            started = time.perf_counter()
-            folded = figures.fold(connection)
-            steps.append((time.perf_counter() - started) * 1000)
-            if folded < figures.FOLD_ROWS:
-                break
+        steps = list(_steps(connection))
     print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
+    slowest["a step of the job"] = max(steps)
     quiet(migrated_db, "hub.task", "hub.session", "hub.session_figure", "hub.session_figure_delta")
     since = format_time(reads.ago(days=92))
-    first = reads.ok("usage", since=since)
+    first: dict[str, Any] = {}
+    slowest["the first request"] = _ms(lambda: first.update(reads.ok("usage", since=since)))
     assert (first["total"]["sessions"], first["total"]["tasks"]) == (SESSIONS, TASKS)
     assert (first["total"]["requests"], first["total"]["runtime_ms"]) == (3 * SESSIONS, SESSIONS * 1_200_000)
     assert (first["total"]["operations"], first["total"]["failed_operations"]) == (OPERATIONS, OPERATIONS // 10)
@@ -93,11 +138,50 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
         "sessions": {"by": "session"},
         "sessions, 200": {"by": "session", "limit": "200"},
     }
-    slowest: dict[str, float] = {}
-    for label, query in calls.items():
-        for _ in range(CALLS):
-            started = time.perf_counter()
-            reads.ok("usage", **{"since": since, **query})
-            slowest[label] = max(slowest.get(label, 0.0), (time.perf_counter() - started) * 1000)
+
+    def ask(note: str = "") -> None:
+        for label, query in calls.items():
+            slowest[label + note] = max(
+                _ms(partial(reads.ok, "usage", **{"since": since, **query})) for _ in range(CALLS)
+            )
+
+    ask()
+    _beside_writers(reads, migrated_db, slowest, ask)
     print("slowest request in ms:", {label: round(value, 1) for label, value in slowest.items()})
     assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}
+
+
+def _beside_writers(reads: Reads, database: HubDatabase, slowest: dict[str, float], ask: Callable[[str], None]) -> None:
+    """The requests with changes waiting, first concentrated on one session, then beside writers and steps of the
+    job; the figures hold at the end."""
+    with reads.hub.pool.connection() as connection:
+        sessions = [
+            row[0]
+            for row in connection.execute("SELECT id FROM hub.session ORDER BY id LIMIT %s", (WRITTEN,)).fetchall()
+        ]
+        operations = [
+            row[0]
+            for row in connection.execute("SELECT id FROM hub.operation ORDER BY id LIMIT %s", (WRITTEN,)).fetchall()
+        ]
+    one = _Writer(database, [(_COUNT, sessions[0])] * WRITTEN)
+    one.run()
+    slowest["a write to one session"] = one.slowest
+    ask(", changes of one session waiting")
+    writers = [
+        _Writer(database, [(_COUNT, session) for session in sessions]),
+        _Writer(database, [(_SWITCH, operation) for operation in operations]),
+        _Writer(database, [(_COUNT, sessions[1])] * WRITTEN),
+    ]
+    for writer in writers:
+        writer.start()
+    ask(", beside writers")
+    for writer in writers:
+        writer.join(120)
+    assert [writer.written for writer in writers] == [WRITTEN] * 3
+    slowest["a write beside the others"] = max(writer.slowest for writer in writers)
+    ask(", changes of many sessions waiting")
+    with reads.hub.pool.connection() as connection:
+        slowest["a step of the job over many sessions"] = max(_steps(connection))
+    total = reads.ok("usage", since=format_time(reads.ago(days=92)))["total"]
+    assert total["requests"] == 3 * SESSIONS + 3 * WRITTEN
+    assert total["operations"] == OPERATIONS
