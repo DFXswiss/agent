@@ -1,0 +1,8 @@
+{
+  "summary": "The control socket takes POST /v1/hub-link with the single-use code of the session VM's link to the hub; the control process creates an Ed25519 key of its own in memory, signs in at the hub with it and reports the VM's health there every report_s seconds, so the runner asks no VM the hub names live (ML-06, second part, pull request #2885).",
+  "parts": [
+    "contracts/guest/INDEX.json",
+    "contracts/guest/hub-link.request.json",
+    "contracts/guest/hub-link.response.json"
+  ]
+}

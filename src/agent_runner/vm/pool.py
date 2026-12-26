@@ -85,6 +85,7 @@ from agent_runner.vm.capacity import (
     compute,
     vm_footprint_mib,
 )
+from agent_runner.vm.guest_hub import SessionLinks
 from agent_runner.vm.lima import SHARED_PREFIX, Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.lima import blocking as lima_blocking
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
@@ -463,6 +464,10 @@ class VmEnv:
     warm_pool_unreadable: Callable[[], bool] = _readable
     """Whether the newest device state names `warm_pool` with a value that is no boolean (`warm_pool_unreadable`):
     `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
+    guest_links: SessionLinks | None = None
+    """The session VMs' own links to the hub (`vm.guest_hub`, ML-06 second part): the health pass asks a VM whose link
+    the hub reads `live` no more until the hub's bound, and a deletion ends the VM's links. Default: none, every VM is
+    asked as before."""
 
     def pool_size(self) -> int:
         """The warm VMs to keep now: `VmSettings.pool_size` while the hub names warm reserve VMs (`warm_pool`), none
@@ -638,6 +643,8 @@ class VmEnv:
         self.tokens.remove(row.id)
         self.tokens_read.pop(row.id, None)
         await cursor.delete_cursor(self.db, row.id)
+        if self.guest_links is not None:
+            self.guest_links.end(row.id)  # in a task of its own: the deletion never waits for the hub
         self.log("vm.deleted", {"vm_id": row.id, "lima_name": row.lima_name})
         return deleted
 

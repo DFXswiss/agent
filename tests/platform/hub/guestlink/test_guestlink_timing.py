@@ -19,6 +19,10 @@ the recent count, the insert, the enrollment of a real code of the other device 
 and updated in every rolled back execution, asserted), the supersession, the end, the key, the report and the read.
 The section `guest_links` of `GET /v1/device/state` runs no statement; its share of that request is
 `test_guestlink_state_timing.py`.
+
+ML-06 second part: `SESSION_VMS` session VMs in `hub.vm` over every device, half deleted; the calls add a session VM's
+link of the other device on a VM placed on it before each call and the read of its session links (`kind=session`), and
+the statements the probe of the placement (`store._SESSION_VM`); the recent count and the read take the kind.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ from agent_hub.guestlink.models import LinkRequest
 from agent_hub.http import limits
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, Bench, Guest
+from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, SESSION_VM, Bench, Guest
 from tests.platform.hub.launcher import timing
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import V7
@@ -51,7 +55,10 @@ LAPSED = 100_000
 """Codes of the measured VM (`wvm-f0000001`, the measured device's newest enrolled link) that lapsed unused over many
 issuance windows, never ended: the supersession and the end of that VM must not read them (Review 2 of #2235 at
 94bde651)."""
-SEEDED = ("hub.guest_link", "hub.device", "hub.principal")
+SESSION_VMS = 200_000
+"""Session VMs over every device, half of them deleted (ML-06 second part): the probe of a session VM's placement
+(`store._SESSION_VM`) reads one of them by its primary key."""
+SEEDED = ("hub.guest_link", "hub.device", "hub.principal", "hub.vm")
 SEED = """
 INSERT INTO hub.principal (id, kind, created_at)
 SELECT {V7}, 'device', %(now)s FROM generate_series(1, %(devices)s);
@@ -79,7 +86,11 @@ INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_e
 SELECT {V7}, %(device)s::uuid, 'work', 'wvm-f0000001', sha256(int8send(1000000000 + n::bigint)),
   %(old)s - n * interval '1 second' + interval '10 minutes', %(old)s - n * interval '1 second',
   %(old)s - n * interval '1 second'
-FROM generate_series(1, %(lapsed)s) n
+FROM generate_series(1, %(lapsed)s) n;
+INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
+SELECT 'vm-' || lpad(to_hex(n), 8, '0'), d.a[1 + n %% cardinality(d.a)], NULL,
+  CASE WHEN n %% 2 = 0 THEN 'deleted' ELSE 'running' END, 'golden-1', 1, 2048, 15, %(old)s, %(old)s
+FROM (SELECT array_agg(id) AS a FROM hub.device WHERE kind = 'platform') d, generate_series(1, %(vms)s) n
 """.replace("{V7}", V7)
 """The volume of the module docstring; every ID a UUIDv7 (`V7`), as the contracts take no other (the read answers the
 measured device's link IDs)."""
@@ -95,6 +106,7 @@ def seed(owner: psycopg.Connection[Any], device: str, now: datetime) -> None:
         "own": OWN_LINKS,
         "recent": store.LINKS_MAX - 1,
         "lapsed": LAPSED,
+        "vms": SESSION_VMS,
     }
     for statement in SEED.split(";"):
         if statement.strip():
@@ -139,6 +151,18 @@ class Run:
             lambda: _ok(bench.other_client.post(LINKS, json={"vm_kind": "work", "vm_id": next(vm)})),
             lambda: self.hub.clock.advance(store.RECENT.total_seconds() / 100),
         )
+        placed: list[str] = []
+        session_vm = iter(f"vm-e{index:07x}" for index in range(10**6))
+
+        def place() -> None:
+            self.hub.clock.advance(store.RECENT.total_seconds() / 100)
+            placed.append(next(session_vm))
+            bench.place(placed[-1], device=bench.other)
+
+        found["POST guest-links (session VM)"] = self.measure(
+            lambda: _ok(bench.other_client.post(LINKS, json={"vm_kind": "session", "vm_id": placed[-1]})), place
+        )
+        found["GET links (session VMs)"] = self.measure(lambda: _ok(bench.other_client.get(LINKS + "?kind=session")))
         fresh: list[Guest] = []
 
         def new_code() -> None:
@@ -205,11 +229,15 @@ class Run:
             now - store.RECENT,
         )
         assert made == [(store.LINKS_MAX - 1,)]  # the measured device can still make the one link `calls` makes
+        self.bench.place()  # the session VM whose placement is probed, on the measured device
         return {
             "code": timing.statement_figures(connect, store._CODE, (unused,)),
             "vm lock": timing.statement_figures(connect, store._VM_LOCK, (other, "wvm-cccccccc")),
             "lock": timing.statement_figures(connect, store._LOCK, (device,)),
-            "recent count": timing.statement_figures(connect, store._RECENT_COUNT, (device, now - store.RECENT, 128)),
+            "recent count": timing.statement_figures(
+                connect, store._RECENT_COUNT, (device, "work", now - store.RECENT, store.LINKS_MAX)
+            ),
+            "session vm": timing.statement_figures(connect, store._SESSION_VM, (SESSION_VM, device)),
             "insert": timing.statement_figures(
                 connect,
                 store._INSERT,
@@ -250,6 +278,7 @@ class Run:
                     "recent": now - store.RECENT,
                     "oldest": now - store.LINK_AGE_MAX,
                     "limit": store.LINKS_MAX,
+                    "kind": "work",
                 },
             ),
         }

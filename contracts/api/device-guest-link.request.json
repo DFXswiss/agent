@@ -2,14 +2,38 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-guest-link.request.json",
   "title": "POST /v1/device/guest-links request",
-  "description": "ML-06, first part (contracts/changes/ML-06.md): the device asks for the link of a work VM it started; vm_kind is work in this part",
+  "description": "ML-06 (contracts/changes/ML-06.md): the device asks for the link of a work VM it started (first part) or of a session VM the hub places on it (second part); the ID's form fits the kind",
   "type": "object",
+  "oneOf": [
+    {
+      "properties": {
+        "vm_kind": {
+          "const": "work"
+        },
+        "vm_id": {
+          "$ref": "../common.json#/$defs/workvm_id"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "vm_kind": {
+          "const": "session"
+        },
+        "vm_id": {
+          "$ref": "../common.json#/$defs/vm_id"
+        }
+      },
+      "additionalProperties": false
+    }
+  ],
   "properties": {
     "vm_kind": {
-      "enum": ["work"]
+      "enum": ["work", "session"]
     },
     "vm_id": {
-      "$ref": "../common.json#/$defs/workvm_id"
+      "type": "string"
     }
   },
   "required": ["vm_kind", "vm_id"],

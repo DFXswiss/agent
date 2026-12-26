@@ -2,8 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-guest-links.request.json",
   "title": "GET /v1/device/guest-links request",
-  "description": "query parameters (none)",
+  "description": "query parameters; kind: the kind of VM whose links the device reads, work (the default, ML-06 first part) or session (second part)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "kind": {
+      "enum": ["work", "session"]
+    }
+  },
   "additionalProperties": false
 }

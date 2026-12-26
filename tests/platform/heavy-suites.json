@@ -2741,6 +2741,9 @@
       "tests/platform/guest/hooks/test_answer_by.py",
       "tests/platform/guest/sessions/test_draft_pr.py"
     ],
+    "src/agent_guest/hublink.py": [
+      "tests/platform/guest/test_hublink.py"
+    ],
     "src/agent_guest/journalseal.py": [
       "tests/platform/guest/test_journalseal.py",
       "tests/platform/guest/sessions/test_folders.py",

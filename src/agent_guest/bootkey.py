@@ -23,6 +23,7 @@ without a boot key and none that takes its cryptography from elsewhere.
 from __future__ import annotations
 
 import base64
+import importlib
 import os
 import sys
 from typing import Any
@@ -129,6 +130,14 @@ def aead_seal(key: bytes, plaintext: bytes, aad: bytes) -> bytes:
 
     nonce = os.urandom(NONCE_BYTES)
     return nonce + AESGCM(key).encrypt(nonce, plaintext, aad)
+
+
+def ed25519_key() -> Any:
+    """A new Ed25519 private key of the library ``create`` loaded from its pinned directory: the key of the session
+    VM's own link to the hub (ML-06 second part, ``agent_guest.hublink``), held in this process's memory only, like the
+    boot key. The module is named to the importer, so only the control process, which made the boot key, loads it."""
+    module = importlib.import_module("cryptography.hazmat.primitives.asymmetric.ed25519")
+    return module.Ed25519PrivateKey.generate()
 
 
 def aead_open(key: bytes, blob: bytes, aad: bytes) -> bytes:

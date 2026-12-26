@@ -1,0 +1,12 @@
+{
+  "links": [
+    {
+      "vm_id": "vm-0a1b2c3d",
+      "link": "01930028-0000-7000-8000-0000000000e3",
+      "state": "live",
+      "enrolled": true
+    }
+  ],
+  "report_s": 30,
+  "own_ask_max_s": 600
+}
