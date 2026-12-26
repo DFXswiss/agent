@@ -243,7 +243,7 @@ One row per distinct call site: one endpoint in one function.
 | H-100 | src/agent_hub/pulls/reader.py | `read_lists` | GraphQL | `Lists`: the content of the changed lists of test runs and response times by blob ID (note 17, #2784) | `pulls.read` pass, once H-10 named another blob ID | ≤ 12 per hour per repository with a list (`LISTS_SECONDS` 300) | Reader guard, GraphQL points (note 1) | The rows of `hub.core_list_row` | Minutes |
 | H-101 | src/agent_hub/automerge/rules/migrations.py | `_listing` | REST | `GET …/contents/{parent of a series directory}` at the base, then `GET …/git/trees/{sha}` | Facts build of a pull that changes a migration | 2 per declared series per build | Reader, core bucket, 304 free (note 1) | Fact `migrations`: the file names of the base | Minutes |
 | H-102 | src/agent_hub/automerge/rules/migrations.py | `_required` | REST | `GET …/git/blobs/{sha}` | The same build, for the new files of an ID series | Once per blob SHA, ≤ `MAX_NEW` 500, no ETag | Reader, core bucket, always counted (note 1) | The `-- requires:` lines per blob, kept without other content | Immutable |
-| H-103 | src/agent_hub/automerge/rules/migrations.py | `judge` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
+| H-103 | src/agent_hub/automerge/rules/migrations.py | `_released` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
 
 Notes:
 

@@ -29,8 +29,9 @@ after the other, and the second one is judged again on the base the first one ch
   GitHub does not list whole or a declaration that does not fit - keeps the word of the status.
 
 The names on the base come from the git tree of each series directory (`_listing`): GitHub's contents answer of a
-directory ends at 1,000 entries without a word. The requirements of a new file (`-- requires:`) come from its blob, read
-once per blob (`REQUIRED`).
+directory ends at 1,000 entries without a word. Each build asks GitHub for the directory and `released.txt` of the base
+itself (`FreshRead.fresh`), never taking what another build of the pass read before a merge. The requirements of a new
+file (`-- requires:`) come from its blob, read once per blob (`REQUIRED`).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_hub.automerge.rules.read import GitHubRead, is_holding
+from agent_hub.automerge.rules.read import FreshRead, GitHubRead, is_holding
 from agent_hub.db.migration_files import FILE_RE, ID_DIGITS, STEM_RE, requirements
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -65,6 +66,8 @@ EDITS = ("removed", "modified", "changed", "renamed")
 NEW_STATUSES = ("added", "copied", "renamed")
 STATUSES = frozenset({*EDITS, *NEW_STATUSES, "unchanged"})
 """What GitHub says of a file of a pull request; a record of a migration without one of them is not judged (`judge`)."""
+TREE_TYPES = ("blob", "tree", "commit")
+"""The types of a git tree's entries; an entry of another one is not judged (`_listing`)."""
 SYMLINK = "120000"
 """The mode of a symbolic link in a git tree: no file, as GitHub's contents answer names it."""
 MAX_NEW = 500
@@ -396,29 +399,54 @@ def judged(
 # -- the backbone's calls --------------------------------------------------------------------------------------------
 
 
-async def _listing(read: GitHubRead, repo: str, ref: str, directory: str) -> set[str] | None:
+def _whole(entries: object, *names: str) -> list[dict[str, str]]:
+    """The entries of a directory or a tree, each with every one of `names` as a text; an entry that misses one may be
+    a migration, so it raises instead of being left out."""
+    if not isinstance(entries, list):
+        raise GitHubAppError("invalid_answer")
+    if not all(isinstance(item, dict) and all(isinstance(item.get(name), str) for name in names) for item in entries):
+        raise GitHubAppError("invalid_answer")
+    return entries
+
+
+async def _listing(read: FreshRead, repo: str, ref: str, directory: str) -> set[str] | None:
     """The file names in `directory` on `ref`, from its git tree; empty when it does not exist, None when GitHub does
-    not list it whole (module docstring)."""
+    not list it whole (module docstring). The directory is asked for afresh: an answer another build of the pass read
+    may be older than the merge that made this pull request's judgement old (`merging.executor._base_moved`)."""
     parent, _, name = directory.rpartition("/")
     try:
-        entries = await read.get(f"/repos/{repo}/contents{'/' if parent else ''}{parent}", {"ref": ref})
+        entries = await read.fresh(f"/repos/{repo}/contents{'/' if parent else ''}{parent}", {"ref": ref})
     except GitHubAppError as error:
         if error.code == "not_found":
             return set()
         raise
-    if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+    listed = _whole(entries, "name", "type", "sha")
+    found = [item for item in listed if item["name"] == name]
+    if not found or found[0]["type"] != "dir":
+        return None if not found and len(listed) >= MAX_LISTED else set()
+    tree = await read.get(f"/repos/{repo}/git/trees/{found[0]['sha']}")
+    if not isinstance(tree, dict):
         raise GitHubAppError("invalid_answer")
-    found = [item for item in entries if item.get("name") == name]
-    if not found or found[0].get("type") != "dir":
-        return None if not found and len(entries) >= MAX_LISTED else set()
-    tree = await read.get(f"/repos/{repo}/git/trees/{found[0].get('sha')}")
-    if not isinstance(tree, dict) or not isinstance(tree.get("tree"), list):
-        raise GitHubAppError("invalid_answer")
+    files = _whole(tree.get("tree"), "path", "type", "mode")
     if tree.get("truncated") is not False:
         return None
-    if not all(isinstance(item, dict) and isinstance(item.get("path"), str) for item in tree["tree"]):
+    if any(item["type"] not in TREE_TYPES for item in files):
         raise GitHubAppError("invalid_answer")
-    return {item["path"] for item in tree["tree"] if item.get("type") == "blob" and item.get("mode") != SYMLINK}
+    return {item["path"] for item in files if item["type"] == "blob" and item["mode"] != SYMLINK}
+
+
+async def _released(read: FreshRead, repo: str, ref: str, directory: str) -> Released:
+    """`released.txt` of a series on `ref`, asked for afresh as the directory is; a missing one is never trusted."""
+    try:
+        data = await read.fresh(f"/repos/{repo}/contents/{directory}/{RELEASED_NAME}", {"ref": ref})
+    except GitHubAppError as error:
+        if error.code == "not_found":
+            return Released()
+        raise
+    try:
+        return parse_released(contents(data).decode("utf-8"))
+    except ValueError:  # no file, or no UTF-8
+        raise GitHubAppError("invalid_answer") from None
 
 
 async def _required(read: GitHubRead, repo: str, sha: str) -> tuple[str, ...] | None:
@@ -445,7 +473,7 @@ async def _required(read: GitHubRead, repo: str, sha: str) -> tuple[str, ...] | 
 
 
 async def judge(
-    read: GitHubRead, repo: str, base_ref: str, series: Sequence[Series], files: Collection[Mapping[str, Any]]
+    read: FreshRead, repo: str, base_ref: str, series: Sequence[Series], files: Collection[Mapping[str, Any]]
 ) -> bool | None:
     """Whether the migrations among the changed `files` fit the tip of the base (`judged`); None when the head changes
     none or the hub cannot judge them (module docstring)."""
@@ -464,8 +492,7 @@ async def judge(
     for change in changes:
         old, current = _entry(series, change.previous), _entry(series, change.path)
         if change.status == "renamed" and old and current and old[0] == current[0] and old[0].name not in released:
-            text = await read.file(repo, f"{old[0].dir}/{RELEASED_NAME}", base_ref)
-            released[old[0].name] = Released() if text is None else parse_released(text)
+            released[old[0].name] = await _released(read, repo, base_ref, old[0].dir)
     if not judged(series, base, changes, released=released, requires={}):
         return False
     wanted = {
@@ -495,7 +522,7 @@ async def read_series(read: GitHubRead, repo: str, ref: str) -> tuple[Series, ..
 
 
 async def state(
-    read: GitHubRead,
+    read: FreshRead,
     repo: str,
     base_ref: str,
     statuses: list[dict[str, Any]],
