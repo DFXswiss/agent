@@ -12,4 +12,5 @@ request `staging` -> `main` is the single merge order.
 - `rollout`, `cli`: the runner devices in the rollout of a release (ADR-075 addendum 12), `agent-hub release ...`.
 - `canary`: the canary task of a rollout on one closed device (section 13); its hold in the scheduler is
   `agent_hub.scheduler.canary`.
+- `update`: the update of one closed device by its own update service (section 14).
 """
