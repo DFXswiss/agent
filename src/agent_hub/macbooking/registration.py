@@ -11,7 +11,9 @@ registration decides as before and the runner orders a Mac per task or session (
   holds it, so only a session on that device can work on it. So is a `mac.request` while the workgroup's booking is
   `pending` on the `mac.request` that created it (`store.pending_request`): only that request holds a pending booking.
   When it ends the booking is `active` (the next request takes it) or `void` (the next request books anew), so a
-  second session never holds a booking whose creator failed while the runner keeps its box.
+  second session never holds a booking whose creator failed while the runner keeps its box. Both refusals share the
+  code; the answer names which one it is (`refused_field`, `mac_booking_refused`: `pending` or `elsewhere`) to a device
+  that announced `mac.refusal`, whose session reads a sentence of its own for each.
 - `order` (after an accepted decision is written): for `mac.request` the workgroup's live booking, taken by the session
   (`store.take`), or a new one (`store.book`): `{booking_id, ends_at, minimum_hours, holder_seq}`; for `mac.release` of
   the session that holds the booked Mac `{booking_id}` (`store.release`), else none. The answer names it as
@@ -46,6 +48,16 @@ ELSEWHERE = "workvm_unavailable"
 PENDING = "workvm_unavailable"
 """The error code of a `mac.request` while the workgroup's booking waits for the `mac.request` that created it: the
 request is asked again (the existing retryable code of "no Mac now"; the closed list of error codes stays as it is)."""
+ELSEWHERE_REASON = "elsewhere"
+"""The reason of the refusal `ELSEWHERE` (`refusal`, the answer's field `REFUSED_FIELD`)."""
+PENDING_REASON = "pending"
+"""The reason of the refusal `PENDING` (`refusal`, the answer's field `REFUSED_FIELD`)."""
+CODES = {ELSEWHERE_REASON: ELSEWHERE, PENDING_REASON: PENDING}
+"""The error code of each reason of a refusal."""
+REFUSED_FIELD = "mac_booking_refused"
+"""The field of the answer that names the reason of a refusal (`refused_field`): both refusals share the code
+`workvm_unavailable`, and the session acts differently on each - on `pending` it asks again shortly, on `elsewhere` it
+tells the person when the refusal persists (contracts/changes/MAC-BOOKING-REFUSED.md)."""
 
 
 class MacFacts(Strict):
@@ -60,16 +72,27 @@ def applies(connection: Connection, operation_type: str, device: UUID, switches:
 
 
 def refusal(connection: Connection, session: store.Session, operation_type: str, now: datetime) -> str | None:
-    """`workvm_unavailable` for a `mac.request` whose workgroup's booked box is in another device's stock, or whose
-    workgroup's booking is still pending on the `mac.request` that created it (module docstring)."""
+    """The reason a `mac.request` is refused (its code: `CODES`): `elsewhere` when its workgroup's booked box is in
+    another device's stock, `pending` while its workgroup's booking is still pending on the `mac.request` that created
+    it (module docstring); None when it is not refused."""
     if operation_type != REQUEST:
         return None
     booking = store.live(connection, session.wg_id, now, lock=True)
     if booking is None:
         return None
     if booking.device_id != session.device_id:
-        return ELSEWHERE
-    return PENDING if store.pending_request(booking) else None
+        return ELSEWHERE_REASON
+    return PENDING_REASON if store.pending_request(booking) else None
+
+
+def refused_field(reason: str | None, decided: tuple[str, str | None], *, announced: bool) -> dict[str, str]:
+    """`{mac_booking_refused: <reason>}` for the decision written when it is still this refusal (`decided` is
+    `rejected` with the reason's code), only to a device whose runner announced `mac.refusal` (`announced`): an older
+    runner's parser refuses every field it does not know. Empty otherwise. Not on a repetition of the registration,
+    which answers the code alone, as before."""
+    if reason is None or not announced or decided != ("rejected", CODES[reason]):
+        return {}
+    return {REFUSED_FIELD: reason}
 
 
 def _request_answer(connection: Connection, booking: store.Booking, seq: int) -> dict[str, Any]:
