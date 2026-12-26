@@ -70,6 +70,7 @@ def test_every_class_reports_its_measured_figures(world: World, vm_class: str) -
     assert found == {
         "disk_container_free_mib": 110 * GIB,
         "disk_container_growth_mib": 2 * pool_disk * GIB,
+        "disk_container_expected_mib": 2 * pool_disk * GIB,  # neither disk is measured: both count whole
         # review 2 of #1855: what a start takes back by itself - the ready pool entry, which a start of its cores
         # takes and any other start drops when its disk is short
         "workvm_disk_reclaim_mib": pool_disk * GIB,
@@ -391,3 +392,63 @@ def test_the_last_check_of_a_clone_holds_a_legacy_work_volume_as_well(world: Wor
         return [await vms._disk_fits(9, 1, pool_gib=15), await vms._disk_fits(11, 1, pool_gib=15)]
 
     assert world.run(body) == [True, False]
+
+
+def short_world(world: World, free: int) -> tuple[list[str], Callable[[], Any], Callable[[int], Any]]:
+    """A device of 200 GiB (a reserve of 20) with `free` GiB free and one ready agent pool VM; every VM that goes gives
+    10 GiB back."""
+    state = {"free": free}
+    given: list[str] = []
+
+    async def finish() -> None:
+        given.append("agent_pool")
+        state["free"] += 10
+
+    async def claim() -> Any:
+        return None if "agent_pool" in given else finish
+
+    async def disk_measured(_pool_gib: int) -> diskfit.Figures | None:
+        return diskfit.figures(state["free"] * GIB_BYTES, None, [], 200 * GIB_BYTES)
+
+    return given, claim, disk_measured
+
+
+def test_a_short_disk_gives_unused_vms_back_one_per_pass(world: World) -> None:
+    """ADR-2928: below the reserve and one further start (20 + 16 GiB) one unused VM goes per pass - the ready pool
+    entry first, then the ready agent pool VM, then the oldest stopped work VM; a running one never does. With room
+    nothing goes, and each change is logged once."""
+    given, claim, disk_measured = short_world(world, 100)
+    lines: list[str] = []
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 1})
+        [stopped] = await records.live(vms.deps.db)
+        await vms.stop(stopped, reason="idle")
+        await vms.request(session("s-other", task_id="t-other"), {"cpus": 1})  # another task: a VM of its own
+        await records.pool_add(vms.deps.db, Pooled("wp-t-ready", 7, "img", 8192, "ready", START, 60))
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim, disk_measured=disk_measured, log=lines.append)
+        assert await vms.space_pass() == 0  # 80 GiB beside the reserve
+        given_low, claim_low, measured_low = short_world(world, 10)
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim_low, disk_measured=measured_low)
+        assert await vms.space_pass() == 1
+        assert (await records.pool(vms.deps.db), given_low) == ([], [])
+        assert await vms.space_pass() == 1
+        assert given_low == ["agent_pool"]
+        assert await vms.space_pass() == 1
+        assert await records.live(vms.deps.db, "stopped") == []
+        assert await vms.space_pass() == 0  # nothing unused is left: the running work VM stays
+        assert len(await records.live(vms.deps.db, "running")) == 1
+        vms.deps = dataclasses.replace(vms.deps, disk_measured=disk_measured)
+        assert await vms.space_pass() == 0
+
+    world.run(body)
+    assert given == []
+    assert [line for line in lines if "space_short" in line or "space_ok" in line] == [
+        f"runner.workvm space_short room_mib={-10 * GIB}",
+        f"runner.workvm space_ok room_mib={80 * GIB}",
+    ]
+    assert [line.split()[2] for line in lines if "space_given_back" in line] == [
+        "from=pool",
+        "from=agent_pool",
+        "from=stopped",
+    ]

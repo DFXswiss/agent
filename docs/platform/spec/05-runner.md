@@ -815,9 +815,10 @@ point 9).
   The build fails (`golden` row stays `building` then removed) if any check fails or Landlock ABI < 4.
 - Exactly one golden is `ready` for new clones (newest); the build makes the one before `retired`.
   The daemon deletes
-  every `retired` golden that no VM (not `deleted`) references, except the previous one (the newest other one), at
-  most every 10 min (task `vm-pool`, `vm.golden_cleanup`): its own instance first, then its row and build record; a
-  shared cache only loses its row.
+  every `retired` golden that no VM (not `deleted`) references, once two passes in
+  a row found it so (task `vm-pool`, at most every 10 min, `vm.golden_cleanup`): its own instance first, then its row and
+  build record; a shared cache only loses its row.
+  The one before is not kept (rule E-96, amendment of 2026-12-26): nothing makes a retired golden `ready` again.
   Nothing is deleted while a release runs (the store's build lock is taken or a row
   is `building`; the lock is only probed).
   `image retire` deletes one at once (HOT-38).
@@ -1223,9 +1224,11 @@ the room takes now (derived from the bytes; the free slots follow the RAM only, 
 **Disk (#1855, `contracts/changes/DISK-MEASURED.md`, ADR-1085 addendum of 2026-12-19 to D3):** the device measures and the hub decides (rule E-76), the same on every class: no host reserve, no class exception and no quota of the device's own.
 The runner reports per volume the free space of the APFS container of the VM storage (the one of `$LIMA_HOME`, which the volume of the work VM slot homes shares); what the host holds (macOS, the images, the store) is already out of it.
 It reports as well what every VM disk that is not deleted may still take: its nominal size less what it provably wrote on its own - its allocated blocks less those of the base it was cloned from, its golden or its slot's clone base (`agent_runner.vm.diskfit`) -, so a written block counts once.
+It also reports what each of these disks is expected to take from what it really holds (`Disk.expected_bytes`, `contracts/changes/DISK-EXPECTED.md`, [ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)); that figure and a reserve of a tenth of the container (at least 20 GiB) decide, no longer the worst case.
 Every VM counts: workgroup VMs in the pool, assigning, running or stopping, work, test, browser, login and CI VMs (a stopped one too: its resume is judged by nobody else) and work VM pool entries; a stopped workgroup VM cannot grow and counts nothing more until its restart books its disk (`VmManager._restart_disk`).
 Clones and pool VMs in flight count until their row exists, and the growth a restart books counts until the restart ended (`Admission.pending_disk`).
-The hub grants a work start or places a session only where its disk fits by these figures less what it granted on the device since they were measured (`agent_hub.scheduler.diskroom`); the runner's last physical check before a clone (`Pool.disk_room_gib`, `WorkVms._disk_fits`) reads the same figures.
+The hub grants a work start or places a session only where its disk fits by these figures less what it granted on the device since they were measured (`agent_hub.scheduler.diskroom`); the runner's last physical check before a clone (`Pool.disk_room_gib`, `WorkVms._disk_fits`) reads the same figures without the reserve.
+While the room beside the reserve holds no further start of 16 GiB, the pass `space_pass` of the task `workvm` gives one unused VM back per round (a warm work VM, a warm workgroup VM, then the oldest stopped work VM; `runner.workvm space_given_back`), and no warm VM is filled until two starts fit.
 A clone that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_gib= need_gib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
 A session needing a
 new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
@@ -2918,6 +2921,13 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   session is answered once with the outbox item `session_release {session_id, outcome, at, requested_at}`
   (`releasing`, `cutting` with `prompt_event_id`, or `busy`; `requested_at` echoed), and a new one again; a request for a session this daemon does not run, or one that is ending, gets no
   answer (the hub's `RELEASE_TIMEOUT` ends it).
+- **Files git does not hold.**
+  A checkpoint holds no workspace (ADR-072 addendum 2026-12-12), so a move would lose them.
+  Before the decision, without a lock and beside the reconcile step (no other session waits for it), the runner takes
+  the session's due checkpoint - for a cut always a new one - within 20 s.
+  Unless the checkpoint is complete the answer is `busy`, with the hold reason of the switch to a new golden in the
+  log line (`workspace_incomplete`, `checkpoint_due`, ...; ADR-093 section 1): the task stays where its files are.
+  The hub's balancing step asks such a session again after the cooldown of a move at the earliest (ADR-1452).
 - **The locks.**
   The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
   every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under
@@ -3013,9 +3023,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   within the control timeout is `guest_left`, and the wipe
   waits (`guest`) until it is purged or its VM deleted; every entry directly below `<home>/tmp/` and
   `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
-  never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
-  blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
-  `runner.context_blob_use`; the blobs under the store's exclusive lock, a restore of a checkpoint sealed before
+  never through a link, in the bulk-file pool, and so are the
+  blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.context_blob_use`; under the store's exclusive lock, a restore of a checkpoint sealed before
   2026-12-12 holding it holds the wipe: `blobs` - since the ADR-072 addendum of 2026-12-12 no checkpoint records, writes
   or locks a blob); in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
