@@ -106,3 +106,21 @@ def test_a_change_to_a_judge_of_the_gate_is_protected(path: str, expected: bool)
     """The A38 judge of `agent/approval` (`approval_gate`) and the guard's reader of `markdown_only` (`readme_only`)
     are part of the gate: a pull request that changes either is protected with the hub's list."""
     assert paths.matches([path], PROTECTED_PATHS) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (".github/CODEOWNERS", True),
+        (".github/dependabot.yml", True),
+        (".github/actions/setup/action.yml", True),
+        (".github/scripts/check.sh", True),
+        (".github/.hidden", True),
+        ("docs/.github.md", False),
+        (".githubx/ci.yml", False),
+    ],
+)
+def test_every_file_below_the_github_folder_is_protected(path: str, expected: bool) -> None:
+    """The owner's rule of 2026-12-26: a pull request with a file below `.github/` waits for a person, in every
+    repository the hub merges in, whichever file it is."""
+    assert paths.matches([path], PROTECTED_PATHS) is expected

@@ -37,6 +37,7 @@ import { SAME_RETURN_MS } from '../../src/ui/hooks/useFreshReload';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 import { withoutLazyScreens } from './lazy-screens';
 import { readOn, toEnd } from './reach';
 
@@ -1034,7 +1035,7 @@ describe('the filter by responsible person', () => {
     expect(select).toHaveFocus();
     expect(router.state.location.search).toBe(`?person=${ada}`);
     expect(reads.at(-1)).toBe(ada);
-    expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('responsible task');
+    expect(explained('open-pulls.person.info')).toContain('responsible task');
     // the repository links and "Show all" keep the choice
     expect(within(screen.getByTestId('open-pulls.table')).getAllByRole('link')[0]).toHaveAttribute(
       'href',
@@ -1060,7 +1061,8 @@ describe('the filter by responsible person', () => {
     await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('8'));
     expect(router.state.location.search).toBe('');
     expect(reads.at(-1)).toBe(null);
-    expect(screen.queryByTestId('open-pulls.person.hint')).toBeNull();
+    // what the filter counts stays behind its (i), also without a choice
+    expect(explained('open-pulls.person.info')).toContain('responsible task');
   });
 
   it("filters a repository's page by the person of the address and keeps it in its pages and the way back", async () => {

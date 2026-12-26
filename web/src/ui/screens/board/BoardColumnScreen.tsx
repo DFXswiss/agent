@@ -31,6 +31,7 @@ import {
   FilterNotice,
   filterQuery,
   noticed,
+  onlyOf,
   useBoardName,
   useBoardProfile,
   useColumnName,
@@ -144,7 +145,7 @@ function ColumnList({ column }: { readonly column: string }) {
     if (boardsFailed !== null || boardId === null || query === undefined) return;
     let live = true;
     loadColumnCards(app.tasks, org, boardId, column, {
-      lane: lane === '' ? null : lane,
+      lane,
       query,
       sprint,
       cursor: cursor.at,
@@ -152,17 +153,19 @@ function ColumnList({ column }: { readonly column: string }) {
     }).then(
       (page) =>
         live &&
-        setRead((was) =>
-          was.of !== readOf
-            ? was
-            : { of: readOf, status: 'ready', ids: [...was.ids, ...page.ids], next: page.next, total: page.total },
+        setRead(
+          onlyOf(readOf, (was) => ({
+            of: readOf,
+            status: 'ready',
+            ids: [...was.ids, ...page.ids],
+            next: page.next,
+            total: page.total,
+          })),
         ),
       // the cursor stays the one that failed: "Try again" reads it again
       (failure: unknown) =>
         live &&
-        setRead((was) =>
-          was.of !== readOf ? was : { ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at },
-        ),
+        setRead(onlyOf(readOf, (was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at }))),
     );
     return () => {
       live = false;
