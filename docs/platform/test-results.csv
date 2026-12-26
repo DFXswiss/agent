@@ -367,7 +367,7 @@ runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
 runner/workvm,2026-12-26T18:32:18Z,274.263,2,pass,
 
-runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
+runner/workvm: browser,2026-12-26T20:13:43Z,70.098,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T18:13:22Z,197.986,2,pass,
 
@@ -411,7 +411,7 @@ web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
 
 web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,
 
-web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
+web core/basics,2026-12-26T20:14:25Z,4.257,4,pass,
 
 web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
