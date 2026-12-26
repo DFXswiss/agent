@@ -835,6 +835,10 @@ DELETE /v1/orgs/{org}/github-owners/{owner},3.7,2026-12-26T11:10:38.005Z,
 
 PUT /v1/orgs/{org}/github-owners/{owner},2.8,2026-12-26T11:10:38.009Z,
 
+GET /v1/orgs/{org}/github/{owner},17.2,2026-12-26T14:14:03.623Z,
+
+GET /v1/orgs/{org}/github/{owner}/entries,22.9,2026-12-26T14:14:15.407Z,
+
 GET /v1/orgs/{org}/invites,2.9,2026-12-26T11:10:38.445Z,
 
 POST /v1/orgs/{org}/invites,4.5,2026-12-26T11:10:38.441Z,
