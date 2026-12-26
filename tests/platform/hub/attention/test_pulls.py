@@ -6,7 +6,7 @@ request as a table, then the statement over real rows of `hub.pr_link`, `hub.pr_
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -20,6 +20,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
 
 HEAD, OLD_HEAD, BASE = "1" * 40, "2" * 40, "a" * 40
+NOW = datetime(2026, 12, 26, tzinfo=UTC)
 REPO = "example-org/service"
 WAITS = ("needs_decision", "merge")
 CLEAN = {"review1": "no_defect", "review2": "no_defect"}
@@ -66,8 +67,11 @@ def _codes(*codes: str) -> dict[str, Any]:
         ({"ci": "success", "review1": "no_defect", **_codes("review2")}, "pull_review_missing"),
         ({"ci": "success", "review1": "no_defect", "review2": "defects", **_codes("review2")}, "pull_review_defects"),
         ({"ci": "success", "release": True, **_codes("release_reviews")}, "pull_review_missing"),
-        ({**GREEN, "open_blockers": 1, **_codes("merge_blockers")}, "pull_review_defects"),
+        ({**GREEN, "blockers": 1, **_codes("merge_blockers")}, "pull_review_defects"),
+        # a new head without a review record: the count of its blockers is unknown, the reviews are missing
+        ({"ci": "success", **_codes("review1", "review2", "merge_blockers")}, "pull_review_missing"),
         ({**GREEN, **_codes("changes_requested")}, "pull_review_defects"),
+        ({**GREEN, "changes_requested": True}, "pull_review_defects"),
         # a condition the newer row of the reader already answers names nothing missing
         ({**GREEN, **_codes("review2")}, "pull_undecided"),
         ({**GREEN, **_codes("merge_blockers")}, "pull_undecided"),
@@ -196,20 +200,28 @@ class Pulls:
         return self.link(number, name=name)
 
     def decide(self, number: int, verdict: str, *codes: str, head: str = HEAD, assessed: str | None = None) -> None:
+        """The hub's decision of the pull request on the row as it is now."""
         self.desk.execute(
             "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-            " rule_version, assessed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'mp-x', %s)",
-            self.repo(),
-            number,
+            " rule_version, assessed_at, source_changed_at) SELECT p.repo_id, p.number, %s, %s, %s, %s, %s, 'mp-x', %s,"
+            " p.changed_at FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s ON CONFLICT (repo_id, number)"
+            " DO UPDATE SET head_sha = excluded.head_sha, assessed_sha = excluded.assessed_sha,"
+            " verdict = excluded.verdict, blockers = excluded.blockers, assessed_at = excluded.assessed_at,"
+            " source_changed_at = excluded.source_changed_at",
             self.desk.org,
             head,
             assessed or head,
             verdict,
             list(codes),
             self.situation.hub.clock(),
+            self.repo(),
+            number,
         )
 
     def change(self, number: int, **columns: Any) -> None:
+        """The reader writes the row anew: `changed_at` moves (by a trigger, also for a check)."""
+        self.situation.hub.clock.advance(1)
+        columns["read_at"] = columns["changed_at"] = self.situation.hub.clock()
         names = ", ".join(f"{name} = %s" for name in columns)
         self.desk.execute(
             f"UPDATE hub.core_pull SET {names} WHERE repo_id = %s AND number = %s",
@@ -270,6 +282,50 @@ def test_a_decision_counts_only_for_exactly_the_current_head(kept: Pulls) -> Non
     assert kept.kind() == ("done", "pull_undecided")
 
 
+def test_an_old_count_of_blockers_says_nothing_of_a_new_head(kept: Pulls) -> None:
+    """`hub.core_pull` keeps the count of the newest record when the head moves: only the records of the head count."""
+    kept.pull(1, open_blockers=1, review1_on_head=False, review1_head_sha=OLD_HEAD, review1_result="defects")
+    kept.decide(1, "wait", "review1", "merge_blockers")
+    assert kept.kind() == ("done", "pull_review_missing")
+
+
+def test_a_push_to_the_base_does_not_flip_a_finished_pull_request(kept: Pulls, published: MemoryPublisher) -> None:
+    """The hub decides again after a push to the base: the record keeps its reason for `SETTLES`, then says that the
+    decision is missing; what is really missing is named at once."""
+    context, clock = kept.situation.hub.app.state.hub, kept.situation.hub.clock
+    kept.pull(1)
+    # never finished before: the missing decision is named, however new the row is
+    assert kept.kind() == ("done", "pull_undecided")
+    kept.decide(1, "person")
+    assert kept.kind() == WAITS
+    published.clear()
+    kept.change(1, mergeable_current=False)
+    assert jobs.recheck(context) == 0
+    kept.decide(1, "unknown", "facts")
+    assert jobs.recheck(context) == 0
+    assert kept.kind() == WAITS
+    assert attention_frames(published) == []
+    kept.change(1, draft=True)
+    assert kept.kind() == ("done", "pull_draft")
+    kept.change(1, draft=False)
+    kept.decide(1, "person")
+    assert kept.kind() == WAITS
+    kept.decide(1, "unknown", "facts")
+    clock.advance(pulls.SETTLES.total_seconds() + 1)
+    assert jobs.recheck(context) == 1
+    assert kept.situation.kind(kept.task) == ("done", "pull_undecided")
+
+
+def test_a_check_that_runs_again_at_the_same_head_ends_an_older_decision(kept: Pulls) -> None:
+    kept.pull(1)
+    kept.decide(1, "person")
+    assert kept.kind() == WAITS
+    kept.change(1, ci="pending")
+    assert kept.kind() == ("done", "pull_checks_running")
+    kept.change(1, ci="success", review_decision="CHANGES_REQUESTED")
+    assert kept.kind() == ("done", "pull_review_defects")
+
+
 def test_an_unknown_decision_is_none(kept: Pulls) -> None:
     kept.pull(1)
     kept.decide(1, "unknown", "facts")
@@ -320,18 +376,43 @@ def test_a_repository_the_hub_only_reads_waits_by_its_stored_state(kept: Pulls) 
 
 def test_the_hub_merges_a_finished_pull_request_itself(kept: Pulls, hub_merges: None) -> None:
     """With `hub_self_merge` nobody waits for a person's merge of a pull request the hub merges - unless the
-    workgroup or a link of the pull request is set off."""
+    workgroup has no merge account, or it or a link of the pull request is set off."""
     tag = kept.pull(1)
     kept.decide(1, "merge")
-    assert kept.kind() == ("done", "pull_hub_merge")
+    # without a merge account the hub cannot merge: a person does
+    assert kept.kind() == WAITS
     writer, now = kept.situation.scene.writer.id, kept.situation.hub.clock()
+    account = uuid7()
     kept.desk.execute(
-        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, false, %s, %s)",
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary, owner_kind) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, %s, %s, false, 'org')",
+        account,
+        kept.desk.org,
+        bytes(40),
+        bytes(64),
+        now,
+        now,
+    )
+    kept.desk.execute(
+        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
+        " VALUES (%s, %s, true, %s, %s, %s)",
         kept.desk.wg,
         kept.desk.org,
+        account,
         writer,
         now,
     )
+    # the account is not enabled for the workgroup: no valid one
+    assert kept.kind() == WAITS
+    kept.desk.execute(
+        "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, %s)",
+        account,
+        kept.desk.wg,
+        writer,
+        now,
+    )
+    assert kept.kind() == ("done", "pull_hub_merge")
+    kept.desk.execute("UPDATE hub.auto_merge_release SET enabled = false")
     assert kept.kind() == WAITS
     kept.desk.execute("UPDATE hub.auto_merge_release SET enabled = true")
     assert kept.kind() == ("done", "pull_hub_merge")
@@ -347,16 +428,21 @@ def test_the_hub_merges_a_finished_pull_request_itself(kept: Pulls, hub_merges: 
     assert kept.kind() == WAITS
 
 
-def test_a_task_with_more_links_than_the_statement_reads_never_claims_the_merge(
+def test_a_task_with_more_links_than_a_statement_reads_names_the_furthest_of_all(
     kept: Pulls, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The oldest link lies on the last page: it is read as the newest ones are."""
     monkeypatch.setattr(pulls, "LINKS", 2)
-    for number in (1, 2):
+    for number in range(1, 6):
         kept.pull(number)
         kept.decide(number, "person")
     assert kept.kind() == WAITS
-    kept.pull(3)
-    kept.decide(3, "person")
+    kept.change(1, draft=True)
+    assert kept.kind() == ("done", "pull_draft")
+    # more links than all pages hold: the hub did not look at all of them and never claims the merge
+    kept.change(1, draft=False)
+    kept.decide(1, "person")
+    monkeypatch.setattr(pulls, "PAGES", 2)
     assert kept.kind() == ("done", "pull_unread")
 
 
@@ -384,4 +470,4 @@ def test_the_recheck_follows_the_pull_requests(kept: Pulls, published: MemoryPub
 
 
 def test_no_task_sends_no_statement() -> None:
-    assert pulls.lacks_sent(None, [])() == {}  # type: ignore[arg-type]
+    assert pulls.lacks_sent(None, [], NOW)() == {}  # type: ignore[arg-type]

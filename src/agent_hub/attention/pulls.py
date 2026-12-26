@@ -11,31 +11,40 @@ The pull requests of a task are its links of a session without an outcome (the g
 3. `pull_conflict`: GitHub's last answer for exactly this head is a conflict (also while a push to the base makes the
    hub ask again);
 4. `pull_checks_red`: a check of the head failed;
-5. ready, when the hub's decision for exactly the current head names no open condition - or, in a repository the hub
-   only reads (`coordinated` false) and never decides, when the stored `merge_ready` holds: `pull_hub_merge` where the
-   hub merges it by itself (the verdict `merge` while the switch `hub_self_merge` is on, unless a link of the pull
+5. ready, when the hub's decision for exactly the current head and state of the row names no open
+   condition - or, in a repository the hub only reads (`coordinated` false) and never decides, when the stored
+   `merge_ready` holds: `pull_hub_merge` where the hub merges it by itself (the verdict `merge` while the
+   switch `hub_self_merge` is on and the workgroup has a valid merge account, unless a link of the pull
    request or the workgroup is set off), else `merge`: a person merges it;
-6. `pull_review_defects`: a review of the head has defects, a review record names an open merge blocker, or a GitHub
-   review requests changes;
+6. `pull_review_defects`: a review of the head has defects, a review record of exactly the head names a merge blocker,
+   or a GitHub review requests changes;
 7. `pull_review_missing`: a review that is asked for is missing at the head;
 8. `pull_checks_running`, `pull_checks_missing`: the checks of the head run, or did not run;
 9. `pull_person`: a label names a person the pull request waits for (`waits_for`);
 10. `pull_held`: another condition of the decision is open (`frozen`, `protected_path`, `pr_text`, `earlier_open` ...);
-11. `pull_undecided`: the hub has no decision for the current head yet, or it still waits for GitHub's merge state.
+11. `pull_undecided`: the hub has no decision for the current head and state of the row yet, or it still waits for
+    GitHub's merge state.
 
 Which reviews are asked for says the decision of the head; without one both are, except for a release pull request and a
 Review 2 that follows the merge (`agent_hub.automerge.selfmerge.review2_after`). A code of the decision that the newer
 row of the reader already answers (a review that arrived since) names nothing missing: the next pass decides anew.
 
+A push to the base makes GitHub compute the merge state again and the hub decide again, although nothing of the pull
+request changed. While its row changed at most `SETTLES` ago, a task whose record names what only a decision says
+(`DECIDED`) therefore keeps that reason instead of `pull_undecided` (`_settled`), so the status does not flip and nobody
+is notified twice; whatever the row itself says is missing is named at once.
+
 `furthest(...)` names one code for several pull requests: the one furthest from its merge, in the order of
-`derive.PULL_LACKS`. A statement reads the newest `LINKS` links of each task; a task with more of them is at best
-`pull_unread`, because the hub did not look at all of them.
+`derive.PULL_LACKS`. A statement reads `LINKS` links of each task, the newest first; the older ones of a task with more
+follow page by page, at most `PAGES` of them. A task with still more is at best `pull_unread`, because the hub did not
+look at all of them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -45,7 +54,9 @@ from agent_hub.attention.derive import MERGE, PULL_LACKS
 
 Connection = psycopg.Connection[Any]
 LINKS = 50
-"""The newest open links of one task the statement reads: a bound of its work, whatever a task links."""
+"""The open links of one task a statement reads: a bound of its work, whatever a task links."""
+PAGES = 10
+"""The statements a read sends at most for tasks with more than `LINKS` open links."""
 READY = ("merge", "person")
 """The verdicts of a head whose every condition holds (`agent_hub.mergepolicy.contract.VERDICTS`)."""
 CLEAN, DEFECTS = "no_defect", "defects"
@@ -54,6 +65,11 @@ CHECK_CODES = frozenset({"checks", "checks_without_ci", "named_checks", "release
 OPEN_CODES = frozenset({"not_mergeable", "draft", "closed", "facts", "assessment_unavailable"})
 """Codes that say the hub waits for GitHub's state or for its own next pass, not for a condition of its own."""
 WAITS_FOR = "waits_for"
+UNREAD = "pull_unread"
+DECIDED = frozenset({MERGE[1], "pull_hub_merge", "pull_person", "pull_held"})
+"""The reasons of a record that only a decision of the hub gives."""
+SETTLES = timedelta(minutes=10)
+"""How long after the newest change of a row the hub's next decision is awaited before `pull_undecided` is named."""
 
 
 @dataclass(frozen=True)
@@ -71,9 +87,13 @@ class Pull:
     review1: str | None = None
     """The result of the newest counted Review 1 at exactly the head, None without one."""
     review2: str | None = None
-    open_blockers: int = 0
+    blockers: int = 0
+    """The merge blockers of the review records of exactly the head."""
+    changes_requested: bool = False
+    """GitHub's review decision of the pull request requests changes."""
     verdict: str | None = None
-    """The verdict of the hub's decision for exactly the current head, None without one (also while it is `unknown`)."""
+    """The verdict of the hub's decision for exactly the current head and state of the row, None without one (also while
+    it is `unknown`)."""
     codes: frozenset[str] = frozenset()
     """The open conditions the decision names."""
     hub_merges: bool = False
@@ -99,8 +119,9 @@ def _review(pull: Pull) -> str | None:
         both = "release_reviews" in pull.codes
         first, second = both or "review1" in pull.codes, both or "review2" in pull.codes
     asked = [result for wanted, result in ((first, pull.review1), (second, pull.review2)) if wanted]
-    blocked = "merge_blockers" in pull.codes and pull.open_blockers > 0
-    if blocked or "changes_requested" in pull.codes or DEFECTS in asked:
+    blocked = "merge_blockers" in pull.codes and pull.blockers > 0
+    changes = "changes_requested" in pull.codes or (pull.verdict is None and pull.changes_requested)
+    if blocked or changes or DEFECTS in asked:
         return "pull_review_defects"
     return "pull_review_missing" if any(result != CLEAN for result in asked) else None
 
@@ -142,8 +163,17 @@ def furthest(codes: Iterable[str]) -> str | None:
     return min(codes, key=ORDER.__getitem__, default=None)
 
 
-def _query() -> str:
-    from agent_hub.merging.requests import off_at  # noqa: PLC0415 - the merging area reaches this package
+def _settled(code: str, *, changed: bool, stored: str | None) -> str:
+    """`code`, or the reason of the last decision the task's record still names while the hub decides again after a
+    change of the row (module docstring)."""
+    return stored if code == "pull_undecided" and changed and stored is not None and stored in DECIDED else code
+
+
+def _query(page: int = 0) -> str:
+    """The statement of the links `page * LINKS` to `(page + 1) * LINKS` of each task, newest first; one more row than
+    `LINKS` says that there is a next page."""
+    from agent_hub.mergepolicy.engine import HEAD_BLOCKERS  # noqa: PLC0415 - the merging area reaches this package
+    from agent_hub.merging.requests import off_at  # noqa: PLC0415 - as above
     from agent_hub.pulls import review_source  # noqa: PLC0415 - as above
 
     shown = review_source.SHOWN
@@ -155,17 +185,25 @@ def _query() -> str:
         "SELECT p.id IS NOT NULL, coalesce(p.state, n.state), p.draft,"
         " p.mergeable = 'conflict' AND p.mergeable_head_sha = p.head_sha, p.ci, p.release, r.coordinated,"
         f" {shown['merge_ready']},{reviews}"
-        " p.open_blockers, d.verdict, d.blockers, r.full_name, p.base,"
-        f" p.id IS NOT NULL AND ({off_at('o', 'p.repo_id', 'p.number')}"
-        " OR EXISTS (SELECT 1 FROM hub.auto_merge_release w WHERE w.wg_id = l.wg_id AND NOT w.enabled))"
+        f" {HEAD_BLOCKERS}, d.verdict, d.blockers, r.full_name, p.base,"
+        # the hub merges for a workgroup with a valid merge account (`agent_hub.automerge.store`, `Link.blocker`)
+        f" p.id IS NOT NULL AND NOT {off_at('o', 'p.repo_id', 'p.number')}"
+        " AND EXISTS (SELECT 1 FROM hub.auto_merge_release w JOIN hub.credential c ON c.id = w.identity_id"
+        " JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = w.wg_id"
+        " WHERE w.wg_id = l.wg_id AND w.enabled AND c.kind = 'github' AND c.owner_kind = 'org'"
+        " AND c.owner_id = n.org_id),"
+        " p.review_decision = 'CHANGES_REQUESTED', p.changed_at > %(settling)s,"
+        " (SELECT a.reason FROM hub.task_attention a WHERE a.task_id = k.task)"
         " FROM (SELECT wg_id, epoch, tag FROM hub.pr_link WHERE task_id = k.task AND session_id IS NOT NULL"
-        # a literal bound: the planner sees it also in a generic plan
-        f" AND outcome IS NULL ORDER BY created_at DESC LIMIT {LINKS + 1}) l"
+        # literal bounds: the planner sees them also in a generic plan
+        f" AND outcome IS NULL ORDER BY created_at DESC, tag LIMIT {LINKS + 1} OFFSET {page * LINKS}) l"
         " LEFT JOIN hub.pr_link_pull n ON n.wg_id = l.wg_id AND n.epoch = l.epoch AND n.tag = l.tag"
         " LEFT JOIN hub.core_repo r ON r.org_id = n.org_id AND r.full_name = n.repo AND r.unlisted_at IS NULL"
         " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = n.number"
         " LEFT JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number"
         " AND d.head_sha = p.head_sha AND d.assessed_sha = p.head_sha AND d.verdict NOT IN ('unknown', 'ended')"
+        # decided on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`)
+        " AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
         f"{review_source.join()}) x"
     )
 
@@ -177,7 +215,7 @@ def _pull(row: tuple[Any, ...]) -> Pull:
     kept, _state, draft, conflict, ci, release, coordinated, ready, first, second = row[:10]
     if not kept:
         return Pull(kept=False)
-    blockers, verdict, codes, repo, base, off = row[10:]
+    blockers, verdict, codes, repo, base, account, changes = row[10:]
     return Pull(
         draft=bool(draft),
         conflict=bool(conflict),
@@ -187,36 +225,50 @@ def _pull(row: tuple[Any, ...]) -> Pull:
         merge_ready=bool(ready),
         review1=first,
         review2=second,
-        open_blockers=int(blockers),
+        blockers=int(blockers or 0),
+        changes_requested=bool(changes),
         verdict=verdict,
         codes=frozenset(codes or ()),
-        hub_merges=selfmerge.on() and not off,
+        hub_merges=selfmerge.on() and bool(account),
         review2_after=selfmerge.review2_after(str(repo), str(base)),
     )
 
 
-def lacks_sent(connection: Connection, task_ids: Sequence[UUID]) -> Callable[[], dict[UUID, str]]:
+def lacks_sent(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> Callable[[], dict[UUID, str]]:
     """What the open pull requests of each task lack (`furthest`), by task; a task without an open one is left out. One
     statement for all of them, sent now, its answer read by the returned function
-    (`agent_hub.attention.store.read_inputs_all`)."""
+    (`agent_hub.attention.store.read_inputs_all`), which reads the next `LINKS` links of the tasks that have more, a
+    statement a page, until all are read, a draft is found (nothing is further from its merge) or `PAGES` were read."""
     if not task_ids:
         return dict
     from agent_hub.automerge import review_columns  # noqa: PLC0415 - the automerge area reaches this package
     from agent_hub.pulls import review_source  # noqa: PLC0415 - as above
 
-    params = {"tasks": list(task_ids), **review_source.params(review_columns.records())}
-    sent = connection.execute(_query(), params)
+    params = {"settling": now - SETTLES, **review_source.params(review_columns.records())}
+    sent = connection.execute(_query(), {"tasks": list(task_ids), **params})
 
     def answer() -> dict[UUID, str]:
-        links: dict[UUID, int] = {}
-        found: dict[UUID, list[str]] = {}
-        for task, *rest in sent.fetchall():
-            task_id = cast(UUID, task)
-            links[task_id] = links.get(task_id, 0) + 1
-            if links[task_id] > LINKS:
-                found.setdefault(task_id, []).append("pull_unread")
-            elif rest[1] not in ("merged", "closed"):
-                found.setdefault(task_id, []).append(lack(_pull(tuple(rest))))
-        return {task_id: code for task_id, codes in found.items() if (code := furthest(codes)) is not None}
+        found: dict[UUID, str] = {}
+        page, rows = 0, sent.fetchall()
+        while True:
+            links: dict[UUID, int] = {}
+            for task, *rest in rows:
+                task_id = cast(UUID, task)
+                links[task_id] = links.get(task_id, 0) + 1
+                if rest[1] in ("merged", "closed"):
+                    continue
+                *facts, changed, stored = rest
+                code = _settled(lack(_pull(tuple(facts))), changed=bool(changed), stored=stored)
+                found[task_id] = min(found.get(task_id, code), code, key=ORDER.__getitem__)
+            more = [task_id for task_id, count in links.items() if count > LINKS]
+            more = [task_id for task_id in more if found.get(task_id) != PULL_LACKS[0]]
+            if not more:
+                return found
+            page += 1
+            if page == PAGES:
+                for task_id in more:
+                    found[task_id] = min(found.get(task_id, UNREAD), UNREAD, key=ORDER.__getitem__)
+                return found
+            rows = connection.execute(_query(page), {"tasks": more, **params}).fetchall()
 
     return answer

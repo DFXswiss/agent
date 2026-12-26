@@ -134,7 +134,7 @@ def _rows(
 
 
 def _lacks(connection: psycopg.Connection[Any], tasks: list[UUID]) -> dict[UUID, str]:
-    return pulls.lacks_sent(connection, tasks)()
+    return pulls.lacks_sent(connection, tasks, datetime.now(UTC))()
 
 
 @pytest.mark.timing

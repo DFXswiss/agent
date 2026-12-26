@@ -25,7 +25,7 @@ hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
 
 hub/analysis and attachments,2026-12-26T10:42:25Z,137.665,2,pass,
 
-hub/attention,2026-12-26T12:21:13Z,189.989,4,pass,
+hub/attention,2026-12-26T18:24:39Z,91.945,4,fail,2027-01-09T00:00:00Z
 
 hub/audit,2026-12-26T15:06:21Z,277.836,2,fail,2027-01-10T00:00:00Z
 
@@ -381,7 +381,7 @@ tool/attention and boards,2026-12-26T12:04:22Z,70.989,4,pass,
 
 tool/basics,2026-12-26T14:28:02Z,40.834,2,pass,
 
-tool/billing and costs,2026-12-24T13:57:43Z,150.343,4,pass,
+tool/billing and costs,2026-12-26T18:25:53Z,54.522,4,pass,
 
 tool/community and mail,2026-12-24T14:13:59Z,364.138,4,pass,
 
@@ -399,7 +399,7 @@ tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
 
 tool/subscriptions,2026-12-25T12:02:11Z,358.848,4,pass,
 
-tool/tasks,2026-12-26T12:06:59Z,125.016,4,pass,
+tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
 tool/telegram and vault,2026-12-24T14:06:05Z,399.683,4,pass,
 
@@ -409,7 +409,7 @@ web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
 web core/account and organization,2026-12-24T15:57:07Z,13.587,4,pass,
 
-web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,
+web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,2027-01-09T00:00:00Z
 
 web core/basics,2026-12-26T15:22:30Z,5.175,4,pass,
 
@@ -463,7 +463,7 @@ web e2e volume/home and overview,2026-12-26T16:14:00Z,426.527,4,pass,
 
 web e2e volume/organization,2026-12-25T12:47:33Z,748.357,4,pass,
 
-web e2e volume/sessions and messages,2026-12-26T13:34:38Z,156.681,4,pass,
+web e2e volume/sessions and messages,2026-12-26T18:29:13Z,158.982,4,pass,
 
 web e2e volume/task page,2026-12-26T13:18:57Z,367.506,4,pass,
 
@@ -495,7 +495,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T16:11:19Z,70.040,4,pass,
+web ui/basics,2026-12-26T18:28:16Z,68.471,4,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 

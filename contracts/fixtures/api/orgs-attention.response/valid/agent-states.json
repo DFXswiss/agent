@@ -236,8 +236,8 @@
         "closed_at": null,
         "main_session_id": "01930043-0000-7000-8000-000000000043",
         "title_event_id": null,
-        "pr_links": 0,
-        "pr_open": 0
+        "pr_links": 1,
+        "pr_open": 1
       },
       "attention": {
         "task_id": "01930023-0000-7000-8000-000000000023",

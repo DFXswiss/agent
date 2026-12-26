@@ -114,6 +114,8 @@ class Hub {
   readonly pins = new Map<string, string>();
   /** The state of each task on its attention record, sent in the task's row (no entry or null: no record). */
   readonly states = new Map<string, string | null>();
+  /** The reason of a task's record where the test names one. */
+  readonly reasons = new Map<string, string>();
   /** An older hub: no `attention`, `group` or `creators` at all. */
   legacy = false;
   sessions: Session[] = [];
@@ -150,7 +152,9 @@ class Hub {
           const id = item.task.task_id as string;
           const state = this.states.get(id) ?? null;
           // each row with its record as of the read (`updated_at` the read's time), as the hub reads it
-          const attention = state === null ? null : record(id, state, at(this.clock));
+          const shown = state === null ? null : record(id, state, at(this.clock));
+          const reason = this.reasons.get(id);
+          const attention = shown === null || reason === undefined ? shown : { ...shown, reason };
           const pinned_at = this.pins.get(id) ?? null;
           if (this.legacy) return { ...item, pinned_at };
           const group = state === null ? null : (GROUP_OF[state] ?? null);
@@ -1596,6 +1600,17 @@ describe('the groups of a creator', () => {
     expect(groupToggle(me, 'noagent').textContent).toBe('No agent2');
     const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(1))!;
     expect(within(row).getByTestId('starts.state').textContent).toBe('No agent');
+  });
+
+  it('names what the pull request of a resting task lacks', async () => {
+    const { t, hub } = await grouped();
+    hub.states.set(T1, 'noagent');
+    hub.reasons.set(T1, 'pull_review_missing');
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    fireEvent.click(groupToggle(`user:${t.me.id}`, 'noagent'));
+    const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(1))!;
+    expect(within(row).getByTestId('starts.state').textContent).toBe('Review missing');
   });
 
   it('counts a task with two main sessions once, both sessions staying rows of its group', async () => {

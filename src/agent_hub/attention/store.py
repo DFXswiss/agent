@@ -363,7 +363,9 @@ def read_inputs_all(
         connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle"], now
     )
     pulls_sent = pulls.lacks_sent(
-        connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle" and rows_by_task[task_id][19]]
+        connection,
+        [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle" and rows_by_task[task_id][19]],
+        now,
     )
     # every statement is sent: their answers are read in the order they went out
     for row in [] if turns_sent is None else turns_sent.fetchall():

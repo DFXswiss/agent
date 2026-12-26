@@ -11,7 +11,7 @@ Every attention record lies in exactly one state, read from facts the record alr
 - `merge`: the situation `merge` (`needs_decision/merge`: an idle task whose own open pull requests all lack only a person's merge, [PULL-LACKS.md](PULL-LACKS.md)).
 - `waiting`: every other record of the overview `waiting` (`needs_decision`: a person must answer, approve or decide).
 - `working`: the overview `working` (an agent works, or its start waits for a place and goes on by itself).
-- `noagent`: the overview `no_agent` (`blocked`, `done/idle`, `done/unstarted`: no agent works and nobody is asked, the task is not closed).
+- `noagent`: the overview `no_agent` (`blocked`, `done/idle`, `done/unstarted`, `done/pull_*` of [PULL-LACKS.md](PULL-LACKS.md): no agent works and nobody is asked, the task is not closed).
 - `done`: a closed task (`done/closed`).
 
 ## API (`api/objects.json`)

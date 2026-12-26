@@ -28,6 +28,7 @@ Last it books the tasks whose agent reported them done while something was still
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -81,7 +82,7 @@ _PULLED = (
 """The records of rule 6 that name a pull request or could: those of an idle task with an open link."""
 
 
-def _moved(connection: Any) -> list[UUID]:
+def _moved(connection: Any, now: datetime) -> list[UUID]:
     """The idle tasks whose open pull requests lack something else than their record names (module docstring)."""
     with connection.transaction():
         stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *PULL_LACKS],)).fetchall()
@@ -89,7 +90,7 @@ def _moved(connection: Any) -> list[UUID]:
     for start in range(0, len(stored), BATCH):
         part = stored[start : start + BATCH]
         with connection.transaction():
-            lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part])()
+            lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now)()
         found += [task_id for task_id, reason in part if lacks.get(task_id, IDLE) != reason]
     return found
 
@@ -101,7 +102,7 @@ def recheck(context: Any) -> int:
         with connection.transaction():
             params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
             found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
-        found += _moved(connection)
+        found += _moved(connection, context.clock())
         for task_id in found:
             effects = Effects()
             with connection.transaction():

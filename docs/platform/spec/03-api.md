@@ -1410,8 +1410,8 @@ from the task's attention record (`agent_hub.attention.derive.OVERVIEW`:
 waiting,no_agent}` (ignoring the `overview` filter).
 A captured task nobody started has the record `done/unstarted` (HOT-53; before: `done/idle`, re-derived by
 `attention.recheck`) and counts as `no_agent`.
-Both also take `situation=answer|person|merge|decision|stuck|result|todo|working` (HOT-53, as for
-`…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,result,todo,working}` (ignoring the
+Both also take `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|working` (HOT-53, as for
+`…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,paused,pull,result,todo,working}` (ignoring the
 `overview` and `situation` filters) - the same numbers as the start page's tiles and `task overview`.
 The counts also answer `by_work_state {merge,waiting,working,noagent,done}`, the five task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md), under the same filters as `by_situation`.
 Every task with an attention record lies in exactly one of them (`agent_hub.attention.derive.work_state_of`): `merge` is the situation `merge`, `waiting` and `working` the rest of their overview, `noagent` the overview `no_agent` and `done` a closed task.
