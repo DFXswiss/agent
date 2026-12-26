@@ -916,7 +916,7 @@ class World:
         async def guest_states() -> dict[str, GuestState]:
             return {}
 
-        async def checkpointed(session_ids: Sequence[str]) -> bool:
+        async def checkpointed(session_ids: Sequence[str], _since: datetime | None) -> bool:
             world.checkpoint_asked.append(list(session_ids))
             return world.checkpointed
 

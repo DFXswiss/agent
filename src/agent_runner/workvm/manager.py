@@ -906,12 +906,15 @@ class Deps:
     warm_pool_unreadable: Callable[[], bool] = field(default_factory=lambda: _readable)
     """Whether the device state names `warm_pool` with a value that is no boolean (`vm.pool.warm_pool_unreadable`):
     `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
-    checkpointed: Callable[[Sequence[str]], Awaitable[bool]] = field(default_factory=lambda: _not_checkpointed)
-    """The newest checkpoint of each of these sessions is complete (`contexts.store.checkpoint_holds` names no hold):
-    only then is the VM of a suspended session given back (`WorkVms.give_back_pass`). Default: no."""
+    checkpointed: Callable[[Sequence[str], datetime | None], Awaitable[bool]] = field(
+        default_factory=lambda: _not_checkpointed
+    )
+    """The newest checkpoint of each of these sessions is complete (`contexts.store.checkpoint_holds` names no hold)
+    and, with a time, was taken after it (`contexts.store.saved_since`): only then is the VM of a suspended session
+    given back (`WorkVms.give_back_pass`). Default: no."""
 
 
-async def _not_checkpointed(_session_ids: Sequence[str]) -> bool:
+async def _not_checkpointed(_session_ids: Sequence[str], _since: datetime | None) -> bool:
     return False
 
 
@@ -4217,10 +4220,12 @@ class WorkVms:
     async def give_back_pass(self) -> list[str]:
         """Delete the stopped VMs only suspended sessions could use (`session_paused`), so their disk is free before
         `decisions.idle.workvm_keep_stopped_s` passed: a VM that held nothing unsaved when it was stopped (`_unsaved`),
-        once the newest checkpoint of the sessions that work in it is complete (`Deps.checkpointed`). The next call
-        after the resume gets a new VM with the workspace. The VM of a session that is not suspended stays - an idle
-        one may wait for a test run or a review -, and so does a subagent's, which has no checkpoint of its own.
-        Returns the deleted IDs; nothing while the volume of the slot homes is away (`volume_away`)."""
+        while the session VMs whose workspaces hold its files are still there (after the loss of one, `vm_lost` of
+        `sessions.service`, the work VM may hold the only copy), once the newest checkpoint of the sessions that work
+        in it is complete and later than the last exchange of files (`Deps.checkpointed`). The next call after the
+        resume gets a new VM with the workspace. The VM of a session that is not suspended stays - an idle one may wait
+        for a test run or a review -, and so does a subagent's, which has no checkpoint of its own. Returns the deleted
+        IDs; nothing while the volume of the slot homes is away (`volume_away`)."""
         if await self.volume_away():
             return []
         changed: list[str] = []
@@ -4232,9 +4237,9 @@ class WorkVms:
     async def _give_disk_back(self, vm: WorkVm, changed: list[str]) -> None:
         users = await records.suspended_users(self.deps.db, vm.task_id, session_id=vm.session_id)
         baseline = self.baselines.get(vm.id)
-        if not users or (baseline is not None and not baseline.sessions <= set(users)):
-            return  # also what only the workspace of a session that ended holds
-        if not await self.deps.checkpointed(users):
+        if not users or (baseline is not None and not baseline.held_by(users)):
+            return
+        if not await self.deps.checkpointed(list(users), None if baseline is None else baseline.at):
             return
         if await self.delete(vm, reason="session_paused", only_saved=True):
             changed.append(vm.id)
@@ -6064,7 +6069,8 @@ class WorkVms:
                 raise WorkVmError("workvm_sync_failed")
         await records.set_mirror(self.deps.db, vm.id, session.id, root, manifest=plan.manifest, at=self.deps.now())
         if root == ".":
-            self.baselines[vm.id] = unsaved.Baseline(session.id)
+            holders = {session.id: session.vm_id}
+            self.baselines[vm.id] = unsaved.Baseline(session.id, self.deps.now(), holders)
         else:  # a part of the workspace: what the whole one holds is known again with its next mirror
             self.baselines.pop(vm.id, None)
         return {"files": files, "bytes": size, "deleted": len(plan.deleted)}
@@ -6099,7 +6105,8 @@ class WorkVms:
             outcome = await bulkio.run(sync.merge_from_vm, workspace, packed, prefixed, merged)
             await _import(env, session, root, merged)
             if baseline is not None:
-                baseline.bring(session.id, unsaved.values(await bulkio.run(sync.read_pack, packed), root))
+                held = unsaved.values(await bulkio.run(sync.read_pack, packed), root)
+                baseline.bring(session.id, session.vm_id, held, self.deps.now())
         return {
             "direction": direction,
             "path": root,

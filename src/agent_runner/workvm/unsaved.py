@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from agent_runner.workvm import sync
 
@@ -26,16 +27,17 @@ MARK = "/var/lib/workvm-task/mnt/system"
 """Made once, at the end of the first opening of the task volume (`_overlay_all` of the VM's helper), after the image's
 own files were copied onto it: a file changed later than this directory was written by the task."""
 SYSTEM_TREES = (
-    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/lost+found", "/proc", "/run", "/sbin",
-    "/snap", "/sys", "/usr", "/var", "/workspace",
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/lost+found", "/mnt/lima-cidata",
+    "/proc", "/run", "/sbin", "/snap", "/sys", "/usr", "/var", "/workspace",
 )  # fmt: skip
-"""Not looked at outside `/workspace`: the system, its services' data and what the task installs there."""
+"""Not looked at outside `/workspace`: the system, its services' data, what the task installs there, and the read-only
+image Lima makes anew at every start (`/mnt/lima-cidata`)."""
 CGROUPS = "/sys/fs/cgroup"
 OWN_UNITS = ("lima-*", "sshd-vsock*", "workvm-*")
-FIND_TIMEOUT = 20.0
-PACK_TIMEOUT = 40.0
-LOOK_SECONDS = 60.0
-"""All looks of one stop together: the stop holds the VM's lock and waits for them."""
+FIND_TIMEOUT = 10.0
+PACK_TIMEOUT = 25.0
+LOOK_SECONDS = 30.0
+"""All looks of one stop together: the stop holds the VM's lock and waits for them, a start may wait for the stop."""
 UNREADABLE = "unreadable"
 IN_USE = "in_use"
 GIT = "git_directory"
@@ -48,17 +50,23 @@ class Baseline:
     in `runner.workvm_mirror`) and over it the files brought back since. A new mirror begins a new one."""
 
     pushed_by: str
+    at: datetime
+    """When a workspace last took or gave files: only a checkpoint taken later saves them."""
+    holders: dict[str, str | None]
+    """The sessions whose workspaces hold it, each with the session VM its workspace lay on: lost with that VM."""
     brought: dict[str, str] = field(default_factory=dict)
     """The files `workvm_sync` `from_vm` brought back since that mirror (`values`)."""
-    sessions: set[str] = field(default_factory=set)
-    """The sessions whose workspaces hold it: only their checkpoints save it."""
 
-    def __post_init__(self) -> None:
-        self.sessions.add(self.pushed_by)
-
-    def bring(self, session_id: str, files: Mapping[str, str]) -> None:
+    def bring(self, session_id: str, vm_id: str | None, files: Mapping[str, str], at: datetime) -> None:
         self.brought.update(files)
-        self.sessions.add(session_id)
+        self.at = max(self.at, at)
+        if self.holders.setdefault(session_id, vm_id) != vm_id:
+            self.holders[session_id] = None  # its workspace moved: what it held before may be lost
+
+    def held_by(self, sessions: Mapping[str, str | None]) -> bool:
+        """Every workspace it lies in is still there: `sessions` names the sessions that go on, each with its session
+        VM (None: that is gone)."""
+        return all(vm_id is not None and sessions.get(holder) == vm_id for holder, vm_id in self.holders.items())
 
 
 def first_argv() -> list[str]:
@@ -73,6 +81,7 @@ def first_argv() -> list[str]:
         *("sudo", "-n", "find", CGROUPS, "/run/systemd", "/etc/systemd/system", "/var/spool", "/workspace"),
         *("-ignore_readdir_race", "("),
         *("-path", f"{CGROUPS}/*/workvm-job-*.service", "-o", "-path", f"{CGROUPS}/*/docker-*.scope"),
+        *("-o", "-path", f"{CGROUPS}/*/libpod-*.scope"),
         *("-o", "-path", "/run/systemd/transient/*.service"),
         *("-o", "(", "-path", "/etc/systemd/system/*", "-o", "-path", "/var/spool/cron/*", ")"),
         *("-type", "f", "-cnewer", MARK, *own),

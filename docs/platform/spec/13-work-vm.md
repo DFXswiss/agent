@@ -1036,18 +1036,19 @@ machine-id at first boot (cloud-init new instance-id).
   task VM when no other session of the task is active – unless a job still runs in it.
   Its disk is given back before the keep time (#2959): right before every stop of a task or session VM the runner looks
   for unsaved work in it (`agent_runner.workvm.unsaved`), and the pass `give_back_pass` of the daemon task deletes
-  (reason `session_paused`) a stopped VM that held none, once every session that could still use it is suspended and its
-  newest checkpoint is complete.
+  (reason `session_paused`) a stopped VM that held none, once every session that could still use it is suspended, its
+  session VM - where the workspace lies - is still the one of the last exchange of files, and its newest checkpoint is
+  complete and later than that exchange.
   Unsaved is every file outside `/workspace` written since the VM got its task volume (also in `/tmp`; not hidden entries
   nor the trees of the system, its packages and its services), every `.git` below `/workspace` (also in a git-ignored
   directory), and every file there that `workvm_sync` would bring back and that differs from the workspace: changed or
   new in the VM, or deleted there.
   What `workvm_sync` never brings back goes with the VM: git-ignored files, protected names such as `AGENTS.md`, links,
-  special files and names the helper does not take.
-  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table of the task, or a call that still runs,
-  a look that fails or takes longer than a minute, a VM that does not answer, a runner restart since the stop, a missing
-  or incomplete checkpoint, a file that only the workspace of an ended session holds, a subagent's own VM (it has no
-  checkpoint of its own).
+  special files, names the helper does not take and what lies deeper than 128 directories.
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table of
+  the task, or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the stop, a missing
+  or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
+  file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
   The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|outside_workspace|changed_files|deleted_files|unreadable`).
   After the resume the next call gets a new VM with the workspace; installed packages and the output of old jobs are
   gone with the old one.

@@ -246,7 +246,7 @@
 - adr538: none
 - risk: high
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s` and `decisions.idle.workvm_keep_stopped_s`; the two settings are not read.
-- since #2959 (2026-12-26): `WorkVms.give_back_pass` deletes the stopped VM of a suspended session earlier when it held nothing unsaved (`agent_runner.workvm.unsaved`) and the session's checkpoint is complete.
+- since #2959 (2026-12-26): `WorkVms.give_back_pass` deletes the stopped VM of a suspended session earlier when it held nothing unsaved (`agent_runner.workvm.unsaved`) and the session's checkpoint is complete; the device decides it, because only it sees the content of the VM, and it only shortens the hub's keep time.
 
 ### WV-16  Warm pool
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.pool_pass` (1939), `WorkVms._from_pool` (1859)

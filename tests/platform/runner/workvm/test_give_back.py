@@ -7,15 +7,19 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import subprocess
+import sys
+import time
 import uuid
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_runner.contexts import store as context_store
 from agent_runner.github import snapshot
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records, sync, unsaved
@@ -24,7 +28,7 @@ from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import checkpointed_of
 
-from .kit import CHILD, ORG, SESSION, START, TASK, WG, World, pack_tar, session
+from .kit import CHILD, ORG, SESSION, START, TASK, VM_ID, WG, World, pack_tar, session
 
 CLEAN = ShellResult(0, b"", False)
 FILES = {"a.txt": b"one", "run.sh": b"#!/bin/sh\n"}
@@ -43,16 +47,39 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> W
         return created.guest()
 
     monkeypatch.setattr(snapshot, "guest_for", guest_for)
+    session_vm(created, VM_ID)
     return created
 
 
 def state(world: World, value: str, session_id: str = SESSION, *, parent: str | None = None) -> None:
     with psycopg.connect(world.dsn, autocommit=True) as conn:
         conn.execute(
-            "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, parent_id, created_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
-            (session_id, TASK, ORG, WG, value, 0 if parent is None else 1, parent, START),
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state, depth, parent_id, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
+            (session_id, TASK, ORG, WG, VM_ID, value, 0 if parent is None else 1, parent, START),
         )
+
+
+def session_vm(world: World, vm_id: str, value: str = "running") -> None:
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+            " VALUES (%s, %s, 'g-test', %s, 'x', 2, 4096) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
+            (vm_id, vm_id, value),
+        )
+
+
+async def checkpoint(vms: WorkVms, at: datetime) -> None:
+    """A complete checkpoint of the session taken at `at`, as `contexts.checkpoint` records it."""
+    manifest = {"object": str(uuid.uuid4()), "task": TASK, "session": SESSION, "org": ORG, "wg": WG}
+    async with vms.deps.db.connection() as conn:
+        await context_store.mark_due(conn, session_id=SESSION, task_id=TASK, org_id=ORG, wg_id=WG, at=at)
+        due = await context_store.current(conn, SESSION)
+        assert due is not None
+        await context_store.insert_object(
+            conn, manifest=manifest, sig="s", source="local", state="sealed", size=1, at=at
+        )
+        await context_store.taken(conn, SESSION, due_seq=due.due_seq, sha256="a" * 64, workspace="git", at=at)
 
 
 async def worked(world: World, vms: WorkVms) -> WorkVm:
@@ -222,7 +249,7 @@ def test_a_newer_mirror_replaces_what_was_brought_back(world: World) -> None:
         _pack(FILES | {"out/a.txt": b"brought"})(world)
         assert await vms._unsaved(vm) is None
         baseline = vms.baselines[vm.id]
-        baseline.bring(SESSION, {"a.txt": hashlib.sha256(b"newer").hexdigest()})
+        baseline.bring(SESSION, VM_ID, {"a.txt": hashlib.sha256(b"newer").hexdigest()}, world.now)
         assert await vms._unsaved(vm) == "changed_files"  # `a.txt` as pushed before, not as brought back since
         world.workspace = FILES | {"out/a.txt": b"edited"}
         await vms.call(None, session(), "workvm_exec", {"cpus": 1, "command": "make"})
@@ -236,11 +263,11 @@ def test_a_newer_mirror_replaces_what_was_brought_back(world: World) -> None:
 def test_what_only_an_ended_session_holds_keeps_the_vm(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         vm = await worked(world, vms)
-        vms.baselines[vm.id].bring(CHILD, {})
+        vms.baselines[vm.id].bring(CHILD, VM_ID, {}, world.now)
         await paused(world, vms)
         assert vm.id in vms.nothing_unsaved
         assert await vms.give_back_pass() == []
-        vms.baselines[vm.id].sessions.discard(CHILD)
+        del vms.baselines[vm.id].holders[CHILD]
         assert await vms.give_back_pass() == [vm.id]
 
     world.run(body)
@@ -355,28 +382,110 @@ def test_the_own_vm_of_a_subagent_stays(world: World) -> None:
     world.run(body)
 
 
-def test_the_store_decides_whether_the_checkpoint_is_complete(world: World) -> None:
-    """`service.checkpointed_of` with real rows: a session that worked and has no checkpoint keeps its VM."""
+def test_only_a_checkpoint_after_the_last_exchange_of_files_gives_the_vm_back(world: World) -> None:
+    """`service.checkpointed_of` with real rows: no checkpoint, one with nothing to save and one from before the last
+    mirror keep the VM; the one after it gives it back."""
 
     async def body(vms: WorkVms) -> None:
         vms.deps = dataclasses.replace(vms.deps, checkpointed=checkpointed_of(vms.deps.db))
-        vm = await worked(world, vms)
         with psycopg.connect(world.dsn, autocommit=True) as conn:
             conn.execute(
                 "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'accepted')",
                 (str(uuid.uuid4()), SESSION),
             )
+        vm = await worked(world, vms)
         await paused(world, vms)
         assert await vms.give_back_pass() == []
-        with psycopg.connect(world.dsn, autocommit=True) as conn:
-            conn.execute(
-                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, checkpoint_state)"
-                " VALUES (%s, %s, %s, %s, 'nothing')",
-                (SESSION, TASK, ORG, WG),
-            )
-        assert await vms.give_back_pass() == [vm.id]
+        await checkpoint(vms, world.now - timedelta(seconds=1))
+        assert await vms.give_back_pass() == []
+        for outcome, kept in (("nothing", True), ("git", False)):
+            await checkpoint(vms, world.now + timedelta(seconds=1))
+            with psycopg.connect(world.dsn, autocommit=True) as conn:
+                conn.execute("UPDATE runner.context_session SET checkpoint_state = %s", (outcome,))
+            assert await vms.give_back_pass() == ([] if kept else [vm.id])
 
     world.run(body)
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_the_only_copy_of_a_lost_session_vm_stays(world: World, moved: bool) -> None:
+    """The session VM is gone with files the session had mirrored but no checkpoint held: the work VM keeps them, also
+    after a later complete checkpoint of the workspace on another session VM, until the session mirrors again."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps = dataclasses.replace(vms.deps, checkpointed=checkpointed_of(vms.deps.db))
+        vm = await worked(world, vms)
+        await paused(world, vms)
+        assert vm.id in vms.nothing_unsaved
+        session_vm(world, VM_ID, "deleted")
+        if moved:
+            session_vm(world, "vm-0000000b")
+            with psycopg.connect(world.dsn, autocommit=True) as conn:
+                conn.execute("UPDATE runner.session SET vm_id = 'vm-0000000b'")
+        await checkpoint(vms, world.now + timedelta(seconds=1))
+        assert await vms.give_back_pass() == []
+        if moved:
+            state(world, "working")
+            on_new = session(vm_id="vm-0000000b")
+            await vms.call(None, on_new, "workvm_exec", {"cpus": 1, "command": "make"})
+            await paused(world, vms)
+            await checkpoint(vms, world.now + timedelta(seconds=2))
+            assert await vms.give_back_pass() == [vm.id]
+
+    world.run(body)
+
+
+def test_a_workspace_that_moved_holds_no_more_what_it_held_before() -> None:
+    baseline = unsaved.Baseline(SESSION, START, {SESSION: VM_ID})
+    assert baseline.held_by({SESSION: VM_ID})
+    baseline.bring(SESSION, "vm-0000000b", {}, START + timedelta(seconds=1))
+    assert baseline.at == START + timedelta(seconds=1)
+    assert not baseline.held_by({SESSION: VM_ID})
+    assert not baseline.held_by({SESSION: "vm-0000000b"})
+    assert not baseline.held_by({SESSION: None})
+
+
+def _found(argv: list[str], root: Path) -> bytes:
+    """What the look finds in the tree `root` in place of `/`, run by the real `find`."""
+    placed = [f"{root}{part}" if part.startswith("/") else part for part in argv[2:]]
+    result = subprocess.run(placed, capture_output=True, check=True)
+    return result.stdout.strip().removeprefix(str(root).encode())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the Linux work VM, with GNU find")
+def test_the_looks_find_in_a_real_tree_what_the_task_left(tmp_path: Path) -> None:
+    def write(path: str) -> None:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("x")
+
+    for start in (unsaved.CGROUPS, "/run/systemd/transient", "/etc/systemd/system", "/var/spool/cron", "/var/tmp"):
+        (tmp_path / start[1:]).mkdir(parents=True)
+    write("etc/systemd/system/image.service")
+    write("home/image.txt")
+    (tmp_path / unsaved.MARK[1:]).mkdir(parents=True)
+    time.sleep(0.05)  # the change time of a file has the granularity of the kernel's clock
+    for left_out in ("etc/hosts", "usr/bin/tool", "mnt/lima-cidata/user-data", "root/.cache/x", "workspace/a.txt"):
+        write(left_out)
+    write("etc/systemd/system/lima-guestagent.service")
+    assert _found(unsaved.first_argv(), tmp_path) == b""
+    assert _found(unsaved.outside_argv(), tmp_path) == b""
+
+    for left in ("root/report.md", "tmp/out/log.txt", "var/tmp/x", "mnt/data"):
+        write(left)
+        assert _found(unsaved.outside_argv(), tmp_path) == b"/" + left.encode()
+        (tmp_path / left).unlink()
+
+    unit = "etc/systemd/system/mine.service"
+    write(unit)
+    assert unsaved.cause_of(_found(unsaved.first_argv(), tmp_path)) == "in_use"
+    (tmp_path / unit).unlink()
+    for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope"):
+        cgroup = tmp_path / unsaved.CGROUPS[1:] / running
+        cgroup.mkdir(parents=True)
+        assert unsaved.cause_of(_found(unsaved.first_argv(), tmp_path)) == "in_use"
+        cgroup.rmdir()
+    (tmp_path / "workspace/tmp/clone/.git").mkdir(parents=True)
+    assert unsaved.cause_of(_found(unsaved.first_argv(), tmp_path)) == "git_directory"
 
 
 def test_the_first_look_names_what_runs_and_every_git_directory() -> None:

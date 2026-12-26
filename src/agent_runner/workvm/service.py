@@ -1171,14 +1171,15 @@ def disk_measured_of(
     return disk_measured_now
 
 
-def checkpointed_of(db: Any) -> Callable[[Sequence[str]], Awaitable[bool]]:
+def checkpointed_of(db: Any) -> Callable[[Sequence[str], datetime | None], Awaitable[bool]]:
     """`Deps.checkpointed`: nothing holds the newest checkpoint of any of the sessions (`checkpoint_holds` of
-    `contexts.store`)."""
+    `contexts.store`), and with `since` each was taken after it (`saved_since`)."""
 
-    async def checkpointed(session_ids: Sequence[str]) -> bool:
+    async def checkpointed(session_ids: Sequence[str], since: datetime | None) -> bool:
         async with db.connection() as conn:
             holds = await context_store.checkpoint_holds(conn, list(session_ids))
-        return all(reason is None for reason in holds.values())
+            saved = since is None or await context_store.saved_since(conn, list(session_ids), since)
+        return saved and all(reason is None for reason in holds.values())
 
     return checkpointed
 
