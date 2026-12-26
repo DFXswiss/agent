@@ -16,9 +16,10 @@ requests, `TASKS_MAX` live tasks, `ITEMS_MAX` live items per milestone, `OPEN_MA
 cancelled per organization.
 
 Lock order of every write (the order of an operation's registration, `agent_hub.operations.register`): the sealed
-event of the request (`agent_hub.events.store.append_events`: org rows, scope heads, then the audit lock), the global
-audit lock, then the row of the milestone (`FOR UPDATE`), under which the rights and the state are checked again. The
-job takes the audit lock and the row the same way. So two evaluations of one milestone record at most one transition.
+event of the request (`agent_hub.events.store.append_events`: org rows, the global audit lock, then scope heads), the
+audit lock for a write without an event, then the row of the milestone (`FOR UPDATE`), under which the rights and the
+state are checked again. The job takes the audit lock and the row the same way. So two evaluations of one milestone
+record at most one transition.
 
 Every write evaluates the milestone in its transaction (`record`, cause `write`); a transition is recorded when the
 computed state differs from the newest `hub.milestone_transition` row (a change of reasons alone is none), sets

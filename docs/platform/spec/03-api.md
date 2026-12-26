@@ -6490,7 +6490,8 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
-The hub applies the leading `metrics` items before the batch's events, so the batch does not hold the scope heads for them (`agent_hub.outbox.process.early_items`, ADR-1191).
+When an item of the batch may wait for a lock of other writers, the hub stores the batch's events first, in a transaction of their own, and applies the other items in a second one (`agent_hub.outbox.process`, rule 2, ADR-1191).
+When the second one fails, the batch is not acknowledged and its events stay stored; the runner's next push of the batch finds them by their `id`, and each is `ok` without a second copy.
 The answer is that of the request order, and after a reseal no later item is applied.
 Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
 raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push

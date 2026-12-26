@@ -8,10 +8,10 @@ registration runs in one transaction:
    (`404 not_found`) and runs on the device (`403 forbidden`).
 2. The `operation.params` event is checked by the event rules (`agent_hub.events.store.check_events`, author = the
    device) and stored by the last statement of the registration (`send_events`, `_store_params`), so the scope head of
-   the workgroup is held for that statement and the commit alone; its header must be of kind `operation.params` and name the operation (`ref`), the request's workgroup
-   (`scope_id`), task and session, and the epoch of the dedupe tag; the request's task and workgroup must be the
-   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken explicitly:
-   the `operation.params` event gets no audit row of its own (its kind is in
+   the workgroup is held for that statement and the commit alone; its header must be of kind `operation.params` and
+   name the operation (`ref`), the request's workgroup (`scope_id`), task and session, and the epoch of the dedupe
+   tag; the request's task and workgroup must be the session's (`400 request_invalid` with the pointer otherwise). Then
+   the global audit lock is taken explicitly: the `operation.params` event gets no audit row of its own (its kind is in
    `agent_hub.audit.eventbatch.BATCHED_KINDS` since the owner decision of 2026-12-15, ADR-063 section 4), and a
    repetition stores nothing, so this explicit lock is what makes every registration hold it before the task row and
    the dedupe slot - the lock order organization row → audit → task → slot → scope head of every registration.
@@ -2085,7 +2085,11 @@ def _store_params(
     connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     ready = recheck_events(connection, ready)  # a repetition that waited for the first registration finds its event
     _check_header(request, header)
-    return str(header["id"]), lambda: send_events(connection, ready, now=now)()
+
+    def store_last() -> object:
+        return send_events(connection, ready, now=now)()
+
+    return str(header["id"]), store_last
 
 
 def _held_tasks(
@@ -2140,6 +2144,14 @@ def register(
         )
 
 
+def _requested_at(request: RegistrationRequest, now: datetime) -> datetime:
+    """Step 1: the time the device asked, at most `FUTURE_SKEW` ahead of the hub clock."""
+    requested_at = moment(request.requested_at)
+    if requested_at > now + FUTURE_SKEW:
+        raise _invalid("/requested_at")
+    return requested_at
+
+
 def _register(
     connection: Connection,
     device: UUID,
@@ -2155,9 +2167,7 @@ def _register(
     """`register`, in the pipeline it opened for the type."""
     request.check_form()
     _fresh_review()  # this registration's review-child decision and its reviewer's device, each decided once
-    requested_at = moment(request.requested_at)
-    if requested_at > now + FUTURE_SKEW:
-        raise _invalid("/requested_at")
+    requested_at = _requested_at(request, now)
     session = _session(connection, UUID(request.session_id), device)
     events = [request.params_event]
     created: dict[str, str] = {}

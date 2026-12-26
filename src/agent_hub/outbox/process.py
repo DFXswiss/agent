@@ -615,7 +615,7 @@ def store_first(
 NO_STATEMENTS = frozenset({handlers_event.handle})
 """Handlers that run no statement: the event handler only keeps the announcement for after the commit (its event was
 stored by the event phase). A chain of only such handlers needs no savepoint, which would cost two statements per item
-while the push holds the scope heads (ADR-1191)."""
+(ADR-1191)."""
 
 
 def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> Refusal | None:

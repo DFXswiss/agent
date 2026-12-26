@@ -83,11 +83,18 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         except (EventsFirst, psycopg.errors.DeadlockDetected):
             phase = events(single=False)
         try:
-            return settled(phase)
+            outcome = settled(phase)
         except BaseException:
             # the events are committed although the push fails: the next push finds them stored and announces nothing
             announce(list(phase.stored.values()))
             raise
+        # so are those the items' transaction did not reach (it ended before a work VM another push holds, or a copy of
+        # the push was faster): the handler of an `ok` event announces it, nobody else would announce these
+        reached = {result.origin_seq for result in outcome.results if result.status == "ok"}
+        left = [stored for seq, stored in phase.stored.items() if seq not in reached]
+        if left:
+            outcome.after.append(lambda: announce(left))
+        return outcome
 
     def run() -> Outcome:
         if events_apart(body.items):

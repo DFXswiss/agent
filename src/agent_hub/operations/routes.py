@@ -7,11 +7,11 @@
 | `GET /v1/operations/{id}` | `task:read` | `read` |
 
 The registration runs in one transaction in a worker thread (run once more when PostgreSQL aborts it as a deadlock
-victim, like the outbox push, or when another call stored its params event since the checks; for a `person.request` or `task.capture`, which may capture a task, a deadlock of that
-second run or a serialization failure is `409 conflict` with `detail.reason` `hierarchy`,
-`agent_hub.workitems.store.concurrent`); its frames, hints and signals go out after the commit through
-`agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for unknown, malformed and
-foreign IDs alike and are read-logged by the pipeline (`read.task.operations`, `read.operation`).
+victim, like the outbox push, or when another call stored its params event since the checks; for a `person.request` or
+`task.capture`, which may capture a task, a deadlock of that second run or a serialization failure is `409 conflict`
+with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); its frames, hints and signals go out after
+the commit through `agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for
+unknown, malformed and foreign IDs alike and are read-logged by the pipeline (`read.task.operations`, `read.operation`).
 """
 
 from __future__ import annotations

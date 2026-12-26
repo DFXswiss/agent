@@ -1,8 +1,8 @@
 """Outbox item `event` (03-api.md section 6.1): a device-authored event, appended with E1-E9.
 
-The events of a push are stored by the push itself before any handler runs (`agent_hub.outbox.process`: one
-`append_events` call with every `event` item and its `origin_seq`, so the lock order of `agent_hub.events.store`
-holds); the right `device:wg` is E5 and "the session belongs to the device" is E7 of that call. This handler only
+The events of a push are stored by the push itself, all together with their `origin_seq`s, before this handler runs
+(`agent_hub.outbox.process`, rules 2 and 2a: in a transaction before the items, or with the last statements of the
+push); the right `device:wg` is E5 and "the session belongs to the device" is E7 of their checks. This handler only
 announces a newly stored event after the commit (live frame, device hints, signal `event.appended`); an event that was
 already stored under its `id` (E9 replay) announces nothing.
 """

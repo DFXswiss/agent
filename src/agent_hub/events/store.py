@@ -45,12 +45,14 @@ events and the current epochs of its scopes (E7 and E6, one read each, `_Facts`)
 
 Then storage: the org rows of the call are held `FOR SHARE` in sorted order, and the row of every new event - its
 extracted columns of 02-data-model.md section 2.3, its decoded bytes and its audit row - is built (`_prepare`) before
-the first scope head is locked, so that under the locks only statements run (ADR-1191). The `scope_head` rows of its
-scopes are created if missing, locked in sorted order and raised by the number of the call's events of each scope, in
-one statement for all scopes (`TAKE_HEADS`; no deadlock between two calls that touch the same scopes); E9 is repeated
+the first scope head is locked, so that under the locks only statements run (ADR-1191). Then the audit lock, when an
+event of the call gets an audit row, and the locks of the runs of its `ci.check` events are taken. The `scope_head` rows
+of its scopes are created if missing, locked in sorted order and raised by the number of the call's events of each
+scope, in one statement for all scopes (`TAKE_HEADS`; no deadlock between two calls that touch the same
+scopes); E9 is repeated
 under that lock for every event in one read (a concurrent identical submission that committed meanwhile is a replay,
 not a unique violation, and the seqs taken for it are given back at once, `GIVE_BACK`); the binding of every new
-`ci.check` is checked again under its run's lock, also against the earlier new `ci.check` events of the same call,
+`ci.check` is checked again, also against the earlier new `ci.check` events of the same call,
 which are not stored yet (`_check_locked`); the new events of each scope
 take the next `scope_seq`s in their order (gapless per scope: a rollback undoes the increment), and their rows are
 inserted with a `pg_notify` each on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL only at commit, in the
