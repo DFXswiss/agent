@@ -771,6 +771,9 @@ RULES: tuple[TableRule, ...] = (
     # the first rows of reads that wait for their place in the chain (ADR-063 section 3 amendment of 2026-12-18): a
     # restored hub appends the ones that still wait
     TableRule("audit_read_wait", ALL_ROWS),
+    # the accepted pieces of uploads whose audit row is not written yet (ADR-063 section 1, amendment of 2026-12-25): a
+    # restored hub writes the rows of the windows that are still open
+    TableRule("audit_piece_window", ALL_ROWS),
     TableRule("audit_checkpoint", ALL_ROWS, append_only=True),
     # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15), at most one
     TableRule("audit_anchor", ALL_ROWS, append_only=True),
