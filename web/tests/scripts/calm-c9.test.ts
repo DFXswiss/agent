@@ -35,6 +35,8 @@ const findings = (text: string, id = ID, fullList = true): string[] =>
       rows: 0,
       list: null,
       long: [],
+      dialogLong: [],
+      buttons: [],
       boxes: [],
       milliseconds: [],
       states: [],
@@ -42,6 +44,19 @@ const findings = (text: string, id = ID, fullList = true): string[] =>
     },
     null,
   );
+/** A page with nothing to find. */
+const CLEAN = {
+  fullList: true,
+  height: 0,
+  rows: 0,
+  list: null,
+  long: [],
+  dialogLong: [],
+  buttons: [],
+  boxes: [],
+  milliseconds: [],
+  states: [],
+};
 const FINDING = [`C9 UUID "${ID}" (subusage.row.link)`];
 
 describe('calm guard: C9 accepted', () => {
@@ -98,8 +113,7 @@ describe('calm guard: C9 accepted', () => {
 
   it('names at most five places and the number of the others', () => {
     const uuids = Array.from({ length: 7 }, () => ({ id: ID, text: ID, where: 'row' }));
-    const raw = { fullList: true, height: 0, rows: 0, list: null, long: [], boxes: [], milliseconds: [], states: [] };
-    expect(problemsOf('phone', { ...raw, uuids }, null)).toEqual([
+    expect(problemsOf('phone', { ...CLEAN, uuids }, null)).toEqual([
       ...Array.from({ length: 5 }, () => `C9 UUID "${ID}" (row)`),
       'C9 UUID … 2 more',
     ]);

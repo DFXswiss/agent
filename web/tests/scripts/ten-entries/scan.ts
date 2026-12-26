@@ -55,7 +55,8 @@ export function attribute(tag: string, name: string): string | null {
   let depth = 1;
   let at = start;
   for (; depth > 0 && at < tag.length; at += 1) depth += tag[at] === '{' ? 1 : tag[at] === '}' ? -1 : 0;
-  return tag.slice(start, at - 1).replace(/\s+/g, ' ').trim();
+  const expression = tag.slice(start, at - 1);
+  return expression.replace(/\s+/g, ' ').trim();
 }
 
 /** The numbers the constants of `texts` have, by name; a name with two values keeps the larger one. */

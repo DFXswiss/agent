@@ -221,7 +221,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const [message, setMessage] = useState('');
   const list = useRef<HTMLOListElement & HTMLUListElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const ends = { older: useRef<HTMLDivElement>(null), newer: useRef<HTMLDivElement>(null) };
+  const olderRef = useRef<HTMLDivElement>(null);
+  const newerRef = useRef<HTMLDivElement>(null);
   const jump = useRef(false);
   /** The keys and the number of items read when a page was asked for, until its answer. */
   const pending = useRef<{ readonly known: ReadonlySet<string>; readonly loaded: number } | null>(null);
@@ -371,7 +372,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     // from the newest row to the oldest one; what comes in at the newest end meanwhile does not count
     const order = newest === 'end' ? [...shownKeys].reverse() : shownKeys;
     const next = order[order.map((key) => known.has(key)).lastIndexOf(true) + 1];
-    if (next === undefined && ends.older.current !== null) return;
+    if (next === undefined && olderRef.current !== null) return;
     waits.current = null;
     const key = next ?? order.at(-1);
     const row = key === undefined ? undefined : rowElement(list.current!, key);
@@ -424,8 +425,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const changes = [range.from, range.to, n, loaded, loading, failed, olderWaits, newerWaits, round];
   useEffect(() => {
     const marks = new Map<EndName, Element>();
-    if (olderWaits) marks.set('older', endMark(list.current, ends.older.current!, newest === 'end'));
-    if (newerWaits) marks.set('newer', endMark(list.current, ends.newer.current!, newest === 'start'));
+    if (olderWaits) marks.set('older', endMark(list.current, olderRef.current!, newest === 'end'));
+    if (newerWaits) marks.set('newer', endMark(list.current, newerRef.current!, newest === 'start'));
     return watchEnds(marks, (end) => current.current(end));
     // `changes` names what the marks depend on
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -446,7 +447,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const reading = loading && range.older === 0;
   const olderEnd = olderWaits && (
     <div
-      ref={ends.older}
+      ref={olderRef}
       className={END}
       // a stop of the Tab key (module comment); after a failed read "Try again" is the stop
       tabIndex={failed ? -1 : 0}
@@ -476,7 +477,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     </div>
   );
   const newerEnd = newerWaits && (
-    <div ref={ends.newer} className="min-h-px" data-list-end="newer" data-testid={id('newer')} />
+    <div ref={newerRef} className="min-h-px" data-list-end="newer" data-testid={id('newer')} />
   );
   const newestButton = newerWaits && (
     <button

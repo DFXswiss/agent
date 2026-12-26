@@ -5,7 +5,7 @@
 // repositories, GitHub, release, start page; b: tasks, boards, milestones, monitors, messages, whiteboards,
 // notifications, support, prepared starts; c: administration, account, subscriptions, costs, monitoring, platform).
 // Each file only shrinks: a place that is gone must leave its file, and a new place fails here.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -22,13 +22,11 @@ import { readSource, WEB_DIR } from '../helpers';
 import { asksFor, attribute, constants, imports, LIST_PAGES, markupBounds, places, tags } from './ten-entries/scan.ts';
 
 const files = (dir: string): string[] =>
-  readdirSync(join(WEB_DIR, dir), { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory()
-      ? files(`${dir}/${entry.name}`)
-      : /\.tsx?$/.test(entry.name)
-        ? [`${dir}/${entry.name}`]
-        : [],
-  );
+  readdirSync(join(WEB_DIR, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) return files(path);
+    return /\.tsx?$/.test(path) ? [path] : [];
+  });
 
 const line = ({ file, kind, what, count }: OpenPlace): string => `${file} | ${kind} | ${what} | ${count}`;
 

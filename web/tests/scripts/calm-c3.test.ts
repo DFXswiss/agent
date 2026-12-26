@@ -44,8 +44,8 @@ describe('calm guard: "more" controls and lists in dialogs', () => {
     const problems = ['C3 list in a dialog picks shows 12 rows > 10', '"more" control "Load more" (rows)'];
     expect(moreProblems(found, new Set())).toEqual(problems);
     for (const fullList of [true, false]) {
-      const shown = problemsOf('desktop', { ...raw(0, fullList), long: [], ...found, buttons: [button('Load all')] }, []);
-      expect(shown[0]).toBe(problems[0]);
+      const page = { ...raw(0, fullList), long: [], ...found };
+      expect(problemsOf('desktop', page, null)[0]).toBe(problems[0]);
     }
   });
 

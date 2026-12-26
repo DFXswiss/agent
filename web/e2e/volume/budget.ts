@@ -310,7 +310,10 @@ async function grow(page: Page, waitMs: number, moves: string[] = []): Promise<n
       moves.push(list);
       used += 1;
       await expect
-        .poll(() => page.evaluate(() => document.body.innerHTML.length), { timeout: waitMs, intervals: [100, 200, 400] })
+        .poll(() => page.evaluate(() => document.body.innerHTML.length), {
+          timeout: waitMs,
+          intervals: [100, 200, 400],
+        })
         .not.toBe(length)
         .catch(() => undefined);
       continue;
