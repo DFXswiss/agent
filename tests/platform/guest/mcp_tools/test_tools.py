@@ -795,7 +795,7 @@ def test_request_operation_local_check_forwards_and_rejects(
     assert schemas.errors("mcp/tools/request_operation.output.json", value) == []
     [record] = forwarded(context)
     # the session's copy says more (ADR-2944, test_get_reference.py); the runner's stays the plain error
-    told = request_operation.explained(schemas, kind, error)
+    told = request_operation.explained(kind, error, None)
     assert value == {"operation_id": record["body"]["operation_id"], "status": "rejected", "error": told}
     assert record["kind"] == "operation.request"
     assert (record["body"]["type"], record["body"]["params"], record["body"]["idempotency_key"]) == (kind, params, "k")

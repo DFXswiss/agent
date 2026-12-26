@@ -378,23 +378,56 @@ def test_an_unknown_type_is_answered_with_the_closest_types(
     assert told["message"].endswith("lists every type; request one of those.")
 
 
+def test_a_refusal_names_no_entry_the_session_cannot_read(
+    *, mcp: McpClient, start: Meta, context: ControlContext, fake_runner: Callable[..., FakeRunner]
+) -> None:
+    """The to-do types are known to the contract while their entries stand behind a switch: with the switch off
+    `get_reference` answers `found: false` for them, so no refusal points there."""
+    fake_runner(lambda kind, body, session_id: None)
+    invalid = {"type": "task.todo_add", "params": {}}
+    unknown = {"type": "task.todo_ad", "params": {}}
+    told, _ = refused(mcp, context, invalid)
+    assert told["message"] == f"{reference.PARAMS_INVALID} Correct the parameters and request it again."
+    told, _ = refused(mcp, context, unknown)
+    assert "task.todo_" not in told["message"]
+    start(switches=("task_todos",))
+    told, _ = refused(mcp, context, invalid)
+    assert 'get_reference {"operation": "task.todo_add"}' in told["message"]
+    told, _ = refused(mcp, context, unknown)
+    assert "The closest known types: task.todo_add" in told["message"]
+
+
 def test_every_refusal_fits_the_contract(image: harness.Rules, schemas: SchemaSet) -> None:
+    reader = reference.Reader(image, schemas, switches=harness.RULE_SWITCHES)
+    assert set(reader.operations()) == request_operation.known_types(schemas)
     for kind in request_operation.known_types(schemas):
-        error = {"code": "params_invalid", "message": reference.params_invalid(kind)}
+        error = {"code": "params_invalid", "message": reference.params_invalid(kind, reader)}
         assert schemas.errors("ops/objects.json#/$defs/error", error) == [], kind
         shown = re.search(r"Example: (\{.*\})\. Correct", error["message"])
         assert shown is not None or len(json.dumps(reference.example(image.operations[kind]))) > 700, kind
-        misspelt = reference.unknown_type(kind + "x", request_operation.known_types(schemas))
+        misspelt = reference.unknown_type(kind + "x", reader)
         assert kind in misspelt
         assert schemas.errors("ops/objects.json#/$defs/error", {"code": "unknown_type", "message": misspelt}) == []
 
 
-def test_without_the_files_the_refusal_still_says_what_to_do(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.usefixtures("start")
+def test_without_the_files_the_refusal_still_says_what_to_do(
+    *,
+    mcp: McpClient,
+    context: ControlContext,
+    fake_runner: Callable[..., FakeRunner],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the reference no message points into it, and the refusal itself is the same."""
     monkeypatch.setattr(harness, "RULES_FILE", "/nonexistent/RULES.md")
-    assert reference.params_invalid("github.commit") == (
-        f'{reference.PARAMS_INVALID} Correct the parameters and request it again; get_reference {{"operation":'
-        ' "github.commit"} explains each of them.'
+    fake_runner(lambda kind, body, session_id: None)
+    told, _ = refused(mcp, context, {"type": "github.commit", "params": {}})
+    assert (told["code"], told["message"]) == (
+        "params_invalid",
+        f"{reference.PARAMS_INVALID} Correct the parameters and request it again.",
     )
+    told, _ = refused(mcp, context, {"type": "github.commits", "params": {}})
+    assert told["message"].endswith("lists every type; request one of those.")
 
 
 # ------------------------------------------------------------------------------------------------------ the answer time

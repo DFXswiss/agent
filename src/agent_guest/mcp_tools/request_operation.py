@@ -55,8 +55,8 @@ from typing import Any
 
 from agent_guest import reference, run_timeout, vmsize
 from agent_guest.clock import Clock, SystemClock, iso_ms, uuid7
-from agent_guest.mcp import Tool, ToolCall, ToolRefused
-from agent_guest.mcp_tools import _forward
+from agent_guest.mcp import Tool, ToolCall, ToolError, ToolRefused
+from agent_guest.mcp_tools import _forward, get_reference
 from agent_guest.routing import parse_json
 from agent_guest.schema import SchemaSet, pointers
 
@@ -104,14 +104,23 @@ def local_check(schemas: SchemaSet, kind: str, params: dict[str, Any]) -> dict[s
     return error
 
 
-def explained(schemas: SchemaSet, kind: str, error: dict[str, Any]) -> dict[str, Any]:
-    """The local error as the session reads it: with what helps it to request again (``reference``). An error that
-    names its own remedy (``vmsize``, ``run_timeout``) stays as it is."""
+def explained(kind: str, error: dict[str, Any], reader: reference.Reader | None) -> dict[str, Any]:
+    """The local error as the session reads it: with what helps it to request again (``reference``), None as the reader
+    when the reference cannot be read. An error that names its own remedy (``vmsize``, ``run_timeout``) stays as it
+    is."""
     if error.get("message") == reference.UNKNOWN_TYPE:
-        return {**error, "message": reference.unknown_type(kind, known_types(schemas))}
+        return {**error, "message": reference.unknown_type(kind, reader)}
     if error.get("message") == reference.PARAMS_INVALID:
-        return {**error, "message": reference.params_invalid(kind)}
+        return {**error, "message": reference.params_invalid(kind, reader)}
     return error
+
+
+def reader_of(call: ToolCall) -> reference.Reader | None:
+    """The session as a reader of the reference; None when it cannot be read: a refusal never fails for that."""
+    try:
+        return get_reference.reader_of(call)
+    except ToolError:
+        return None
 
 
 def wait_for(kind: str, params: dict[str, Any]) -> float:
@@ -174,7 +183,7 @@ def request_operation(call: ToolCall) -> Any:
         return {
             "operation_id": operation_id,
             "status": "rejected",
-            "error": explained(call.schemas, body["type"], error),
+            "error": explained(body["type"], error, reader_of(call)),
         }
     answer = ask(call, body)
     if answer is None:

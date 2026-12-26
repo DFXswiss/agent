@@ -6,4 +6,4 @@
   back with `workvm_sync` direction `from_vm`).
   Where you need real Git - a clean
   checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
-  `github.bundle` (below) instead.
+  `github.bundle` instead.

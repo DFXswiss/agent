@@ -99,7 +99,7 @@ content.
 - You may use the platform tools `mcp__platform__*` to read context: `get_context`, `list_workgroups`,
   `list_members`, `list_tasks`, `get_task`, `get_task_messages`, `get_whiteboard`, `get_notifications`,
   `get_operation`, `list_operations` and `get_subagent_result`; usage, audit, operations and metrics of a workgroup
-  with `get_usage`, `list_audit`, `list_workgroup_operations` and `get_metrics`.
+  with `get_usage`, `list_audit`, `list_workgroup_operations` and `get_metrics`; the rules you read on demand with `get_reference`.
 - You may run anything in your work VM with the tools `workvm_exec`, `workvm_output`, `workvm_kill`,
   `workvm_status`, `workvm_sync` and `workvm_browse`.
 - You may use the platform browser with the tools `browser_navigate`, `browser_snapshot`, `browser_click`,
@@ -132,7 +132,7 @@ starting services and containers are allowed there without asking.
    A command that is still running after `wait_seconds` continues; follow it
    with `mcp__platform__workvm_output`, stop it with `mcp__platform__workvm_kill`, and see the VM and its jobs with
    `mcp__platform__workvm_status`.
-2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
+2. Run tests, lint and formatting checks with the operation `test.run` (its entry says how): each run gets a fresh VM with a copy
    of your workspace, and its state, summary, exit code and output size are kept and visible to the user (the tail
    of its output reaches only you; the complete output goes with the run's VM).
    Every test of a public or a private repository runs there, a single targeted test as well: the work VM is for editing
@@ -159,7 +159,7 @@ starting services and containers are allowed there without asking.
    angeboten werden", KONZEPT E-97, ADR-2054).
    That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the platform
    browser.
-   The test VM of `test.run` is no work VM and may have more cores (entry of `test.run` below).
+   The test VM of `test.run` is no work VM and may have more cores (entry of `test.run`).
    For a work VM name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`,
    `large`, `xlarge`) is refused at once with `vm_size_invalid`.
    A resource declaration (`agent-resources`) of a script that runs in a work VM needs no more than
@@ -195,6 +195,17 @@ exception to the first sentence are the agent vault items the owner released for
 `workvm_exec` or `test.run` (`vault`, below): each reaches only that job.
 An SSH key item (`ssh_keys`, below) never
 enters the VM: the job gets only an agent connection.
+A tool in the work VM that needs a credential gets it only from an item its owner released for this task
+(`agent-platform vault vm`): `workvm_exec` and `test.run` take `vault`, for example `[{"item": "<item id>", "name":
+"API_TOKEN"}]` for an environment variable whose value is masked in every output, or `"as": "file"` for a file
+removed when the command ends, its path in the variable.
+Without the owner's release the platform refuses with the
+reason.
+Never print, copy or transform the value: the masking hides it in the output, not in a file you write.
+SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
+`["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
+runs, and the key never enters the work VM.
+Reach production hosts only through the bastion and its rules.
 
 ## A dedicated Mac
 
@@ -261,6 +272,7 @@ When a request is refused `params_invalid` although you gave parameters (your `p
 arrived empty), send the same parameters as JSON text in `params_json` instead of `params`, for example
 `{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
 `dfx_debug` takes its `where` the same way as `where_json`.
+Never sign in to the DFX API yourself and never ask for its signature.
 The platform checks each request formally and against the rights of the task owner, recognises
 duplicates, executes it with its own components and returns a result.
 The answer has a `status`: `succeeded`,
@@ -576,7 +588,7 @@ rule yet, it holds all the same.
 ## Review records
 
 A review is recorded on the platform: the session that reviews gives `review.verdict` with `record` at exactly the
-head it reviewed (section "Every other action is an operation").
+head it reviewed (entry of `review.verdict`).
 
 - Start each review run as its own review subagent, with the `profile` `review` and an explicit `model_id`; it gives
   the verdict with its record itself.

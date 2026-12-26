@@ -11,9 +11,10 @@ never drift from what the platform checks.
   call reads again)
 * ``operation(reader, name) -> dict`` and ``topic(reader, name) -> dict`` - the answer (``contracts/mcp``
   ``output_get_reference``): ``{found: true, name, text, ...}`` or ``{found: false, entries: [{name, when}]}``
-* ``unknown_type(kind, known) -> str`` and ``params_invalid(kind) -> str`` - the message of a request refused before it
-  was forwarded, with the example of the type; the plain sentence when the reference cannot be read or the message would
-  pass the contract's length
+* ``unknown_type(kind, reader) -> str`` and ``params_invalid(kind, reader) -> str`` - the message of a request refused
+  before it was forwarded, with the closest types or the example of the type. It names no entry the session cannot read
+  (one behind a switch that is off, or none at all without a reader), and no example that would pass the contract's
+  length
 
 No clock and no request to runner or hub: an answer takes a few milliseconds.
 """
@@ -70,6 +71,10 @@ class Reader:
     def text(self, entry: harness.Entry) -> str:
         """The entry as the session reads it; empty when nothing of it holds for the session."""
         return harness.selected(entry.text, self.audience, self.switches).strip("\n")
+
+    def operations(self) -> list[str]:
+        """The operation types whose entry the session can read."""
+        return [name for name, entry in self.rules.operations.items() if self.text(entry).strip()]
 
     def listed(self, entries: Iterable[harness.Entry]) -> dict[str, Any]:
         """The answer for a name that is unknown: the entries the session can read, each with when to read it."""
@@ -189,9 +194,10 @@ def _read_entry(op_type: str) -> str:
     return f"get_reference {json.dumps({'operation': op_type})}"
 
 
-def unknown_type(kind: str, known: Iterable[str]) -> str:
-    """The message of a request whose type is unknown: the known types closest to it and what to do next."""
-    near = closest(kind, known)
+def unknown_type(kind: str, reader: Reader | None) -> str:
+    """The message of a request whose type is unknown: the types closest to it whose entry the session can read, and
+    what to do next."""
+    near = [] if reader is None else closest(kind, reader.operations())
     if not near:
         return f"{UNKNOWN_TYPE} The section on operations of your instructions lists every type; request one of those."
     return (
@@ -200,13 +206,12 @@ def unknown_type(kind: str, known: Iterable[str]) -> str:
     )
 
 
-def params_invalid(kind: str) -> str:
-    """The message of a request whose parameters break the contract: the example of its type and what to do next."""
-    try:
-        entry = installed().operations.get(kind)
-    except harness.HarnessError:
-        entry = None
-    shown = None if entry is None else example(entry)
+def params_invalid(kind: str, reader: Reader | None) -> str:
+    """The message of a request whose parameters break the contract: the example of its type and what to do next. The
+    entry is named only when the session can read it."""
+    if reader is None or kind not in reader.operations():
+        return f"{PARAMS_INVALID} Correct the parameters and request it again."
+    shown = example(reader.rules.operations[kind])
     step = f"Correct the parameters and request it again; {_read_entry(kind)} explains each of them."
     if shown is not None:
         message = f"{PARAMS_INVALID} Example: {json.dumps(shown)}. {step}"

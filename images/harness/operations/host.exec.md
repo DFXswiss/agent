@@ -10,6 +10,6 @@
   at once: carry on with other work, or pass `wait_seconds` (up to 300) to wait for it; nothing is queued, and a host
   operation runs at most once - after `timeout` or `hub_unreachable` check its effect before asking again.
   Never use
-  the bridge for GitHub, model access or SSH to company hosts (those use the operations above); the bridge refuses the
+  the bridge for GitHub, model access or SSH to company hosts (those use the other operations); the bridge refuses the
   known credential tools:
   `{"type": "host.exec", "params": {"command": "ls -la", "cwd": "~/Documents", "timeout_seconds": 30}}`

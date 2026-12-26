@@ -201,15 +201,114 @@ def test_every_agent_kind_is_offered_the_reference(name: str) -> None:
     assert "get_reference" in load_tools()
 
 
+# ------------------------------------------------------------------------------------------------ what a text points to
+
+VM_RULES = (
+    "Never print, copy or transform the value: the masking hides it in the output, not in a file you write.",
+    "Reach production hosts only through the bastion and its rules.",
+)
+"""Rules of the tools `workvm_exec` and `test.run`, not of an operation type."""
+SIGN_IN = "Never sign in to the DFX API yourself and never ask for its signature."
+"""A rule of the tool `dfx_debug`, which a session uses without the type `dfx.debug`."""
+
+
+def cores(rules: harness.Rules) -> set[str]:
+    """The rules as the sessions of `SESSIONS` read them, each text once, its switch blocks still marked."""
+    return {harness.addressed(rules.text, harness.Audience.of(depth, PROFILES[name])) for depth, name in SESSIONS}
+
+
+def test_the_core_holds_the_safety_rules_of_the_tools(rules: harness.Rules) -> None:
+    """A session reads the entry of a type before it requests that type; a tool it may use at once, so the rules that
+    keep a secret or production safe there stand in the instructions of every session."""
+    for core in cores(rules):
+        for switches in COMBINATIONS:
+            text = harness.switched(core, switches)
+            vm = text[text.index("\n## Your work VM\n") : text.index("\n## A dedicated Mac\n")]
+            for rule in VM_RULES:
+                assert rule in vm
+            assert SIGN_IN in text
+
+
+POINTERS = {
+    # the last words of a pointer: the text that has to stand on that side of it, in the same text
+    'see "Your work VM" below': "\n## Your work VM\n",
+    'see "The platform browser" below': "\n## The platform browser\n",
+    "through the platform tools below": "`mcp__platform__workvm_exec`",
+    "use the platform browser (below": "\n## The platform browser\n",
+    "`github.commit` and the others below": "\nOperation types:\n",
+    "(`vault`, below": "take `vault`, for example",
+    "(`ssh_keys`, below": "takes `ssh_keys`, for example",
+    "the repair of a duplicate below": "\n- Repair of a duplicate:",
+    "a repair of a duplicate moves (above": "\n- Repair of a duplicate:",
+    "the points below": "\n- Create a new migration with",
+    "the points above": "\n- A new migration is `NNNN_<name>.sql`",
+    "; the rules above": "\n- Never edit, rename or remove a migration",
+    "is on the base branch, as above": "\n- Never edit, rename or remove a migration",
+    "the repair of a duplicate ID, as above": "\n- Repair of a duplicate:",
+    "that something is one of the two above": "\nOnly two things wake a main session",
+    "switched on `coordinator` as said below": "the hub itself switches `coordinator` on",
+    'section "Working mode: <name>" below': "\n## Working mode: ",
+    "without a merge blocker alone, as above": "it merges on a clean Review 1 record",
+    "those that stay with a person below": "the guard) stay with a person.",
+    "then the sections above": "\n## Your work VM\n",
+    "sentence on `draft` false below": "\n  `draft` false is refused",
+}
+NO_POINTERS = ("directory below", "clone below", "file name below", "one above", "what it waits for, above")
+"""The words before a "below" or "above" that names a path, a number or "above all"."""
+
+
+@functools.cache
+def pointed(text: str) -> tuple[frozenset[str], frozenset[str], tuple[str, ...]]:
+    """What a text points to: the sections and the entries it names, and each "below" or "above" whose target does not
+    stand on that side of it (or that `POINTERS` does not know)."""
+    named = (" ".join(found.split()) for found in re.findall(r'section\s+"([^"]+)"', text))
+    sections = frozenset(name for name in named if "<" not in name)
+    entries = frozenset(re.findall(r"entry\s+of\s+`([a-z_]+\.[a-z_.]+)`", text))
+    lost = []
+    for word in ("below", "above"):
+        for hit in re.finditer(rf"{word}\b", text):
+            before = " ".join(text[max(hit.start() - 120, 0) : hit.end()].split())
+            if before.lower().endswith(NO_POINTERS):
+                continue
+            target = next((target for phrase, target in POINTERS.items() if before.endswith(phrase)), None)
+            side = text[hit.end() :] if word == "below" else text[: hit.start()]
+            if target is None or target not in side:
+                lost.append(before)
+    return sections, entries, tuple(lost)
+
+
+def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -> None:
+    """The core and every entry, in every combination of the switches: a section stands in the core, an entry can be
+    read, and what a text calls "below" or "above" stands there in the same text."""
+    marked = sorted(cores(rules))
+    entries = (*rules.topics.values(), *rules.operations.values())
+    used: set[str] = set()
+    for switches in COMBINATIONS:
+        texts = [harness.switched(core, switches) for core in marked]
+        held = [frozenset(re.findall(r"\n## ([^\n]+)", text)) for text in texts]
+        read = {entry.name: harness.switched(entry.text, switches) for entry in entries}
+        readable = {name for name, text in read.items() if text.strip()}
+        everywhere = frozenset.intersection(*held)
+        named = [(f"core {place}", text, held[place]) for place, text in enumerate(texts)]
+        for name, text, has in [*named, *((name, text, everywhere) for name, text in read.items())]:
+            sections, types, lost = pointed(text)
+            where = f"{name} with {sorted(switches)}"
+            assert sections <= has, where
+            assert types <= readable, where
+            assert lost == (), where
+            used |= types
+    assert {"test.run", "github.comment", "github.list_identities", "host.exec", "review.verdict"} <= used
+
+
 # ---------------------------------------------------------------------------------------------------------- the ratchet
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1239, 95561),
-    "subagent": (1239, 95606),
-    "analysis": (1272, 97229),
-    "hosted": (1342, 105564),
-    "orchestrator": (1279, 98873),
+    "main": (1251, 96563),
+    "subagent": (1251, 96608),
+    "analysis": (1284, 98231),
+    "hosted": (1354, 106566),
+    "orchestrator": (1291, 99875),
 }
 """The most the platform may put into a session of each role: rules, context, tool list and brief, without the task
 owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a core of

@@ -19,18 +19,23 @@ ANSWERS = {"operation": reference.operation, "topic": reference.topic}
 """The kinds of the reference, each an argument of the tool."""
 
 
-def get_reference(call: ToolCall) -> Any:
-    if len(call.arguments) != 1:
-        raise ToolRefused(message=f"Give exactly one of {' and '.join(ANSWERS)}.")
-    [(kind, name)] = call.arguments.items()
+def reader_of(call: ToolCall) -> reference.Reader:
+    """The session of the call as a reader of the installed reference; ``ToolError`` when either cannot be read.
+    ``request_operation`` asks the same way for the message of a refusal."""
     try:
         session = call.control.call("reference.reader", {"session_id": call.session_id})
         rules = reference.installed()
     except (ApiSockError, harness.HarnessError):
         raise ToolError("unavailable", "The reference cannot be read right now. Try again later.") from None
     audience = harness.Audience.of(session["depth"], session["profile"])
-    reader = reference.Reader(rules, call.schemas, audience, frozenset(session["switches"]))
-    return ANSWERS[kind](reader, name)
+    return reference.Reader(rules, call.schemas, audience, frozenset(session["switches"]))
+
+
+def get_reference(call: ToolCall) -> Any:
+    if len(call.arguments) != 1:
+        raise ToolRefused(message=f"Give exactly one of {' and '.join(ANSWERS)}.")
+    [(kind, name)] = call.arguments.items()
+    return ANSWERS[kind](reader_of(call), name)
 
 
 TOOL = Tool(

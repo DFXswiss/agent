@@ -2,6 +2,7 @@
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+  The rules of its title and its text stand in the entry of `github.comment`: read it before you write them.
 <!-- switch: hub_self_merge -->
   Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the
   sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone; run Review 2 for that

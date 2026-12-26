@@ -3,11 +3,11 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-26T17:45:19Z,102.765,4,pass,
+guest/basics,2026-12-26T18:14:06Z,99.863,4,pass,
 
 guest/gateway and capture,2026-12-26T17:07:38Z,59.591,4,pass,
 
-guest/hooks and tools,2026-12-26T17:08:26Z,142.050,4,pass,
+guest/hooks and tools,2026-12-26T18:12:02Z,139.782,4,pass,
 
 guest/sessions,2026-12-26T17:10:33Z,45.984,4,pass,
 
@@ -279,9 +279,9 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-26T17:46:45Z,82.919,4,fail,2027-01-09T00:00:00Z
+repository/basics,2026-12-26T18:15:29Z,74.377,4,fail,2027-01-09T00:00:00Z
 
-repository/ci rules,2026-12-26T17:47:53Z,325.723,4,pass,
+repository/ci rules,2026-12-26T18:16:29Z,330.865,4,pass,
 
 repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 

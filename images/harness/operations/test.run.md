@@ -1,7 +1,7 @@
 <!-- when: to run tests, lint or formatting checks in a fresh VM -->
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus`, `cwd`, `timeout_seconds` up
-  to 5280 and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
+  to 5280 and `vault` - items of the agent vault, section "Your work VM" - optional).
   5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
   output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
   limit; name fewer tests per run then.
