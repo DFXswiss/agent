@@ -422,7 +422,11 @@ MANDATORY = [
     "touches no row by itself: a check names it as a hint and turns nothing red.",
     "Markdown, and a merge of the base into your branch, touch no row;",
     "On the finished state of your change and before Review 1: run, enter the rows, push,",
-    "In a test VM with `test.run`, never on a GitHub runner, one run at a time.",
+    # ADR-2968: or on one GitHub runner through the workflow for exactly these runs, on a person's order
+    "In a test VM with `test.run`, or on one GitHub runner through the workflow the repository has for exactly these"
+    " runs (in DFXswiss/agent `due-tests.yml`), one run at a time.",
+    "A person starts that workflow, or you on a person's order; never start it by yourself, and never a whole suite in"
+    " its place.",
     "Each run is complete in itself:",
     # one heavy run at a time per pull request, on one runner or in one test VM
     "**At most one heavy run at a time per pull request.**",

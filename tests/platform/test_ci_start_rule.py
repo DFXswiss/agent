@@ -67,6 +67,10 @@ CALLED_SUITES = HEAVY_SUITES | {"platform-guest-linux.yml", "platform-hub-volume
 volume run of the hub."""
 HEAVY_RESULTS_FILE = "heavy-results.yml"
 """The one workflow that runs every heavy suite, on a person's order, and enters the results (ADR-2559)."""
+DUE_TESTS_FILE = "due-tests.yml"
+"""The one workflow that runs single heavy test runs, the ones a branch touches, on a person's order (ADR-2968)."""
+BY_ORDER = CALLED_SUITES | {HEAVY_RESULTS_FILE, DUE_TESTS_FILE}
+"""Every workflow that runs heavy tests on a hosted runner; only an order of a person starts one."""
 HEAVY_RUNNER = {"group": "heavy-runner-${{ github.ref_name }}", "queue": "max"}
 """The group every job of a heavy workflow waits in: one hosted runner per branch, and so per pull request. Without
 `queue: max` a third waiting job would silently cancel the second one."""
@@ -618,6 +622,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     **{name: {"workflow_call": {}} for name in CANCEL_LINKS},
     # by hand only: every heavy suite on one commit of develop, and the pull request with their results
     "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
+    # by hand only: the heavy test runs a branch touches, or the ones the input names (ADR-2968)
+    DUE_TESTS_FILE: {"workflow_dispatch": {"inputs": ["runs"]}},
     "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
     # the volume run of the hub: by hand, with the ref it measures, or called by `heavy-results.yml`
     "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
@@ -1614,7 +1620,7 @@ def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]
     run."""
     if where == f"{name}/{dispatch_status.CANCELLED_JOB}":
         return [f"{where}: the status of a cancelled run waits in a group"] if "concurrency" in job else []
-    if name in CALLED_SUITES | {HEAVY_RESULTS_FILE}:
+    if name in BY_ORDER:
         return _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
     if "concurrency" in job and name not in CANCEL_LINKS:
         return [f"{where}: job-level concurrency"]
@@ -1940,14 +1946,14 @@ def test_the_adr_s_rule_names_the_review_process_exception() -> None:
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
     allowlisted = LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE}
-    assert allowlisted | CALLED_SUITES | {HEAVY_CHECK_FILE} <= names
+    assert allowlisted | BY_ORDER | {HEAVY_CHECK_FILE} <= names
 
 
 def test_only_an_order_of_a_person_starts_a_heavy_suite() -> None:
     """ADR-2559: by hand, or called by `heavy-results.yml`, which starts only by hand as well. No other workflow calls
     one, and no step of any workflow dispatches one."""
     workflows = committed()
-    for name in sorted(CALLED_SUITES | {HEAVY_RESULTS_FILE}):
+    for name in sorted(BY_ORDER):
         assert set(triggers(workflows[name])) <= MANUAL, name
     called: dict[str, set[str]] = {}
     for name, data in workflows.items():
@@ -1957,7 +1963,7 @@ def test_only_an_order_of_a_person_starts_a_heavy_suite() -> None:
                 called.setdefault(name, set()).add(file)
             for step in job.get("steps") or []:
                 run = str(step.get("run") or "")
-                named = [suite for suite in (*CALLED_SUITES, HEAVY_RESULTS_FILE) if suite in run]
+                named = [file for file in BY_ORDER if file in run]
                 assert not (named and STARTS.search(run)), (name, job_name)
     assert called == {
         HEAVY_RESULTS_FILE: CALLED_SUITES - {"platform-guest-linux.yml"},
@@ -3606,6 +3612,24 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "platform-guest-linux.yml",
         lambda d: d["jobs"]["linux-root"].pop("concurrency"),
         "not in the group of the one heavy runner",
+    ),
+    (
+        "K-due-tests-without-the-group",
+        DUE_TESTS_FILE,
+        lambda d: d["jobs"]["due-tests"].pop("concurrency"),
+        "not in the group of the one heavy runner",
+    ),
+    (
+        "K-due-tests-beside-an-older-run-of-the-branch",
+        DUE_TESTS_FILE,
+        lambda d: d["concurrency"].update({"cancel-in-progress": False}),
+        "(cancel-in-progress)",
+    ),
+    (
+        "D-due-tests-on-pull-request",
+        DUE_TESTS_FILE,
+        lambda d: d[True].update({"pull_request": {"branches": ["develop"]}}),
+        "trigger set changed",
     ),
     (
         "K-heavy-job-that-cancels-a-waiting-one",

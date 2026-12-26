@@ -316,11 +316,11 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1261, 97254),
-    "subagent": (1261, 97299),
-    "analysis": (1294, 98922),
-    "hosted": (1364, 107257),
-    "orchestrator": (1301, 100566),
+    "main": (1265, 97578),
+    "subagent": (1265, 97623),
+    "analysis": (1298, 99246),
+    "hosted": (1368, 107581),
+    "orchestrator": (1305, 100890),
 }
 """The most the platform may put into a session of each role: rules, context, tool list and brief, without the task
 owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a core of
