@@ -25,9 +25,9 @@ hub/agents,2026-12-26T16:51:30Z,140.181,2,pass,
 
 hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
-hub/attention,2026-12-26T18:24:39Z,91.945,4,fail,2027-01-09T00:00:00Z
+hub/attention,2026-12-26T21:39:25Z,103.087,4,fail,2027-01-09T00:00:00Z
 
-hub/audit,2026-12-26T17:29:46Z,231.523,4,pass,
+hub/audit,2026-12-26T21:37:18Z,140.945,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T14:15:01Z,484.485,4,pass,
 
-hub/coordinator,2026-12-26T18:17:06Z,691.747,4,fail,2027-01-10T00:00:00Z
+hub/coordinator,2026-12-26T21:44:01Z,427.594,4,pass,
 
 hub/core,2026-12-26T11:55:52Z,266.443,2,pass,
 
@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
 hub/measuring runs,2026-12-26T14:27:25Z,31.632,2,pass,
 
-hub/merging,2026-12-26T18:44:57Z,331.619,2,pass,
+hub/merging,2026-12-26T21:40:50Z,232.598,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -293,7 +293,7 @@ runner/basics,2026-12-26T13:32:37Z,66.280,4,pass,
 
 runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
-runner/ci,2026-12-24T21:50:06Z,80.644,4,pass,
+runner/ci,2026-12-26T21:35:21Z,85.354,4,pass,
 
 runner/contexts,2026-12-26T18:39:25Z,149.701,4,pass,
 
@@ -377,7 +377,7 @@ runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
-tool/attention and boards,2026-12-26T12:04:22Z,70.989,4,pass,
+tool/attention and boards,2026-12-26T21:36:31Z,63.090,4,pass,
 
 tool/basics,2026-12-26T14:28:02Z,40.834,2,pass,
 
@@ -419,7 +419,7 @@ web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
 web core/monitoring and release,2026-12-26T17:29:29Z,2.082,4,pass,
 
-web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
+web core/net and store,2026-12-26T21:39:13Z,0.779,4,pass,
 
 web core/pulls and records,2026-12-26T14:33:16Z,7.216,2,pass,
 
