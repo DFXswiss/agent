@@ -337,30 +337,32 @@ class Stored:
         )
 
 
-_UNFLAGGED = (
-    "(p.state = 'open' AND EXISTS (SELECT 1 FROM hub.core_review v WHERE v.repo_id = p.repo_id"
-    " AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2 AND v.result = 'defects'"
-    " AND v.blocks_merge IS NULL))"
-)
-"""`Stored.unflagged` of a row of `hub.core_pull` named `p` (by the index of `hub.core_review` on repository, number
-and time)."""
+def _stored(records: bool) -> str:
+    """The statement of `stored_pulls` for the counted source `records`: the reviews of a pull request's head are read
+    once per pull request (`h`), by the index of `hub.core_review` on repository, number and time. As one `EXISTS` per
+    question the planner read the reviews of every repository into a hash instead, up to four times: 63 ms instead of 6
+    for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191)."""
+    return (
+        "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
+        " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
+        " review2_result, review2_head_sha, class, merge_ready, h.model_unread, p.review2_count > 0, p.review2_model,"
+        " (p.state = 'open' AND h.unflagged), "
+        + review_source.stale("h")
+        + " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
+        " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
+        " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
+        + review_source.held_columns(records)
+        + f" {review_source.HEAD_ROWS}) h WHERE p.repo_id = %s"
+    )
+
+
+STORED = {records: _stored(records) for records in (False, True)}
 
 
 def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
     """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
     source whose runs the review columns must rest on (`Stored.stale_source`)."""
-    rows = connection.execute(
-        "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
-        " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
-        " review2_result, review2_head_sha, class, merge_ready, EXISTS (SELECT 1 FROM hub.core_review v"
-        " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
-        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model, "
-        + _UNFLAGGED
-        + ", "
-        + review_source.stale(records)
-        + " FROM hub.core_pull p WHERE p.repo_id = %s",
-        (repo.id,),
-    ).fetchall()
+    rows = connection.execute(STORED[records], (repo.id,)).fetchall()
     found: dict[int, Stored] = {}
     for number, *values in rows:
         values[14] = tuple(values[14])  # labels

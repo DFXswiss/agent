@@ -150,7 +150,8 @@ def test_the_pull_request_names_a_review_carried_over_and_one_that_lapsed(desk: 
         for record, judged in zip((first, second), found, strict=True):
             assert record.run is not None
             due = review_carry.Due(world.org, world.repo, REPO, 1, "develop", SHA_A, record.run, record.id, SHA_B)
-            assert review_carry.keep(connection, due, judged, switches=desk.hub.config.features, now=seed.now)
+            carried_over = review_carry.keep(connection, due, judged, switches=desk.hub.config.features, now=seed.now)
+            assert carried_over is (judged.proof is not None)
     answer = get(desk, pull_path(desk))
     (carried,) = answer["head_records"]
     assert (carried["kind"], carried["head_sha"], carried["review"]["run"]) == ("review", SHA_A, 1)

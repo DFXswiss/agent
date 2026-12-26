@@ -119,6 +119,7 @@
   },
   "src/agent_hub/dfx_app/binding.py": {
    "MAX_CHOICES": "answer",
+   "MAX_FURTHER_CHOICES": "answer",
    "MAX_HEAD_READ_CHOICES": "answer"
   },
   "src/agent_hub/dfx_app/identity.py": {
@@ -204,6 +205,9 @@
   "src/agent_hub/health/restarts.py": {
    "MAX_EVENTS_BYTES": "size",
    "WINDOW_LIMIT": "page"
+  },
+  "src/agent_hub/measuring/rules.py": {
+   "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
@@ -799,7 +803,8 @@
   },
   "src/agent_hub/github/identities.py": {
    "MAX_DETAIL_DEVICES": "answer",
-   "MAX_ENABLED": "answer"
+   "MAX_ENABLED": "answer",
+   "MAX_FURTHER": "answer"
   },
   "src/agent_hub/github/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
@@ -2608,6 +2613,10 @@
   "src/agent_hub/pulls/ignores.py": {
    "IGNORE_MAX": "open"
   },
+  "src/agent_hub/pulls/review_carry.py": {
+   "MAX_FILES": "external",
+   "MAX_STEPS": "rate"
+  },
   "src/agent_hub/pulls/store.py": {
    "MAX_VALUE_BYTES": "size"
   },
@@ -2748,6 +2757,10 @@
    "MAX_ENTRY_BYTES": "size",
    "MAX_DURATION": "integer",
    "MAX_CORES": "integer"
+  },
+  "src/agent_hub/pulls/owner.py": {
+   "MAX_AGE": "time",
+   "IGNORED_MAX": "page"
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
@@ -3726,11 +3739,17 @@
   },
   "contracts/api/github-installation-put.request.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
+   "/properties/further/maxItems": "answer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/api/github-installation-put.response.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
    "/properties/app_id/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
+   "/properties/further/maxItems": "answer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/audit/github.installation.json": {
@@ -5554,6 +5573,14 @@
    "/oneOf/1/properties/changes/items/oneOf/1/properties/epoch/maximum": "integer",
    "/oneOf/1/properties/changes/maxItems": "page"
   },
+  "contracts/api/measuring-runs.response.json": {
+   "/properties/repositories/maxItems": "answer",
+   "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
+   "/properties/runs/maxItems": "page"
+  },
+  "contracts/api/measuring-runs-start.response.json": {
+   "/properties/runs/maxItems": "answer"
+  },
   "contracts/api/repo-watches-add.request.json": {
    "/properties/epoch/maximum": "integer"
   },
@@ -5687,7 +5714,8 @@
   },
   "contracts/api/pull.response.json": {
    "/properties/number/maximum": "integer",
-   "/properties/head_records/maxItems": "answer"
+   "/properties/head_records/maxItems": "answer",
+   "/properties/review_carry/maxItems": "answer"
   },
   "contracts/api/pull-records.response.json": {
    "/properties/records/maxItems": "page",
@@ -6067,6 +6095,12 @@
   },
   "contracts/api/org-pull-todos.response.json": {
    "/properties/todos/maxItems": "page"
+  },
+  "contracts/api/org-github.response.json": {
+   "/properties/ignored/maxItems": "page"
+  },
+  "contracts/api/org-github-entries.response.json": {
+   "/properties/entries/maxItems": "page"
   },
   "contracts/api/org-repairs.response.json": {
    "/properties/repairs/maxItems": "page"

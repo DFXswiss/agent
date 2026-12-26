@@ -2098,6 +2098,18 @@
       "group": "pull_ignore"
     },
     {
+      "action": "read.org.measuring_runs",
+      "group": "read"
+    },
+    {
+      "action": "measuring_run.start",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.stop",
+      "group": "measuring_run"
+    },
+    {
       "action": "read.org.pull_open_counts",
       "group": "read"
     },
@@ -2499,6 +2511,14 @@
     },
     {
       "action": "read.org.repairs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.github",
+      "group": "read"
+    },
+    {
+      "action": "read.org.github_entries",
       "group": "read"
     },
     {
