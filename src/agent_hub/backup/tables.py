@@ -1011,6 +1011,11 @@ EXCLUDED: Mapping[str, str] = {
         " hub.task_attention (ADR-108 section 1b part 2, migration 20261223162335_task_counts_by): the job"
         " tasks.counts counts them again"
     ),
+    "milestone_pr_check": (
+        "the marks of the rows of milestone_pr whose kept state can be wrong (migration"
+        " 20261226105659_milestone_pr_state): a restore runs alone, so its triggers give every live row the right"
+        " state and mark none"
+    ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"

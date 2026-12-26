@@ -1106,6 +1106,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " derived from hub.central_certificate, the verified platform log and hub.device, which keep every change"
             " (ML-05, 20261223114500_vm_images)",
         ),
+        "milestone_pr_check": (
+            "3c",
+            "the marks of the rows of milestone_pr whose kept state can be wrong, removed by the job"
+            " milestones.evaluate after its last check of them; the state itself is in pr_link and pr_link_watch"
+            " (20261226105659_milestone_pr_state)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"

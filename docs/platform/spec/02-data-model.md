@@ -641,9 +641,14 @@ Size limits from `04-crypto.md` E8.
     `state` CHECK in (`merged`,`open`,`closed`,`missing`) (hub migration `20261226105659_milestone_pr_state`)
   - Notes: the pull requests of a milestone; unlinking ends a row.
     `state` is the state of ADR-1049 §3, kept by triggers on this table, `pr_link` and `pr_link_watch` in the transaction of every write of its inputs, so the list of the open milestones counts it without reading the link rows; an ended row keeps its last one.
-    A trigger leaves a row another transaction holds as it is and never waits for it.
+    A trigger leaves a row another transaction holds as it is, marks it in `milestone_pr_check` and never waits for it.
     The job `milestones.evaluate` corrects a live row of a milestone neither reached nor cancelled whose link rows say otherwise, 60 seconds and the length of a pass later at most;
-    a row of a reached or cancelled milestone may stay different, and no read uses it: the list reads the link rows of those milestones.
+    a row of a reached or cancelled milestone can differ only while it has a mark, and the list then reads the link rows of that milestone.
+- Table: `milestone_pr_check` (hub migration `20261226105659_milestone_pr_state`)
+  - Columns: `id` bigint identity PK, `milestone_id`, `link_id` (the row of `milestone_pr`, no FK, whose check could wait for that row), `marked_at`; index (`milestone_id`)
+  - Notes: the rows of `milestone_pr` whose kept `state` can be wrong: one a trigger found held, and one just linked, which a writer that began before does not see.
+    Inserted by the triggers only, never unique, so no writer waits for a mark.
+    Each pass of the job `milestones.evaluate` corrects the marked rows and removes their marks after 10 minutes; history class `3c`, not exported.
 - Table: `milestone_task`
   - Columns: `id` PK, `milestone_id` FK, `task_id` FK `task`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`task_id`) WHERE live, index (`task_id`) WHERE live
   - Notes: the tasks of a milestone (they do not decide its state)
@@ -2880,6 +2885,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: derived at runtime, the information is elsewhere
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
+  - Tables (ADR-1049 §3): `milestone_pr_check` (the rows of `milestone_pr` whose kept state the job `milestones.evaluate` checks again; the state is in `pr_link` and `pr_link_watch`)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)

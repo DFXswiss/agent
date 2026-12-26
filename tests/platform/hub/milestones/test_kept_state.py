@@ -1,7 +1,7 @@
 """The kept state of a pull request of a milestone (`hub.milestone_pr.state`, migration
 `20261226105659_milestone_pr_state`): it follows every write of the link row and of its watch, equals the state
 `rule.pr_state` names, an ended row keeps its last one, the job corrects a row that differs, and the milestone list
-counts what the milestone itself shows.
+counts what the milestone itself shows. A row that can be wrong has a mark (`hub.milestone_pr_check`).
 
 The races have two connections and an order the test decides: a writer of link rows never waits for a row of
 `hub.milestone_pr`, and nobody waits for one under the audit lock. A `statement_timeout` ends a wait the design
@@ -19,11 +19,18 @@ from uuid import UUID
 import pytest
 
 from agent_hub.contexts import store
-from agent_hub.milestones import jobs
+from agent_hub.milestones import jobs, service
 from agent_hub.milestones import state as rule
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.milestones.support import SEALED, Board, Link
 from tests.platform.hub.milestones.test_migration import MIGRATIONS
+
+OLD_MARKS = (
+    "WITH marks AS (DELETE FROM hub.milestone_pr_check RETURNING milestone_id, link_id, marked_at)"
+    " INSERT INTO hub.milestone_pr_check (milestone_id, link_id, marked_at)"
+    " SELECT milestone_id, link_id, marked_at - interval '1 hour' FROM marks"
+)
+"""Every mark as if it were an hour old (the writer may not change one)."""
 
 
 def _linked(board: Board, milestone: str, link: Link) -> str:
@@ -34,6 +41,19 @@ def _linked(board: Board, milestone: str, link: Link) -> str:
 
 def _kept(board: Board, link: Link) -> list[str]:
     return [row[0] for row in board.rows("SELECT state FROM hub.milestone_pr WHERE tag = %s ORDER BY id", link.tag)]
+
+
+def _marks(board: Board) -> int:
+    [(count,)] = board.rows("SELECT count(*) FROM hub.milestone_pr_check")
+    return int(count)
+
+
+def _ended_as_shown(board: Board, *milestones: str) -> dict[str, Any]:
+    """The list of the ended milestones names what each of them shows; its items by ID."""
+    admin = board.scene.admin
+    listed = {item["id"]: item for item in board.listed(admin, state="ended").json()["items"]}
+    assert listed == {ended: board.shown(admin, ended)["milestone"] for ended in milestones}
+    return listed
 
 
 def _same_as_shown(board: Board, milestone: str) -> None:
@@ -199,8 +219,10 @@ def test_a_held_row_is_skipped_by_the_trigger_and_by_the_job(board: Board) -> No
     _same_as_shown(board, milestone)
 
 
-def test_an_ended_milestone_is_listed_by_its_link_rows(board: Board) -> None:
-    """No job corrects the kept state of a reached or cancelled milestone, so its list does not read it."""
+@pytest.mark.parametrize("marked", [True, False])
+def test_an_ended_milestone_is_listed_as_it_shows(board: Board, marked: bool) -> None:
+    """With a mark the list reads the link rows, whatever is kept; without one the kept state, which every later end
+    still reaches."""
     admin = board.scene.admin
     milestone, empty = board.created(), board.created()
     links = [board.link(number=number) for number in range(1, 7)]
@@ -209,6 +231,8 @@ def test_an_ended_milestone_is_listed_by_its_link_rows(board: Board) -> None:
     assert board.add_task(admin, milestone, links[0].task).status_code == 200
     for ended in (milestone, empty):
         assert board.cancel(admin, ended).status_code == 200
+    if not marked:
+        board.execute("DELETE FROM hub.milestone_pr_check")
     reported, watched, closed, both, _open, removed = links
     board.outcome(reported, "merged")
     board.watch(watched, "merged")
@@ -216,10 +240,89 @@ def test_an_ended_milestone_is_listed_by_its_link_rows(board: Board) -> None:
     board.outcome(both, "closed")
     board.watch(both, "merged")
     board.remove_link(removed)
+    if marked:
+        board.execute("UPDATE hub.milestone_pr SET state = 'closed'")
+    assert _marks(board) == (6 if marked else 0)
+    figures = _ended_as_shown(board, milestone, empty)[milestone]["figures"]
+    assert figures["prs"] == {"total": 6, "merged": 3, "open": 1, "closed": 1, "missing": 1}
+
+
+def test_a_held_row_of_an_ended_milestone_is_marked_and_corrected(board: Board) -> None:
+    """The end of a pull request whose row is held is listed at once, and the job corrects the kept state."""
+    milestone, link = board.created(), board.link()
+    _linked(board, milestone, link)
+    assert board.cancel(board.scene.admin, milestone).status_code == 200
+    board.execute("DELETE FROM hub.milestone_pr_check")
+    with _open_transaction(board) as holder:
+        holder.execute("SELECT 1 FROM hub.milestone_pr WHERE tag = %s FOR NO KEY UPDATE", (link.tag,))
+        with _open_transaction(board) as report:
+            board.outcome(link, "merged", report)
+        assert _marks(board) == 1
+    assert _kept(board, link) == [rule.PR_OPEN]
+    assert _ended_as_shown(board, milestone)[milestone]["figures"]["prs"]["merged"] == 1
+    _job(board)
+    assert (_kept(board, link), _marks(board)) == ([rule.MERGED], 1)
+    board.execute(OLD_MARKS)
+    _job(board)
+    assert _marks(board) == 0
+    assert _ended_as_shown(board, milestone)[milestone]["figures"]["prs"]["merged"] == 1
+
+
+def test_an_end_that_began_before_the_link_is_found_by_the_mark(board: Board) -> None:
+    """Neither transaction sees the other: the link keeps `open`, and its mark lets the job find the end."""
+    milestone, link = board.created(), board.link()
+    with _open_transaction(board) as report:
+        board.outcome(link, "closed", report)
+        _linked(board, milestone, link)
+    assert (_kept(board, link), _marks(board)) == ([rule.PR_OPEN], 1)
+    assert board.cancel(board.scene.admin, milestone).status_code == 200
+    assert _ended_as_shown(board, milestone)[milestone]["figures"]["prs"]["closed"] == 1
+    _job(board)
+    assert _kept(board, link) == [rule.CLOSED]
+
+
+def test_an_old_mark_stays_while_its_row_is_held(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two pages of marks: the one of a held row stays, those of a checked and of an ended row go."""
+    monkeypatch.setattr(service, "REPAIR_PAGE", 1)
+    milestone, links = board.created(), [board.link(number=number) for number in (1, 2, 3)]
+    ids = [_linked(board, milestone, link) for link in links]
+    assert board.end_pr(board.scene.admin, milestone, ids[2]).status_code == 200
+    board.execute(OLD_MARKS)
+    with ThreadPoolExecutor(max_workers=1) as worker, _open_transaction(board) as holder:
+        holder.execute("SELECT 1 FROM hub.milestone_pr WHERE id = %s FOR NO KEY UPDATE", (ids[0],))
+        worker.submit(_job, board).result(timeout=5)
+    assert [str(row[0]) for row in board.rows("SELECT link_id FROM hub.milestone_pr_check")] == [ids[0]]
+
+
+def test_the_job_works_in_short_steps_with_a_pause_after_each(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No connection is held in a pause: it is back in the pool for the requests."""
+    monkeypatch.setattr(service, "JOB_PAGE", 2)
+    monkeypatch.setattr(service, "REPAIR_PAGE", 1)
+    milestones = [board.created() for _ in range(3)]
+    links = [board.link(number=number) for number in (1, 2)]
+    for link in links:
+        _linked(board, milestones[0], link)
     board.execute("UPDATE hub.milestone_pr SET state = 'closed'")
-    listed = {item["id"]: item for item in board.listed(admin, state="ended").json()["items"]}
-    assert listed == {ended: board.shown(admin, ended)["milestone"] for ended in (milestone, empty)}
-    assert listed[milestone]["figures"]["prs"] == {"total": 6, "merged": 3, "open": 1, "closed": 1, "missing": 1}
+    board.execute("DELETE FROM hub.milestone_pr_check")
+    held = 0
+    pauses: list[tuple[float, int]] = []
+
+    class Counted:
+        """The pool of the hub that counts the connections in use."""
+
+        @contextmanager
+        def connection(self) -> Iterator[Any]:
+            nonlocal held
+            with board.hub.pool.connection() as connection:
+                held += 1
+                try:
+                    yield connection
+                finally:
+                    held -= 1
+
+    assert service.evaluate_open(Counted(), board.hub.clock, lambda seconds: pauses.append((seconds, held))) == 0
+    assert pauses == [(service.PAUSE_SECONDS, 0)] * 4  # two steps, two transactions that each correct one row
+    assert [_kept(board, link) for link in links] == [[rule.PR_OPEN], [rule.PR_OPEN]]
 
 
 def test_the_migration_fills_the_state_after_its_triggers() -> None:

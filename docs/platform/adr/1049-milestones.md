@@ -257,12 +257,13 @@ goal and item texts stay sealed."
 the one place the state is computed; every route, the job and the operations call it with rows read in the same
 transaction.
 No client computes a state (`CONTRIBUTING.md`, "The frontend shows what the database holds"; E-58).
-The list of the milestones neither reached nor cancelled decides by the same rule from counts (`state.decide`, which `evaluate` calls as well).
-It reads the state of each pull request from `hub.milestone_pr.state`, which triggers keep in the transaction of every write of a link row or its watch.
+The list and the job decide by the same rule from counts (`state.decide`, which `evaluate` calls as well).
+The list reads the state of each pull request from `hub.milestone_pr.state`, which triggers keep in the transaction of every write of a link row or its watch.
 A writer of a link row never waits for a row of `hub.milestone_pr`, which would close a circle of locks: the trigger leaves a row another transaction holds as it is.
-Such a row, and one of two transactions that did not see each other, can differ from its link row.
+Such a row, and one just linked, which a writer that began before does not see, can differ from its link row; the triggers mark both in `hub.milestone_pr_check`.
 The job corrects it in its next pass, so the list of the open milestones is behind for 60 seconds and the length of a pass at most, unless the row is held again at that moment.
-The reached and cancelled milestones of a page, at most 50, the milestone's own page and its parts always read the link rows.
+The job corrects the marked rows of every milestone in each pass and removes a mark after 10 minutes, longer than any transaction of the hub lives.
+The list counts a reached or cancelled milestone with a mark from its link rows, so these are never behind; the milestone's own page and its parts always read the link rows.
 
 **Inputs.**
 
@@ -355,8 +356,10 @@ request a device registered keeps getting its outcome from that device (`POST /v
 - **When.** (a) In the transaction of every write of section 7 (create, edit, link, unlink, add, tick, remove,
   cancel; cause `write`). (b) The job `milestones.evaluate` (`agent_hub.milestones.jobs:JOBS`, every 60 seconds,
   `initial_delay_seconds` 30; it does nothing while the switch is off) evaluates every milestone that is neither
-  reached nor cancelled, in pages of 50 by `due_at`, one transaction per milestone, under the row lock of the
-  milestone (cause `job`).
+  reached nor cancelled, in steps of 5 by `due_at`, one transaction per milestone that changed its state, under
+  the row lock of the milestone (cause `job`).
+  After each step and each transaction it pauses 30 ms, so no request waits for a long piece of its work
+  (ADR-1191 section 3).
   It catches what changes without a write of this area: the clock (at risk, overdue) and the
   state of a pull request (an outcome or a watch report).
 - **A transition** is recorded when the computed state differs from the state of the newest
@@ -469,7 +472,7 @@ the contract index knows bodies only for `POST` and `PUT`.
     `counts` over the readable milestones within the filters (`wg`, `task`), the same for `state=open` and `state=ended` and for every page:
     `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their state now, `live` all of them (the length of the open list), `ended` the reached and cancelled ones (the length of the ended list), `all` both - the numbers of "Show all {n}", so no client counts; `ended` is counted up to 1,001, which means more than 1,000.
     The list counts the pull requests of its open milestones by the state the database keeps in `hub.milestone_pr.state` (migration `20261226105659_milestone_pr_state`), so 500 open milestones of 100 pull requests answer within 100 ms (ADR-1191);
-    the at most 50 ended milestones of a page are read with their link rows
+    the ended milestones of a page are counted the same way, one with a mark in `hub.milestone_pr_check` from its link rows (section 3)
 - Route: `GET /v1/orgs/{org}/milestones/{milestone}`
   - Request: `limit?` 1–50: only the first rows of each part and of each list of `missing`, with `totals {prs, tasks, items, missing_prs, missing_items}` and `missing_items` (the rows of `missing.items`)
   - Answer: `{milestone, prs: [pr], tasks: [task], items: [item], hidden {prs, tasks}, missing {prs, items}, profiles, item_texts {<item>: <newest milestone.item event>}}`; `missing`: the IDs of the visible pull requests that are not merged and of the items not done, in list order (section 3)

@@ -17,16 +17,20 @@
 -- No writer of a link row or its watch waits for a row of `milestone_pr`: it holds link rows then and asks for the
 -- audit lock or for the next link afterwards, so a wait closes a circle with whoever holds the row (`unlink_pr`, or
 -- another writer with the same pull requests in another order). `milestone_pr_state_kept` takes the rows that are free
--- (`FOR NO KEY UPDATE SKIP LOCKED`) and leaves a held one as it is. That, and two transactions that link a pull
--- request to a milestone and end that pull request at the same moment, which do not see each other, can leave a wrong
--- value. The job `milestones.evaluate` corrects it in the first pass that reads the milestone after the commit: 60
--- seconds and the length of a pass later at most, unless the row is held again at that moment
--- (`agent_hub.milestones.service.evaluate_open`). Only the list of the open milestones counts this column; the ended
--- ones, a milestone itself and its parts read the link rows.
+-- (`FOR NO KEY UPDATE SKIP LOCKED`) and leaves a held one as it is.
+--
+-- `milestone_pr_check` names every row whose value can be wrong, so that a reader can trust all the others: a row a
+-- trigger found held, and a row just linked, since a writer that began before does not see it and ends the pull request
+-- without it. A mark is only inserted, never unique, so no writer waits for another one's mark. The job
+-- `milestones.evaluate` corrects the marked rows in every pass and removes a mark after 10 minutes, longer than any
+-- transaction of the hub lives (`agent_hub.milestones.service.recheck`). The list counts an ended milestone with a mark
+-- from its link rows; the open ones it counts from this column, and the job compares them with their link rows in every
+-- pass (`evaluate_open`). A milestone itself and its parts read the link rows. A backup carries no marks: a restore
+-- (`agent_hub.restoring`) runs alone, so its triggers give every live row the right value and mark none.
 --
 -- The existing rows get their value last: creating the triggers waits for every open write of `pr_link` and
 -- `pr_link_watch` and holds new ones back until this migration commits, so the fill sees every end and none falls
--- between the two.
+-- between the two; they need no mark.
 --
 -- A change of the column alone keeps no version (`agent_hub.storage.history`: only `ended_at` and `ended_by` are
 -- watched). The previous hub code writes the same rows and names the column nowhere: its default and the triggers fill
@@ -34,6 +38,15 @@
 
 ALTER TABLE hub.milestone_pr ADD COLUMN state text NOT NULL DEFAULT 'open'
   CHECK (state IN ('merged', 'open', 'closed', 'missing'));
+
+CREATE TABLE hub.milestone_pr_check (
+  id           bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  milestone_id uuid        NOT NULL,
+  link_id      uuid        NOT NULL,  -- the row of hub.milestone_pr; no foreign key, whose check could wait for it
+  marked_at    timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX milestone_pr_check_milestone ON hub.milestone_pr_check (milestone_id);
+GRANT SELECT, INSERT, DELETE ON hub.milestone_pr_check TO {writer};
 
 CREATE FUNCTION hub.milestone_pr_state(wg uuid, key_epoch integer, link_tag text) RETURNS text
   LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
@@ -52,6 +65,9 @@ CREATE FUNCTION hub.milestone_pr_state_new() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   NEW.state := hub.milestone_pr_state(NEW.wg_id, NEW.epoch, NEW.tag);
+  IF current_setting('agent_hub.restoring', true) IS DISTINCT FROM 'on' THEN
+    INSERT INTO hub.milestone_pr_check (milestone_id, link_id) VALUES (NEW.milestone_id, NEW.id);
+  END IF;
   RETURN NEW;
 END
 $$;
@@ -62,16 +78,25 @@ CREATE TRIGGER milestone_pr_state_new BEFORE INSERT ON hub.milestone_pr
 CREATE FUNCTION hub.milestone_pr_state_kept() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
-  link  record := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
-  free  uuid[];
-  kept  text;
+  link    record := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  linked  uuid[];
+  free    uuid[];
+  kept    text;
 BEGIN
-  free := ARRAY(SELECT m.id FROM hub.milestone_pr m
-    WHERE m.wg_id = link.wg_id AND m.epoch = link.epoch AND m.tag = link.tag AND m.ended_at IS NULL
+  linked := ARRAY(SELECT m.id FROM hub.milestone_pr m
+    WHERE m.wg_id = link.wg_id AND m.epoch = link.epoch AND m.tag = link.tag AND m.ended_at IS NULL);
+  IF cardinality(linked) = 0 THEN
+    RETURN NULL;
+  END IF;
+  free := ARRAY(SELECT m.id FROM hub.milestone_pr m WHERE m.id = ANY (linked) AND m.ended_at IS NULL
     FOR NO KEY UPDATE SKIP LOCKED);
   IF cardinality(free) > 0 THEN  -- read after the lock, so it sees what the holder before committed
     kept := hub.milestone_pr_state(link.wg_id, link.epoch, link.tag);
     UPDATE hub.milestone_pr m SET state = kept WHERE m.id = ANY (free) AND m.state <> kept;
+  END IF;
+  IF cardinality(free) < cardinality(linked) THEN
+    INSERT INTO hub.milestone_pr_check (milestone_id, link_id)
+      SELECT m.milestone_id, m.id FROM hub.milestone_pr m WHERE m.id = ANY (linked) AND m.id <> ALL (free);
   END IF;
   RETURN NULL;
 END

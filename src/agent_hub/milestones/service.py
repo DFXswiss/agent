@@ -40,6 +40,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from time import sleep as pause
 from typing import Any, cast
 from uuid import UUID
 
@@ -285,7 +286,7 @@ def _readable_wgs(connection: Connection, user: UUID, org_id: UUID) -> set[UUID]
 
 _PRS = (
     "SELECT m.id, m.milestone_id, m.wg_id, m.epoch, m.tag, m.task_id, m.added_at, m.added_by, m.session_id,"
-    " l.wg_id IS NOT NULL, l.outcome, w.state, m.state"
+    " l.wg_id IS NOT NULL, l.outcome, w.state"
     " FROM hub.milestone_pr m"
     " LEFT JOIN hub.pr_link l ON l.wg_id = m.wg_id AND l.epoch = m.epoch AND l.tag = m.tag"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag"
@@ -340,17 +341,19 @@ _PR_COUNTS = (
     " GROUP BY milestone_id, state"
 )
 _LINK_COUNTS = (
-    "SELECT m.milestone_id, CASE WHEN l.found IS NULL THEN 'missing'"
+    "SELECT milestone_id, state, count(*), array_agg(id) FILTER (WHERE kept <> state) FROM ("
+    "SELECT m.id, m.milestone_id, m.state AS kept, CASE WHEN l.found IS NULL THEN 'missing'"
     " WHEN 'merged' IN (l.outcome, w.state) THEN 'merged' WHEN 'closed' IN (l.outcome, w.state) THEN 'closed'"
-    " ELSE 'open' END, count(*) FROM hub.milestone_pr m"
+    " ELSE 'open' END AS state FROM hub.milestone_pr m"
     " LEFT JOIN LATERAL (SELECT true AS found, l.outcome FROM hub.pr_link l"
     " WHERE l.wg_id = m.wg_id AND l.epoch = m.epoch AND l.tag = m.tag LIMIT 1) l ON true"
     " LEFT JOIN LATERAL (SELECT w.state FROM hub.pr_link_watch w"
     " WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag LIMIT 1) w ON true"
-    " WHERE m.milestone_id = ANY(%s) AND m.ended_at IS NULL GROUP BY 1, 2"
+    " WHERE m.milestone_id = ANY(%s) AND m.ended_at IS NULL) AS linked GROUP BY milestone_id, state"
 )
-"""`_PR_COUNTS` from the link rows, by the rule of `hub.milestone_pr_state`, for a page of ended milestones (at most
-`PAGE_MAX`): one lookup of each primary key per pull request (`LIMIT 1`), whatever the planner expects."""
+"""`_PR_COUNTS` from the link rows, by the rule of `hub.milestone_pr_state`, and the rows whose kept state differs: one
+lookup of each primary key per pull request (`LIMIT 1`), whatever the planner expects."""
+_MARKED = "SELECT DISTINCT milestone_id FROM hub.milestone_pr_check WHERE milestone_id = ANY(%s)"
 _ITEM_COUNTS = (
     "SELECT milestone_id, count(*), count(done_at) FROM hub.milestone_item WHERE milestone_id = ANY(%s)"
     " AND ended_at IS NULL GROUP BY milestone_id"
@@ -361,20 +364,43 @@ _TASK_COUNTS = (
 )
 
 
-def counted(
-    connection: Connection, rows: Sequence[Row], now: datetime, *, by_links: bool = False
-) -> dict[UUID, rule.State]:
-    """The state now, the reasons and the figures of each milestone of `rows` without their `missing` lists and without
-    the number of tasks (`with_tasks`), by the same rule as `evaluate`: the pull requests are counted by the state the
-    database keeps in `hub.milestone_pr.state` (migration `20261226105659_milestone_pr_state`), never read row by row
-    with their links, so 500 milestones of 100 pull requests stay within 100 ms (ADR-1191). The job
-    corrects the kept states of the milestones neither reached nor cancelled only (`evaluate_open`), so the ended ones
-    of a page are counted `by_links`, from the link rows (`_LINK_COUNTS`)."""
-    ids = [row.id for row in rows]
-    prs: dict[UUID, dict[str, int]] = {milestone: {} for milestone in ids}
-    for milestone, state, count in connection.execute(_LINK_COUNTS if by_links else _PR_COUNTS, (ids,)).fetchall():
+PrCounts = dict[UUID, dict[str, int]]
+"""Per milestone the number of its live pull requests by state (`rule.PR_STATES`; a state without one is absent)."""
+
+
+def kept_counts(connection: Connection, ids: list[UUID]) -> PrCounts:
+    """The pull requests of the milestones counted by the state the database keeps in `hub.milestone_pr.state`
+    (migration `20261226105659_milestone_pr_state`), never read row by row with their links, so 500 milestones of 100
+    pull requests stay within 100 ms (ADR-1191)."""
+    prs: PrCounts = {milestone: {} for milestone in ids}
+    for milestone, state, count in connection.execute(_PR_COUNTS, (ids,)).fetchall():
         prs[milestone][state] = count
-    items = {row[0]: (row[1], row[2]) for row in connection.execute(_ITEM_COUNTS, (ids,)).fetchall()}
+    return prs
+
+
+def link_counts(connection: Connection, ids: list[UUID]) -> tuple[PrCounts, list[UUID]]:
+    """The pull requests of the milestones counted from their link rows, and the rows whose kept state differs."""
+    prs: PrCounts = {milestone: {} for milestone in ids}
+    differing: list[UUID] = []
+    for milestone, state, count, wrong in connection.execute(_LINK_COUNTS, (ids,)).fetchall():
+        prs[milestone][state] = count
+        differing += wrong or []
+    return prs, differing
+
+
+def ended_counts(connection: Connection, ids: list[UUID]) -> PrCounts:
+    """The pull requests of ended milestones: by the kept state, and from the link rows for a milestone with a mark in
+    `hub.milestone_pr_check`, whose kept state can be wrong (the migration's head). The marks are read first, so a mark
+    removed meanwhile finds the state it stood for corrected."""
+    marked = [milestone for (milestone,) in connection.execute(_MARKED, (ids,)).fetchall()]
+    prs = kept_counts(connection, ids)
+    return {**prs, **link_counts(connection, marked)[0]} if marked else prs
+
+
+def counted(connection: Connection, rows: Sequence[Row], now: datetime, prs: PrCounts) -> dict[UUID, rule.State]:
+    """The state now, the reasons and the figures of each milestone of `rows` without their `missing` lists and without
+    the number of tasks (`with_tasks`), by the same rule as `evaluate`, from counted pull requests and items."""
+    items = {row[0]: (row[1], row[2]) for row in connection.execute(_ITEM_COUNTS, ([row.id for row in rows],))}
     found: dict[UUID, rule.State] = {}
     for row in rows:
         figures = rule.figures(prs[row.id], *items.get(row.id, (0, 0)), 0)
@@ -660,7 +686,7 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
     those), `ended` (reached or cancelled, up to `ENDED_TOTAL_MAX` + 1) and `all`; the numbers a page shows in "Show
     all {n}", so no client counts. The open ones are read once, at most `OPEN_MAX`: their states make the counts, the
     filter `status` and the page (`counted`: from counted rows, not from the pull requests themselves). The ended ones
-    of a page, at most `PAGE_MAX`, are counted from their link rows, which the milestone itself reads too."""
+    of a page, at most `PAGE_MAX`, are counted the same way, a marked one from its link rows (`ended_counts`)."""
     where, params = _scope_filter(connection, user, org_id, query)
     after = None if query.cursor is None else decode_cursor(query.cursor)
     open_rows = [
@@ -669,7 +695,7 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
             f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {where} AND {_OPEN} ORDER BY m.due_at, m.id", params
         )
     ]
-    states = counted(connection, open_rows, now)
+    states = counted(connection, open_rows, now, kept_counts(connection, [row.id for row in open_rows]))
     counts = {name: sum(1 for found in states.values() if found.state == name) for name in STATUSES}
     counts["live"] = len(open_rows)
     counts["ended"] = _count(
@@ -699,7 +725,7 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
         ]
     page = found_rows[: query.limit]
     if query.state == ENDED:
-        states = counted(connection, page, now, by_links=True)
+        states = counted(connection, page, now, ended_counts(connection, [row.id for row in page]))
     shown = with_tasks(connection, {row.id: states[row.id] for row in page})
     next_cursor = None
     if len(found_rows) > query.limit:
@@ -1419,59 +1445,101 @@ def remove_item(
 
 # --- the job -------------------------------------------------------------------------------------------------------
 
-JOB_PAGE = 50
-"""How many milestones one pass reads at once with every pull request and its link: 5,000 rows at `PRS_MAX`, so each
-statement stays within 100 ms (ADR-1191)."""
-REPAIR_PAGE = 1000
-"""How many kept states one transaction of the job corrects, so its two statements stay within 100 ms and it holds the
-rows for that time only."""
+JOB_PAGE = 5
+"""How many milestones one step of the job reads: 500 pull requests at `PRS_MAX`, counted by the database, so a step
+takes a few milliseconds of the process and of a connection (ADR-1191 section 3)."""
+REPAIR_PAGE = 100
+"""How many kept states one transaction of the job corrects or marks it reads, so it holds the rows for a few
+milliseconds."""
+PAUSE_SECONDS = 0.03
+"""The pause of the job after each step and each transaction, in which its connection is back in the pool and its thread
+computes nothing, so a request never waits for a long piece of work: 100 steps, about 4 seconds, for 500 milestones."""
+MARK_AGE = timedelta(minutes=10)
+"""How long a mark of `hub.milestone_pr_check` stays: longer than any transaction of the hub, so a writer that did not
+see the marked row has committed before the last check."""
 _FREE = "SELECT id FROM hub.milestone_pr WHERE id = ANY(%s::uuid[]) AND ended_at IS NULL FOR NO KEY UPDATE SKIP LOCKED"
 """The rows to repair that nobody holds: a writer of their link rows may ask for a lock the job holds next. The next
 pass reads the others again."""
-_REPAIR = "UPDATE hub.milestone_pr SET state = hub.milestone_pr_state(wg_id, epoch, tag) WHERE id = ANY(%s::uuid[])"
+_REPAIR = (
+    "UPDATE hub.milestone_pr m SET state = l.state FROM (SELECT p.id,"
+    " hub.milestone_pr_state(p.wg_id, p.epoch, p.tag) AS state FROM hub.milestone_pr p WHERE p.id = ANY(%s::uuid[])"
+    " OFFSET 0) AS l WHERE m.id = l.id AND m.state <> l.state"
+)
 """After `_FREE`, a statement of its own: it sees what the holders before it committed."""
+_MARKS = "SELECT id, link_id FROM hub.milestone_pr_check WHERE id > %s ORDER BY id LIMIT %s"
+_CHECKED = (
+    "DELETE FROM hub.milestone_pr_check c WHERE c.id = ANY(%s::bigint[]) AND c.marked_at < clock_timestamp() - %s"
+    " AND (c.link_id = ANY(%s::uuid[]) OR NOT EXISTS (SELECT 1 FROM hub.milestone_pr m WHERE m.id = c.link_id"
+    " AND m.ended_at IS NULL))"
+)
+"""The old marks of the rows checked in this transaction, and of rows that ended since."""
+_LAST_STATES = (
+    "SELECT m.id, (SELECT t.state FROM hub.milestone_transition t WHERE t.milestone_id = m.id ORDER BY t.seq DESC"
+    " LIMIT 1) FROM unnest(%s::uuid[]) AS m (id)"
+)
 
 
-def evaluate_open(pool: Any, now: Callable[[], datetime]) -> int:
-    """One pass of `milestones.evaluate` (section 4): every milestone neither reached nor cancelled, in pages of
-    `JOB_PAGE` by due time, one transaction per milestone that changed its state; the number of transitions. A pull
-    request whose kept state differs from its link rows (a row the trigger found held, or two transactions that did
-    not see each other, migration `20261226105659_milestone_pr_state`) gets it again: 60 seconds, the interval of the
-    job, and the length of a pass after the commit at the latest, unless it is held again at that moment."""
-    recorded = 0
-    after: tuple[datetime, UUID] | None = None
+def _repair(connection: Connection, ids: list[UUID]) -> list[UUID]:
+    """Give the rows `ids` nobody holds the state of their link rows; the IDs of these rows."""
+    free = [found[0] for found in connection.execute(_FREE, (ids,)).fetchall()]
+    connection.execute(_REPAIR, (free,))
+    return free
+
+
+def recheck(pool: Any, sleep: Callable[[float], None] = pause) -> None:
+    """Correct every marked row (`hub.milestone_pr_check`, the migration's head), of ended milestones too, and remove
+    the marks older than `MARK_AGE`; a row held at that moment keeps its mark. `REPAIR_PAGE` marks per transaction."""
+    after = 0
     while True:
+        with transaction(pool) as connection:
+            marks = connection.execute(_MARKS, (after, REPAIR_PAGE)).fetchall()
+            if marks:
+                free = _repair(connection, [link for _, link in marks])
+                connection.execute(_CHECKED, ([mark for mark, _ in marks], MARK_AGE, free))
+        if len(marks) < REPAIR_PAGE:
+            return
+        after = marks[-1][0]
+        sleep(PAUSE_SECONDS)
+
+
+def evaluate_open(pool: Any, now: Callable[[], datetime], sleep: Callable[[float], None] = pause) -> int:
+    """One pass of `milestones.evaluate` (section 4): the marked rows (`recheck`), then every milestone that is neither
+    reached nor cancelled as the pass begins, by due time, `JOB_PAGE` per step, one transaction per milestone that
+    changed its state; the number of transitions. Every step and every transaction is short and followed by a pause of
+    `PAUSE_SECONDS`. A pull request whose kept state differs from its link rows gets it again: 60 seconds, the interval
+    of the job, and the length of a pass after the commit at the latest, unless it is held again at that moment."""
+    recheck(pool, sleep)
+    recorded = 0
+    with pool.connection() as connection:
+        found = connection.execute(f"SELECT m.id FROM hub.milestone m WHERE {_OPEN} ORDER BY m.due_at, m.id").fetchall()
+    for start in range(0, len(found), JOB_PAGE):
+        sleep(PAUSE_SECONDS)
         with pool.connection() as connection:
-            where, params = _OPEN, []
-            if after is not None:
-                where, params = where + " AND (m.due_at, m.id) > (%s, %s)", [after[0], after[1]]
-            rows = [
-                Row(*found)
-                for found in connection.execute(
-                    f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {where} ORDER BY m.due_at, m.id LIMIT %s",
-                    (*params, JOB_PAGE),
-                )
-            ]
-            at = now()
-            given = inputs(connection, [row.id for row in rows])
-            computed = {row.id: evaluate(row, given[row.id], at) for row in rows}
-            differing = [values[0] for found in given.values() for pr, values in found.prs if values[12] != pr.state]
-            changed = [
-                row.id for row in rows if (last_state(connection, row.id) or (0, ""))[1] != computed[row.id].state
-            ]
-        for start in range(0, len(differing), REPAIR_PAGE):
+            changed, differing = _changed(connection, [row[0] for row in found[start : start + JOB_PAGE]], now())
+        for first in range(0, len(differing), REPAIR_PAGE):
+            sleep(PAUSE_SECONDS)
             with transaction(pool) as connection:
-                free = connection.execute(_FREE, (differing[start : start + REPAIR_PAGE],)).fetchall()
-                connection.execute(_REPAIR, ([found[0] for found in free],))
+                _repair(connection, differing[first : first + REPAIR_PAGE])
         for milestone_id in changed:
+            sleep(PAUSE_SECONDS)
             with transaction(pool) as connection:
                 row = _lock(connection, milestone_id)
-                if row.ended:  # ended between the page and the lock: its write recorded it
+                if row.ended:  # ended between the step and the lock: its write recorded it
                     continue
                 _, notices = record(connection, row, now(), JOB)
             if notices is not None:
                 recorded += 1
                 publish_rows(notices, pool)
-        if len(rows) < JOB_PAGE:
-            return recorded
-        after = (rows[-1].due_at, rows[-1].id)
+    return recorded
+
+
+def _changed(connection: Connection, step: list[UUID], now: datetime) -> tuple[list[UUID], list[UUID]]:
+    """Of the milestones of a step still open: those whose state now is not the last recorded one, and their pull
+    requests whose kept state differs from the link rows."""
+    query = f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE m.id = ANY(%s) AND {_OPEN}"
+    rows = [Row(*values) for values in connection.execute(query, (step,))]
+    ids = [row.id for row in rows]
+    prs, differing = link_counts(connection, ids)
+    states = counted(connection, rows, now, prs)
+    last = dict(connection.execute(_LAST_STATES, (ids,)).fetchall())
+    return [milestone for milestone in ids if last[milestone] != states[milestone].state], differing
