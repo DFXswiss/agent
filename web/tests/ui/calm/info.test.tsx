@@ -35,7 +35,7 @@ import { PageHead } from '../../../src/ui/calm/Page';
 import { useI18n } from '../../../src/ui/i18n';
 import { Sheet } from '../../../src/ui/responsive/Sheet';
 import { readSource } from '../../helpers';
-import { mount } from './harness';
+import { address, mount } from './harness';
 
 afterEach(cleanup);
 
@@ -98,12 +98,11 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/costs/value/ValueAssumptionsScreen.tsx', 'value.prices.info', 'value.prices.intro'],
   ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.intro'],
   ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.reserved.info'],
-  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.equivalent.egress-scope'],
+  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.equivalent.egress-info'],
   ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.capacity.info', 'monitoring.capacity.intro'],
   ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.capacity.info', 'monitoring.capacity.headroom'],
   ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.runners.info', 'monitoring.runners.intro'],
   ['src/ui/screens/devices/DeviceCard.tsx', 'devices.item.values.info', 'device-card.host.source'],
-  ['src/ui/screens/devices/DeviceCard.tsx', 'devices.item.values.info', 'device-card.reserve.info'],
   [
     'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     'platform-fleet.devices.info',
@@ -156,6 +155,21 @@ describe('Info', () => {
     expect(screen.getByTestId('probe.close')).toHaveTextContent('Close');
     fireEvent.click(screen.getByTestId('probe.close'));
     expect(screen.queryByTestId('probe.sheet')).toBeNull();
+  });
+
+  it('keeps its open state in the address under `urlKey`', () => {
+    mount(
+      <Info topic="Topic" testId="probe" urlKey="explain">
+        {'Rule.'}
+      </Info>,
+    );
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    fireEvent.click(screen.getByTestId('probe'));
+    expect(screen.getByTestId('probe.text')).toHaveTextContent('Rule.');
+    expect(address()).toBe('/page?explain=1');
+    fireEvent.keyDown(screen.getByTestId('probe.sheet'), { key: 'Escape' });
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    expect(address()).toBe('/page');
   });
 
   it('is named in German', () => {

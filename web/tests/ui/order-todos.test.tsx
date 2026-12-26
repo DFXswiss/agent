@@ -94,9 +94,8 @@ describe('the to-dos of the form "New task"', () => {
     const t = await composer(ON);
     const field = screen.getByTestId('composer.todos');
     expect(field).toHaveAccessibleName('To-dos');
-    expect(explained('composer.todos.info')).toEqual([
-      "Optional: the task's first to-dos, at most 20. Each is sealed in your browser before it is sent.",
-    ]);
+    expect(explained('composer.todos.info')).toEqual(["Optional: the task's first to-dos, at most 20."]);
+    expect(screen.getByTestId('composer.todos.sealed')).toHaveTextContent('sealed in your browser before it is sent');
     // an empty text is not added
     type('   ');
     expect(screen.getByTestId('composer.todos.add')).toBeDisabled();

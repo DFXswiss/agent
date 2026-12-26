@@ -49,9 +49,10 @@ describe('adding one subscription on a parallel device', () => {
     fireEvent.click(await screen.findByTestId('submanage.add'));
     const fields = await screen.findByTestId('subadd.mailbox');
     expect(screen.queryByTestId('subadd.automatic')).toBeNull();
-    // the group keeps its own name; what the mailbox is for stands behind the (i) of its legend
+    // the group keeps its own name; who reads what is entered stands on the page, the rest behind the (i)
     expect(fields).toHaveAccessibleName("This subscription's own mailbox (optional, for the automatic login)");
-    expect(explained('subadd.mailbox.info')).toEqual([expect.stringContaining('never shown again')]);
+    expect(screen.getByTestId('subadd.mailbox.access')).toHaveTextContent(/The device reads .* never shown again\.$/);
+    expect(explained('subadd.mailbox.info')).toEqual(['Without a mailbox you log in with link and code.']);
     type('subadd.name', 'Team 3');
     fillMailbox('subadd.mailbox');
     type('subadd.mailbox.port', 'x');

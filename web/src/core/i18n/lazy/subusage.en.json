@@ -18,7 +18,7 @@
   "figure.tokens": "Tokens in total",
   "figure.top": "Consumed most",
   "unit": "Consumption in % of one subscription's quota: 100% is one subscription's full window. Estimated: the person's share of the tokens on each subscription times its measured use. The bar shows the share of everything consumed.",
-  "unit.range": "The provider measures no quota for a chosen period: people are ordered by tokens, and the bar shows the share of all tokens.",
+  "unit.range": "People are ordered by tokens, and the bar shows the share of all tokens.",
   "people.list": "The people who consumed most",
   "people.title": "Usage of all people",
   "people.bar": "Share of {name} of everything consumed",

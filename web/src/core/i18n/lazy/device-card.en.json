@@ -1,6 +1,5 @@
 {
-  "reserve": "{installed} GiB installed",
-  "reserve.info": "The memory bar counts only what lies above the reserve the system keeps for itself.",
+  "reserve": "{installed} GiB installed; the bar leaves out the reserve of the system",
   "disk": "{used} of {total} disk space in use",
   "network.rate": "Network: ↓ {rx} ↑ {tx}",
   "network.total": "Network: ↓ {rx} ↑ {tx} in total",

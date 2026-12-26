@@ -18,7 +18,7 @@
   "figure.tokens": "Tokens gesamt",
   "figure.top": "Grösster Verbrauch",
   "unit": "Verbrauch in % eines Abo-Kontingents: 100 % ist das volle Fenster eines Abos. Geschätzt: der Anteil der Person an den Tokens je Abo mal dessen gemessene Nutzung. Der Balken zeigt den Anteil am gesamten Verbrauch.",
-  "unit.range": "Für einen frei gewählten Zeitraum misst der Anbieter kein Kontingent: die Personen sind nach Tokens geordnet, der Balken zeigt den Anteil an allen Tokens.",
+  "unit.range": "Die Personen sind nach Tokens geordnet, der Balken zeigt den Anteil an allen Tokens.",
   "people.list": "Die Personen mit dem grössten Verbrauch",
   "people.title": "Nutzung aller Personen",
   "people.bar": "Anteil von {name} am gesamten Verbrauch",

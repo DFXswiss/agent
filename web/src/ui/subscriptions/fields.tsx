@@ -92,6 +92,9 @@ export function MailboxFields({
           {t('subscription-login.own-mailbox.intro')}
         </Info>
       </legend>
+      <p className="text-sm text-gray-700" data-testid={`${id}.access`}>
+        {t('subscription-login.own-mailbox.access')}
+      </p>
       {field('host', t('credentials.mailbox.imap_host'))}
       {field('port', t('credentials.mailbox.imap_port'))}
       {field('user', t('credentials.mailbox.imap_user'))}

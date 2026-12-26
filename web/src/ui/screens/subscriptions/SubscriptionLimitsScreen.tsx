@@ -311,8 +311,17 @@ function Limits({ id }: { readonly id: string }) {
       hasMore={state.hasMore}
       loading={state.loading}
       onLoadMore={state.loadMore}
-      // a further page that could not be read: the loaded limits stay, "Reload" reads them all again
-      {...(state.limits !== null && state.error !== null && { intro: <LimitsStatus state={state} /> })}
+      {...(state.limits !== null && {
+        intro: (
+          <>
+            <p className="text-sm text-gray-700" data-testid="sublimits.left-out">
+              {t('sublimits.left-out')}
+            </p>
+            {/* a further page that could not be read: the loaded limits stay, "Reload" reads them all again */}
+            {state.error !== null && <LimitsStatus state={state} />}
+          </>
+        ),
+      })}
       empty={
         state.limits === null ? (
           <LimitsStatus state={state} />

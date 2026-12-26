@@ -80,13 +80,12 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.value').textContent).toMatch(
       /\$2\.50 \(list price, subscription equivalent\)$/,
     );
-    // that nothing of it is charged, what a reservation is and what the egress covers: behind the (i) of the card
-    expect(screen.queryByText(/none of it is charged|are a reservation|are not measured/)).toBeNull();
+    // that nothing of it is charged, what a reservation is and what the egress counts: behind the (i) of the card
+    expect(screen.queryByText(/none of it is charged|are a reservation/)).toBeNull();
     expect(explained('consumption.info')).toEqual([
       expect.stringMatching(/not money spent, and none of it is charged\.$/),
       'The vCPUs and memory reserved in the USD equivalent are a reservation, not use.',
-      "Network egress counts the sessions' model requests and what their work VMs sent. Other traffic of the workgroup" +
-        ' VMs, dedicated Macs and work VMs without a counter are not measured.',
+      "Network egress counts the sessions' model requests and what their work VMs sent.",
     ]);
     // the charges are on the tab "Costs" only (rule E-61, ADR-642)
     expect(screen.queryByTestId('consumption.charged')).toBeNull();
@@ -94,7 +93,8 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
       '$2.62 ($2.50 of it AI tokens) · vCPUs reserved in' +
         ' vCPU-hours: 2, $0.05 · memory reserved in GiB-hours: 4, $0.01 · disk reserved in GiB-months: 0.0137' +
-        ' without a price – not in the total · network egress in GiB: 0.5, $0.06 · VM time held: 1 h',
+        ' without a price – not in the total · network egress in GiB: 0.5, $0.06 · VM time held: 1 h · network egress' +
+        ' not measured: other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter',
     );
     await waitFor(() =>
       expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s'),
@@ -639,7 +639,8 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.value')).toHaveTextContent('–');
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
       '0,05 $ (davon 0,00 $ KI-Token) · reservierte vCPUs in vCPU-Stunden: 2, 0,05 $ · dedizierte Macs in Stunden: 1' +
-        ' ohne Preis – nicht in der Summe',
+        ' ohne Preis – nicht in der Summe · beim Netzwerk-Egress nicht gemessen: übriger Verkehr der' +
+        ' Arbeitsgruppen-VMs, dedizierte Macs und Arbeits-VMs ohne Zähler',
     );
     expect(explained('consumption.info')[2]).toMatch(/^Der Netzwerk-Egress zählt die Modellanfragen der Sessions/);
     expect(screen.queryByTestId('consumption.models')).toBeNull();

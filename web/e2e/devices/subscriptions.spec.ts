@@ -144,9 +144,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await page.getByTestId('subusage.period.range').check();
   await expect(person.getByTestId('subusage.estimated')).toHaveText('–');
   await expect(person.getByTestId('subusage.tokens')).toHaveText('17K tokens');
-  await page.getByTestId('subusage.figures.info').click();
-  await expect(page.getByTestId('subusage.figures.info.text')).toContainText('measures no quota');
-  await page.getByTestId('subusage.figures.info.close').click();
+  await expect(page.getByTestId('subusage.range.unmeasured')).toContainText('measures no quota');
   expect(await layoutProblems(page)).toEqual([]);
   // the way back keeps the period; the view per subscription and the full list of the people hold their rows
   await page.getByTestId('subusage.detail.back').click();

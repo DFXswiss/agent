@@ -303,7 +303,6 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           aside={
             <Info topic={t('device-card.values')} testId="devices.item.values.info">
               {t('device-card.host.source')}
-              {t('device-card.reserve.info')}
             </Info>
           }
           testId="devices.item.values"

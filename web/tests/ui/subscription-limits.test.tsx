@@ -162,6 +162,8 @@ describe('refusals and limits of a subscription', () => {
       ),
     );
     expect(screen.queryByText(/own error text is not stored/)).toBeNull();
+    // what the list leaves out stays on the page
+    expect(screen.getByTestId('sublimits.left-out')).toHaveTextContent('Refusals that made no limit are not listed.');
     expect(explained('sublimits.info')).toEqual([
       expect.stringContaining("The provider's own error text is not stored"),
     ]);

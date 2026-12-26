@@ -1,11 +1,12 @@
 {
   "title": "Ablehnungen und Sperren",
-  "intro": "Jede Sperre dieses Abos durch den Anbieter oder die Plattform, die neueste zuerst, und was sie beendet hat. Eine Ablehnung, die keine Sperre auslöste, steht nicht hier. Den Fehlertext des Anbieters speichert niemand: Der Status ist die Antwort, die er gab.",
+  "intro": "Jede Sperre dieses Abos durch den Anbieter oder die Plattform, die neueste zuerst, und was sie beendet hat. Den Fehlertext des Anbieters speichert niemand: Der Status ist die Antwort, die er gab.",
   "back": "Alle Abos",
   "link": "Ablehnungen und Sperren",
   "loading": "Ablehnungen und Sperren werden geladen…",
   "load-failed": "Die Ablehnungen und Sperren konnten nicht geladen werden: {reason}",
   "reload": "Neu laden",
+  "left-out": "Ablehnungen ohne Sperre stehen nicht in dieser Liste.",
   "empty": "Der Hub hat dieses Abo nie gesperrt.",
   "search": "Ablehnungen und Sperren durchsuchen",
   "filter.kind": "Art",

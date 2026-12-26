@@ -1253,7 +1253,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     subscriptions of the person's share of the tokens times the measured use of that subscription's window
     (`quota_percent`, ADR-103 §7); the bar is the person's share of everything consumed (`quota_share`).
     For a chosen
-    span the provider measures no quota: the sentence says the people are ordered by tokens and the bar is the share of
+    span the provider measures no quota, which stands visibly below the period (`subusage.range.unmeasured`); the i symbol then says the people are ordered by tokens and the bar is the share of
     all tokens.
     Then the eight people who consumed most, in the hub's order, one row each (`subusage.people.person`;
     `PEOPLE_SHOWN` of `UsageOverview.tsx`: with ten rows of long display names the volume gate measured the page
@@ -1298,8 +1298,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
     read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
     the exact time on demand) and the first, the four token counts, the total and the requests.
-  - On all four, behind the i symbol of the list or the heading (`subusage.figures.info`): that the share is an estimate (the provider measures per
-    subscription only) or, for a chosen span, that the provider measures no quota for it; that "tokens in total" is
+  - On all four, behind the i symbol of the list or the heading (`subusage.figures.info`), which the address `?explain=1` opens: that the share is an estimate (the provider measures per
+    subscription only), not for a chosen span; that "tokens in total" is
     the sum of the four kinds and mostly "cache read"; why a subscription has no measurement; and the command of the
     agent tool that lists the same figures.
     No ID is visible anywhere, nothing scrolls sideways, percentages follow
@@ -2977,7 +2977,8 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
 - **Figures** (`consumption.summary`): the design's facts list, each label beside its value from a small screen and a hairline between the facts.
   - The USD equivalent at market prices (`consumption.equivalent`, ADR-477 section 7): the total, the part of the AI tokens, per resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each with its amount.
     A quantity without a price is named "without a price – not in the total"; the VM time held follows.
-    That it is a comparison value and not money spent, and what the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter are not measured), stand behind the i symbol of the card (`consumption.info`).
+    What the egress leaves out ends the line (other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter are not measured).
+    That it is a comparison value and not money spent, and what the egress counts (the sessions' model requests and what their work VMs sent), stand behind the i symbol of the card (`consumption.info`).
   - AI tokens (input, output, cache read, cache write; thinking) and requests.
   - The comparison value with its bases ("provider price", "list price", "subscription equivalent"); that it is not charged stands behind the i symbol of the card.
   - The runtime of the sessions, of the work VMs and of the dedicated Macs.
@@ -3977,7 +3978,7 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 ### 7.3 Devices (`/o/:org/devices`)
 
 The card judges the physical host only ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): its bars, badge, warning and state come from host values, and the VM rows below it keep their guest values and lifecycle events as their own.
-The i symbol beside its measured values names their source (measured on the physical device by its runner; the VMs below have their own values) and what the memory bar counts (`devices.item.values.info`); the values end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
+The i symbol beside its measured values names their source (measured on the physical device by its runner; the VMs below have their own values) (`devices.item.values.info`); the values end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
 The measured values open by themselves only for the warnings of the host beside its name; a VM's memory alarm or a VM set aside never opens them.
 
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
@@ -3990,8 +3991,8 @@ The measured values open by themselves only for the warnings of the host beside 
   buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
   §9.1 describes them – and "Charts".
   Beside the memory bar stands the installed RAM the runner reports (`memory_total_mib`)
-  with the words that the bar counts the memory above the reserve the system keeps ("32 GiB installed; the bar counts
-  the memory above the reserve the system keeps for itself"; the client computes no reserve, E-58), so the bar's "18 of
+  with the words that the bar leaves out the reserve the system keeps ("32 GiB installed; the bar leaves out the
+  reserve of the system"; the client computes no reserve, E-58), so the bar's "18 of
   28 GiB" is never read as a second figure of the same memory; the sample's own CPU and memory figures are not shown
   (the bars carry the hub's, the charts both series), and the details leave out what a bar names (the installed memory is
   never a detail, it always stands beside the memory bar; the free disk only while there is no disk bar).

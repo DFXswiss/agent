@@ -47,6 +47,9 @@ export function OrderTodos({
           {t('home.todos.hint', { max: MAX_ORDER_TODOS })}
         </Info>
       </legend>
+      <p className="text-sm text-gray-700" data-testid={`${testId}.sealed`}>
+        {t('home.todos.sealed')}
+      </p>
       {value.length > 0 && (
         <ol className="flex list-decimal flex-col gap-1 pl-6" data-testid={`${testId}.list`}>
           {value.map((item, index) => (

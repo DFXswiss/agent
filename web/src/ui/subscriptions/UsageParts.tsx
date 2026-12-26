@@ -72,6 +72,11 @@ export function PeriodSwitch({ state, invalid }: { readonly state: UsagePeriodSt
           </label>
         </div>
       )}
+      {period === 'range' && !invalid && (
+        <p className="text-sm text-gray-700" data-testid="subusage.range.unmeasured">
+          {t('subusage.measured.range')}
+        </p>
+      )}
       {invalid && (
         <p role="alert" data-testid="subusage.range-invalid">
           {t('subusage.range.invalid', { days: MAX_DAYS })}
@@ -100,10 +105,11 @@ export function UsageStatus({ usage }: { readonly usage: UsageState }) {
   return null;
 }
 
-/** What the figures of a list mean, behind the (i) of its heading (`topic`): for the people (`people`) the unit of
- *  their consumption, for the subscriptions that the share of the quota is an estimate – for a chosen span (`range`)
- *  that no quota is measured –, what "tokens in total" adds up, why a subscription has no reading, and the command of
- *  the agent tool that lists the same figures. */
+/** What the figures of a list mean, behind the (i) of its heading (`topic`; `?explain=1` opens it): for the people
+ *  (`people`) the unit of their consumption or, for a chosen span (`range`), their order; for the subscriptions that
+ *  the share of the quota is an estimate; what "tokens in total" adds up, why a subscription has no reading, and the
+ *  command of the agent tool that lists the same figures. That no quota is measured for a chosen span stands on the
+ *  page (`PeriodSwitch`). */
 export function UsageInfo({
   topic,
   range,
@@ -114,11 +120,10 @@ export function UsageInfo({
   readonly people?: boolean;
 }) {
   const { t } = useTexts();
-  const estimated = people ? 'subusage.unit' : 'subusage.estimate.note';
-  const chosenSpan = people ? 'subusage.unit.range' : 'subusage.measured.range';
   return (
-    <Info topic={topic} testId="subusage.figures.info">
-      {t(range ? chosenSpan : estimated)}
+    <Info topic={topic} testId="subusage.figures.info" urlKey="explain">
+      {people && t(range ? 'subusage.unit.range' : 'subusage.unit')}
+      {!people && !range && t('subusage.estimate.note')}
       {t('subusage.explain.total')}
       {t('subusage.measured.none')}
       {t('subusage.explain.tool')}

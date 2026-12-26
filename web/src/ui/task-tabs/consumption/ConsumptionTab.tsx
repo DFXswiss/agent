@@ -177,8 +177,8 @@ export function cpuText(t: Translate, locale: Locale, cpu: Cpu | null): string {
 }
 
 /** The USD equivalent at market prices with its parts per resource (ADR-477 section 7): what had no price is named and
- * left out of the total. That it is a comparison value, never money spent, and what the egress figure covers stand
- * behind the (i) of the card. */
+ * left out of the total, and so is the egress nobody measures. That it is a comparison value, never money spent, and
+ * what the egress figure counts stand behind the (i) of the card. */
 export function equivalentText(t: Translate, locale: Locale, equivalent: Equivalent): string {
   const amount = (micro: number) => formatUsd(micro, locale);
   // a quantity of hours or months may be tiny: three significant digits, never rounded to 0
@@ -204,6 +204,8 @@ export function equivalentText(t: Translate, locale: Locale, equivalent: Equival
       parts.push(t('consumption.equivalent.unpriced', { ...named, quantity: quantity(item.unpricedQuantity) }));
   }
   if (equivalent.heldMs > 0) parts.push(t('consumption.equivalent.held', { held: formatRuntime(equivalent.heldMs) }));
+  // what the egress figure does not cover (ADR-477 section 7): never a complete-looking 0
+  parts.push(t('consumption.equivalent.egress-scope'));
   return parts.join(' · ');
 }
 
@@ -550,8 +552,7 @@ function Summary({
         <Info topic={t('consumption.heading')} testId="consumption.info">
           {t('consumption.intro')}
           {t('consumption.reserved.info')}
-          {/* what the egress figure covers and what it does not (ADR-477 section 7): never a complete-looking 0 */}
-          {t('consumption.equivalent.egress-scope')}
+          {t('consumption.equivalent.egress-info')}
         </Info>
       }
       titleId={id}

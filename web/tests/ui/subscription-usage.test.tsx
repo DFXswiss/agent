@@ -408,7 +408,7 @@ describe('who used how much: the landing page', () => {
     open(t, '/subscriptions/usage?period=range&from=2026-11-20&to=2026-11-21');
     await waitFor(() => expect(persons()).toHaveLength(2));
     expect(figure('consumed')).toHaveTextContent('Tokens in total16K');
-    expect(explained('subusage.figures.info')[0]).toContain('people are ordered by tokens');
+    expect(explained('subusage.figures.info')[0]).toContain('People are ordered by tokens');
     const me = persons()[0]!;
     expect(within(me).getByRole('meter', { name: 'Share of you of all tokens' })).toHaveAttribute(
       'aria-valuetext',
@@ -420,7 +420,7 @@ describe('who used how much: the landing page', () => {
     cleanup();
     open(t, '/subscriptions/usage/people?period=range&from=2026-11-20&to=2026-11-21');
     await waitFor(() => expect(persons()).toHaveLength(2));
-    expect(explained('subusage.figures.info')[0]).toContain('people are ordered by tokens');
+    expect(explained('subusage.figures.info')[0]).toContain('People are ordered by tokens');
   });
 
   it('switches to the week and to a chosen span in its address, and refuses an invalid span', async () => {
@@ -459,6 +459,25 @@ describe('who used how much: the landing page', () => {
     // back to the default period: the address names neither a period nor a span
     fireEvent.click(screen.getByTestId('subusage.period.five_hour'));
     expect(address(router)).toBe('/subscriptions/usage');
+  });
+
+  it.each([
+    ['the overview', '/subscriptions/usage'],
+    ['the people', '/subscriptions/usage/people'],
+    ['the subscriptions', '/subscriptions/usage/all'],
+    ['one subscription', `/subscriptions/usage/${SUB}`],
+  ])('keeps the explanation of %s in the address', async (_, path) => {
+    const t = await world();
+    const people = [overall(t.me.id, null, null, 12_000, [[SUB, 12_000, 0.75, null]], { tokenShare: 0.75 })];
+    onUsage(t, () => answer('week', [entry(t, { measured: null })], people));
+    const { router } = open(t, `${path}?period=week&explain=1`);
+    expect(await screen.findByTestId('subusage.figures.info.text')).toHaveTextContent('Most of it usually is');
+    fireEvent.click(screen.getByTestId('subusage.figures.info.close'));
+    expect(screen.queryByTestId('subusage.figures.info.text')).toBeNull();
+    expect(address(router)).toBe(`${path}?period=week`);
+    fireEvent.click(screen.getByTestId('subusage.figures.info'));
+    expect(screen.getByTestId('subusage.figures.info.text')).toBeVisible();
+    expect(address(router)).toBe(`${path}?period=week&explain=1`);
   });
 
   it('says when nobody used anything, reports a failure, reloads and refreshes', async () => {
@@ -647,7 +666,8 @@ describe('who used how much: the full list', () => {
     expect(screen.getByTestId('subusage.figures.info')).toHaveAccessibleName('About “Usage of all subscriptions”');
     expect(explained('subusage.figures.info')[0]).toContain('an estimate');
     fireEvent.click(screen.getByTestId('subusage.period.range'));
-    expect(explained('subusage.figures.info')[0]).toContain('measures no quota for a chosen period');
+    expect(screen.getByTestId('subusage.range.unmeasured')).toHaveTextContent('measures no quota for a chosen period');
+    expect(explained('subusage.figures.info')).toHaveLength(3);
     fireEvent.change(screen.getByTestId('subusage.from'), { target: { value: '2025-01-01' } });
     expect(await screen.findByTestId('subusage.range-invalid')).toBeVisible();
     // an invalid span: neither a list nor a count of one
@@ -1014,7 +1034,7 @@ describe('who used how much: one subscription', () => {
     const calls = t.client.of(USAGE).length;
     fireEvent.change(screen.getByTestId('subusage.to'), { target: { value: '2026-11-22' } });
     await waitFor(() => expect(t.client.of(USAGE).length).toBeGreaterThan(calls));
-    expect(explained('subusage.figures.info')[0]).toContain('measures no quota');
+    expect(screen.getByTestId('subusage.range.unmeasured')).toHaveTextContent('measures no quota');
   });
 
   it('says when the period holds nothing of the subscription, loads, fails and waits for the subscriptions', async () => {

@@ -15,6 +15,7 @@ export function Explain({
   closeLabel,
   title,
   testId,
+  shown,
   onOpenChange,
   children,
 }: {
@@ -24,13 +25,16 @@ export function Explain({
   readonly closeLabel: string;
   readonly title: string;
   readonly testId: string;
+  /** Whether the sheet is open, for a caller that keeps the state itself; without it the (i) keeps it. */
+  readonly shown?: boolean;
   /** Told when the sheet opens and closes (the caller may keep the button while its sheet is open). */
   readonly onOpenChange?: (open: boolean) => void;
   readonly children: ReactNode;
 }) {
-  const [open, setShown] = useState(false);
+  const [own, setOwn] = useState(false);
+  const open = shown ?? own;
   const setOpen = (next: boolean) => {
-    setShown(next);
+    setOwn(next);
     onOpenChange?.(next);
   };
   return (

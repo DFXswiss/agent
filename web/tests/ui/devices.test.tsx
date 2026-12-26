@@ -1090,10 +1090,11 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     // the CPU bar names no cores, so they are a detail; the installed memory stands beside the memory bar with the
     // reserve that makes its total smaller, not a second time in the details (06-web.md section 12.3b, ADR-760)
     expect(within(row).getByTestId('devices.item.details')).toHaveTextContent('CPUs: 36');
-    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(/^512 GiB installed$/);
+    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
+      /^512 GiB installed; the bar leaves out the reserve of the system$/,
+    );
     expect(explained('devices.item.values.info', row)).toEqual([
       expect.stringMatching(/^Measured on the physical device by its runner\./),
-      'The memory bar counts only what lies above the reserve the system keeps for itself.',
     ]);
     // a device at 100 % load has no warning for it, and exactly one figure of its load on its card (E-61)
     expect(within(row).queryByTestId('devices.item.capacity-low')).toBeNull();
@@ -1574,7 +1575,9 @@ describe('the whole organization (ADR-075)', () => {
     }
     // the installed memory stands beside the memory bar (8 of its 16 GiB above the reserve), not in the details
     expect(details).not.toHaveTextContent('Memory');
-    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(/^16 GiB installed$/);
+    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
+      /^16 GiB installed; the bar leaves out the reserve of the system$/,
+    );
     // the VMs of the user's workgroups are the drill-down of the card (the overview's, none here)
     expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
     expect(screen.queryByTestId('devices.vm')).toBeNull();

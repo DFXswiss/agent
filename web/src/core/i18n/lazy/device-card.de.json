@@ -1,6 +1,5 @@
 {
-  "reserve": "{installed} GiB eingebaut",
-  "reserve.info": "Der Balken des Arbeitsspeichers zählt nur, was über der Reserve liegt, die das System für sich behält.",
+  "reserve": "{installed} GiB eingebaut; der Balken lässt die Reserve des Systems weg",
   "disk": "{used} von {total} Speicherplatz belegt",
   "network.rate": "Netzwerk: ↓ {rx} ↑ {tx}",
   "network.total": "Netzwerk: ↓ {rx} ↑ {tx} gesamt",
