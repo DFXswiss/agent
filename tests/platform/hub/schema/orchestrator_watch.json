@@ -5,6 +5,8 @@
     ["since", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"]
   ],
+  "primary_key": ["user_id", "task_id"],
+  "indexes": ["(user_id, since DESC, task_id) WHERE (ended_at IS NULL)"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

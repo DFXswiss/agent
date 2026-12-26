@@ -21,13 +21,13 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
+hub/agents,2026-12-26T13:29:39Z,142.368,2,pass,
 
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-25T14:14:16Z,100.456,2,pass,
+hub/audit,2026-12-26T13:56:49Z,127.275,2,pass,
 
 hub/auth,2026-12-25T10:09:00Z,104.020,2,pass,
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-25T11:42:20Z,277.491,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-25T14:33:51Z,41.930,2,pass,
+hub/backup,2026-12-26T13:58:40Z,54.786,2,pass,
 
 hub/backup: restore,2026-12-25T08:38:53Z,375.253,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T17:40:23Z,101.158,2,pass,
+hub/crypto and db,2026-12-26T14:02:05Z,120.416,2,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -351,7 +351,7 @@ runner/store pool,2026-12-24T14:11:06Z,170.787,4,pass,
 
 runner/subagents,2026-12-24T13:59:03Z,169.591,4,pass,
 
-runner/sync,2026-12-25T12:15:57Z,103.467,4,pass,
+runner/sync,2026-12-26T13:34:22Z,90.747,2,pass,
 
 runner/task wipe and vault,2026-12-24T21:15:24Z,88.406,1,pass,
 
@@ -379,7 +379,7 @@ tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
 tool/attention and boards,2026-12-24T14:11:06Z,201.127,4,pass,
 
-tool/basics,2026-12-25T05:32:58Z,31.068,4,pass,
+tool/basics,2026-12-26T13:35:23Z,35.188,2,pass,
 
 tool/billing and costs,2026-12-24T13:57:43Z,150.343,4,pass,
 
@@ -391,7 +391,7 @@ tool/github,2026-12-25T04:33:50Z,159.116,4,pass,
 
 tool/identity and keys,2026-12-25T11:39:17Z,121.022,2,pass,
 
-tool/pull requests,2026-12-25T12:09:47Z,157.514,4,pass,
+tool/pull requests,2026-12-26T13:35:59Z,168.233,2,pass,
 
 tool/sessions,2026-12-25T04:36:35Z,156.246,4,pass,
 
@@ -417,7 +417,7 @@ web core/costs and subscriptions,2026-12-25T11:38:53Z,6.648,2,pass,
 
 web core/crypto and log,2026-12-25T13:36:11Z,14.446,2,pass,
 
-web core/monitoring and release,2026-12-25T15:39:58Z,1.015,2,pass,
+web core/monitoring and release,2026-12-26T14:04:56Z,1.170,2,pass,
 
 web core/net and store,2026-12-25T01:02:00Z,1.044,4,pass,
 

@@ -212,7 +212,8 @@ def test_a_link_without_a_core_pull_request_is_held_by_its_task(crew: Crew) -> N
     crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
     route = ("PUT", "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge")
     assert refusal(scene.send(crew.main, route))[1] == "led_by_other"
-    desk.execute("DELETE FROM hub.pr_link_pull")
+    # a link without its name in the clear: the row of the name belongs to another tag
+    desk.execute("UPDATE hub.pr_link_pull SET tag = %s", "B" * 42 + "A")
     assert refusal(scene.send(crew.main, route))[1] == "led_by_other"
 
 
