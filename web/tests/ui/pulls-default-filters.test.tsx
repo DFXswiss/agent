@@ -116,7 +116,10 @@ async function allRead(t: TaskWorld) {
   await waitFor(() => {
     const targets = t.client.calls.map((call) => call.target);
     for (const part of ['/open-counts', '/open-history', '/open-all', 'kind=release', 'state=open', 'state=obligation'])
-      expect(targets.some((target) => target.includes(part)), part).toBe(true);
+      expect(
+        targets.some((target) => target.includes(part)),
+        part,
+      ).toBe(true);
   });
   await act(async () => {
     for (let round = 0; round < 5; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));

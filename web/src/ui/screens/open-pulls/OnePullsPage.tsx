@@ -265,11 +265,7 @@ function NothingMatches({
     owed.nextCursor === null;
   if (!none) return null;
   return (
-    <div
-      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2"
-      role="status"
-      data-testid="pulls.one.nothing"
-    >
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2" role="status" data-testid="pulls.one.nothing">
       <p className="text-sm text-gray-700">{t('pulls.one.nothing')}</p>
       <button
         type="button"
