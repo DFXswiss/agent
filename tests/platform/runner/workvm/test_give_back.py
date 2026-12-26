@@ -4,7 +4,10 @@ the resume gets a new VM with the workspace; whatever is unsaved or cannot be re
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import hashlib
+import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -19,6 +22,7 @@ from agent_runner.workvm import records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.service import checkpointed_of
 
 from .kit import CHILD, ORG, SESSION, START, TASK, WG, World, pack_tar, session
 
@@ -133,6 +137,13 @@ def _outside(result: ShellResult) -> Any:
     return change
 
 
+def _first(result: ShellResult) -> Any:
+    def change(world: World) -> None:
+        world.first_look = result
+
+    return change
+
+
 def _no_modes(world: World) -> None:
     world.helper.pack = pack_tar(FILES)
 
@@ -152,7 +163,9 @@ def _no_archive(world: World) -> None:
         (_pack(FILES | {"a.txt": b"edited in the VM"}), "changed_files"),
         (_pack(FILES, executable=("a.txt", "run.sh")), "changed_files"),
         (_pack({"run.sh": FILES["run.sh"]}), "deleted_files"),
-        (_pack(FILES, ("clone/.git/",)), "git_directory"),
+        (_first(ShellResult(0, b"/workspace/tmp/clone/.git\n", False)), "git_directory"),
+        (_first(ShellResult(0, b"/sys/fs/cgroup/workvm-jobs.slice/workvm-job-j-1.service\n", False)), "in_use"),
+        (_first(ShellResult(1, b"", False)), "unreadable"),
         (_outside(ShellResult(0, b"/root/report.md\n", False)), "outside_workspace"),
         (_outside(ShellResult(1, b"", False)), "unreadable"),
         (_no_modes, "unreadable"),
@@ -186,13 +199,77 @@ def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
         vm = await worked(world, vms)
         world.helper.pack = pack_tar(out, executable=[])
         await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
-        assert vms.brought[vm.id] == {"out/report.txt": hashlib.sha256(b"result").hexdigest()}
+        assert vms.baselines[vm.id].brought == {"out/report.txt": hashlib.sha256(b"result").hexdigest()}
         _pack(FILES | {"out/report.txt": b"result, changed"})(world)
         assert await vms._unsaved(vm) == "changed_files"
         _pack(FILES | {"out/report.txt": b"result"})(world)
         await paused(world, vms)
         assert await vms.give_back_pass() == [vm.id]
-        assert vms.brought == {}
+        assert vms.baselines == {}
+
+    world.run(body)
+
+
+def test_a_newer_mirror_replaces_what_was_brought_back(world: World) -> None:
+    """The session brings a file back, edits it and mirrors the edit; a job writes the old content again: the VM then
+    holds a file the workspace no longer has. What the last mirror pushed and a file brought back replaced is no
+    saved content either."""
+
+    async def body(vms: WorkVms) -> None:
+        vm = await worked(world, vms)
+        world.helper.pack = pack_tar({"a.txt": b"brought"}, executable=[])
+        await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
+        _pack(FILES | {"out/a.txt": b"brought"})(world)
+        assert await vms._unsaved(vm) is None
+        baseline = vms.baselines[vm.id]
+        baseline.bring(SESSION, {"a.txt": hashlib.sha256(b"newer").hexdigest()})
+        assert await vms._unsaved(vm) == "changed_files"  # `a.txt` as pushed before, not as brought back since
+        world.workspace = FILES | {"out/a.txt": b"edited"}
+        await vms.call(None, session(), "workvm_exec", {"cpus": 1, "command": "make"})
+        assert await vms._unsaved(vm) == "changed_files"  # `out/a.txt` as brought back, not as mirrored since
+        _pack(FILES | {"out/a.txt": b"edited"})(world)
+        assert await vms._unsaved(vm) is None
+
+    world.run(body)
+
+
+def test_what_only_an_ended_session_holds_keeps_the_vm(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        vm = await worked(world, vms)
+        vms.baselines[vm.id].bring(CHILD, {})
+        await paused(world, vms)
+        assert vm.id in vms.nothing_unsaved
+        assert await vms.give_back_pass() == []
+        vms.baselines[vm.id].sessions.discard(CHILD)
+        assert await vms.give_back_pass() == [vm.id]
+
+    world.run(body)
+
+
+def test_a_vm_in_use_or_without_an_answer_is_not_looked_through(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call begun before the stop may still write; a silent VM or one whose task volume is not open would hold the
+    stop up; a look that takes too long ends."""
+
+    async def body(vms: WorkVms) -> None:
+        vm = await worked(world, vms)
+        assert await vms._unsaved(vm) is None
+        vms.calls[vm.id] += 1
+        assert await vms._unsaved(vm) == "in_use"
+        vms.calls[vm.id] -= 1
+        vms.silent[vm.id] = START
+        assert await vms._unsaved(vm) == "unreadable"
+        del vms.silent[vm.id]
+        vms.volumes.opened.discard(vm.id)
+        assert await vms._unsaved(vm) == "unreadable"
+
+        async def slow(_vm: WorkVm) -> str | None:
+            await asyncio.sleep(30)
+            return None
+
+        vms.volumes.opened.add(vm.id)
+        vms._look = slow  # type: ignore[method-assign]
+        monkeypatch.setattr(unsaved, "LOOK_SECONDS", 0.01)
+        assert await vms._unsaved(vm) == "unreadable"
 
     world.run(body)
 
@@ -259,25 +336,60 @@ def test_only_suspended_sessions_of_the_task_give_the_vm_back(world: World) -> N
     world.run(body)
 
 
-def test_the_own_vm_of_a_subagent_waits_for_its_own_checkpoint(world: World) -> None:
+def test_the_own_vm_of_a_subagent_stays(world: World) -> None:
+    """Its workspace is in no checkpoint, whatever `checkpoint_holds` answers for it: no turn is recorded for it."""
+
     async def body(vms: WorkVms) -> None:
         child = session(CHILD, parent_id=SESSION)
         state(world, "suspended")
-        state(world, "suspended", CHILD, parent=SESSION)
-        await vms.request(child, {"cpus": 1, "scope": "session"})
-        world.helper.pack = pack_tar({}, executable=[])
+        state(world, "working", CHILD, parent=SESSION)
+        await vms.call(None, child, "workvm_exec", {"cpus": 1, "command": "make"})
         [vm] = await records.live(vms.deps.db)
+        assert vm.session_id == CHILD
+        state(world, "suspended", CHILD, parent=SESSION)
         assert await vms.stop(vm, reason="session_paused")
-        world.checkpointed = False  # `checkpoint_holds` names `checkpoint_missing` for a subagent
+        assert vm.id in vms.nothing_unsaved
         assert await vms.give_back_pass() == []
-        assert world.checkpoint_asked == [[CHILD]]
+        assert world.checkpoint_asked == []
 
     world.run(body)
 
 
+def test_the_store_decides_whether_the_checkpoint_is_complete(world: World) -> None:
+    """`service.checkpointed_of` with real rows: a session that worked and has no checkpoint keeps its VM."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps = dataclasses.replace(vms.deps, checkpointed=checkpointed_of(vms.deps.db))
+        vm = await worked(world, vms)
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'accepted')",
+                (str(uuid.uuid4()), SESSION),
+            )
+        await paused(world, vms)
+        assert await vms.give_back_pass() == []
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, checkpoint_state)"
+                " VALUES (%s, %s, %s, %s, 'nothing')",
+                (SESSION, TASK, ORG, WG),
+            )
+        assert await vms.give_back_pass() == [vm.id]
+
+    world.run(body)
+
+
+def test_the_first_look_names_what_runs_and_every_git_directory() -> None:
+    argv = unsaved.first_argv()
+    assert argv[:4] == ["sudo", "-n", "find", "/sys/fs/cgroup"]
+    assert argv[7:9] == ["/workspace", "-ignore_readdir_race"]  # find takes the option only after the paths
+    assert {"/sys/fs/cgroup/*/workvm-job-*.service", "/sys/fs/cgroup/*/docker-*.scope", ".git"} <= set(argv)
+    assert unsaved.cause_of(b"") is None
+
+
 def test_the_look_outside_the_workspace_names_every_tree_it_leaves_out() -> None:
     argv = unsaved.outside_argv()
-    assert argv[:7] == ["sudo", "-n", "find", "/", "/var/tmp", "(", "-path"]
+    assert argv[:8] == ["sudo", "-n", "find", "/", "/var/tmp", "-ignore_readdir_race", "(", "-path"]
     assert argv.count("-path") == len(unsaved.SYSTEM_TREES)
     assert argv[-4:] == ["-cnewer", unsaved.MARK, "-print", "-quit"]
     assert not {"/root", "/home", "/tmp", "/opt", "/srv"} & set(unsaved.SYSTEM_TREES)
@@ -285,5 +397,5 @@ def test_the_look_outside_the_workspace_names_every_tree_it_leaves_out() -> None
 
 def test_a_mirrored_file_the_vm_ignores_is_no_deletion() -> None:
     pack = sync.Packed({}, ["dist/", ".env"], frozenset())
-    assert unsaved.in_workspace(pack, {"dist/app.js": "a", ".env": "b"}, {}) is None
-    assert unsaved.in_workspace(pack, {"src/app.js": "a"}, {}) == "deleted_files"
+    assert unsaved.in_workspace(pack, {"dist/app.js": "a", ".env": "b"}) is None
+    assert unsaved.in_workspace(pack, {"src/app.js": "a"}) == "deleted_files"

@@ -369,6 +369,8 @@ class FakeHelper:
             if answered.returncode == 0 and vm.id not in self.world.unsigned:  # it signed in before the helper answered
                 self.world.enrolled.add(vm.id)
             return answered
+        if list(argv) == unsaved.first_argv():
+            return self.world.first_look
         if list(argv) == unsaved.outside_argv():
             return self.world.outside
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
@@ -718,12 +720,14 @@ class World:
     outside: ShellResult = field(default_factory=lambda: ShellResult(1, b"", False))
     """What the look for files the task wrote outside `/workspace` answers (`unsaved.outside_argv`); by default it
     fails, so every stopped VM counts as holding unsaved work and stays."""
+    first_look: ShellResult = field(default_factory=lambda: ShellResult(0, b"", False))
+    """What the look for running jobs and `.git` directories answers (`unsaved.first_argv`)."""
     checkpointed: bool = True
     """`Deps.checkpointed`: the newest checkpoint of the asked sessions is complete."""
     checkpoint_asked: list[list[str]] = field(default_factory=list)
     """The sessions of each such question."""
     packfile: bytes | None = None
-    """The pack`workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
+    """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     built: bytes | ShellResult | None = None
     """What the copy of a build's image archive out of its VM finds (`ci.build.COPY_SCRIPT`, ADR-865): the archive's
     bytes, written to the caller's file up to its limit (the rest cut, as the real shell does); a `ShellResult`; None:

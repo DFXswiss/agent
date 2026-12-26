@@ -1,21 +1,24 @@
 """What a work VM holds that its session's workspace lacks (docs/platform/spec/13-work-vm.md section 7): only a VM
 without such unsaved work is given back while its session is suspended (`WorkVms.give_back_pass`); any doubt keeps it.
 
-Two looks, both while the VM still runs, right before it is stopped (`WorkVms._unsaved`):
+The looks run while the VM still runs, right before it is stopped (`WorkVms._unsaved`), together at most `LOOK_SECONDS`:
 
+- what still runs, and the `.git` directories (`first_argv`): a job, a process a job left in the background, a
+  container or a service of the task could write after the looks; a `.git` below `/workspace` - also in a git-ignored
+  directory - never reaches the workspace, and its commits may be nowhere else.
 - outside `/workspace` (`outside_argv`): any file written since the task volume was first opened - a clone in `/root`, a
   report in `/tmp`. Left out are what the task installs or a service writes (`SYSTEM_TREES`) and hidden entries (the
   caches and settings of the tools).
 - in `/workspace` (`in_workspace`): every file `workvm-job pack` lists - the files `workvm_sync` would bring back - must
-  be in the workspace with the same content and execute bit: as the last mirror pushed it, or as a `workvm_sync`
-  `from_vm` brought it back. A file the mirror pushed and the VM no longer has is a deletion that was not brought back.
-  Git-ignored entries, protected names, links and special files are never brought back and are no work; a `.git` is,
-  because the workspace never holds one and its commits may be nowhere else.
+  be in the workspace with the same content and execute bit (`Baseline`). A file the mirror pushed and the VM no longer
+  has is a deletion that was not brought back. Git-ignored entries, protected names, links, special files and names the
+  helper does not take are never brought back and are no work.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from agent_runner.workvm import sync
 
@@ -27,10 +30,61 @@ SYSTEM_TREES = (
     "/snap", "/sys", "/usr", "/var", "/workspace",
 )  # fmt: skip
 """Not looked at outside `/workspace`: the system, its services' data and what the task installs there."""
-OUTSIDE_TIMEOUT = 20.0
-PACK_TIMEOUT = 60.0
+CGROUPS = "/sys/fs/cgroup"
+OWN_UNITS = ("lima-*", "sshd-vsock*", "workvm-*")
+FIND_TIMEOUT = 20.0
+PACK_TIMEOUT = 40.0
+LOOK_SECONDS = 60.0
+"""All looks of one stop together: the stop holds the VM's lock and waits for them."""
 UNREADABLE = "unreadable"
+IN_USE = "in_use"
+GIT = "git_directory"
 OUTSIDE = "outside_workspace"
+
+
+@dataclass(eq=False)
+class Baseline:
+    """What the workspaces hold of a VM's `/workspace`: the last mirror of a whole workspace (`pushed_by`, its manifest
+    in `runner.workvm_mirror`) and over it the files brought back since. A new mirror begins a new one."""
+
+    pushed_by: str
+    brought: dict[str, str] = field(default_factory=dict)
+    """The files `workvm_sync` `from_vm` brought back since that mirror (`values`)."""
+    sessions: set[str] = field(default_factory=set)
+    """The sessions whose workspaces hold it: only their checkpoints save it."""
+
+    def __post_init__(self) -> None:
+        self.sessions.add(self.pushed_by)
+
+    def bring(self, session_id: str, files: Mapping[str, str]) -> None:
+        self.brought.update(files)
+        self.sessions.add(session_id)
+
+
+def first_argv() -> list[str]:
+    """Prints the first sign of something that may still write, or the first `.git` below `/workspace` (`cause_of`);
+    nothing without one. systemd removes the cgroup of a job with its last process, so it also shows what a job left in
+    the background (`KillMode=process` of its unit). A service or cron table counts when the task made it (`MARK`); the
+    units Lima and the image write at a start (`OWN_UNITS`) do not."""
+    own: list[str] = []
+    for name in OWN_UNITS:
+        own += ["!", "-name", name]
+    return [
+        *("sudo", "-n", "find", CGROUPS, "/run/systemd", "/etc/systemd/system", "/var/spool", "/workspace"),
+        *("-ignore_readdir_race", "("),
+        *("-path", f"{CGROUPS}/*/workvm-job-*.service", "-o", "-path", f"{CGROUPS}/*/docker-*.scope"),
+        *("-o", "-path", "/run/systemd/transient/*.service"),
+        *("-o", "(", "-path", "/etc/systemd/system/*", "-o", "-path", "/var/spool/cron/*", ")"),
+        *("-type", "f", "-cnewer", MARK, *own),
+        *("-o", "-path", "/workspace/*", "-name", ".git", ")", "-print", "-quit"),
+    ]
+
+
+def cause_of(found: bytes) -> str | None:
+    """The cause a line of `first_argv` names, None without one."""
+    if not found:
+        return None
+    return GIT if found.startswith(b"/workspace/") else IN_USE
 
 
 def outside_argv() -> list[str]:
@@ -40,7 +94,7 @@ def outside_argv() -> list[str]:
     for tree in SYSTEM_TREES:
         trees += ["-o", "-path", tree]
     return [
-        *("sudo", "-n", "find", "/", "/var/tmp"),
+        *("sudo", "-n", "find", "/", "/var/tmp", "-ignore_readdir_race"),
         *("(", *trees[1:], "-o", "-name", ".?*", ")", "-prune"),
         *("-o", "-type", "f", "-cnewer", MARK, "-print", "-quit"),
     ]
@@ -56,17 +110,15 @@ def values(pack: sync.Packed, root: str = ".") -> dict[str, str]:
     }
 
 
-def in_workspace(pack: sync.Packed, mirrored: Mapping[str, str], brought: Mapping[str, str]) -> str | None:
-    """Why the pack of `/workspace` holds unsaved work against the last mirror and the files brought back since the VM
-    began (module docstring); None: nothing."""
+def in_workspace(pack: sync.Packed, saved: Mapping[str, str]) -> str | None:
+    """Why the pack of `/workspace` holds unsaved work against `saved`, the last mirror with the files brought back
+    since over it (`Baseline`); None: nothing."""
     if pack.executable is None:
         return UNREADABLE  # a helper that names no modes: a changed execute bit would go unseen
-    if any(sync.is_git(path.removesuffix("/")) for path in pack.left_out):
-        return "git_directory"
     held = values(pack)
-    if any(value not in (mirrored.get(path), brought.get(path)) for path, value in held.items()):
+    if any(saved.get(path) != value for path, value in held.items()):
         return "changed_files"
     left_out = {path.removesuffix("/") for path in pack.left_out}
-    if any(path not in held and not sync.below_any(path, left_out) for path in mirrored):
+    if any(path not in held and not sync.below_any(path, left_out) for path in saved):
         return "deleted_files"
     return None

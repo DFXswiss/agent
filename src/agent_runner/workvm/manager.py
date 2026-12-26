@@ -1349,9 +1349,8 @@ class WorkVms:
         """The stopped VMs that held nothing their session's workspace lacks when they were stopped (`stop`,
         `_unsaved`); a resume forgets it. In memory: after a restart of the runner a VM stopped before is kept as long
         as any stopped one."""
-        self.brought: dict[str, dict[str, str]] = {}
-        """Per VM the files `workvm_sync` `from_vm` brought into the workspace, as a mirror manifest names them
-        (`unsaved.values`); in memory, as `nothing_unsaved`."""
+        self.baselines: dict[str, unsaved.Baseline] = {}
+        """Per VM what the workspaces hold of its `/workspace` (`_mirror`, `_sync`); in memory, as `nothing_unsaved`."""
         self.ci_checks: dict[str, Mapping[str, str]] = {}
         """Per CI VM whose check runs now: the check it carries (`check_id`, `check`, and `sha` when the controller
         named the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
@@ -3497,7 +3496,7 @@ class WorkVms:
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
         self.nothing_unsaved.discard(vm.id)
-        self.brought.pop(vm.id, None)
+        self.baselines.pop(vm.id, None)
         self.ci_checks.pop(vm.id, None)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
@@ -3716,8 +3715,9 @@ class WorkVms:
     async def pause(self, session: LocalSession, *, reason: str, when_idle: bool = False) -> list[str]:
         """Stop the VMs a paused session works in (ADR-080 section 4): its own session VM, and the task VM when no
         other session of the task is active - with `when_idle` only a VM in which no job runs. Their slot, RAM and
-        runtime end; they are deleted after `decisions.idle.workvm_keep_stopped_s` stopped unless a call or request of
-        the session starts them again. Returns the stopped IDs."""
+        runtime end; they are deleted once nothing in them is unsaved and the checkpoint is complete
+        (`give_back_pass`), else after `decisions.idle.workvm_keep_stopped_s` stopped, unless a call or request of the
+        session starts them again. Returns the stopped IDs."""
         found: list[WorkVm] = []
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None:
@@ -3835,32 +3835,51 @@ class WorkVms:
     async def _unsaved(self, vm: WorkVm) -> str | None:
         """Why the running VM may hold work its session's workspace lacks (`unsaved`), None when it holds none; called
         under the VM's lock while no call can begin in it. Whatever cannot be read counts as unsaved, and no failure
-        here holds up the stop."""
+        here holds up the stop, nor do the looks for longer than `unsaved.LOOK_SECONDS`: a VM that does not answer or
+        whose task volume is not open is not asked."""
+        if self.calls[vm.id]:  # begun before the stop: it may still write
+            return unsaved.IN_USE
+        if vm.id in self.silent or vm.id not in self.volumes.opened:
+            return unsaved.UNREADABLE
         try:
-            await self.volume_ready(vm, vm.task_id)
-            shell = self.deps.shell_for(vm)
-            outside = await shell(unsaved.outside_argv(), stdin=None, timeout=unsaved.OUTSIDE_TIMEOUT, limit=4096)
-            if outside.returncode != 0:
-                return unsaved.UNREADABLE
-            if outside.stdout:
-                return unsaved.OUTSIDE
-            async with bulkio.scratch_dir(self.deps.scratch, _task_of(vm.task_id)) as scratch:
-                packed = Path(scratch) / "vm.tar"
-                result = await shell(
-                    ["sudo", "-n", jobs.HELPER, "pack", "."],
-                    stdin=None,
-                    timeout=unsaved.PACK_TIMEOUT,
-                    limit=SYNC_LIMIT,
-                    out=packed,
-                )
-                if result.returncode != 0 or result.truncated:
-                    return unsaved.UNREADABLE
-                pack = await bulkio.run(sync.read_pack, packed)
-            mirrored = await records.last_mirror(self.deps.db, vm.id)
-            return unsaved.in_workspace(pack, mirrored, self.brought.get(vm.id, {}))
+            async with asyncio.timeout(unsaved.LOOK_SECONDS):
+                cause = await self._look(vm)
         except Exception as error:
             self.deps.log(f"runner.workvm unsaved_unreadable workvm_id={vm.id} {describe(error)}")
             return unsaved.UNREADABLE
+        return unsaved.IN_USE if self.calls[vm.id] else cause
+
+    async def _look(self, vm: WorkVm) -> str | None:
+        """The looks of `_unsaved`, in the order of `unsaved`: once nothing runs any more, nothing is written after
+        them."""
+        shell = self.deps.shell_for(vm)
+        first = await shell(unsaved.first_argv(), stdin=None, timeout=unsaved.FIND_TIMEOUT, limit=4096)
+        if first.returncode != 0:
+            return unsaved.UNREADABLE
+        if (cause := unsaved.cause_of(first.stdout)) is not None:
+            return cause
+        outside = await shell(unsaved.outside_argv(), stdin=None, timeout=unsaved.FIND_TIMEOUT, limit=4096)
+        if outside.returncode != 0:
+            return unsaved.UNREADABLE
+        if outside.stdout:
+            return unsaved.OUTSIDE
+        async with bulkio.scratch_dir(self.deps.scratch, _task_of(vm.task_id)) as scratch:
+            packed = Path(scratch) / "vm.tar"
+            result = await shell(
+                ["sudo", "-n", jobs.HELPER, "pack", "."],
+                stdin=None,
+                timeout=unsaved.PACK_TIMEOUT,
+                limit=SYNC_LIMIT,
+                out=packed,
+            )
+            if result.returncode != 0 or result.truncated:
+                return unsaved.UNREADABLE
+            pack = await bulkio.run(sync.read_pack, packed)
+        saved: dict[str, str] = {}
+        if (baseline := self.baselines.get(vm.id)) is not None:
+            mirrored = await records.mirror(self.deps.db, vm.id, baseline.pushed_by, ".")
+            saved = {**(mirrored or {}), **baseline.brought}
+        return unsaved.in_workspace(pack, saved)
 
     def _saved(self, vm: WorkVm) -> bool:
         """The VM is stopped with nothing unsaved (`nothing_unsaved`), and no call or start of it is in flight."""
@@ -4212,7 +4231,10 @@ class WorkVms:
 
     async def _give_disk_back(self, vm: WorkVm, changed: list[str]) -> None:
         users = await records.suspended_users(self.deps.db, vm.task_id, session_id=vm.session_id)
-        if not users or not await self.deps.checkpointed(users):
+        baseline = self.baselines.get(vm.id)
+        if not users or (baseline is not None and not baseline.sessions <= set(users)):
+            return  # also what only the workspace of a session that ended holds
+        if not await self.deps.checkpointed(users):
             return
         if await self.delete(vm, reason="session_paused", only_saved=True):
             changed.append(vm.id)
@@ -6041,6 +6063,10 @@ class WorkVms:
             if applied.returncode != 0:
                 raise WorkVmError("workvm_sync_failed")
         await records.set_mirror(self.deps.db, vm.id, session.id, root, manifest=plan.manifest, at=self.deps.now())
+        if root == ".":
+            self.baselines[vm.id] = unsaved.Baseline(session.id)
+        else:  # a part of the workspace: what the whole one holds is known again with its next mirror
+            self.baselines.pop(vm.id, None)
         return {"files": files, "bytes": size, "deleted": len(plan.deleted)}
 
     async def _sync(self, env: Any, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -6052,6 +6078,7 @@ class WorkVms:
         if path is None:
             raise CallFailed("params_invalid", "from_vm needs path: a directory of the workspace.")
         root = str(path)
+        baseline = self.baselines.get(vm.id)  # before the pack: a mirror meanwhile begins a new one
         async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
             packed, workspace, merged = (Path(scratch) / name for name in ("vm.tar", "ws.tar", "merged.tar"))
             shell = self.deps.shell_for(vm)
@@ -6071,8 +6098,8 @@ class WorkVms:
             prefixed = None if mirrored is None else _below(mirrored, root)
             outcome = await bulkio.run(sync.merge_from_vm, workspace, packed, prefixed, merged)
             await _import(env, session, root, merged)
-            held = unsaved.values(await bulkio.run(sync.read_pack, packed), root)
-            self.brought.setdefault(vm.id, {}).update(held)
+            if baseline is not None:
+                baseline.bring(session.id, unsaved.values(await bulkio.run(sync.read_pack, packed), root))
         return {
             "direction": direction,
             "path": root,

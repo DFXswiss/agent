@@ -1171,6 +1171,18 @@ def disk_measured_of(
     return disk_measured_now
 
 
+def checkpointed_of(db: Any) -> Callable[[Sequence[str]], Awaitable[bool]]:
+    """`Deps.checkpointed`: nothing holds the newest checkpoint of any of the sessions (`checkpoint_holds` of
+    `contexts.store`)."""
+
+    async def checkpointed(session_ids: Sequence[str]) -> bool:
+        async with db.connection() as conn:
+            holds = await context_store.checkpoint_holds(conn, list(session_ids))
+        return all(reason is None for reason in holds.values())
+
+    return checkpointed
+
+
 ALLOCATED_TTL_S = 30.0
 """How old an answer of a slot's wrapper may be before `SlotAllocations.refresh` asks again. A running disk only grows,
 so an older answer deducts less and counts more growth - the safe side; a disk that gave blocks back (a trim in the
@@ -1399,12 +1411,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         async with service.env.transaction() as conn:
             await service.env.outbox.enqueue(conn, "audit", dict(row))
 
-    async def checkpointed(session_ids: Sequence[str]) -> bool:
-        """Nothing holds the newest checkpoint of any of the sessions (`contexts.store.checkpoint_holds`)."""
-        async with db.connection() as conn:
-            holds = await context_store.checkpoint_holds(conn, list(session_ids))
-        return all(reason is None for reason in holds.values())
-
     async def spawn(vm: WorkVm, argv: Sequence[str]) -> Any:
         """A long-lived process in the VM (the relay of a job's SSH agent socket, ADR-904 stage S1d)."""
         return await spawn_process(shell_for(vm), argv)
@@ -1488,7 +1494,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         spawn=spawn,
         audit=audit,
         port_free=manager_port_free,
-        checkpointed=checkpointed,
+        checkpointed=checkpointed_of(db),
     )
     return install(context, WorkVms(deps))
 
