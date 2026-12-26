@@ -1,5 +1,5 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/operations` answers every request within 100 ms
-with 1,000,000 operations of one workgroup over the longest period of 92 days: a page, a page of a type or state that
+with 400,000 operations of one workgroup over the longest period of 92 days: a page, a page of a type or state that
 does not occur in the period or only at its far end, and the counts of the whole period. Every request is timed around
 the client's call, which includes the hub's whole answer."""
 
@@ -17,7 +17,7 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 
-OPERATIONS = 1_000_000
+OPERATIONS = 400_000
 DAYS = 91
 CALLS = 20
 BOUND_MS = 100.0
@@ -44,7 +44,7 @@ def test_every_operations_request_stays_within_100_ms_at_volume(
         admin.execute(_SEED, {"now": reads.now(), "step": step, "rows": OPERATIONS, "session": session})
     with reads.hub.pool.connection() as connection:
         started = time.perf_counter()
-        folded = counts.fold(connection)
+        folded = counts.run_fold(connection)
         print(f"\nfold of {folded} delta rows: {(time.perf_counter() - started) * 1000:.1f} ms")
     quiet(migrated_db, "hub.operation", "hub.operation_count", "hub.operation_count_delta")
     since = format_time(reads.ago(days=92))

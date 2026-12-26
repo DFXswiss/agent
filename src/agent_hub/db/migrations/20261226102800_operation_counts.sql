@@ -12,16 +12,17 @@
 -- `operation_count_delta_change` and `operation_count_delta_delete` of every insert, update and delete of operations
 -- only INSERT new delta rows, one per number a statement changes: no writer updates or locks a shared row, so two
 -- writers never wait for each other's counts (the pattern of 20261222182519_session_active_order). The job
--- `analysis.operation_counts` calls `hub.operation_count_fold()` every 10 s: in one transaction it deletes the delta
--- rows it sees, adds their sums to the hour and the day and removes the rows that reach 0; only the fold writes
--- `hub.operation_count`, under an advisory lock. A reader's single statement sees either the deltas or the numbers that
--- took them in. Both tables are derived (`agent_hub.storage.history` class 3c), no export carries them: a restore
--- inserts the operations, and the trigger counts them again. The functions run with the owner's rights, so the hub code
--- reads the numbers but cannot write them.
+-- `analysis.operation_counts` calls `hub.operation_count_fold(rows)` every 10 s: in one transaction it deletes at most
+-- `rows` delta rows it sees, adds their sums to the hour and the day and removes the rows that reach 0; only the fold
+-- writes `hub.operation_count`, under an advisory lock, and the job repeats it until no delta row waits. A reader's
+-- single statement sees either the deltas or the numbers that took them in. Both tables are derived
+-- (`agent_hub.storage.history` class 3c), no export carries them: a restore inserts the operations, and the trigger
+-- counts them again. The functions run with the owner's rights, so the hub code reads the numbers but cannot write
+-- them.
 --
--- Back-fill: the numbers of every stored operation, in one read of `hub.operation`. The hub is stopped while it migrates
--- (runbooks/platform-release.md steps 4 and 5), so no request waits for it. The previous hub code runs on this schema
--- unchanged: it does not read the new tables, and the triggers keep them for its writes.
+-- Back-fill: the numbers of every stored operation, in one read of `hub.operation`. The hub is stopped while it
+-- migrates (runbooks/platform-release.md steps 4 and 5), so no request waits for it. The previous hub code runs on this
+-- schema unchanged: it does not read the new tables, and the triggers keep them for its writes.
 
 CREATE TABLE hub.operation_count (
   wg_id      uuid        NOT NULL,
@@ -56,8 +57,8 @@ INSERT INTO hub.operation_count (wg_id, hours, start, type, state, error_code, o
   GROUP BY 1, 2, 3, 4, 5, 6;
 
 -- One statement trigger per kind of change: the changed rows of the statement (its transition tables) give one new
--- delta row per number that changes; an update that changes none of the counted columns adds up to no change and inserts
--- nothing.
+-- delta row per number that changes; an update that changes none of the counted columns adds up to no change and
+-- inserts nothing.
 CREATE FUNCTION hub.operation_count_delta() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -94,10 +95,11 @@ ALTER TABLE hub.operation ENABLE ALWAYS TRIGGER operation_count_delta;
 ALTER TABLE hub.operation ENABLE ALWAYS TRIGGER operation_count_delta_change;
 ALTER TABLE hub.operation ENABLE ALWAYS TRIGGER operation_count_delta_delete;
 
--- The fold of the job `analysis.operation_counts`: the delta rows its snapshot sees go into the numbers of their hour and
--- their day in one transaction; the number of folded delta rows, or -1 when another fold holds the lock. The numbers of
--- the states an operation only passes through reach 0 all the time: the partial index `operation_count_empty` finds them.
-CREATE FUNCTION hub.operation_count_fold() RETURNS integer
+-- One step of the job `analysis.operation_counts`: at most `p_rows` delta rows go into the numbers of their hour and
+-- their day in one transaction, so a step stays short however many rows wait; the number of folded delta rows, or -1
+-- when another fold holds the lock. The numbers of the states an operation only passes through reach 0 all the time:
+-- the partial index `operation_count_empty` finds them.
+CREATE FUNCTION hub.operation_count_fold(p_rows integer) RETURNS integer
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   folded integer;
@@ -105,8 +107,9 @@ BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtextextended('hub.operation_count_fold', 0)) THEN
     RETURN -1;
   END IF;
-  WITH moved AS (DELETE FROM hub.operation_count_delta
-      RETURNING wg_id, hour, type, state, error_code, operations),
+  WITH moved AS (DELETE FROM hub.operation_count_delta d
+      WHERE d.id IN (SELECT n.id FROM hub.operation_count_delta n ORDER BY n.id LIMIT p_rows)
+      RETURNING d.wg_id, d.hour, d.type, d.state, d.error_code, d.operations),
     summed AS (SELECT m.wg_id, w.hours::smallint AS hours,
         date_bin(make_interval(hours => w.hours), m.hour, timestamptz '2000-01-01 00:00:00+00') AS start,
         m.type, m.state, m.error_code, sum(m.operations) AS operations
@@ -121,8 +124,8 @@ BEGIN
   RETURN folded;
 END
 $$;
-REVOKE ALL ON FUNCTION hub.operation_count_fold() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION hub.operation_count_fold() TO {writer};
+REVOKE ALL ON FUNCTION hub.operation_count_fold(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub.operation_count_fold(integer) TO {writer};
 
 REVOKE ALL ON hub.operation_count FROM PUBLIC;
 GRANT SELECT ON hub.operation_count TO {writer};

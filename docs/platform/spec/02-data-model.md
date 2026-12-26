@@ -357,7 +357,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: (`wg_id`,`hours`,`start`,`type`,`state`,`error_code`) PK, `hours` smallint CHECK in (1,24), `start` (the UTC hour or day), `error_code` text (`''`: none), `operations` bigint: the folded number of operations of the workgroup created in that hour or day.
   - Partial index `operation_count_empty` (`wg_id`) WHERE `operations` = 0: the rows a fold removes.
   - The number of an hour is its row plus the rows of `operation_count_delta` of that hour; a day is the sum of its hours.
-  - Written only by `hub.operation_count_fold()` (owner's rights, an advisory lock), which the job `analysis.operation_counts` calls every 10 s: it deletes the delta rows its snapshot sees, adds their sums here and removes a number that reaches 0.
+  - Written only by `hub.operation_count_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.operation_counts` calls every 10 s in steps of at most 5000 delta rows: it deletes the rows, adds their sums here and removes a number that reaches 0.
   - Writer gets `SELECT` only; derived from `operation`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`).
   - Notes: `GET /v1/device/workgroups/{wg}/operations?group_by=type` counts a period from the days, hours and deltas and reads only the parts of an hour at both ends from `operation` (`agent_hub.analysis.counts`).
 - Table: `operation_count_delta` (V54, #2841, hub migration `20261226102800_operation_counts`)

@@ -168,12 +168,25 @@ def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(reads: Reads, migrated_d
     holder = migrated_db.connect("writer")
     try:
         holder.execute("SELECT pg_advisory_xact_lock(hashtextextended('hub.operation_count_fold', 0))")
-        assert jobs.run_operation_counts(reads.hub.app.state.hub) == -1
+        with reads.hub.pool.connection() as connection:
+            assert counts.fold(connection) == -1
+        assert jobs.run_operation_counts(reads.hub.app.state.hub) == 0
         assert _rows(reads, _DELTAS) == [(1,)]
         holder.rollback()
     finally:
         holder.close()
     assert _fold(reads) == 1
+
+
+def test_a_pass_folds_every_delta_row_in_bounded_steps(reads: Reads, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = reads.session(reads.task(reads.ago(hours=3)), reads.ago(hours=3))
+    for _ in range(9):
+        reads.operation(session, reads.ago(hours=2))
+    monkeypatch.setattr(counts, "FOLD_ROWS", 4)
+    with reads.hub.pool.connection() as connection:
+        assert counts.fold(connection) == 4
+    _assert_equal(reads, reads.ago(hours=5), reads.now())
+    assert _fold(reads) == 5
 
 
 def test_the_job_is_registered() -> None:

@@ -19,7 +19,12 @@ import psycopg
 
 Connection = psycopg.Connection[Any]
 FOLD_SECONDS = 10.0
-"""The interval of the job `analysis.operation_counts` (`fold`)."""
+"""The interval of the job `analysis.operation_counts` (`run_fold`)."""
+FOLD_ROWS = 5_000
+"""At most this many delta rows per step of the fold (`hub.operation_count_fold`)."""
+FOLD_STEPS = 200
+"""At most this many steps per pass of the job, each its own transaction: a million delta rows, so the hub catches up
+after a restore or a standstill of the job."""
 _ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
@@ -102,10 +107,22 @@ def grouped(
 
 
 def fold(connection: Connection) -> int:
-    """One fold of the delta rows into their hours and days (`hub.operation_count_fold()`) in its own transaction; the
-    number of folded rows, -1 when another fold held the lock."""
+    """One step of at most `FOLD_ROWS` delta rows into their hours and days (`hub.operation_count_fold`) in its own
+    transaction; the number of folded rows, -1 when another fold held the lock."""
     with connection.transaction():
-        row = connection.execute("SELECT hub.operation_count_fold()").fetchone()
+        row = connection.execute("SELECT hub.operation_count_fold(%s)", (FOLD_ROWS,)).fetchone()
     # a function call always answers one row
     assert row is not None
     return int(row[0])
+
+
+def run_fold(connection: Connection) -> int:
+    """Steps until no delta row waits (at most `FOLD_STEPS`); the number of folded rows, 0 when another fold held the
+    lock."""
+    folded = 0
+    for _ in range(FOLD_STEPS):
+        step = fold(connection)
+        folded += max(step, 0)
+        if step < FOLD_ROWS:
+            break
+    return folded
