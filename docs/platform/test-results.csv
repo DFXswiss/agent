@@ -53,7 +53,7 @@ hub/basics,2026-12-25T20:23:00Z,250.007,2,pass,
 
 hub/billing and costs,2026-12-26T10:49:38Z,139.025,2,pass,
 
-hub/boards,2026-12-25T00:20:46Z,80.802,4,fail,2027-01-24T00:00:00Z
+hub/boards,2026-12-26T11:57:46Z,219.572,4,pass,
 
 hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-25T19:52:28Z,283.382,2,pass,
 
 hub/contexts: pull request watch,2026-12-25T10:18:50Z,288.387,4,pass,
 
-hub/coordinator,2026-12-25T19:56:04Z,324.162,2,fail,2027-01-01T20:00:00Z
+hub/coordinator,2026-12-26T12:18:58Z,717.019,4,pass,
 
 hub/core,2026-12-25T20:26:29Z,257.441,2,pass,
 
@@ -161,11 +161,11 @@ hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
 hub/operations,2026-12-26T09:56:12Z,187.317,2,pass,
 
-hub/operations: central,2026-12-25T03:13:39Z,52.318,4,fail,2027-01-24T00:00:00Z
+hub/operations: central,2026-12-26T12:06:11Z,192.531,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: child sessions,2026-12-25T17:41:29Z,209.841,2,pass,
 
-hub/operations: records,2026-12-25T03:19:31Z,205.267,4,fail,2027-01-24T00:00:00Z
+hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-25T14:18:01Z,195.131,2,pass,
 
@@ -181,7 +181,7 @@ hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
 
 hub/pull request flow,2026-12-25T12:51:38Z,131.032,4,pass,
 
-hub/pulls,2026-12-25T14:51:31Z,170.155,2,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-26T11:52:45Z,322.241,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -203,7 +203,7 @@ hub/sessions: device state and recovery,2026-12-25T17:36:39Z,115.404,2,pass,
 
 hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
-hub/sprints,2026-12-25T03:50:53Z,66.960,4,fail,2027-01-24T00:00:00Z
+hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
 hub/storage,2026-12-25T20:30:17Z,153.201,2,pass,
 
@@ -229,9 +229,9 @@ hub/usage,2026-12-25T18:37:28Z,105.401,2,pass,
 
 hub/watchers and whiteboards,2026-12-25T14:37:54Z,66.177,2,pass,
 
-hub/work items,2026-12-25T04:45:17Z,287.050,4,fail,2027-01-24T00:00:00Z
+hub/work items,2026-12-26T12:01:20Z,199.864,4,pass,
 
-hub/workflows,2026-12-25T05:59:42Z,168.849,4,fail,2027-01-24T00:00:00Z
+hub/workflows,2026-12-26T12:03:19Z,300.586,4,fail,2027-01-24T00:00:00Z
 
 hub/worklogs,2026-12-25T04:51:13Z,71.159,4,pass,
 
