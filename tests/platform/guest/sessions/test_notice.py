@@ -204,6 +204,14 @@ def test_the_notice_text_with_skills(schemas: SchemaSet) -> None:
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", value) == []
 
 
+def test_a_notice_asks_to_read_a_skill_again_only_before_its_use() -> None:
+    """No sentence asks for the text of every skill of the set at once (ADR-433 section 4)."""
+    for text in (harness.SKILLS_CHANGED_SENTENCE, harness.SKILLS_REPLACED_SENTENCE, harness.SKILLS_REST_SENTENCE):
+        assert "read a skill of" in text
+        assert "before you use it, also when you read it earlier" in text
+    assert harness.SKILLS_REST_SENTENCE.endswith("and one it does not name no longer applies.")
+
+
 @pytest.mark.parametrize("whole", [False, True])
 def test_changes_that_do_not_fit_give_way_to_the_sentence_that_asks_for_the_list(whole: bool) -> None:
     listed = [(f"skill-{i:02d}", "d" * 200) for i in range(64)]

@@ -106,15 +106,15 @@ SKILLS_CHANGED_SENTENCE = (
     " `mcp__platform__read_skill` before you use it, also when you read it earlier:"
 )
 SKILLS_REPLACED_SENTENCE = (
-    f"The organization's skills of this session; this list replaces every earlier `{SKILLS_HEADING}` block, and a skill"
-    " you read earlier has to be read again with `mcp__platform__read_skill`:"
+    f"The organization's skills of this session; this list replaces every earlier `{SKILLS_HEADING}` block; read a"
+    " skill of this list again with `mcp__platform__read_skill` before you use it, also when you read it earlier:"
 )
 NO_SKILLS_SENTENCE = (
     f"This session has no organization skills: no `{SKILLS_HEADING}` block of your instructions applies any more."
 )
 SKILLS_REST_SENTENCE = (
-    "Not every change fits here: `mcp__platform__read_skill` without arguments lists the current set; read each skill"
-    " of it again, and one it does not name no longer applies."
+    "Not every change fits here: `mcp__platform__read_skill` without arguments lists the current set; read a skill"
+    " of it again before you use it, also when you read it earlier, and one it does not name no longer applies."
 )
 SKILLS_NOTICE_CHARS = 3000
 """The part of a session notice about the skills (``skills_notice``)."""

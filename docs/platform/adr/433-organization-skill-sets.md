@@ -185,7 +185,7 @@ organization the team's skills, the same for everybody, pinned and visible.
      The guest records one digest per skill the conversation knows, over its name and all files, in the session's meta
      file.
      When the set of this start differs, one session notice, the same that tells changed facts, names the new and
-     changed skills with their descriptions and the removed ones, and asks to read a listed skill again
+     changed skills with their descriptions and the removed ones, and asks to read a listed skill again before it is used
      (`sessions.notice_keys`, `take_notice`, `harness.skills_notice`).
      When what the conversation knows is unknown - after a restore, or by a meta file of an earlier guest, which kept
      one digest for the whole block - the notice carries the whole list and says that it replaces every earlier block.
