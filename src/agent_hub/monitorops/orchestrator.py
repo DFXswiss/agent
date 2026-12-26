@@ -9,9 +9,11 @@ resumed task (`agent_hub.sessions.lifecycle.create_main_session`, the scheduler'
 session, as `agent_hub.monitorops.placement` does for a monitor), with the start reason `monitor_notice` (`REASON`), no
 prompt and no `triggered_by`. Once the session is live, the existing listing hands it the waiting notices and messages.
 
-For an owner with an undelivered notice or an open orchestrator message (`waiting`) whose hosted orchestrator (the one
-`GET /v1/me/orchestrator` names, `agent_hub.agents.hosted.THE_ONE_ORDER`) has a newest main session that ended
-(`stopped` or `failed`), `place` creates a new main session, except:
+An open pass of the orchestrator (`agent_hub.orchestration.passes`) waits for a live session in the same way.
+
+For an owner with an undelivered notice, an open orchestrator message or an open pass (`waiting`) whose hosted
+orchestrator (the one `GET /v1/me/orchestrator` names, `agent_hub.agents.hosted.THE_ONE_ORDER`) has a newest main
+session that ended (`stopped` or `failed`), `place` creates a new main session, except:
 
 - for a closed orchestrator task (a person closed it; its next prompt reopens it);
 - after a session a person stopped (audit `session.control` `stop`, `agent_hub.sessions.failover.held`);
@@ -50,9 +52,12 @@ Connection = psycopg.Connection[Any]
 REASON = "monitor_notice"
 """The reason of the first transition (`requested`) of an orchestrator's main session the sweep placed."""
 ACTION = "monitor.orchestrator"
-_WAITING = f"SELECT owner_id FROM hub.monitor_notice WHERE delivered_at IS NULL UNION {messages.OPEN_OWNERS}"
-"""The owners with an undelivered notice or an open orchestrator message (the partial indexes `monitor_notice_open` and
-`monitor_message_orchestrator_open`)."""
+_WAITING = (
+    f"SELECT owner_id FROM hub.monitor_notice WHERE delivered_at IS NULL UNION {messages.OPEN_OWNERS}"
+    " UNION SELECT user_id FROM hub.orchestrator_passes WHERE pass_id IS NOT NULL"
+)
+"""The owners with an undelivered notice, an open orchestrator message or an open pass (the partial indexes
+`monitor_notice_open`, `monitor_message_orchestrator_open` and `orchestrator_passes_open`)."""
 _ENDED = (
     "SELECT w.owner_id, o.task_id FROM ({owners}) w CROSS JOIN LATERAL (SELECT h.task_id FROM {rows} h"
     " JOIN hub.task t ON t.id = h.task_id WHERE h.user_id = w.owner_id ORDER BY {order} LIMIT 1) o"
@@ -68,6 +73,7 @@ _WAITS = (
     "SELECT EXISTS (SELECT 1 FROM hub.monitor_notice WHERE owner_id = %(owner)s AND delivered_at IS NULL)"
     " OR EXISTS (SELECT 1 FROM hub.monitor_message WHERE owner_id = %(owner)s AND channel = 'orchestrator'"
     " AND outcome IS NULL)"
+    " OR EXISTS (SELECT 1 FROM hub.orchestrator_passes WHERE user_id = %(owner)s AND pass_id IS NOT NULL)"
 )
 
 
@@ -83,7 +89,7 @@ def candidates_of(connection: Connection, owner: UUID) -> list[tuple[UUID, UUID]
 
 
 def waiting(connection: Connection, owner: UUID) -> bool:
-    """Whether the owner has an undelivered notice or an open orchestrator message."""
+    """Whether the owner has an undelivered notice, an open orchestrator message or an open pass."""
     found = connection.execute(_WAITS, {"owner": owner}).fetchone()
     return found is not None and bool(found[0])
 

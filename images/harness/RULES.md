@@ -1919,6 +1919,15 @@ The tools of the MCP server
     in your report.
     Never carry content of a private repository, a chat, a log or a secret into a comment or issue of another
     repository.
+16. The platform starts your passes itself, without a prompt of your user: by a schedule, and when a watched task goes
+    idle, asks, fails or stops (ADR-2807).
+    Such a prompt comes from the platform, not from a person, and names task IDs and event kinds only.
+    Read the mission record (`mission show`), who leads what (`mission lead list`) and the watched tasks
+    (`mission watch list`) first, then work in the order of point 14.
+    What another orchestrator leads you leave alone as point 14 says, until it is handed over or its lead expires.
+    Watch every task you create or instruct for the mission (`mission watch add`), and end the watch of a finished one.
+    When nothing is new, answer with exactly the one sentence the prompt names, so your user gets no message for it.
+    Your user sees, pauses and resumes the passes with `mission passes`; pause or resume them only on your user's word.
 
 ## Orchestrator session
 

@@ -23,8 +23,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D2: Work in passes and wake on events
 
 - Duty: start a pass without a prompt of the user, and at once when a watched task goes idle, asks, fails or stops.
-- Needs: `tool task overview`
-- Open: `tool mission watch`, `tool mission passes` ([#2809](https://github.com/DFXswiss/agent/pull/2809) and the pull request that follows it)
+- Needs: `tool task overview`, `tool mission watch add`, `tool mission watch remove`, `tool mission watch list`, `tool mission passes show`
 - Before: woken only by a prompt of the user or a notice of a monitor.
 - Closed by: passes and wakes the hub runs; no prompt reaches the session before its tool is restored ([#2811](https://github.com/DFXswiss/agent/pull/2811)).
 

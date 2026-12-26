@@ -458,6 +458,7 @@ The legacy
 - The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`,
   Telegram HTML rendered from the orchestrator's Markdown and split at 4096 UTF-16 code units, the part as written when
   Telegram cannot parse it; §11), in order; a chat gets the messages written from its `linked_at` on.
+  Amended on 2026-12-26 (ADR-2807): the fixed answer of a pass the platform started that found nothing goes to no chat, since a linked chat would otherwise get it several times an hour.
   The
   mirror sends only with the cached record whose version `getMe` confirmed: a newer token, or the token of a record
   connected again, sends nothing before the runner checked it.

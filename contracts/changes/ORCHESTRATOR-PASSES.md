@@ -1,0 +1,37 @@
+# ORCHESTRATOR-PASSES – the platform starts the passes of the hosted orchestrator
+
+ADR-2807; hub modules `agent_hub.orchestration.passes`, `events`, `delivery` and `jobs`, tool module `agent_platform.missionclaim`.
+A pass is one platform prompt to the session of the user's hosted orchestrator, ordered without a prompt of the user.
+
+## When
+- By schedule: 10 minutes after the start of the last pass while a watched task works, else 25 minutes.
+- At once when a watched task goes idle, asks, fails or stops: `hub.orchestrator_watch` keeps the newest event of each task, written with the task's attention record.
+- Events of the time between two looks (15 seconds) and events during a pass go into one next pass; none is lost.
+- An event of a task another orchestrator leads starts no pass; the next pass names it as one to report only.
+- The schedule lies in `hub.orchestrator_passes`, one row per user, and in no session.
+
+## Who
+- Every user with a hosted orchestrator, until the user pauses the passes.
+- Only the holder of the claim: an ordered pass takes or renews the claim for `hosted` for 45 minutes, a working session renews it, and nothing is ordered while another orchestrator holds it.
+- An open pass is cancelled when its claim expires or another one holds it; its events are open again.
+
+## The prompt
+- A notice of the kind `monitor` (`GET /v1/device/notices`), so every runner hands it; it has its own `prompt_id` and covers its own `pass_id`.
+- Fixed text of the platform with task IDs and event kinds only; no title, no text of a task, of GitHub or of a log.
+- A session that ended is placed again for it as for a monitor notice (`monitor.orchestrator`), at most 3 times an hour, never after a person stopped it.
+
+## Routes (`user`)
+- `GET /v1/me/orchestration/passes` answers `{state, reason, until, next_at, holder, paused_at, interval_seconds, events, open, last}`; audit `read.me.orchestration_passes`.
+- `POST /v1/me/orchestration/passes` takes `{action: pause|resume}` and answers the same; `409 conflict` (`no_orchestrator`) without a hosted orchestrator.
+- `state` is `none`, `paused`, `held`, `stopped`, `waiting`, `running`, `ordered` or `scheduled`.
+- `stopped` names the reason (`model_quota_exhausted`, `urgency_hold`, `credit_exhausted`, `budget_exceeded`, `stopped_by_person`, `task_closed`) and, where one is known, its end and the next pass.
+- The agent of an ordinary session is refused both (`403 mode_needs_instruction`).
+
+## Audit
+- `orchestration.pass {step: ordered|delivered|cancelled|paused|resumed, pass_id, cause, events, led, session_id, reason}`; the claim of a pass is audited `orchestration.claim`.
+
+## Runner
+- The Telegram mirror sends the fixed answer `Nothing new in this pass.` to no chat; every other text goes out as before.
+
+## Tool
+- `mission passes show|pause|resume`.

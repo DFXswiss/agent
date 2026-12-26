@@ -215,6 +215,9 @@ BOUNDS: dict[str, str] = {
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
     "/v1/me/step-confirmations": "capped:50",
+    # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
+    "/v1/me/orchestration": "capped:500",
+    "/v1/me/orchestration/passes": ONE,
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor

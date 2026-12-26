@@ -32,7 +32,7 @@ FIELDS = ("Duty", "Needs", "Before", "Closed by")
 
 MISSION = {
     "D1": {"op github.list_pull_requests", "tool pr list", "tool task list"},
-    "D2": {"tool task overview"},
+    "D2": {"tool task overview", "tool mission watch list", "tool mission passes show"},
     "D3": {"op github.get_checks", "op github.get_job_logs", "tool task prompt", "tool task create"},
     "D4": {"op github.get_checks"},
     "D5": {"tool task show", "tool task prompt"},

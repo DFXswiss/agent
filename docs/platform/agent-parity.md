@@ -1201,6 +1201,22 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6)
   - Command: (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4)
   - State: n/a
+- Action: orchestrators-claim
+  - Screen: – (agent only: which orchestrator of the user runs the passes, ADR-2807)
+  - Command: `mission claim take|renew|handover|release|show`
+  - State: done
+- Action: orchestrators-lead
+  - Screen: – (agent only: which orchestrator of the user leads a task or a pull request, ADR-2807)
+  - Command: `mission lead set|handover|end|list`
+  - State: done
+- Action: orchestrators-watch
+  - Screen: – (agent only: the tasks the passes of the user's orchestrators watch, ADR-2807)
+  - Command: `mission watch add|remove|list`
+  - State: done
+- Action: orchestrators-passes
+  - Screen: – (agent only: the passes the platform starts for the hosted orchestrator, ADR-2807)
+  - Command: `mission passes show|pause|resume`
+  - State: done
 - Action: hosted-orchestrator-open
   - Screen: screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763)
   - Command: `api GET /v1/me/orchestrator` (the same `status`)
@@ -2281,6 +2297,10 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
+- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch, orchestrators-passes
+  - Hosted orchestrator: allowed, under the name `hosted` the hub fixes; a local session names itself with `--as` or `AGENT_PLATFORM_LEAD`
+  - Also: a claim or a lead holds both sides back alike, the hub refuses `led_by_other` on the same writes
+  - Reason: ADR-2807: one mission, never the same work twice or against each other
 - Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
   - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
   - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
@@ -2435,6 +2455,15 @@ persons.
   - Kind: person
 - Step: next:not_in_session
   - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
+  - Kind: built
+- Step: next:claim_held
+  - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)
+  - Kind: built
+- Step: next:led_by_other
+  - Way without a person: `mission lead list` (who leads and until when); the holder's own agent hands it over with `mission lead handover` or ends it with `mission lead end`, and it expires by itself (ADR-2807)
+  - Kind: built
+- Step: next:lead_name_missing
+  - Way without a person: `mission lead set --as`, `mission claim take --as` (the agent names its own session; ADR-2807)
   - Kind: built
 - Step: next:confirmation_required
   - Way without a person: `agents revoke --id`, `credentials rotate`, `passkey remove --id` (an account of an agent alone has no passkey, so the hub admits its agent's step without a confirmation, ADR-1750 gap G1); `confirmations list` shows the open confirmations of an account with a passkey, whose person confirms them in the web client

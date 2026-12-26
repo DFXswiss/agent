@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/orchestration.pass.json",
+  "title": "audit detail orchestration.pass",
+  "description": "detail of audit rows with action orchestration.pass: the platform ordered, delivered or cancelled a pass of the user's hosted orchestrator, or the user paused or resumed the passes (ADR-2807); the user is target_id. events the number of tasks it names, led those of them another orchestrator leads, session_id the session that took it, reason why it was cancelled. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "delivered",
+        "cancelled",
+        "paused",
+        "resumed"
+      ]
+    },
+    "pass_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "cause": {
+      "type": "string",
+      "enum": [
+        "schedule",
+        "event"
+      ]
+    },
+    "events": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "led": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "paused",
+        "claim_held",
+        "claim_expired",
+        "task_closed",
+        "stopped_by_person",
+        "none"
+      ]
+    }
+  },
+  "required": [
+    "step"
+  ],
+  "additionalProperties": false
+}

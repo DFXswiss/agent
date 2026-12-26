@@ -151,6 +151,12 @@ AUDIT_ACTIONS = frozenset(
         "org.merge_manager_end",  # ADR-1660, owner decision of 2026-12-18
         "auth.step_confirmation",  # ADR-1750 gap G1, decision of 2026-12-19
         "read.me.step_confirmations",  # ADR-1750 gap G1, decision of 2026-12-19
+        "orchestration.claim",
+        "orchestration.lead",
+        "orchestration.pass",
+        "orchestration.watch",
+        "read.me.orchestration",
+        "read.me.orchestration_passes",
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-watched-post.response.json",
+  "title": "POST /v1/me/orchestration/watched response",
+  "description": "Body of a successful response to POST /v1/me/orchestration/watched (ADR-2807): whether the task is watched now, and whether that changed anything.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "watched": {
+      "type": "boolean"
+    },
+    "changed": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "task_id",
+    "watched",
+    "changed"
+  ],
+  "additionalProperties": false
+}

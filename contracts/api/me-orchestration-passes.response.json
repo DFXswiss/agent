@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-passes.response.json",
+  "title": "GET /v1/me/orchestration/passes response",
+  "description": "Body of a successful response to GET /v1/me/orchestration/passes (ADR-2807).",
+  "$ref": "objects.json#/$defs/orchestration_passes"
+}

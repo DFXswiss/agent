@@ -15,7 +15,8 @@ For an HTTP request it
 5. enforces the route's authentication class (`401 signature_missing` without a signature, `403 forbidden` for the
    wrong kind of key) and, while the feature `step_confirmation` is on, the person's step confirmation of an agent's
    request on a step of the person (`step_gated`, `agent_hub.stepconfirm.gate`: admitted once with the person's
-   confirmation of exactly that request, else `403 confirmation_required`),
+   confirmation of exactly that request, else `403 confirmation_required`), and refuses an orchestrator's write on a
+   task or a pull request another orchestrator of the user leads (`agent_hub.orchestration.gate`: `409 conflict`),
 6. calls the route with the body replayed, signs every non-streaming response to a signed request with
    `agent-response-v1`, answers an exception of the route with `503 unavailable` (never its text),
 7. records the read of an authenticated `GET` with a `read_resource` before its answer leaves the hub (the first read
@@ -74,6 +75,9 @@ from agent_hub.http.routing import (
     off_parameters,
 )
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
+from agent_hub.orchestration.gate import GUARDED
+from agent_hub.orchestration.gate import check as check_lead
+from agent_hub.orchestration.holder import holder_of
 from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit
 from agent_hub.stepconfirm.gate import raw_path as step_raw_path
 
@@ -387,6 +391,16 @@ class HubPipeline:
         if outcome is Outcome.NO_PASSKEY:
             check_auth(spec, principal, signed=True, method=method, path=path)
 
+    async def _check_lead(
+        self, context: HubContext, scope: Scope, match: RouteMatch, principal: Principal, body: bytes
+    ) -> None:
+        """An orchestrator's write on what another orchestrator leads is refused (`agent_hub.orchestration.gate`)."""
+        route = (str(scope.get("method")), str(route_path(match.route)))
+        holder = holder_of(principal, scope["headers"]) if route in GUARDED else None
+        if holder is not None:
+            user = cast(UUID, principal.principal_id)
+            await asyncio.to_thread(check_lead, context, user, holder, route, match.path_params, body)
+
     async def _http(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub
         resolve_source(context, scope)
@@ -406,6 +420,8 @@ class HubPipeline:
             check_query(match.route, scope, context.config.features)
             if scope.get(STEP_GATED_KEY):
                 await self._confirm_step(context, scope, spec, principal, body, path=str(route_path(match.route)))
+            if write:
+                await self._check_lead(context, scope, match, principal, body)
         except ClientGone:
             return
         except HubError as error:

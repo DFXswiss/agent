@@ -89,7 +89,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     # room left after all three, the answers of the moved-target check (ADR-1316 P9b) the room left after all four, the
     # continuations of the early-stop check (#2194) the room left after all five, and the rest are listed with a later
     # fetch once these are delivered
-    found = monitor.listed(connection, device)
+    found = monitor.listed(connection, device, now)
     found += coordinator.listed(
         connection,
         device,

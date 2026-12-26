@@ -1,0 +1,121 @@
+"""How a pass reaches the hosted orchestrator's session: the platform's own fixed prompt, one notice of the kind
+`monitor`, only on the device and to the session that serves the orchestrator."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.monitorops import messages
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.orchestration import delivery, passes
+from agent_hub.stream.publish import MemoryPublisher
+from agent_runner.telegram import mirror
+from tests.platform.hub.orchestration.hosted_support import Hosted
+from tests.platform.hub.orchestration.support import Crew
+
+OWN, LED = UUID(int=1), UUID(int=2)
+
+
+@pytest.fixture
+def hosted(crew: Crew) -> Hosted:
+    return Hosted(crew)
+
+
+def test_the_prompt_names_ids_and_kinds_only() -> None:
+    fixed = f"{delivery.DUTIES}\n{delivery.RULE}"
+    assert delivery.text("schedule", [], [], []) == f"{delivery.CAUSES['schedule']}\n{fixed}"
+    assert delivery.text("event", [OWN, LED], ["idle", "failed"], [LED]) == (
+        f"{delivery.CAUSES['event']}\n"
+        f"Watched tasks with an event since the last pass:\n- task {OWN}: idle\n"
+        f"Led by another orchestrator, only to be reported:\n- task {LED}: failed\n{fixed}"
+    )
+    assert '["mission", "show"]' in delivery.DUTIES  # it points to the record, which the hub cannot read
+
+
+def test_a_pass_without_news_has_the_words_the_runner_sends_to_no_chat() -> None:
+    assert delivery.NOTHING_NEW == mirror.NOTHING_NEW
+    assert delivery.DUTIES.endswith(delivery.NOTHING_NEW)
+
+
+def test_a_pass_is_handed_over_once(hosted: Hosted, published: MemoryPublisher) -> None:
+    task = hosted.watched()
+    hosted.turn(task, "idle")
+    published.clear()
+    hosted.sweep()
+    assert [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT] == [hosted.device.id]
+    [found] = hosted.listed()
+    key = found["id"]
+    assert found == {
+        "id": key,
+        "kind": "monitor",
+        "session_id": hosted.session,
+        "prompt_id": str(messages.stable_id(delivery.PROMPT_KIND, UUID(key))),
+        "text": delivery.text("event", [UUID(task)], ["idle"], []),
+        "line": delivery.LINE,
+        "covers": [key],
+    }
+    for outcome in ("held", "refused"):
+        assert hosted.report(key, outcome) == (200, {"state": "open"})
+    assert hosted.listed() == [found]  # the same prompt again, so the runner delivers it at most once
+    assert hosted.sweep() == 1  # and its device is told again
+    assert hosted.report(key) == (200, {"state": "delivered"})
+    assert hosted.report(key) == (200, {"state": "delivered"})  # a repeat changes nothing
+    assert hosted.listed() == []
+    assert hosted.steps() == ["ordered", "delivered"]
+    [ordered, delivered] = hosted.crew.audited(passes.AUDIT)
+    assert (ordered["events"], ordered["led"], delivered["session_id"]) == (1, 0, hosted.session)
+    assert task not in str([ordered, delivered])
+
+
+def test_only_the_device_and_the_session_of_the_orchestrator_report_it(hosted: Hosted) -> None:
+    hosted.sweep()
+    [found] = hosted.listed()
+    other = hosted.crew.checkpoints.scene.other_device
+    assert hosted.listed(other) == []
+    assert hosted.report(found["id"], device=other)[0] == 404
+    assert hosted.report(found["id"], session=uuid7())[0] == 404
+    assert hosted.report(uuid7())[0] == 404
+    assert hosted.row().pass_id == UUID(found["id"])
+
+
+@pytest.mark.parametrize("state", ["working", "agent_starting", "stopping", "failed"])
+def test_a_pass_waits_for_a_session_that_rests(hosted: Hosted, state: str) -> None:
+    hosted.sweep()
+    hosted.state(state)
+    assert hosted.listed() == []
+    hosted.rest()
+    assert len(hosted.listed()) == 1
+
+
+def test_a_pass_waits_for_a_session_that_serves_its_tools(crew: Crew) -> None:
+    hosted = Hosted(crew, connected=False)
+    assert hosted.sweep() == 0
+    assert (hosted.seen()["state"], hosted.seen()["reason"], hosted.listed()) == ("waiting", "connecting", [])
+    hosted.connect(hosted.session)
+    assert hosted.sweep() == 1
+    hosted.lose_claim()
+    assert hosted.listed() == []
+    hosted.lose_claim("claimed")
+    assert len(hosted.listed()) == 1
+
+
+def test_an_open_pass_goes_to_the_session_that_replaced_the_ended_one(hosted: Hosted) -> None:
+    hosted.sweep()
+    [found] = hosted.listed()
+    hosted.replace()
+    assert hosted.listed() == []
+    hosted.connect(hosted.session)
+    [again] = hosted.listed()
+    assert (again["id"], again["session_id"]) == (found["id"], hosted.session)
+    assert hosted.report(again["id"]) == (200, {"state": "delivered"})
+
+
+def test_a_paused_pass_is_handed_over_no_more(hosted: Hosted) -> None:
+    hosted.sweep()
+    [found] = hosted.listed()
+    hosted.steer("pause")
+    assert hosted.listed() == []
+    assert hosted.report(found["id"])[0] == 404

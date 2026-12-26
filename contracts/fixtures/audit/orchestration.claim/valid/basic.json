@@ -1,0 +1,8 @@
+{
+  "step": "handover",
+  "holder": "orchestrator",
+  "holder_agent": "01930028-0000-7000-8000-000000000001",
+  "to": "hosted",
+  "to_agent": null,
+  "until": "2026-12-26T12:45:00.000Z"
+}

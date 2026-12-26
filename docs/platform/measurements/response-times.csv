@@ -471,7 +471,7 @@ PUT /v1/device/model-credentials/{owner}/{kind},3.0,2026-12-26T09:30:36.091Z,
 
 GET /v1/device/moved-target-rule,1.0,2026-12-26T09:29:35.899Z,
 
-GET /v1/device/notices,8.4,2026-12-26T11:12:09.921Z,
+GET /v1/device/notices,10.3,2026-12-26T19:52:44.662Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
@@ -701,6 +701,18 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
+GET /v1/me/orchestration,5.4,2026-12-26T14:05:19.780Z,
+
+POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
+
+POST /v1/me/orchestration/leads,3.3,2026-12-26T14:05:49.021Z,
+
+GET /v1/me/orchestration/passes,8.5,2026-12-26T20:22:23.077Z,
+
+POST /v1/me/orchestration/passes,10.8,2026-12-26T20:24:01.767Z,
+
+POST /v1/me/orchestration/watched,3.0,2026-12-26T14:06:05.623Z,
+
 GET /v1/me/orchestrator,3.6,2026-12-26T10:59:09.068Z,
 
 GET /v1/me/personal-rules,1.9,2026-12-26T09:25:36.092Z,
@@ -739,7 +751,7 @@ GET /v1/me/tasks/counts,12.2,2026-12-26T11:00:03.492Z,
 
 GET /v1/me/telegram,2.3,2026-12-26T09:30:20.393Z,
 
-POST /v1/me/telegram/test,21.0,2026-12-26T11:00:33.055Z,
+POST /v1/me/telegram/test,20.6,2026-12-26T19:53:41.713Z,
 
 GET /v1/me/vault-confirmations,1.9,2026-12-26T11:00:33.617Z,
 
