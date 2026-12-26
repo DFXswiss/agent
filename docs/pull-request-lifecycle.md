@@ -382,6 +382,9 @@ While it is off, the rules above hold as written.
   Review 2 stays mandatory for the same head, and its findings are repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
+- **A label or an earlier pull request holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.
+  A label `waits-for:<login>` holds until it is gone.
+  A line `Merge order` that names an earlier pull request (`#N first` or `after #N`) holds until that pull request is no longer open; one closed without a merge holds nothing.
 - **No merge ends in silence.**
   A refused or failed merge is told to the pull request's task with its reason, and the hub tries again on the next change that can fulfil the condition.
 
