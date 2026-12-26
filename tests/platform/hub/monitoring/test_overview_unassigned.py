@@ -196,6 +196,8 @@ def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
         ({"part": "unassigned", "before": "x"}, "/before"),
         ({"part": "unassigned", "before": paging.encode_cursor(paging.EPOCH, "wvm-0a1b2c3d")}, "/before"),
         ({"part": "unassigned", "limit": "201"}, None),
+        # more digits than Python converts
+        pytest.param({"part": "unassigned", "limit": "1" * 4301}, "/limit", id="limit-of-4301-digits"),
     ],
 )
 def test_a_malformed_page_is_refused(watch: Watch, params: dict[str, str], pointer: str | None) -> None:

@@ -3868,7 +3868,7 @@ Follow-up requests
     the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
   - One page of the unassigned entries: `?org=&part=unassigned&before=&limit=` → `{devices:[],vms,sessions,workvms,truncated,total,next_before}`.
     Its entries are the VMs of an unlisted device, newest first, then the sessions without a listed VM, the most recently active first; `limit` (default 50, max 200) counts them.
-    `total` is the number of all of them, the same as `summary.unassigned`, on every page.
+    `total` is the number of all of them, the same as `summary.unassigned`; it does not depend on the cursor, but may change between two requests.
     `sessions` also holds the visible sessions on the page's VMs (`vm_id` names the VM), the most recently active first and at most 200, `truncated` when that cut them; `workvms` holds the work VMs of the page's sessions.
     The order follows live values, so between two pages an entry that moves up (a session that becomes active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both: a client keeps one row per ID and reads the first page again for the present order.
     `summary`, `sessions_total` and `devices_truncated` are left out; `before` or `limit` without `part`, and another `part`, are `400 request_invalid`.

@@ -46,6 +46,14 @@ def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | 
         return capacity.capacity(connection, org_id, user, window)
 
 
+def _limit(text: str | None) -> str | None:
+    """The `limit` of a page with its length bounded first: a text longer than the largest limit is `400
+    request_invalid` before `agent_hub.events.routes.parse_count` converts it, which fails on thousands of digits."""
+    if text is not None and len(text) > len(str(paging.LIST_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})
+    return text
+
+
 def _runner_usage(
     context: HubContext, user: UUID, org: str | None, range_id: str | None, before: str | None, limit: str | None
 ) -> dict[str, Any]:
@@ -91,7 +99,8 @@ async def get_overview(
     if org is None:
         raise HubError("request_invalid", detail={"pointers": ["/org"]})
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_overview, context, user, path_id(org), read.parse_part(part, before, limit))
+    page = read.parse_part(part, before, _limit(limit))
+    return await asyncio.to_thread(_overview, context, user, path_id(org), page)
 
 
 @router.get(
@@ -202,4 +211,4 @@ async def get_runner_usage(
     limit: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_runner_usage, context, user, org, range_id, before, limit)
+    return await asyncio.to_thread(_runner_usage, context, user, org, range_id, before, _limit(limit))

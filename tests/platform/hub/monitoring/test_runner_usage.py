@@ -490,7 +490,9 @@ def test_a_malformed_cursor_of_the_people_is_refused(watch: Watch, before: str) 
     assert response.json()["detail"]["pointers"] == ["/before"]
 
 
-@pytest.mark.parametrize("limit", ["", "0", "01", "201", "x"])
+@pytest.mark.parametrize(
+    "limit", ["", "0", "01", "201", "x", pytest.param("1" * 4301, id="more digits than Python converts")]
+)
 def test_a_malformed_limit_of_the_people_is_refused(watch: Watch, limit: str) -> None:
     params = {"org": watch.mine.id, "range": "1h", "limit": limit}
     response = watch.admin.browser.get("/v1/monitoring/runner-usage", params=params)
