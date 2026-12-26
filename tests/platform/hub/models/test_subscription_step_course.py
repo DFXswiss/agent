@@ -1,12 +1,13 @@
-"""U-HUB-subscriptions (the course read from the steps, slice 3 of 3 of the step tables; ADR-091 section 3c,
-ADR-1191): `GET /v1/me/subscriptions/summary` with a span on a step length the tables keep reads its course from
-`hub.subscription_step` and `hub.operator_step` and a probe per subscription (`agent_hub.subscriptions.stepcourse`).
-Every test compares that course with the one function computed from every stored sample - `summary.Series.before`
-and `summary.FileSeries.before` over every sample that counts for the row, through develop's
-`summary.course_charts` (`_reference`): samples stored in a random order through the write path, every kind of row
-(own records, one with a former owner, the second program's own login is not on in this scene; records of other
+"""U-HUB-subscriptions (the course read from prepared rows only; ADR-2721, ADR-091 section 3c, ADR-1191): `GET
+/v1/me/subscriptions/summary` with a span reads its course from the step tables (`hub.subscription_step`,
+`hub.operator_step`) and the figures of the newest samples (`hub.subscription_newest`, `hub.operator_newest`,
+`agent_hub.subscriptions.stepcourse`), never from a sample. Every test compares that course with the one function
+computed from every stored sample that counts for the row - `summary.Series.before` and `summary.FileSeries.before`
+(`course_reference.course_charts`, `_reference`): samples stored in a random order through the write path, every kind of
+row (own records, one with a former owner, the second program's own login is not on in this scene; records of other
 owners, one with two owners; token files of two devices, read and never read; a record named like a token file), the
-ranges of the web and the tool, a span the end cuts, and samples that keep arriving after the clock moved."""
+ranges of the web and the tool, a span the end cuts, spans no step table holds as asked, and samples that keep arriving
+after the clock moved."""
 
 from __future__ import annotations
 
@@ -17,12 +18,14 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import history, stepcourse, steps, summary
+from tests.platform.hub.models.course_reference import Course, course_charts
 from tests.platform.hub.models.steps_support import filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
@@ -56,15 +59,14 @@ def _rows(connection: Any, query: str, *params: Any) -> list[tuple[Any, ...]]:
 
 
 def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None = None) -> dict[bool, Any]:
-    """The course of `params` from every sample (module docstring): per own record the caller's samples as owner and
-    the newest sample before the span of any owner (develop's `history.own_rows`), per record of another owner every
-    sample of any owner (`history.shared_rows`), per token file every sample of the devices whose current snapshot
-    lists it (`summary.FileSeries` over all of them), through `summary.course_charts`; with `count` the course of the
+    """The course from every sample (module docstring) over the span the prepared rows hold for `params`
+    (`stepcourse.held`): per own record the caller's samples as owner, per record of another owner every sample of any
+    owner, per token file every sample of the devices whose current snapshot lists it; with `count` the course of the
     first `count` rows that verify only (the pages of the course so far, `test_subscription_course_pages.py`)."""
     now = keys.hub.clock()
     query = summary.checked(params, now)
-    span = query.span
-    assert span is not None
+    assert query.span is not None
+    span = stepcourse.held(query.span, now)
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
         rows = summary.read(connection, UUID(user), summary.Query(query.names, None), platform, now).rows
@@ -74,11 +76,9 @@ def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None 
         payload = "SELECT at, reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s"
         for row in countable:
             if row.source == "record":
-                found = _rows(connection, payload + " AND owner_id = %s AND at < %s", row.key, user, span.until)
-                before = _rows(connection, payload + " AND at < %s ORDER BY at DESC LIMIT 1", row.key, span.since)
-                every = sorted({sample[0]: sample for sample in [*before, *found]}.values(), key=lambda item: item[0])
+                every = _rows(connection, payload + " AND owner_id = %s ORDER BY at", row.key, user)
             elif row.source == "shared":
-                every = _rows(connection, payload + " AND at < %s ORDER BY at", row.key, span.until)
+                every = _rows(connection, payload + " ORDER BY at", row.key)
             else:
                 continue
             records[row.key] = [summary.record_sample(summary.ms_of(item[0]), *item[1:]) for item in every]
@@ -90,23 +90,21 @@ def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None 
             for device, label in pairs:
                 for at, entry in _rows(
                     connection,
-                    "SELECT at, entry FROM hub.operator_sample WHERE device_id = %s AND label = %s AND at < %s",
+                    "SELECT at, entry FROM hub.operator_sample WHERE device_id = %s AND label = %s",
                     device,
                     label,
-                    span.until,
                 ):
-                    sample = summary.file_sample_of(summary.ms_of(at), history.file_sample(at, entry, span.until))
+                    sample = summary.file_sample_of(summary.ms_of(at), history.file_sample(at, entry, steps.FOREVER))
                     labelled.setdefault(str(label), []).append(sample)
             for label in sorted(labelled):
                 files.setdefault(label, []).extend(labelled[label])
         files = {label: sorted(samples, key=lambda sample: sample.at) for label, samples in files.items()}
     at = summary.ms_of(now)
-    course = summary.Course(records, files)
-    return summary.course_charts(course, countable, summary.lines_of(rows, at), span, at)
+    return course_charts(Course(records, files), countable, summary.lines_of(rows, at), span, at)
 
 
 def _from_steps(keys: Keys, user: str, params: dict[str, str]) -> dict[bool, Any]:
-    """The course of `params` as the request reads it from the steps (it must read them), page by page to the last
+    """The course of `params` as the request reads it from the prepared rows, page by page to the last
     one (SUB-COURSE-PAGED), whose course is the course of every subscription."""
     now = keys.hub.clock()
     cursor: str | None = None
@@ -116,8 +114,6 @@ def _from_steps(keys: Keys, user: str, params: dict[str, str]) -> dict[bool, Any
             platform = platform_state(connection, keys.hub.config.platform_root_key)
             inputs = summary.read(connection, UUID(user), query, platform, now)
         assert inputs.steps is not None, params
-        assert inputs.own is None
-        assert inputs.files is None
         answer = summary.compute(inputs, query, now)
         page = answer["history_page"]
         assert not page["restarted"], params
@@ -312,45 +308,99 @@ def test_the_route_answers_the_course_from_the_steps(keys: Keys) -> None:
     assert one["general"] is None
 
 
-def test_a_span_the_steps_do_not_hold_is_computed_from_the_samples(keys: Keys) -> None:
-    """Before the backfill is done, off the grid of the step, a step length the tables do not keep, and a start
-    earlier than the steps keep: the course is develop's computation from the samples, with the same answer's form
-    (no 400)."""
+def test_a_span_the_tables_do_not_hold_as_asked_is_answered_on_the_one_they_hold(keys: Keys) -> None:
+    """Off the grid of the step, a step length the tables do not keep, and a start earlier than its length keeps: the
+    course comes from the prepared rows over the span they hold, which the answer names (no 400, no sample read)."""
     scene = _Scene(keys, 5)
     scene.first()
+    filled(keys.hub)
     now = keys.hub.clock()
     names = {"names": scene.query["names"]}
     aligned = {**names, **_window(now, 86_400, 300)}
-    spans = [aligned]
-    filled_spans = [
-        {**aligned, "since": format_time(parse_time(aligned["since"]) + timedelta(seconds=60))},
-        {**names, **_window(now, 86_400, 600)},
-        {**names, **_window(now, 3 * 86_400, 900)},
-        {**names, **_window(now, 30 * 3600, 300)},
+    spans = [
+        ({**aligned, "since": format_time(parse_time(aligned["since"]) + timedelta(seconds=60))}, 300),
+        ({**names, **_window(now, 86_400, 600)}, 300),
+        ({**names, **_window(now, 3 * 86_400, 900)}, 1800),
+        ({**names, **_window(now, 30 * 3600, 300)}, 1800),
+        ({**names, **_window(now, 80 * 86_400, 86_400)}, 21_600),
     ]
-    user = UUID(scene.writer.id)
-    for index, params in enumerate([*spans, *filled_spans]):
-        if index == len(spans):
-            filled(keys.hub)
-        query = summary.checked(params, now)
-        with keys.hub.pool.connection() as connection:
-            platform = platform_state(connection, keys.hub.config.platform_root_key)
-            inputs = summary.read(connection, user, query, platform, now)
-        assert inputs.steps is None, params
-        assert inputs.own is not None, params
-        answer = scene.writer.browser.get(SUMMARY, params=params)
-        assert answer.status_code == 200, answer.text
+    for params, step in spans:
+        answer = _last_page(scene.writer, params)
+        expected = _reference(keys, scene.writer.id, params)
+        assert {False: answer["general"]["history"], True: answer["fable"]["history"]} == expected, params
+        course = answer["general"]["history"]
+        assert course["step"] == step
+        assert course["since"] <= params["since"]
+        assert course["until"] >= params["until"]
+        assert answer["history_page"]["prepared"] is True
 
 
-def _sample_nodes(connection: Any, statement: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+def test_the_course_says_that_the_backfill_is_not_done(keys: Keys) -> None:
+    """A sample kept before the write path existed has no prepared row: until the backfill is done the course answers
+    without its values and says so (`history_page.prepared` false), never from the sample; then it has them."""
+    scene = _Scene(keys, 23)
+    scene.first()
+    device, moment = keys.bill.meter.low.id, keys.hub.clock() - timedelta(minutes=2)
+    values = _record_sample(scene.rng, moment, device)
+    old = new_id()
+    _record(keys.bill.meter, scene.writer, old)
+    insert = (
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+    )
+    keys.bill.meter.execute(insert, old, scene.writer.id, bucket_start(moment), moment, *(Jsonb(v) for v in values))
+    params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
+    before = _last_page(scene.writer, params)
+    assert before["history_page"]["prepared"] is False
+    filled(keys.hub)
+    after = _last_page(scene.writer, params)
+    assert after["history_page"]["prepared"] is True
+    assert after["general"]["history"] == _reference(keys, scene.writer.id, params)[False]
+
+
+def test_a_former_owners_samples_count_only_where_the_rule_says(keys: Keys) -> None:
+    """An own record counts the caller's samples alone: a step before the first of them is null, whatever its former
+    owner measured; a subscription of another owner counts the newest sample of any owner, so its change of owner
+    leaves no gap: from the former owner's newest sample on that one counts until the new owner's first."""
+    meter = keys.bill.meter
+    writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
+    scene = _Scene(keys, 31)
+    filled(keys.hub)
+    now = keys.hub.clock()
+    first, second = now - timedelta(minutes=50), now - timedelta(minutes=22)
+    own, shared = scene.former, scene.moved
+    for record, former, owner in ((own, reader, writer), (shared, admin, reader)):
+        scene.owner(record, former.id)
+        scene.record(record, former.id, [first])
+        scene.owner(record, owner.id)
+        scene.record(record, owner.id, [second])
+    params = _window(now, 3600, 300, lead=False)
+    span = summary.checked(params, now).span
+    assert span is not None
+    grid = stepcourse.grid(span, now)
+    with keys.hub.pool.connection() as connection:
+        ids, owners = [UUID(own), UUID(shared)], [UUID(writer.id), None]
+        parts = stepcourse.record_parts(connection, span, grid, ids, owners)
+
+    def index(moment: datetime) -> int:
+        return (summary.ms_of(moment) - grid.since) // grid.size
+
+    cells = {key: stepcourse.part_cells(part, grid).at for key, part in zip((own, shared), parts, strict=True)}
+    live = range(grid.live)
+    assert [step for step in live if cells[own][step] is not None] == [step for step in live if step >= index(second)]
+    assert cells[shared][: grid.live] == [
+        None if step < index(first) else summary.ms_of(first if step < index(second) else second) for step in live
+    ]
+    assert _from_steps(keys, writer.id, params) == _reference(keys, writer.id, params)
+
+
+def _nodes(connection: Any, statement: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every node of the executed plan of `statement`."""
     [(plan,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", params).fetchall()
     nodes: list[dict[str, Any]] = []
 
-    tables = ("subscription_sample", "operator_sample", "subscription_step", "operator_step")
-
     def walk(node: dict[str, Any]) -> None:
-        if node.get("Relation Name") in tables:
-            nodes.append(node)
+        nodes.append(node)
         for child in node.get("Plans", []):
             walk(child)
 
@@ -358,46 +408,37 @@ def _sample_nodes(connection: Any, statement: str, params: dict[str, Any]) -> li
     return nodes
 
 
-def test_the_reads_are_index_ranges_of_the_steps_and_probes_of_two_rows(
-    keys: Keys, owner: psycopg.Connection[Any]
-) -> None:
+def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psycopg.Connection[Any]) -> None:
     """ADR-1191 (100 ms per statement): the rows of the steps come from an index-only range of the covering primary key
-    per subscription; every probe of the samples reads at most two index rows per subscription."""
+    per subscription, the newest samples' figures by the primary key, at most one row per owner (two per file); no
+    statement of the course names a table of samples."""
     scene = _Scene(keys, 17)
     scene.first()
     filled(keys.hub)
     now = keys.hub.clock()
-    for table in ("subscription_step", "operator_step", "subscription_sample", "operator_sample"):
+    for table in ("subscription_step", "operator_step", "subscription_newest", "operator_newest"):
         owner.execute(f"VACUUM ANALYZE hub.{table}")
     span = summary.checked(_window(now, 86_400, 300), now).span
     assert span is not None
-    found = stepcourse.grid(span, now)
-    params = stepcourse._params(span, found)
+    params = stepcourse._params(span)
     ids = [UUID(record) for record in (*scene.own, scene.former, scene.shared, scene.moved)]
     owners: list[UUID | None] = [UUID(scene.writer.id)] * 3 + [None, None]
     pairs = [(scene.keys.issuer.id, "Seat-A"), (scene.keys.issuer.id, "seat-b"), (scene.device.id, "seat-b")]
     files = {"devices": [UUID(str(pair[0])) for pair in pairs], "labels": [pair[1] for pair in pairs]}
+    records = {**params, "ids": ids, "owners": owners, "times": [False] * len(ids)}
     with keys.hub.pool.connection() as connection:
-        for statement, values, index in (
-            (
-                stepcourse.RECORD_ROWS,
-                {**params, "ids": ids, "owners": owners, "times": [False] * len(ids)},
-                "subscription_step_pkey",
-            ),
-            (stepcourse.FILE_ROWS, {**params, **files}, "operator_step_pkey"),
+        # the newest tables of a test are one page, which a whole scan and a hash join read as fast
+        for plan in ("seqscan", "hashjoin", "mergejoin", "material"):
+            connection.execute(f"SET LOCAL enable_{plan} = off")
+        for statement, values, kinds, index in (
+            (stepcourse.RECORD_ROWS, records, {"Index Only Scan"}, "subscription_step_pkey"),
+            (stepcourse.FILE_ROWS, {**params, **files}, {"Index Only Scan"}, "operator_step_pkey"),
+            (stepcourse.RECORD_NEWEST, records, {"Index Scan"}, "subscription_newest_pkey"),
+            (stepcourse.FILE_NEWEST, files, {"Index Scan"}, "operator_newest_pkey"),
         ):
-            nodes = _sample_nodes(connection, statement, values)
-            assert [(node["Node Type"], node["Index Name"]) for node in nodes] == [("Index Only Scan", index)], nodes
-        probes = (
-            (stepcourse.PROBE_OWN, {**params, "ids": ids[:3], "owner": UUID(scene.writer.id)}),
-            (stepcourse.PROBE_ANY, {**params, "ids": ids[3:]}),
-            (stepcourse.BEFORE_SPAN, {**params, "ids": ids[:3], "at": span.since, "bucket": bucket_start(span.since)}),
-            (stepcourse.PROBE_FILE, {**params, **files}),
-        )
-        for statement, values in probes:
-            nodes = _sample_nodes(connection, statement, values)
-            assert nodes, statement
-            for node in nodes:
-                assert node["Node Type"] in ("Index Scan", "Index Only Scan"), node
-                assert node["Actual Rows"] <= 2, node
-                assert node.get("Rows Removed by Filter", 0) <= node["Actual Loops"], node
+            assert "_sample" not in statement
+            nodes = [node for node in _nodes(connection, statement, values) if "Relation Name" in node]
+            assert [node["Index Name"] for node in nodes] == [index], nodes
+            assert {node["Node Type"] for node in nodes} <= kinds, nodes
+            if index.endswith("newest_pkey"):
+                assert nodes[0]["Actual Rows"] <= 2, nodes
