@@ -1,7 +1,8 @@
 // The unique name of the organization (06-web.md section 7.2, ADR-2813), beside "Rename organization": an admin sets,
 // changes or removes the name its addresses carry (`/o/<name>/…`). The hub alone judges a name; the dialog shows the
 // address it leads to, the former names that keep leading here and, behind the (i), what the name is and is not. The
-// profile is read again after a change, so the address and every link follow at once (`ui/history.ts`).
+// profile is read again after a change, so the address and every link follow at once (`ui/history.ts`). The dialog
+// belongs to the one organization it was opened for; the page ends it with that organization (`WorkgroupsScreen`).
 import { useId, useState } from 'react';
 import { setUniqueName } from '../../../core/org/set-unique-name';
 import { orgNames } from '../../../core/org/unique-name';

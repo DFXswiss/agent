@@ -66,7 +66,7 @@ import { Page, PageHead } from '../../calm/Page';
 export type Open =
   | { readonly kind: 'create' }
   | { readonly kind: 'org-rename' }
-  | { readonly kind: 'unique-name' }
+  | { readonly kind: 'unique-name'; readonly org: string }
   | { readonly kind: 'placement'; readonly row: WorkgroupRow }
   | { readonly kind: 'rename'; readonly row: WorkgroupRow }
   | { readonly kind: 'archive'; readonly row: WorkgroupRow }
@@ -770,6 +770,11 @@ export function WorkgroupsScreen() {
     () => (state === null || userId === null ? [] : workgroupRows(state, userId, directory, retired)),
     [state, userId, directory, retired],
   );
+  const admin = state !== null && userId !== null && canManage(state, userId);
+  // a unique name belongs to its organization for ever: its dialog, with what was typed and the confirmation of the
+  // removal, ends when the address moves to another organization (Back, a push message) or the user is no admin any
+  // more, so it never saves for an organization it was not opened for (state derived during render)
+  if (open?.kind === 'unique-name' && (open.org !== org || !admin)) setOpen(null);
   if (state === null) {
     return (
       <p className="p-4" data-testid="workgroups.loading">
@@ -784,8 +789,8 @@ export function WorkgroupsScreen() {
       </p>
     );
   }
-  const admin = canManage(state, userId);
-  const close = () => setOpen(null);
+  // a dialog closes itself alone: a change still saving when the page moved on never closes the one opened since
+  const close = () => setOpen((now) => (now === open ? null : now));
   // the prototype's head: "Create workgroup" and "Rename organization" as outlined buttons, "Unique name" beside them
   const tools = admin ? (
     <>
@@ -810,7 +815,7 @@ export function WorkgroupsScreen() {
         type="button"
         className={BUTTON}
         aria-haspopup="dialog"
-        onClick={() => setOpen({ kind: 'unique-name' })}
+        onClick={() => setOpen({ kind: 'unique-name', org })}
         data-testid="workgroups.unique-name.open"
       >
         {t('workgroups.unique-name.open')}
@@ -873,7 +878,7 @@ export function WorkgroupsScreen() {
         </ActionDialog>
       )}
       {open?.kind === 'org-rename' && <OrgRenameDialog org={org} current={directory.orgName ?? ''} onClose={close} />}
-      {open?.kind === 'unique-name' && <UniqueNameDialog org={org} onClose={close} />}
+      {open?.kind === 'unique-name' && <UniqueNameDialog org={open.org} onClose={close} />}
       {open?.kind === 'rename' && (
         <RenameDialog org={org} row={open.row} current={open.row.name ?? ''} onClose={close} />
       )}

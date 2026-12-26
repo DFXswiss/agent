@@ -105,6 +105,45 @@ describe('live wiring of the app session', () => {
     expect(namingKey(store.getState().me.profile)).toBe(`${org}=dfx`);
   });
 
+  it.each([
+    ['keeps the newer name when the answers of two frames arrive in reversed order', true, 'new'],
+    ['takes the earlier answer when the later read fails', false, 'old'],
+  ])('%s', async (_, answered, shown) => {
+    const { app, hub, store, wirings, org } = await setup();
+    app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
+    const user = hub.users.get(app.userId!)!;
+    const answers: { name: (name: string) => void; fail: () => void }[] = [];
+    hub.override.set('GET /v1/me', () => {
+      return new Promise((resolve, reject) => {
+        answers.push({
+          name: (name) => {
+            hub.orgNames.set(org, { unique_name: name, former_names: [] });
+            resolve(hub.me(user));
+          },
+          fail: () => reject(new HubFailure(503, 'unavailable')),
+        });
+      });
+    });
+    const reads = vi.spyOn(app, 'loadMe');
+    const read = (index: number) => reads.mock.results[index]!.value as Promise<unknown>;
+    wirings[0]!.onFrame!('org', { org_id: org });
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    wirings[0]!.onFrame!('org', { org_id: org });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    if (answered) {
+      answers[1]!.name('new');
+      await read(1);
+      expect(namingKey(store.getState().me.profile)).toBe(`${org}=new`);
+    } else {
+      answers[1]!.fail();
+      await expect(read(1)).rejects.toMatchObject({ code: 'unavailable' });
+    }
+    answers[0]!.name('old');
+    await read(0);
+    expect(namingKey(store.getState().me.profile)).toBe(`${org}=${shown}`);
+  });
+
   it('reads pulled events with the reader and stores nothing', async () => {
     const { app, hub, store, org } = await setup();
     const event = hub.orgs.get(org)!.events[0];

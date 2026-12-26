@@ -34,6 +34,7 @@ Status: Accepted (2026-12-26), on the owner's order of that day.
 8. `GET /v1/me` is the only answer that resolves a name: every entry of `orgs` carries `unique_name` and `former_names`.
    There is no endpoint that resolves a name: it would tell everyone who asks which organizations use the platform under which name, and it would cost one more request before the first page.
    A name that is not in the caller's own list is an unknown organization, whether somebody has it or nobody; only an admin who tries to take a name learns that it is taken.
+   For a name its loaded list does not hold, the web client reads `GET /v1/me` once more per navigation before it says "not found".
 9. Every other route of the hub keeps the ID; `{org}` never takes a name.
    The web client translates in one place, the history of its router: inside the client an address holds the ID, in the address bar the name.
    So no page, link or stored state of the client knows of names, and an address with the ID or a former name is shown with the current one.
@@ -41,6 +42,7 @@ Status: Accepted (2026-12-26), on the owner's order of that day.
     A push message carries the name only for a recipient whose `GET /v1/me` names the organization.
     A link to anybody else carries the ID and leads to "not found", because the web client opens pages below `/o/` only for members; support people use the pages below `/support/`.
 11. After a change the hub sends the frame `org` to the browsers of the organization, which read `GET /v1/me` again.
+    A tab whose stream is of another organization does not get it and learns the new name with the read of point 8.
 12. A change of the name never waits for an append to the membership log of the organization.
     Such an append holds the row of `hub.org` `FOR UPDATE` until its commit and may wait for the global audit lock meanwhile, which can take far longer than the 100 ms of every request ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
     So the current name has a table of its own, the change neither locks nor writes the row of `hub.org`, and neither table of the names has a foreign key to it: the check of one takes `KEY SHARE` on that row and would wait as well, also when it is deferred to the commit.

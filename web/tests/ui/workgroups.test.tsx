@@ -735,6 +735,23 @@ describe('the unique name of the organization (ADR-2813)', () => {
     mount(w, at, `/o/${w.org}/workgroups`);
     expect(screen.queryByTestId('workgroups.unique-name.open')).toBeNull();
   });
+
+  it('ends for good when the admin right goes away while it is open', async () => {
+    const { w, input } = await dialog({ unique_name: 'dfx', former_names: [] });
+    fireEvent.change(input, { target: { value: 'dfx-labs' } });
+    const log = w.world.log!;
+    const me = log.state.principals.get(w.me.id)!;
+    const principals = withEntry(log.state.principals, w.me.id, { ...me, role: 'member' });
+    const demoted = new VerifiedLog(log.entries, [...log.states.slice(0, -1), log.state.with({ principals })]);
+    act(() => setLog(w.store, w.org, demoted));
+    expect(screen.queryByTestId('workgroups.unique-name')).toBeNull();
+    expect(screen.queryByTestId('workgroups.unique-name.open')).toBeNull();
+    // an admin again: the button is back, the dialog is not
+    act(() => setLog(w.store, w.org, log));
+    expect(screen.getByTestId('workgroups.unique-name.open')).toBeInTheDocument();
+    expect(screen.queryByTestId('workgroups.unique-name')).toBeNull();
+    expect(w.client.of(put(w.org))).toHaveLength(0);
+  });
 });
 
 async function switcherWorld() {

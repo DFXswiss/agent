@@ -459,14 +459,19 @@ An organization may have a unique name; its addresses then read `/o/<name>/…` 
   Its `location` and `listen` turn a current or former name into the ID, its `push`, `replace` and `createHref` turn the ID into the current name.
   Only the segment after `/o/` is translated; `/support/:org/…` and every other address stay as they are.
 - The names come with `GET /v1/me` alone (`orgs[].unique_name`, `orgs[].former_names`).
-  There is no request that resolves a name, and no page view asks for more than before.
+  There is no request that resolves a name, and the page view of a known name or of an ID of the user's own organizations asks for no more than before.
 - When the names become known or change, the address is replaced in place: the same history entry with its state, query and fragment, no navigation and no request.
   The links of the page follow at once (`ui/shell/NamedLinks.tsx`).
 - A name that reaches the router untranslated (opened before the sign-in, `next=` of the sign-in, a push message) becomes the ID in the shell, before any screen mounts and before the organization becomes the active one.
 - Links with the ID and with a former name keep working for ever; without a name every address shows the ID as before.
 - An organization the user does not belong to is the not-found page in place of the screen, the same for an unknown name, a foreign name and a foreign ID.
-  A name is never asked for; for an ID the client reads `GET /v1/me` once, because the organization may have been joined in another browser.
-- The stream frame `org` makes every open browser of the members read `GET /v1/me` again.
+  For a foreign ID the client reads `GET /v1/me` once, because the organization may have been joined in another browser.
+- The stream frame `org` makes the browsers whose stream is of that organization read `GET /v1/me` again.
+  A tab that shows another organization hears nothing of it, so a push message can lead to a name its profile does not know yet.
+- For a name no organization of the profile has, the shell therefore reads `GET /v1/me` once more before it says "not found", and opens the page when the name is known then.
+  That is one read per navigation to such a name; the screen area shows its loading state meanwhile, and a read that fails ends in "not found".
+  The page the app starts with and the one the sign-in leads to come right after the first read of the profile and ask for nothing more.
+- Reads of `GET /v1/me` may overlap: an answer that arrives after the one of a later read is dropped (`AppSession.loadMe`), so an older name never replaces a newer one.
 
 ### 2.4a Landing page
 
@@ -3986,6 +3991,7 @@ The dialog shows the name, the address it gives and the former names, which keep
 Its (i) says that the platform can read the unique name, unlike the display name, which stays encrypted, and names the form.
 The hub alone judges the form (`400 params_invalid`); a name of another organization (`name_taken`) and one name too many (`names_limit`) have a sentence of their own.
 Removing the name asks for a confirmation of its own.
+The dialog belongs to the organization it was opened for: it closes when the address moves to another one (the browser's Back) or the admin right goes away, and never saves for another one.
 After a change the client reads `GET /v1/me` again, so the address changes at once.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
