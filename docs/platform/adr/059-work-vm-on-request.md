@@ -202,6 +202,8 @@ resources, not by a fixed number (points 7-9):
    Amended 2026-12-03 (DFXswiss/agent#523): the number follows what the admission admits - the RAM above the reserve
    times the overcommit (ADR-364), at most 250 - and an idle VM gives its account back when every account is held; with
    the former rule a 512 GiB device had 61 accounts for 123 admissible VMs, and work VM starts waited for minutes.
+   Amended 2026-12-26 (DFXswiss/agent#3013, [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): the number is counted in work VMs of one core, the size every work VM has since [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md), no longer in VMs of four.
+   A device of 32 GiB has 25 accounts instead of 6; the bound of 250 stays, because the pinned SSH ports and the packet filter end there.
    The
    CPU bound holds a work VM waiting in the queue back only while another start boots (the starts go one after the
    other at the host's pace, 05-runner.md §3.7).

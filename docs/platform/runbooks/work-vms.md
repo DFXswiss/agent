@@ -134,6 +134,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    starts and ignores it), and `--quota-gib` of an older call is accepted and ignored (`step=quota action=ignored`).
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
+   So does a device installed before DFXswiss/agent#3013, whose accounts were counted in VMs of four cores (32 GiB: 6 instead of 25).
+   Until then it works with the accounts it has, an update it starts itself adds none, and `workvm status` and `workvm firewall check` name the missing ones.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
    The warm pool
    fills within a minute (`runner.workvm pool_ready … start_ms=`).
