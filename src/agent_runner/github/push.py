@@ -456,8 +456,9 @@ async def _commit(github: GitHubClient, repo: str, sha: str) -> dict[str, Any]:
 
 
 async def verified(github: GitHubClient, repo: str, sha: str) -> dict[str, Any]:
-    """GitHub's `{verified, reason}` of one commit (`github.rebase`, FIX-03)."""
-    return verification(await _commit(github, repo, sha))
+    """GitHub's `{verified, reason}` of one commit (`github.rebase`, FIX-03): from its answer to the commit's creation
+    when this client made it (`_created`)."""
+    return verification(await _created(github, repo, sha) or await _commit(github, repo, sha))
 
 
 async def list_commits(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:

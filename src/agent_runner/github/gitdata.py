@@ -7,6 +7,7 @@ requests against the REST quota, and what one of them brings answers everything 
   and times, in memory by repository (`quota.ResponseCache.graph`). A question the known commits do not answer fetches
   the last `DEPTHS` commits of its heads, then more, then all; it is never answered from a graph that is cut where the
   missing part could change the answer (`_common`).
+- **Commits** (`line`): their authors and messages, for the commits a rebase writes again.
 - **Listings** (`listings`, `kept`): the trees of commits (`gitwire.NO_BLOBS`, one commit deep), kept in the form of
   GitHub's recursive listing without the sizes and addresses, which the Git protocol does not name, and under an address
   of their own (`TREES_QUERY`), so a reader that needs a size never gets one of these.
@@ -24,6 +25,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
@@ -183,15 +185,18 @@ def learned(github: GitHubClient, repo: str, commits: Graph) -> None:
     github.cache.trim_graph(repo)
 
 
-async def _asked[T](github: GitHubClient, repo: str, heads: Sequence[str], question: Callable[[Graph], T]) -> T:
-    """The answer of `question` from the commit graph of `heads`, fetched as far as it needs it (module docstring);
-    `Unavailable` when GitHub does not give it."""
+async def _asked[T](
+    github: GitHubClient, repo: str, heads: Mapping[str, Sequence[str]], question: Callable[[Graph], T]
+) -> T:
+    """The answer of `question` from the commit graph of `repo`, fetched as far as it needs it (module docstring):
+    `heads` names the commits whose histories tell it, by the repository that serves them - `repo`, or one of its fork
+    network. `Unavailable` when GitHub does not give it."""
     known = github.cache.graph(repo)
     for depth in DEPTHS:
         try:
             return await bulkio.run(question, known)
         except _Open:
-            if not await _learn(github, repo, known, heads, depth):
+            if not all([await _learn(github, source, known, wants, depth) for source, wants in heads.items()]):
                 break
     try:
         return await bulkio.run(question, known)
@@ -229,10 +234,11 @@ def _common(known: Mapping[str, quota.Commit], one: str, other: str) -> str | No
     return max(best, key=lambda sha: (known[sha].time, sha), default=None)
 
 
-async def merge_base(github: GitHubClient, repo: str, one: str, other: str) -> str | None:
+async def merge_base(github: GitHubClient, repo: str, one: str, other: str, *, source: str | None = None) -> str | None:
     """The merge base of two commits of `repo` (`_common`), None when they have no common history; `Unavailable` when
-    the Git protocol does not tell."""
-    return await _asked(github, repo, [one, other], lambda known: _common(known, one, other))
+    the Git protocol does not tell. `source`: the repository of the fork network that serves `one`."""
+    heads = {repo: [one, other]} if source is None or source == repo else {source: [one], repo: [other]}
+    return await _asked(github, repo, heads, lambda known: _common(known, one, other))
 
 
 async def contains(github: GitHubClient, repo: str, head: str, commit: str) -> bool:
@@ -246,7 +252,52 @@ async def contains(github: GitHubClient, repo: str, head: str, commit: str) -> b
             raise _Open
         return False
 
-    return await _asked(github, repo, [head], question)
+    return await _asked(github, repo, {repo: [head]}, question)
+
+
+@dataclass(frozen=True)
+class Told:
+    """What a commit object says besides the graph: its author with the time, and its message without the line ends at
+    its end, as GitHub's REST API gives it."""
+
+    commit: quota.Commit
+    author: tuple[str, str, int]
+    message: str
+
+
+_AUTHOR_RE = re.compile(r"^author (?P<name>[^<\n]*) <(?P<email>[^>\n]*)> (?P<time>-?\d+) [+-]\d{4}$", re.MULTILINE)
+
+
+def told_of(content: bytes) -> Told | None:
+    """A commit object as `Told`; None for one of another form or in another text encoding than UTF-8."""
+    head, _, message = content.partition(b"\n\n")
+    commit = commit_of(content)
+    try:
+        author = _AUTHOR_RE.search(head.decode("utf-8"))
+        text = message.decode("utf-8")
+    except ValueError:
+        return None
+    if commit is None or author is None or b"\nencoding " in head:
+        return None
+    return Told(commit, (author["name"], author["email"], int(author["time"])), text.rstrip("\n"))
+
+
+async def line(github: GitHubClient, repo: str, head: str, number: int) -> dict[str, Told]:
+    """The last `number` commits of the history of `head` by their SHA; `Unavailable` when the Git protocol does not
+    give them."""
+    raw = await objects.received(github, repo, [head], filtered=gitwire.COMMITS_ONLY, depth=number)
+    if raw is None:
+        raise Unavailable
+    try:
+        return await bulkio.run(_told, raw, gitobj.object_format(head))
+    except gitwire.WireInvalid:
+        raise Unavailable from None
+
+
+def _told(pack: bytes, fmt: str) -> dict[str, Told]:
+    entries = gitwire.entries(memoryview(pack), fmt, limit=objects.CONTENT_LIMIT)
+    found = {sha: told_of(content) for sha, kind, content in entries if kind == "commit"}
+    return {sha: told for sha, told in found.items() if told is not None}
 
 
 # -- listings --------------------------------------------------------------------------------------------------------
@@ -340,13 +391,14 @@ def laid_out(pack: memoryview, commit: str, *, limit: int) -> tuple[quota.Commit
         raise gitwire.WireInvalid("the trees of the commit are not in the pack") from None
 
 
-async def listings(github: GitHubClient, repo: str, commits: Iterable[str]) -> None:
+async def listings(github: GitHubClient, repo: str, commits: Iterable[str], *, source: str | None = None) -> None:
     """Keep the recursive listings of `commits` this client does not keep yet, all of them with one fetch of their trees
-    (module docstring). What it does not bring stays for the caller's request; nothing is raised."""
+    (module docstring; from `source`, the repository of the fork network that serves them, when it is not `repo`). What
+    it does not bring stays for the caller's request; nothing is raised."""
     missing = sorted({sha for sha in commits if not _holds(github, repo, sha)})
     if not missing or len({len(sha) for sha in missing}) != 1:
         return
-    raw = await objects.received(github, repo, missing, filtered=gitwire.NO_BLOBS, depth=1)
+    raw = await objects.received(github, source or repo, missing, filtered=gitwire.NO_BLOBS, depth=1)
     if raw is None:
         return
     try:

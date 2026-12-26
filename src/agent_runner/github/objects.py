@@ -146,14 +146,15 @@ async def received(
     return bytes(pack)
 
 
-async def fetch(github: GitHubClient, repo: str, shas: Collection[str]) -> int:
+async def fetch(github: GitHubClient, repo: str, shas: Collection[str], *, source: str | None = None) -> int:
     """Bring the blobs `shas` this client does not keep yet into its kept answers with one Git fetch (module
-    docstring); how many it brought. A fetch that fails brings none and raises nothing: the caller's REST read of a
-    blob that is still missing meets the same GitHub and names the failure."""
+    docstring), from `source` when another repository of the fork network serves them; how many it brought. A fetch that
+    fails brings none and raises nothing: the caller's REST read of a blob that is still missing meets the same GitHub
+    and names the failure."""
     missing = sorted({sha for sha in shas if not github.holds(blob_path(repo, sha), {})})[:WANTS_MAX]
     if not missing or len({len(sha) for sha in missing}) != 1:
         return 0
-    raw = await received(github, repo, missing)
+    raw = await received(github, source or repo, missing)
     if raw is None:
         return 0
     try:

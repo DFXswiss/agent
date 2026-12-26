@@ -86,9 +86,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
         assert r.journal() == [
             "GET /user",
             f"GET /repos/{REPO}",
-            f"POST /{REPO}.git/git-upload-pack",
-            f"GET /repos/{REPO}/tarball/{sha}",
-            f"GET /codeload/{REPO}/legacy.tar.gz/{sha}",
+            *[f"POST /{REPO}.git/git-upload-pack"] * 2,  # the ref, then the commit (`archives.plain`)
         ]
         assert r.ok.hub.requests[0]["dedupe"] is not None
         assert op.checked is not None
