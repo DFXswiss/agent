@@ -35,13 +35,13 @@ hub/autofix,2026-12-25T01:25:15Z,109.350,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T16:56:13Z,349.105,4,pass,
+hub/automerge,2026-12-26T18:09:04Z,314.140,2,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-26T17:00:29Z,407.598,4,pass,
+hub/automerge: decisions of the hub,2026-12-26T18:18:00Z,290.861,2,pass,
 
-hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
+hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
 hub/backup,2026-12-26T16:39:19Z,118.541,2,pass,
 
@@ -119,13 +119,13 @@ hub/guest link and host bridge,2026-12-26T14:03:05Z,177.726,2,fail,2027-01-09T00
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
-hub/logs,2026-12-26T16:13:38Z,425.355,2,pass,
+hub/logs,2026-12-26T16:19:04Z,187.054,2,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
 hub/measuring runs,2026-12-26T14:27:25Z,31.632,2,pass,
 
-hub/merging,2026-12-26T10:26:28Z,420.046,4,pass,
+hub/merging,2026-12-26T15:41:23Z,334.472,2,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00
 
 hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-26T15:08:25Z,345.695,2,pass,
+hub/operations: register and dispatch,2026-12-26T18:05:38Z,252.426,2,fail,2027-01-05T00:00:00Z
 
 hub/organizations,2026-12-26T15:51:40Z,457.686,2,pass,
 
@@ -183,7 +183,7 @@ hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
 
 hub/pull request flow,2026-12-26T17:35:56Z,154.541,2,pass,
 
-hub/pulls,2026-12-26T16:54:25Z,337.938,4,pass,
+hub/pulls,2026-12-26T18:02:23Z,217.555,2,fail,2027-01-05T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
