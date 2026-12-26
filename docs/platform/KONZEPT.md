@@ -2288,6 +2288,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
   Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
   Für `staging` → `main` ändert sich nichts.
+  Seit 2026-12-26 (Abschnitt 12, Auftrag des Owners) gilt das nicht mehr für `DFXswiss/packages`: Es hat `staging` und ein Release-Gate wie `DFXswiss/agent`.
 - **Seit 2026-12-16 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Abschnitt 8, Entscheid des Owners, wörtlich: „das scheint mir ein fehler zu sein“ zu Suiten, die auf einen Start von Hand warten):
   In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
   Seit 2026-12-17 (Abschnitt 9) führt der Push nach `staging` die aufwendigen Suiten als aufgerufene Workflows eines Laufs von `release suites` aus, dessen Jobs in den Checks des Release-Pull-Requests stehen; der Start durch das Release-Gate bleibt der Rückfall.
@@ -3106,8 +3107,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   no new sessions while others have room.“
   Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
   Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
-  dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
-  aufnahmefähiges Gerät nichts davon hat.
+  dem VMs auf RAM warten oder dessen RAM oder Festplatte knapp ist, ist kein Kandidat, solange ein anderes
+  aufnahmefähiges Gerät nichts davon hat; die Zahl freier VM-Plätze entscheidet seit dem 2026-12-26 nichts mehr (E-84 Punkt 1, [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
   Die Reihenfolge bleibt die Auslastung allein.
 - **Geändert am 2026-12-22 (Auftraggeber):** „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“ – gesagt über eine Zahl der freien Kapazität eines Geräts (1 ganz frei, 0 an der Grenze), die auch die Festplatte zählt.
   Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).

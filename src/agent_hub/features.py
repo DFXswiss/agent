@@ -636,8 +636,8 @@ and writes nothing and the occupancy runs no statement of it; every device build
 stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
 went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
-marked `timing` and run only in the job `timing` of the heavy suite platform-runner, on a manual start or in an
-ordered run of all heavy suites, and their figures of a test VM with 1 core are no measurement at the hub."""
+marked `timing` and run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`), whose last
+results docs/platform/test-results.csv holds; figures of some of them stand in docs/platform/hub-call-inventory."""
 HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
