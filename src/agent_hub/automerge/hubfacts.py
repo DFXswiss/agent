@@ -154,6 +154,7 @@ from agent_hub.automerge import (
     declared,
     heldchecks,
     holds,
+    mirrored,
     release_hold,
     review_columns,
     selfmerge,
@@ -166,6 +167,7 @@ from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.deliveryledger import ledger
 from agent_hub.features import FINDING_CLASSES
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
@@ -277,15 +279,19 @@ _SETTLED_RE = re.compile(
 _TREE_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/trees/[0-9a-f]{40}")
 """A git tree by its own SHA: names, modes and SHAs, no content."""
 
+_ANNOTATIONS_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/check-runs/[0-9]+/annotations")
+"""The annotations of a check run, which the rules ask only of one that ended (`coordinator.checks`); an empty list is
+not kept, since the annotations may follow the end."""
+
 
 def _fixed(path: str, query: tuple[tuple[str, str], ...]) -> bool:
-    """Whether the SHAs of a read fix its answer (`SETTLED`): a commit, a comparison of two commits, a git tree, or a
-    file or directory at a commit's SHA. Before, only the first two were kept: a file at a commit was asked again by
-    every build, for free (`304`) but with a request each (4,208 of them in 24 minutes on 2026-12-26, with those of
-    branches, which `standing` keeps)."""
+    """Whether the SHAs of a read fix its answer (`SETTLED`): a commit, a comparison of two commits, a git tree, a file
+    or directory at a commit's SHA, or the annotations of a check run that ended. Before, only the first two were kept:
+    a file at a commit was asked again by every build, for free (`304`) but with a request each (4,208 of them in 24
+    minutes on 2026-12-26, with those of branches, which `standing` keeps)."""
     if _CONTENTS_RE.fullmatch(path) is not None:
         return len(query) == 1 and query[0][0] == "ref" and _SHA_IN.fullmatch(query[0][1]) is not None
-    return _SETTLED_RE.fullmatch(path) is not None or _TREE_RE.fullmatch(path) is not None
+    return any(form.fullmatch(path) is not None for form in (_SETTLED_RE, _TREE_RE, _ANNOTATIONS_RE))
 
 
 SETTLED = KeptAnswers()
@@ -395,9 +401,11 @@ def _rebased(old: Mapping[str, Any], moved: Mapping[str, Any]) -> dict[str, Any]
 TIPS: contextvars.ContextVar[standing.Tips] = contextvars.ContextVar("hubfacts_tips", default=MappingProxyType({}))
 """The proven tips of the branches of the repository whose facts this context builds (`standing.tips`); none: every
 file of a branch is read from GitHub."""
-HELD: contextvars.ContextVar[heldchecks.Head | None] = contextvars.ContextVar("hubfacts_held", default=None)
-"""The checks of the draft whose facts this context builds, as the hub's own rows hold them (`heldchecks`); None: every
-list is read from GitHub."""
+HELD: contextvars.ContextVar[heldchecks.Head | mirrored.Mirrored | None] = contextvars.ContextVar(
+    "hubfacts_held", default=None
+)
+"""The pull request whose facts this context builds as GitHub's deliveries hold it (`mirrored`), or the checks of a
+draft alone (`heldchecks`) where they do not prove the rest; None: every list is read from GitHub."""
 
 
 class AppRead:
@@ -459,7 +467,8 @@ class AppRead:
         answer = await ask()
         data = answer if kind == "list" else answer.data
         link = "" if kind == "list" else answer.link
-        self._settle(kind, path, query, _bare(path, data), link=link, now=now)
+        if data != []:
+            self._settle(kind, path, query, _bare(path, data), link=link, now=now)
         return answer
 
     def _settle(
@@ -555,18 +564,49 @@ class AppRead:
         return True
 
     def _held(self, path: str, query: tuple[tuple[str, str], ...]) -> Any:
-        """The hub's own answer of a list of the checks of the draft this context builds (`HELD`), None for any other
-        read; only while GitHub's answer of the pull request, which the build read before, says draft and names the same
-        head."""
-        head = HELD.get()
-        found = None if head is None else head.answer(path, query)
-        if head is None or found is None:
+        """The hub's own answer of a read of the pull request this context builds (`HELD`), None for any other read;
+        only while GitHub's answer of the pull request, which the build read before, names the same head and says the
+        same of its draft."""
+        held = HELD.get()
+        if held is None:
             return None
-        pull = _obj(self.known(f"/repos/{head.repo}/pulls/{head.number}"))
-        if pull.get("draft") is not True or _obj(pull.get("head")).get("sha") != head.sha:
+        pull = _obj(self.known(f"/repos/{held.repo}/pulls/{held.number}"))
+        draft = held.draft if isinstance(held, mirrored.Mirrored) else True
+        if pull.get("draft") is not draft or _obj(pull.get("head")).get("sha") != held.sha:
             return None
-        self.held += 1
+        if isinstance(held, mirrored.Mirrored):
+            found = held.answer(path, query, pull.get("merge_commit_sha"))
+        else:
+            found = held.answer(path, query)
+        self.held += found is not None
         return found
+
+    async def _pushed(self, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
+        """`ask`'s answer of the repository's activity, asked once per head: the push that set the branch to the head
+        is a fact of the past. The deliveries say whether the head was set anew since (`Mirrored.since`), so one that
+        left the branch and came back is asked again; without them, and until GitHub names the push, every build
+        asks. Only the entries of the head are kept."""
+        cache, held = self.settled_cache, HELD.get()
+        if cache is None or not isinstance(held, mirrored.Mirrored) or not held.since or not path.endswith("/activity"):
+            return await ask()
+        key = (f"pushed:{path}:{held.sha}:{held.since}", query)
+        with _SETTLED_LOCK:
+            kept = cache.get(key)
+            cache.move_to_end(key)
+        if kept is not None:
+            self.settled += 1
+            return RestAnswer(copy.deepcopy(kept[1]), "", cached=True)
+        answer = await ask()
+        found = [
+            {"after": held.sha, "timestamp": item.get("timestamp")}
+            for item in (answer.data if isinstance(answer.data, list) else [])
+            if _obj(item).get("after") == held.sha
+        ]
+        if found:
+            size = len(json.dumps(found))
+            with _SETTLED_LOCK:
+                cache.keep(key, (self.clock().isoformat(), found, ""), size, SETTLED_MAX, SETTLED_MAX_BYTES)
+        return answer
 
     def _pair(self, path: str, max_pages: int) -> tuple[str, dict[str, Any]] | None:
         """The comparison of the base's and the head's SHA of the pull request whose file list `path` names, with the
@@ -674,7 +714,7 @@ class AppRead:
 
         return await self._kept(
             ("one", path, query),
-            lambda: self._stands("one", path, query, filed),
+            lambda: self._pushed(path, query, lambda: self._stands("one", path, query, filed)),
         )
 
     async def _ask(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
@@ -731,7 +771,15 @@ class AppRead:
         return None if kept is None or isinstance(kept[1], GitHubAppError) else copy.deepcopy(kept[1].data)
 
     async def fresh(self, path: str, params: Params | None = None) -> Any:
-        """One answer asked of GitHub whatever was read before (the build's check for a moved head)."""
+        """One answer asked of GitHub whatever was read before (the build's check for a moved head). Whether the head of
+        the pull request this context builds moved, the deliveries say (`Mirrored.still`): then the build's own answer
+        stands without a request."""
+        held = HELD.get()
+        if isinstance(held, mirrored.Mirrored) and path == f"/repos/{held.repo}/pulls/{held.number}":
+            known = self.known(path)
+            if known is not None and held.still():
+                self.held += 1
+                return known
         return (await self._ask(path, params, keep=BLOBS not in path)).data
 
     async def items(
@@ -2144,6 +2192,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 state.flying += 1
                 state.most = max(state.most, state.flying)
                 try:
+                    job = await _mirror(context, job)
                     await _build_one(context, read, org_of, state, job, records=review_columns.records())
                 finally:
                     state.flying -= 1
@@ -2183,8 +2232,9 @@ class _Job:
     fell_back: bool
     visual: tuple[Any, ...]
     at: datetime
-    held: heldchecks.Head | None = None
-    """The checks of a draft's head from the hub's own rows, where they are current (`heldchecks.head_of`)."""
+    held: heldchecks.Head | mirrored.Mirrored | None = None
+    """The pull request as the deliveries hold it (`_mirror`), or the checks of a draft's head from the hub's own rows,
+    where they are current (`heldchecks.head_of`)."""
     tips: standing.Tips = field(default_factory=dict)
     """The proven tips of the repository's branches (`standing.tips`)."""
 
@@ -2248,6 +2298,38 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     held = heldchecks.head_of(connection, pull.repo_id, pull.number, now, enabled=mirrored)
     tips = standing.tips(connection, pull.repo_id, now)
     return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips)
+
+
+PROJECTED_S = 2.0
+"""The longest a build waits until the projector took the deliveries stored before it began, the one that named the
+pull request among them; then GitHub is asked as before."""
+PROJECTED_POLL_S = 0.05
+
+
+async def _mirror(context: Any, job: _Job) -> _Job:
+    """`job` with the pull request as GitHub's deliveries hold it (`mirrored.load`), where they prove it: the switches
+    of the mirror's checks are on and the hub compares its webhooks (`deliveryledger`)."""
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
+
+    switches = context.config.features
+    if switches is None or not mirror_checks.enabled_in(switches):
+        return job
+    hooks = ledger.current_hooks(context.config)
+    if not hooks:
+        return job
+    began, through = _monotonic(), None
+    while True:
+        with transaction(context.pool) as connection:
+            found = mirrored.load(
+                context.pool, connection, job.pull.repo_id, job.pull.number, context.clock(), hooks=hooks,
+                through=through,
+            )  # fmt: skip
+        if not isinstance(found, mirrored.Projecting):
+            return job if found is None else replace(job, held=found)
+        if _monotonic() - began >= PROJECTED_S:
+            return job
+        through = found.through if through is None else through
+        await asyncio.sleep(PROJECTED_POLL_S)
 
 
 def _unread(built: Built) -> bool:
@@ -2411,6 +2493,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
         state.now_at.add(key)
         _IN_LANE.add(key)
         try:
+            job = await _mirror(context, job)
             holding, tips = HELD.set(job.held), TIPS.set(job.tips)
             try:
                 await warm(read, job.pull.full_name, job.pull.number)
