@@ -79,6 +79,9 @@ BOUNDS: dict[str, str] = {
     # (`CHANGES_MAX`, `more`)
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
+    # ADR-2852: a page of `agent_hub.measuring.read.PAGE` (10) runs with its `next_before`, and the measured ones of the
+    # listed core repositories (a closed list of the repository)
+    "/v1/orgs/{org}/measuring-runs": "capped:100",
     # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
     # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
     # pull request with the checks of one head and its review comments

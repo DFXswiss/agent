@@ -358,6 +358,31 @@ def test_the_course_says_that_the_backfill_is_not_done(keys: Keys) -> None:
     assert after["general"]["history"] == _reference(keys, scene.writer.id, params)[False]
 
 
+def test_a_backfill_that_ends_while_a_page_is_read_leaves_the_page_not_prepared(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2721: the page read its rows before the backfill's last step committed, so its answer may miss
+    values and says so; the next course is prepared."""
+    scene = _Scene(keys, 23)
+    scene.first()
+    parts = stepcourse.record_parts
+    ended: list[bool] = []
+
+    def read_then_filled(*args: Any) -> list[stepcourse.Part]:
+        found = parts(*args)
+        if not ended:
+            filled(keys.hub)
+            ended.append(True)
+        return found
+
+    monkeypatch.setattr(stepcourse, "record_parts", read_then_filled)
+    params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
+    first = scene.writer.browser.get(SUMMARY, params=params).json()
+    assert ended == [True]
+    assert first["history_page"]["prepared"] is False
+    assert _last_page(scene.writer, params)["history_page"]["prepared"] is True
+
+
 def test_a_former_owners_samples_count_only_where_the_rule_says(keys: Keys) -> None:
     """An own record counts the caller's samples alone: a step before the first of them is null, whatever its former
     owner measured; a subscription of another owner counts the newest sample of any owner, so its change of owner
