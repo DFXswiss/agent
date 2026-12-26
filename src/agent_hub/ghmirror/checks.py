@@ -125,8 +125,8 @@ class WorkflowRunFact:
     """The numbers of the pull requests the run names (`pull_requests[].number`)."""
     created_at: datetime | None
     event: str | None
-    """The event that triggered the run (`workflow_dispatch`, `pull_request`, ...); None for a row the mirror wrote before
-    it kept the event."""
+    """The event that triggered the run (`workflow_dispatch`, `pull_request`, ...); None for a row the mirror wrote
+    before it kept the event."""
     as_of: datetime
 
     @property

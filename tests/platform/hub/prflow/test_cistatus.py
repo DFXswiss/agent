@@ -22,7 +22,7 @@ import pytest
 from agent_hub import features
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
-from agent_hub.coordinator.writes import RATE_LIMITED
+from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.prflow import cistatus, routes
@@ -209,7 +209,7 @@ def test_a_run_that_ends_red_is_a_failure_and_a_new_attempt_of_it_runs_again(
 
 
 @pytest.mark.parametrize(
-    ("conclusion", "state", "said"),
+    "end",
     [
         ("timed_out", "failure", "failed: ci.yml"),
         ("startup_failure", "failure", "failed: ci.yml"),
@@ -222,20 +222,24 @@ def test_a_run_that_ends_red_is_a_failure_and_a_new_attempt_of_it_runs_again(
     ],
 )
 def test_no_end_but_success_is_green(
-    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, conclusion: str | None, state: str, said: str
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, end: tuple[str | None, str, str]
 ) -> None:
+    conclusion, state, said = end
     _run(owner, 901, "completed", clock(), conclusion=conclusion)
     assert _shown(hub_pool, clock()) == (state, said, _run_url(901))
 
 
-def test_the_true_reason_of_a_head_without_a_run(
+def test_a_merge_blocker_of_review_1_is_the_reason_of_a_head_without_a_run(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    _reviewed(owner, repo, "defects")
+    assert _shown(hub_pool, clock()) == ("pending", "not started: Review 1 found a merge blocker", PAGE_URL)
+
+
+def test_the_true_reason_of_a_reviewed_head_without_a_run(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
     now = clock()
-    _reviewed(owner, repo, "defects")
-    assert _shown(hub_pool, now) == ("pending", "not started: Review 1 found a merge blocker", PAGE_URL)
-    owner.execute("DELETE FROM hub.core_review")
-    owner.execute("DELETE FROM hub.pull_record")
     _reviewed(owner, repo)
     _facts(owner, repo, draft_hold="held", draft_held_at="2999-01-01T00:00:00Z")
     assert _shown(hub_pool, now)[1] == "not started: a person holds the draft"
@@ -287,7 +291,7 @@ def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.Mo
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
     row += [None, None, None, None, None, None, None, None, 0, None]
     row += ["no_defect", True, None, None, None, None, None]
-    monkeypatch.setitem(light.LIGHT, REPO, ("ci.yml",))
+    monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
     assert (found.review1, found.carried) == ("clean", True)
@@ -495,7 +499,7 @@ def test_two_pull_requests_with_one_head_share_the_entry_of_the_lower_number(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cistatus, "PAGE", 1)  # each on a page of its own
-    monkeypatch.setitem(light.LIGHT, REPO, ("ci.yml",))
+    monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id, repo_id,"
@@ -565,7 +569,10 @@ def test_nothing_is_written_without_a_writer_its_scope_or_while_the_mirror_is_re
     for writer in (Posting(ready=False), Posting(known=False), Posting(permitted=False), other):
         assert _pass(hub_pool, clock(), writer) == {}
         assert writer.posts == []
-    owner.execute("UPDATE hub.gh_position SET clearing = true WHERE name = 'projector'")
+    owner.execute(
+        "UPDATE hub.gh_position SET clearing = true, clear_table = 'gh_pull', cleared_through = 0, replay_until = 3"
+        " WHERE name = 'projector'"
+    )
     assert _pass(hub_pool, clock(), Posting()) == {"rebuilding": 1}
     owner.execute("DELETE FROM hub.gh_position")
     assert _pass(hub_pool, clock(), Posting()) == {"rebuilding": 1}
@@ -642,7 +649,7 @@ def test_a_write_that_did_not_get_through_is_named_by_its_code(answer: Any, outc
 
 
 def test_a_write_without_a_usable_answer_is_unclear_and_one_without_a_provider_is_held() -> None:
-    code = sorted(cistatus.SENT - cistatus.LIMITED)[0]
+    code = sorted(SENT - cistatus.LIMITED)[0]
     assert _written(DfxAppError(code))[0] == f"unclear:{code}"
     none: Any = lambda: None  # noqa: E731 - no provider in this process
     assert StatusWriter(none, lambda: None).post(str(ORG), REPO, HEAD, ENTRY) == "held:no_provider"

@@ -326,5 +326,5 @@ JOBS = (
     *cistatus.JOBS,
 )
 """The shadow job of step 2, the live job of step 5 (`live`), the hub's own Ready writes (`ready`, WP-29b of
-ADR-1932), its own start of the light checks while the records decide (`dispatch`) and the entry that shows their state on
-the page of a pull request (`cistatus`); the hub discovers jobs only here."""
+ADR-1932), its own start of the light checks while the records decide (`dispatch`) and the entry that shows their state
+on the page of a pull request (`cistatus`); the hub discovers jobs only here."""

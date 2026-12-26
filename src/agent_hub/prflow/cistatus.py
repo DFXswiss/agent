@@ -1,7 +1,7 @@
-"""The state of the light checks as one entry on the page of each pull request (PR-2915).
+"""The state of the light checks as one entry on the page of each pull request (ADR-2915).
 
-GitHub never lists the check runs of a `workflow_dispatch` run among the checks of a pull request (ADR-2111), and the hub
-starts the light checks exactly so (`prflow.dispatch`). The page of a pull request therefore said "All checks have
+GitHub never lists the check runs of a `workflow_dispatch` run among the checks of a pull request (ADR-2111), and the
+hub starts the light checks exactly so (`prflow.dispatch`). The page of a pull request therefore said "All checks have
 passed" while its CI had not started, ran or was red. This job writes the commit status `CONTEXT` on the head instead,
 the one kind of entry an App can write that GitHub always lists there (its `statusCheckRollup`); a check run of the App
 would land in a check suite of its own that GitHub ties to the pull request only for a run it started itself.
@@ -28,18 +28,18 @@ before it follows it.
 
 **A head that moves.** A dispatch names a branch, so a start sent for one head may run on the next one, where the
 workflow's first step refuses it. A run on a head that no start of its own explains, created within `MOVED` after the
-start of another head of the same pull request, says nothing about the head unless it succeeded (`_own_runs`). The entry of
-a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run to the end
-(`_LEFT`) for `FOLLOW`.
+start of another head of the same pull request, says nothing about the head unless it succeeded (`_own_runs`). The
+entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run to
+the end (`_LEFT`) for `FOLLOW`.
 
 **Writing.** Every `INTERVAL_SECONDS` one pass reads the hub's tables in pages of `PAGE` and posts, outside every
 transaction and every request of the Agent API, only the entries that differ from the last one posted
-(`hub.core_head_light`), at most `POSTS` a pass, runs before waits: a head costs one request of GitHub's quota per change
-of its state. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`; GitHub's rate limit ends the
-pass. The writer is the coordination executor's (`coordinator.writes.Coordination`: DFX Agent's App, role `coordinator`,
-operation `status.hub`), only for a repository of its organization's scope; a development or staging hub has no provider
-and reads and writes nothing. While the mirror is rebuilt the pass does nothing, and an entry with a run is never taken
-back to "waits" because the mirror holds the run no more.
+(`hub.core_head_light`), at most `POSTS` a pass, runs before waits: a head costs one request of GitHub's quota per
+change of its state. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`; GitHub's rate limit
+ends the pass. The writer is the coordination executor's (`coordinator.writes.Coordination`: DFX Agent's App, role
+`coordinator`, operation `status.hub`), only for a repository of its organization's scope; a development or staging
+hub has no provider and reads and writes nothing. While the mirror is rebuilt the pass does nothing, and an entry with
+a run is never taken back to "waits" because the mirror holds the run no more.
 
 **No check of the head.** Like the hub's `agent/hub` the entry is left out wherever checks are judged
 (`automerge.rules.checks.HUB_STATUSES`), it moves no `changed_at` (`hub.core_pull_changed_by`) and it is not part of
@@ -317,22 +317,21 @@ def waiting(head: Head, now: datetime, page: str) -> Entry:
 
 
 def _reason(head: Head, now: datetime) -> str:
-    if head.review1 == "defects":
-        return "not started: Review 1 found a merge blocker"
     if head.review1 != "clean":
-        return WAITS
-    said = "Review 1 carried over from the reviewed head; " if head.carried else ""
-    if head.conflict:
-        return said + "not started: conflict with the base branch"
+        return "not started: Review 1 found a merge blocker" if head.review1 == "defects" else WAITS
     start = head.start
-    if start is not None and start.refused is not None:
-        return said + f"not started: the start was refused ({start.refused})"
-    if start is not None and start.sent and start.ran_at is not None:
+    if head.conflict:
+        said = "not started: conflict with the base branch"
+    elif start is not None and start.refused is not None:
+        said = f"not started: the start was refused ({start.refused})"
+    elif start is not None and start.sent and start.ran_at is not None:
         late = now - start.ran_at > NO_RUN
-        return said + ("started by the hub, but GitHub shows no run" if late else "started, waits for the run")
-    if head.held:
-        return said + "not started: a person holds the draft"
-    return said + "the start is due"
+        said = "started by the hub, but GitHub shows no run" if late else "started, waits for the run"
+    elif head.held:
+        said = "not started: a person holds the draft"
+    else:
+        said = "the start is due"
+    return ("Review 1 carried over from the reviewed head; " if head.carried else "") + said
 
 
 def desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry | None:

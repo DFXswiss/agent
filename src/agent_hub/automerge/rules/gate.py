@@ -288,11 +288,7 @@ def refusal(
     own = defined | {AGGREGATE}
     state = checks_state(
         [run for run in runs if run["name"] not in earlier],
-        [
-            status
-            for status in statuses
-            if status["context"] not in earlier | own | HUB_STATUSES
-        ]
+        [status for status in statuses if status["context"] not in earlier | own | HUB_STATUSES]
         + own_states(found, login, own - earlier),
     )
     if not defined:

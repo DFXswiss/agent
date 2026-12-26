@@ -409,11 +409,7 @@ async def _decide(
         own = defined | {AGGREGATE}
         state = checks_state(
             [r for r in checks["check_runs"] if r["name"] not in earlier],
-            [
-                s
-                for s in checks["statuses"]
-                if s["context"] not in earlier | own | HUB_STATUSES
-            ]
+            [s for s in checks["statuses"] if s["context"] not in earlier | own | HUB_STATUSES]
             + own_states(found, gate.login, own - earlier),
         )
     approvals: frozenset[str] = frozenset()
