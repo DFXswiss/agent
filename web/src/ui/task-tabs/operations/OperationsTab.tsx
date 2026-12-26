@@ -425,9 +425,9 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
         page={PAGE}
         maxRows={MAX_ROWS}
         testId="operations.list"
-        testIds={{ loadMore: 'operations.more' }}
         hasMore={page !== null && page.nextBefore !== null}
         loading={loading}
+        failed={failed !== null}
         onLoadMore={more}
         empty={
           page !== null && (

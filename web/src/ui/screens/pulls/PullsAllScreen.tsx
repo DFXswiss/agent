@@ -175,6 +175,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
       maxRows={PULLS_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={links.more}
       testId="pulls.all"
     />

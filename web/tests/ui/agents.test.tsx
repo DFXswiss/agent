@@ -19,6 +19,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ensureOrg } from '../../src/core/store/slices/orgs';
 import { AGENT, agentWorld, type Handler, OTHER, USER } from '../core/agents/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
@@ -180,10 +181,10 @@ describe('AgentsSection', () => {
     // the account audit: by you, by a known agent, "load more", by an unknown agent
     const who = await screen.findAllByTestId('agents.activity.row.who');
     expect(who.map((item) => item.textContent)).toEqual(['by you', 'by agent Claude Code']);
-    fireEvent.click(screen.getByTestId('agents.activity.more'));
+    readOn('agents.activity.rows');
     await waitFor(() => expect(screen.getAllByTestId('agents.activity.row.who')).toHaveLength(3));
     expect(screen.getAllByTestId('agents.activity.row.who')[2]).toHaveTextContent('by agent');
-    expect(screen.queryByTestId('agents.activity.more')).toBeNull();
+    expect(screen.queryByTestId('agents.activity.rows.older')).toBeNull();
 
     // disconnect one: refused first, then done; the unknown agent's dialog names it so
     fireEvent.click(disconnectIn(items[1]!));
@@ -421,18 +422,17 @@ describe('AgentsSection', () => {
     await waitFor(() => expect(rows()).toHaveLength(100));
     const list = screen.getByTestId('agents.activity.rows');
     expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'settings.agents.activity');
-    expect(screen.queryByTestId('agents.activity.more')).toBeNull();
-    fireEvent.click(screen.getByTestId('agents.activity.rows.older'));
+    readOn('agents.activity.rows');
     expect(rows()).toHaveLength(120);
-    // a page that is still on its way disables the button
+    // a page that is still on its way is named at the end of the list
     const release: { done: () => void } = { done: () => undefined };
     const first = answer;
     answer = (target) => new Promise((resolve) => (release.done = () => resolve(first(target))));
-    fireEvent.click(screen.getByTestId('agents.activity.more'));
-    await waitFor(() => expect(screen.getByTestId('agents.activity.more')).toBeDisabled());
+    readOn('agents.activity.rows');
+    await waitFor(() => expect(screen.getByTestId('agents.activity.rows.older')).toHaveTextContent('Loading…'));
     await act(async () => release.done());
     await waitFor(() => expect(rows()).toHaveLength(150));
-    expect(screen.queryByTestId('agents.activity.more')).toBeNull();
+    expect(screen.queryByTestId('agents.activity.rows.older')).toBeNull();
   });
 
   it('reports an account audit that does not load', async () => {

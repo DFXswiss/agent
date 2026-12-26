@@ -1,12 +1,13 @@
 // KOR-52 (ADR-095 section 5, E-02, E-19): the view by person stays small and usable with thousands of main agents of
 // one person and hundreds of people. On the page of every person (`/o/:org/people`, which "By person" of the
-// situations and the address of the view by person of before open) the person rows come from the hub 50 at a time, on request, and at most 50 are in the DOM (the
+// situations and the address of the view by person of before open) the person rows come from the hub 50 at a time while scrolling, and at most 50 are in the DOM (the
 // shared windowed list); a person's agents too, paged while scrolling ("Show later" / "Load more"). The user's
 // own 2 000 agents are created through the API (sealed titles, real tasks); the 300 further people own one open task
 // each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`).
 import { devices, type Locator, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { seedPeople } from '../helpers/director.ts';
+import { scrollToListEnd } from '../helpers/lists.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -75,7 +76,7 @@ async function quiet(page: Page, label: string): Promise<void> {
   expect(end.busy).toBeLessThan(MAX_IDLE_BUSY_MS);
 }
 
-/** Pages a windowed list with "Show later" / "Load more" until it holds `least` rows; the DOM keeps one window. */
+/** Pages a person's agents with "Show later" / "Load more" until it holds `least` rows; the DOM keeps one window. */
 async function pageThrough(list: Locator, rows: Locator, more: Locator, least: number): Promise<void> {
   for (let clicks = 0; clicks < 40 && (await number(list, 'total')) < least; clicks += 1) {
     await more.click();
@@ -99,7 +100,7 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
 
   const opened = Date.now();
   // the address of the view by person of before leads to the page of every person (Home shows no person since the
-  // situations moved to their sub-page): the shared windowed list, paged by the hub on request
+  // situations moved to their sub-page): the shared windowed list, paged by the hub while scrolling
   await visit(page, `/o/${user.org}?by=person`);
   await expect(page).toHaveURL(/\/people$/);
   const people = page.getByTestId('home.people.rows');
@@ -127,14 +128,16 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   await own.getByTestId('agents.person.toggle').click();
   await expect(agentRows).toHaveCount(0);
 
-  // hundreds of people: paged by the hub ("… more entries – show" / "Load more"), one window in the DOM
-  const further = page.locator(
-    '[data-testid="home.people.rows.older"], [data-testid="home.people.rows.load-more"]:not([disabled])',
-  );
-  await pageThrough(people, personRows, further.first(), PEOPLE + 1);
-  expect(await personRows.count()).toBeLessThanOrEqual(WINDOW);
+  // hundreds of people: paged by the hub while scrolling, one window in the DOM, larger only by the rows the screen
+  // shows at once
+  for (let steps = 0; steps < 80 && (await number(people, 'total')) < PEOPLE + 1; steps += 1) {
+    await scrollToListEnd(page.locator('body'), 'home.people.rows', 'older');
+    await page.waitForTimeout(200);
+    expect(await personRows.count()).toBeLessThanOrEqual(2 * WINDOW);
+  }
+  expect(await number(people, 'total')).toBeGreaterThanOrEqual(PEOPLE + 1);
   // the window moved: "Jump to the newest" returns to the first rows, the user's own first
-  await expect(page.getByTestId('home.people.rows.newer')).toBeVisible();
+  await expect(page.getByTestId('home.people.rows.newer')).toBeAttached();
   await page.getByTestId('home.people.rows.newest').click();
   await expect(personRows.first()).toHaveAttribute('data-owner', api.userId);
   // a seeded person's row near the top

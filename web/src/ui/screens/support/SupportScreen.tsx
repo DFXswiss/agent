@@ -306,6 +306,7 @@ export function SupportWorkgroupScreen() {
             testId="support.tasks"
             hasMore={list.nextBefore !== null}
             loading={list.status === 'loading'}
+            failed={list.status === 'error'}
             onLoadMore={() => void loadTasks(app.tasks, wg, null, true)}
             empty={<p data-testid="support.tasks.empty">{t('support.wg.empty')}</p>}
           />

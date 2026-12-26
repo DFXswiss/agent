@@ -1,5 +1,6 @@
 {
   "overview.show-all": "Show all {count}",
+  "overview.show-all.unknown": "Show all",
   "list.search": "Search",
   "list.sort": "Sort by",
   "list.count": "{count} entries",

@@ -38,6 +38,7 @@ import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverv
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { withoutLazyScreens } from './lazy-screens';
+import { readOn } from './reach';
 
 // the screens are imported and mounted directly (`PAGES`), and the routes read here are redirects: no lazy screen
 withoutLazyScreens();
@@ -813,13 +814,13 @@ describe('one entry "Pull Requests"', () => {
       'href',
       'https://github.com/Example-Org/App/pull/55',
     );
-    // "Load more" of the shared list reads the next page; how many are loaded stands in the address
-    fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
+    // the end of the shared list reads the next page; how many are loaded stands in the address
+    readOn('open-pulls.repo.rows');
     const total = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
     await waitFor(() => expect(total()).toBe('55'));
     expect(router.state.location.search).toBe('?pages=2');
     expect(list.reads.slice(-2)).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
-    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
     // a live frame reads the same two pages again, the rows kept
     const before = list.reads.length;
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -833,7 +834,7 @@ describe('one entry "Pull Requests"', () => {
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls`);
   });
 
-  it('keeps the loaded rows and the list while "Load more" reads the next page, busy until it lands', async () => {
+  it('keeps the loaded rows, the list and the focus while the next page is read', async () => {
     const t = await taskWorld();
     let release: (() => void) | null = null;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
@@ -850,21 +851,20 @@ describe('one entry "Pull Requests"', () => {
     mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
     const list = await screen.findByTestId('open-pulls.repo.rows');
     await waitFor(() => expect(list).toHaveAttribute('data-total', '50'));
-    const button = screen.getByTestId('open-pulls.repo.rows.load-more');
-    button.focus();
-    fireEvent.click(button);
+    act(() => list.querySelector<HTMLElement>('[data-key]')!.focus());
+    readOn('open-pulls.repo.rows');
     await waitFor(() => expect(release).not.toBeNull());
-    // while the next page is read, the same list with its loaded rows stays, and its button says it loads
+    // while the next page is read, the same list with its loaded rows stays, and its end says it loads
     expect(screen.getByTestId('open-pulls.repo.rows')).toBe(list);
     expect(list).toHaveAttribute('data-total', '50');
-    expect(screen.getByTestId('open-pulls.repo.rows.load-more')).toHaveTextContent('Loading');
+    expect(screen.getByTestId('open-pulls.repo.rows.older')).toHaveTextContent('Loading');
     await act(async () => {
       release!();
       await Promise.resolve();
     });
     await waitFor(() => expect(list).toHaveAttribute('data-total', '55'));
     expect(screen.getByTestId('open-pulls.repo.rows')).toBe(list);
-    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(list.querySelector('[data-key]'));
   });
 
   it('shows no row beside a dash when the count goes away between two pages', async () => {
@@ -902,7 +902,7 @@ describe('one entry "Pull Requests"', () => {
     expect(reads).toBe(20);
     // no count of the whole list and no "Load more"
     expect(screen.queryByTestId('open-pulls.repo.count')).toBeNull();
-    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '51');
   });
 
@@ -915,7 +915,7 @@ describe('one entry "Pull Requests"', () => {
     expect(list.reads).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '1');
     // the whole list is loaded: no "Load more"
-    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
   });
 
   it('shows no row while the hub holds no current read, and the refusal of a repository outside the setting', async () => {
@@ -1045,7 +1045,7 @@ describe('the filter by responsible person', () => {
     expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}`]);
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
-    fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
+    readOn('open-pulls.repo.rows');
     await waitFor(() => expect(screen.getByTestId('open-pulls.repo.rows')).toHaveAttribute('data-total', '51'));
     expect(router.state.location.search).toBe(`?person=${ada}&pages=2`);
     expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}`);

@@ -170,7 +170,7 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await showTile(page, 'result');
   await expect(titles(page, 'situation:result')).toHaveText([NIGHTLY, REST]);
   // two entries: the hub has no further page
-  await expect(page.getByTestId('attention.list.load-more')).toHaveCount(0);
+  await expect(page.getByTestId('attention.list.older')).toHaveCount(0);
 
   // the list of a situation: a search over the titles and the order by title, and the way back to Home
   const all = page.getByTestId('home.situation');

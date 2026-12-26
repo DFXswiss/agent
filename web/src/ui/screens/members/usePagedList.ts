@@ -1,8 +1,8 @@
-// A hub list read page by page (ADR-086 section 2, `core/org/pages.ts`): the first page, the next one on "Load more",
+// A hub list read page by page (ADR-086 section 2, `core/org/pages.ts`): the first page, the next one on `loadMore`,
 // and – whenever `version` changes (a change, a revocation, the presence poll) – the range loaded so far read again
 // from the newest page. A new `read` (another org or workgroup) starts over with one page and shows nothing of the
 // previous list. Answers can arrive out of order (a slow poll after a change): only the newest request's answer is
-// shown, and a page loaded by "Load more" is dropped when a re-read started meanwhile.
+// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ListPaging } from '../../../core/lists/window';
 import { actionErrorCode } from '../../../core/org/batch';
@@ -89,6 +89,6 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     code: current?.code ?? null,
     more: next !== null,
     truncated: current?.truncated ?? false,
-    paging: { hasMore: next !== null, loading, loadMore },
+    paging: { hasMore: next !== null, loading, failed: current !== null && current.code !== null, loadMore },
   };
 }

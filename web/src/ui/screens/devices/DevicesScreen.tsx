@@ -193,7 +193,7 @@ export const listTotal = (devices: number, shown: number, items: number): number
 export function DeviceList(props: {
   readonly items: readonly DeviceListRow[];
   readonly actions: TreeActions;
-  /** "Load more" of the hub's next page, and the number of all devices while only some are shown. */
+  /** The hub's next page, and the number of all devices while only some are shown. */
   readonly paging?: ListPaging;
   readonly total?: number;
 }) {
@@ -210,10 +210,15 @@ export function DeviceList(props: {
         page={PAGE}
         maxRows={DEVICE_MAX_ROWS}
         testId="devices.list"
-        labels={{ older: 'devices.list.more', newer: 'devices.list.above', newest: 'devices.list.top' }}
+        newestLabel="devices.list.top"
         rowAttributes={listRowAttributes}
         rowHeight="lg"
-        {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
+        {...(paging !== undefined && {
+          hasMore: paging.hasMore,
+          loading: paging.loading,
+          failed: paging.failed,
+          onLoadMore: paging.loadMore,
+        })}
         {...(total !== undefined && { total })}
       />
     </TreeContext.Provider>

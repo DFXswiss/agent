@@ -58,12 +58,8 @@ function FileGroup({ item }: ChatItemProps) {
             maxRows={FILES_MAX}
             className="flex flex-col gap-5"
             testId="chat.files.list"
-            testIds={{ older: 'chat.files.more', newer: 'chat.files.previous', newest: 'chat.files.first' }}
-            labels={{
-              older: 'chat-list.files.more',
-              newer: 'chat-list.files.previous',
-              newest: 'chat-list.files.first',
-            }}
+            testIds={{ newest: 'chat.files.first' }}
+            newestLabel="chat-list.files.first"
           />
         </div>
       )}

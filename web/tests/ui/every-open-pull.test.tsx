@@ -14,6 +14,7 @@ import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { STATES } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const TASK = '0190f000-0000-7000-8000-0000000000a1';
@@ -236,7 +237,7 @@ describe('every open pull request on the one page', () => {
     expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('100 open');
     // the empty release list says so
     expect(await screen.findByTestId('pulls.every.release.empty')).toHaveTextContent('No open release pull request');
-    fireEvent.click(within(feature).getByTestId('pulls.every.feature.rows.load-more'));
+    readOn('pulls.every.feature.rows', feature);
     await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
     expect(reads(served).at(-1)!.get('after')).toBe(id(1));
     fireEvent.click(within(feature).getByTestId('pulls.every.feature.all'));
@@ -271,7 +272,7 @@ describe('every open pull request on the one page', () => {
     expect(ONE_PAGE_MAX_ROWS).toBe(50);
     let moves = 0;
     while (within(feature).queryByTestId('pulls.every.feature.rows.older') !== null && moves < 10) {
-      fireEvent.click(within(feature).getByTestId('pulls.every.feature.rows.older'));
+      readOn('pulls.every.feature.rows', feature);
       moves += 1;
       expect(shown().length).toBeLessThanOrEqual(ONE_PAGE_MAX_ROWS);
     }

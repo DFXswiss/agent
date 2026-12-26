@@ -139,9 +139,9 @@ export function SecurityActivity() {
         rowClassName="flex flex-wrap items-center gap-2 py-1 text-sm"
         rowAttributes={attributes}
         testId="agents.activity.rows"
-        testIds={{ loadMore: 'agents.activity.more' }}
         hasMore={next !== null}
         loading={loading}
+        failed={code !== null}
         onLoadMore={() => {
           setLoading(true);
           load(next);

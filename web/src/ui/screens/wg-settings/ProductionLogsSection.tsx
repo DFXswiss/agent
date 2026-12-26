@@ -166,6 +166,7 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
           rowHeight="sm"
           hasMore={list.paging.hasMore}
           loading={list.paging.loading}
+          failed={list.paging.failed}
           onLoadMore={list.paging.loadMore}
           empty={
             <p className="text-sm text-gray-700" data-testid="wg-settings.logs.none">

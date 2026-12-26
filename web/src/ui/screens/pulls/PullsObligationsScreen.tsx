@@ -67,6 +67,7 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
       }
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={links.more}
       testId="pulls.obligations"
     />

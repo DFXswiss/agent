@@ -655,9 +655,9 @@ export function TaskTable({
           page={PAGE_SIZE}
           maxRows={LIST_MAX_ROWS}
           testId="tasks.board.window"
-          testIds={{ loadMore: 'tasks.more' }}
           hasMore={paging && view.binding !== null}
           loading={view.busy}
+          failed={view.code !== null}
           onLoadMore={() => void loadOverviewMore(app.tasks, query)}
           renderWindow={(shown, context) => (
             <TaskBoard
@@ -705,9 +705,9 @@ export function TaskTable({
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
             testId="tasks.list"
-            testIds={{ loadMore: 'tasks.more' }}
             hasMore={paging && view.binding !== null}
             loading={view.busy}
+            failed={view.code !== null}
             onLoadMore={() => void loadOverviewMore(app.tasks, query)}
             renderWindow={(shown) => (
               <TaskCardTable
@@ -737,10 +737,10 @@ export function TaskTable({
           page={PAGE_SIZE}
           maxRows={LIST_MAX_ROWS}
           testId="tasks.list"
-          testIds={{ loadMore: 'tasks.more' }}
           rowAttributes={taskRowAttributes}
           hasMore={paging && view.binding !== null}
           loading={view.busy}
+          failed={view.code !== null}
           onLoadMore={() => void loadOverviewMore(app.tasks, query)}
         />
       )}
@@ -766,13 +766,14 @@ const BOARD_COLUMNS: readonly WorkState[] = WORK_STATES;
  *  (`counts`) or none - never the rows of the window, which are only part of the list (rule E-58). */
 export function TaskBoard({
   items,
-  from,
+  positions,
   setsize,
   counts,
   onSelect,
 }: {
   readonly items: readonly TaskItemData[];
-  readonly from: number;
+  /** The position of each item in the whole list (`WindowRenderContext`). */
+  readonly positions: readonly number[];
   readonly setsize: number;
   /** The hub's tasks per state for exactly the board's list (`by_work_state`); absent: no number per column. */
   readonly counts?: Readonly<Record<WorkState, number>>;
@@ -791,10 +792,7 @@ export function TaskBoard({
     return result;
   }, [items]);
   const selected = chosen ?? BOARD_COLUMNS.find((column) => columns.get(column)!.length > 0) ?? BOARD_COLUMNS[0]!;
-  const positions = useMemo(
-    () => new Map(items.map((item, index) => [item.row.task_id, from + index + 1])),
-    [from, items],
-  );
+  const positionOf = new Map(items.map((item, index) => [item.row.task_id, positions[index]!]));
   const shown = wide ? BOARD_COLUMNS : [selected];
   return (
     <section className="flex flex-col gap-4" data-testid="tasks.board">
@@ -839,7 +837,7 @@ export function TaskBoard({
                     <TaskBoardCard
                       key={item.row.task_id}
                       item={item}
-                      position={positions.get(item.row.task_id)!}
+                      position={positionOf.get(item.row.task_id)!}
                       setsize={setsize}
                       {...(onSelect !== undefined && { onSelect })}
                     />

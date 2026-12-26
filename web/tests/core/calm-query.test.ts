@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   activeKeys,
+  addressWith,
   FRAGMENT_KEYS,
   QUERY_TEXT_KEY,
   readAddress,
@@ -58,6 +59,16 @@ describe('calm query', () => {
     expect(written).toEqual({ search: '?state=open&sort=name', hash: '#query=title+%7E+%22B%C3%BCro%22&q=a' });
     expect(written.search).not.toContain('query');
     expect(withAddress(written, { query: null })).toEqual({ search: written.search, hash: '#q=a' });
+  });
+
+  it('adds the filters of a page to the address a link leads to', () => {
+    expect(addressWith('/all', {})).toBe('/all');
+    expect(addressWith('/all', { state: 'open', owner: null, sort: '' })).toBe('/all?state=open');
+    // what the address holds stays unless a filter replaces or removes it; the search text goes to the fragment
+    expect(addressWith('/all?tab=ci&state=old#part=2', { state: 'open', q: 'a b' })).toBe(
+      '/all?tab=ci&state=open#part=2&q=a+b',
+    );
+    expect(addressWith('/all?state=old#q=x', { state: null, q: null })).toBe('/all');
   });
 
   it('lists the keys that have a value, in their order', () => {

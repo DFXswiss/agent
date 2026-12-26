@@ -23,6 +23,7 @@ import { setSwitch } from '../core/work/fixtures';
 import { appStandIn } from './app-stand-in';
 import { held, named, stored, TASK } from './task-page/kit';
 import { type WorkWorld, workWorld } from './work/world';
+import { readOn } from './reach';
 
 const TODOS = `GET /v1/tasks/${TASK}/todos`;
 const id = (n: number) => `0190f000-0000-7000-8000-0000000002${String(n).padStart(2, '0')}`;
@@ -72,7 +73,7 @@ async function readerWorld(): Promise<WorkWorld> {
 }
 
 const rows = () => screen.queryAllByTestId('todos.row');
-const loadMore = () => fireEvent.click(screen.getByTestId(/load-more$/));
+const loadMore = () => readOn('task.todos.page.rows');
 const pageTargets = (t: WorkWorld) => t.client.of(TODOS).map((call) => call.target.split('?')[1] ?? '');
 
 /** Drops the to-do `n` through its row menu and the confirmation. */

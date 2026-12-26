@@ -22,6 +22,7 @@ import { InviteList } from '../../src/ui/screens/members/OpenInvites';
 import { PlatformInviteRows } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { WorkgroupList } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
 import { I18nProvider } from '../../src/ui/i18n';
+import { toEnd } from './reach';
 
 // the default device line of a workgroup row reads the workgroup from the hub (KOR-41): counted, not sent
 const placementReads = vi.hoisted(() => ({ count: 0 }));
@@ -54,16 +55,6 @@ function show(node: ReactNode) {
 function shown(testId: string) {
   const list = screen.getByTestId(testId);
   return { rows: list.querySelectorAll(':scope > li').length, total: list.dataset.total, shown: list.dataset.shown };
-}
-
-/** Clicks "more" until the window reached the end of what is loaded (one query of the page per click). */
-function showAll(testId: string) {
-  let more = screen.queryByTestId(`${testId}.older`);
-  for (let i = 0; i < 20 && more !== null; i += 1) {
-    fireEvent.click(more);
-    more = screen.queryByTestId(`${testId}.older`);
-  }
-  expect(more).toBeNull();
 }
 
 const member = (id: string, i: number): MemberRow => ({
@@ -218,8 +209,8 @@ describe('organization lists at volume', () => {
     show(<DeviceList items={deviceListRows(rows, context, null)} actions={{ org: 'o', flip: () => undefined }} />);
     // its cards are heavy rows: a window of one page (`DEVICE_MAX_ROWS`, ADR-086 section 1), not the table's
     expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
-    expect(screen.getByTestId('devices.list.older')).toHaveTextContent('more entries – show');
-    showAll('devices.list');
+    expect(screen.getByTestId('devices.list.older')).toBeInTheDocument();
+    toEnd('devices.list');
     expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
     const first = screen.getAllByTestId('devices.item')[0]!;
     // the workgroups are one quiet line
@@ -240,7 +231,7 @@ describe('organization lists at volume', () => {
     }));
     const loadMore = vi.fn();
     const onRevoke = vi.fn();
-    const paging = { hasMore: true, loading: false, loadMore };
+    const paging = { hasMore: true, loading: false, failed: false, loadMore };
     const view = show(
       <InviteList prefix="devices.invites" rows={rows} busy={false} onRevoke={onRevoke} paging={paging} />,
     );
@@ -293,7 +284,7 @@ describe('organization lists at volume', () => {
         rows={rows.slice(0, 2)}
         busy={false}
         onRevoke={() => undefined}
-        paging={{ hasMore: true, loading: true, loadMore }}
+        paging={{ hasMore: true, loading: true, failed: false, loadMore }}
       />,
     );
     expect(screen.getByTestId('platform-invites.rows.load-more')).toBeDisabled();

@@ -118,6 +118,7 @@ export function Board({ location, card = false }: BoardProps) {
             testId="whiteboard.list"
             hasMore={paging.hasMore}
             loading={paging.loading}
+            failed={paging.failed}
             onLoadMore={paging.loadMore}
           />
         </EntryContext.Provider>

@@ -98,7 +98,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
             </p>
           )}
           <PagedNotes list={list} note="billing.task.truncated" testId="charges" />
-          {/* without a row yet the list shows only its "Load more", while the hub has older pages */}
+          {/* without a row yet the list reads on while the hub has older pages */}
           <WindowedList
             listId="task.charges"
             items={rows}
@@ -113,6 +113,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
             rowHeight="sm"
             hasMore={list.paging.hasMore}
             loading={list.paging.loading}
+            failed={list.paging.failed}
             onLoadMore={list.paging.loadMore}
           />
         </div>

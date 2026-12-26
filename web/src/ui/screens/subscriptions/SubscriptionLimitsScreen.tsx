@@ -304,6 +304,7 @@ function Limits({ id }: { readonly id: string }) {
       maxRows={LIMITS_MAX_ROWS}
       hasMore={state.hasMore}
       loading={state.loading}
+      failed={state.error !== null}
       onLoadMore={state.loadMore}
       intro={
         <>

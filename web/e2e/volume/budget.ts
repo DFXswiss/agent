@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { type CDPSession, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { WEB_DIR } from '../fixtures/env.ts';
-import { calmCheck } from './calm.ts';
+import { calmCheck, viewCheck } from './calm.ts';
 import { measuredFile } from './completeness.ts';
 import { liveLoad, liveWritten } from './data.ts';
 import { UNSEEDABLE } from './gaps.ts';
@@ -241,8 +241,10 @@ const phone = (info: Run): boolean => info.project.name.endsWith('-mobile');
  * watches the main thread for a quiet window (or the live-load window), scrolls; prints one `KOR-35 …` line, records
  * every id, and fails listing each exceeded bound.
  */
-/** The window controls of the shared list (`ui/lists/WindowedList.tsx`: `<list>.older`, `<list>.load-more` and the
- * lists' own names for them): earlier rows and the next server page. */
+/** The end of a shared list (`ui/lists/WindowedList.tsx`) that has further rows, hidden or on the server: they come by
+ *  themselves when it is scrolled into view. */
+const END = '[data-list-end="older"]';
+/** The controls for further rows that are still open (`tests/scripts/ten-entries/`); they go with their areas. */
 const GROW = [
   'button[data-testid$=".older"]',
   'button[data-testid$=".load-more"]',
@@ -277,6 +279,23 @@ const FROZEN_MS = 20_000;
  * more rows than the largest window (`MAX_SHOWN`), so a list that renders all it holds exceeds the row bound. */
 const GROW_STEPS = 5;
 
+/** Scrolls to the end of the first shared list with further rows, the view's own before the task's fields panel, as
+ *  `OWN_GROW`; its name, or null when no list has further rows. A list whose rows scroll in a box of their own is
+ *  scrolled there: its last row comes into view. */
+async function scrollToEnd(page: Page): Promise<string | null> {
+  return page.evaluate((selector) => {
+    const ends = [...document.querySelectorAll<HTMLElement>(selector)].filter((end) => end.checkVisibility());
+    const end = ends.find((found) => found.closest('[data-testid="task.fields"]') === null) ?? ends[0];
+    if (end === undefined) return null;
+    const root = end.closest<HTMLElement>('[data-list]')!;
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-key]')];
+    const atTop = root.firstElementChild === end;
+    end.scrollIntoView({ block: 'nearest' });
+    rows.at(atTop ? 0 : -1)?.scrollIntoView({ block: 'nearest' });
+    return `${root.dataset.list!}.end`;
+  }, END);
+}
+
 /**
  * Uses the window controls of the view up to `GROW_STEPS` times (each until the page changed): the view then holds
  * many more rows than it shows, and a list that is not windowed shows them all (the element bound fails). Returns the
@@ -285,6 +304,17 @@ const GROW_STEPS = 5;
 async function grow(page: Page, waitMs: number, moves: string[] = []): Promise<number> {
   let used = 0;
   for (let step = 0; step < GROW_STEPS; step += 1) {
+    const length = await page.evaluate(() => document.body.innerHTML.length);
+    const list = await scrollToEnd(page);
+    if (list !== null) {
+      moves.push(list);
+      used += 1;
+      await expect
+        .poll(() => page.evaluate(() => document.body.innerHTML.length), { timeout: waitMs, intervals: [100, 200, 400] })
+        .not.toBe(length)
+        .catch(() => undefined);
+      continue;
+    }
     // the view's own list first: a task tab shows the task's fields panel with its links (ADR-455) above the tab, and
     // its window controls come first in the page; they count only where they are the view's content (tab "Details")
     const own = page.locator(OWN_GROW).first();
@@ -359,7 +389,7 @@ export async function measure(page: Page, info: TestInfo, id: string, options: M
   }
   // the calm-page guard (ADR-796, `calm.ts`): every view opened by its route, as it is right after it is ready -
   // before the window moves of `grow` expand anything; its findings fail the test with the budget's, at the end
-  const calm = id.startsWith('route:') ? await calmCheck(page, info, id) : [];
+  const calm = id.startsWith('route:') ? await calmCheck(page, info, id) : await viewCheck(page);
   const moves: string[] = [];
   // everything after "usable" talks to the page; a page whose main thread never answers again is frozen – the very
   // failure the gate exists for – and is reported as such instead of hanging the test

@@ -1,5 +1,5 @@
 // U-WEB-ui-tasks (volume, ADR-086 section 1): the task lists render a window of at most `LIST_MAX_ROWS` rows with
-// "older"/"newer" and "Load more" only on request; the rows read titles and owners through one selector per list and
+// that moves as the reader scrolls and reads a page only at the loaded end; the rows read titles and owners through one selector per list and
 // are memoized on their content; the title search loads at most `SCAN_PAGES` further pages per request and says how
 // many tasks it searched ("Search further").
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -21,6 +21,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 
 function mount(t: TaskWorld, path: string, element: ReactNode, route: string) {
   const router = createMemoryRouter([{ path: route, element }], { initialEntries: [path] });
@@ -60,7 +61,7 @@ const pages = (t: TaskWorld) =>
   t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => before(call.target) !== null).length;
 
 describe('task list window', () => {
-  it('renders at most LIST_MAX_ROWS of 500 loaded tasks and offers "Load more" only at the loaded end', async () => {
+  it('renders at most LIST_MAX_ROWS of 500 loaded tasks and reads a page only at the loaded end', async () => {
     // a task row is heavy: the window of the list is two pages, below the table's 200 (KOR-35)
     expect(LIST_MAX_ROWS).toBe(100);
     const t = await taskWorld();
@@ -73,24 +74,20 @@ describe('task list window', () => {
     mount(t, `/o/${t.org}/w/${t.wg}/all`, <TaskListAllScreen />, '/o/:org/w/:wg/all');
     await waitFor(() => expect(shown()).toHaveLength(100));
     expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-total', '500');
-    expect(screen.getByTestId('tasks.list.older')).toHaveTextContent('400 more entries – show');
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
     expect(shown()[0]).toHaveAttribute('data-task', id(0));
-    let clicks = 0;
-    while (screen.queryByTestId('tasks.list.older') !== null) {
-      fireEvent.click(screen.getByTestId('tasks.list.older'));
-      clicks += 1;
+    for (let move = 0; move < 8; move += 1) {
+      readOn('tasks.list');
       expect(shown().length).toBeLessThanOrEqual(LIST_MAX_ROWS);
     }
-    expect(clicks).toBe(8);
+    expect(shown().at(-1)).toHaveAttribute('data-task', id(499));
     expect(shown()).toHaveLength(LIST_MAX_ROWS);
-    expect(screen.getByTestId('tasks.list.newer')).toHaveTextContent('400 newer entries – show');
+    expect(screen.getByTestId('tasks.list.newer')).toBeInTheDocument();
     expect(pages(t)).toBe(0);
-    fireEvent.click(screen.getByTestId('tasks.more'));
+    readOn('tasks.list');
     await waitFor(() => expect(shown().at(-1)).toHaveAttribute('data-task', id(549)));
     expect(shown()).toHaveLength(LIST_MAX_ROWS);
     expect(pages(t)).toBe(1);
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();
     try {
@@ -116,7 +113,7 @@ describe('task list window', () => {
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(100));
     while (screen.queryByTestId('tasks.board.window.older') !== null) {
       expect(screen.getAllByTestId('tasks.board.card').length).toBeLessThanOrEqual(LIST_MAX_ROWS);
-      fireEvent.click(screen.getByTestId('tasks.board.window.older'));
+      readOn('tasks.board.window');
     }
     expect(screen.getByTestId('tasks.board.window')).toHaveAttribute('data-shown', String(LIST_MAX_ROWS));
     expect(
@@ -149,7 +146,7 @@ describe('bounded title search', () => {
     );
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(titles()).toEqual(['Other 0']));
-    expect(screen.getByTestId('tasks.more')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.list.older')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'match' } });
     expect(screen.getByTestId('tasks.list-loading')).toBeInTheDocument();
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
@@ -167,7 +164,7 @@ describe('bounded title search', () => {
     await waitFor(() => expect(titles()).toEqual(['Match 25']));
     await waitFor(() => expect(pages(t)).toBe(total - 1));
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
   });
 
   it('stops at a page of matches, waits for a running load and drops a replaced request', async () => {
@@ -189,7 +186,7 @@ describe('bounded title search', () => {
     // 60 matches are more than a page: nothing is loaded, the status offers to search further
     expect(await screen.findByTestId('tasks.search.status')).toHaveTextContent('Searched the 60 most recent tasks.');
     expect(pages(t)).toBe(0);
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.search.further'));
     await waitFor(() => expect(pages(t)).toBe(1));
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();

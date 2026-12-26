@@ -38,7 +38,7 @@ const LookContext = createContext<Look>('chat');
 
 const renderers = (look: Look): ReadonlyMap<string, ChatItem> => (look === 'claude' ? CLAUDE_RENDERERS : RENDERERS);
 
-/** Rows rendered at first and after "Jump to the latest item", rows added by "Show earlier items", the cap. */
+/** Rows rendered at first and after "Jump to the latest item", rows added near an end, the cap. */
 export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 150;
@@ -173,11 +173,12 @@ export function Timeline({
         className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-4'}
         rowAttributes={claude ? claudeAttributes : attributes}
         testId="chat.timeline"
-        testIds={{ older: 'chat.earlier', newest: 'chat.latest', newer: 'chat.later', loadMore: 'chat.load-more' }}
-        labels={{ older: 'chat-list.earlier', newest: 'chat-list.latest' }}
+        testIds={{ newest: 'chat.latest' }}
+        newestLabel="chat-list.latest"
         {...(paging !== undefined && {
           hasMore: paging.hasMore,
           loading: paging.loading,
+          failed: paging.failed,
           onLoadMore: paging.loadMore,
         })}
         empty={

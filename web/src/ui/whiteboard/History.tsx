@@ -134,13 +134,10 @@ export function History({ location, entry, name, onClose }: HistoryProps) {
           className="flex flex-col gap-4"
           rowAttributes={versionAttributes}
           testId="whiteboard.history.list"
-          labels={{
-            older: 'whiteboard.history.older',
-            newer: 'whiteboard.history.newer',
-            newest: 'whiteboard.history.newest',
-          }}
+          newestLabel="whiteboard.history.newest"
           hasMore={paging.hasMore}
           loading={paging.loading}
+          failed={paging.failed}
           onLoadMore={paging.loadMore}
         />
       </NameContext.Provider>

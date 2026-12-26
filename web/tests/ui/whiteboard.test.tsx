@@ -17,6 +17,7 @@ import { Time } from '../../src/ui/whiteboard/Time';
 import { boardEvent, type BoardWorld, boardWorld, deliver, entryId } from '../core/whiteboards/world';
 import { taskRow } from '../core/tasks/world';
 import { mount, TASK } from './chat-world';
+import { readOn } from './reach';
 
 const ROUTES = [
   { path: '/o/:org/whiteboard', element: <WhiteboardScreen /> },
@@ -182,9 +183,9 @@ describe('org board', () => {
     fireEvent.click(within(screen.getByTestId('whiteboard.error')).getByRole('button'));
     await waitFor(() => expect(screen.queryByTestId('whiteboard.error')).toBeNull());
     await waitFor(() => expect(items().map((item) => item.dataset.type)).toEqual(['missing']));
-    fireEvent.click(screen.getByTestId('whiteboard.list.load-more'));
+    readOn('whiteboard.list');
     await waitFor(() => expect(items().map((item) => item.dataset.type)).toEqual(['missing', 'missing']));
-    expect(screen.queryByTestId('whiteboard.list.load-more')).toBeNull();
+    expect(screen.queryByTestId('whiteboard.list.older')).toBeNull();
     expect(items()[0]).toHaveTextContent('This entry is not available.');
     // an unverifiable and a locked event
     const raw = (seq: number, status: 'unverifiable' | 'locked', code: string | null): EventEntry => ({

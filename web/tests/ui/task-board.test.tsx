@@ -55,7 +55,7 @@ describe('task board presentation', () => {
     const view = render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[]} from={0} setsize={0} />
+          <TaskBoard items={[]} positions={[]} setsize={0} />
         </MemoryRouter>,
       ),
     );
@@ -64,7 +64,7 @@ describe('task board presentation', () => {
     view.rerender(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[working]} from={0} setsize={1} />
+          <TaskBoard items={[working]} positions={[1]} setsize={1} />
         </MemoryRouter>,
       ),
     );
@@ -77,7 +77,7 @@ describe('task board presentation', () => {
     view.rerender(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('waiting-task', 'waiting'), working]} from={0} setsize={2} />
+          <TaskBoard items={[item('waiting-task', 'waiting'), working]} positions={[1, 2]} setsize={2} />
         </MemoryRouter>,
       ),
     );
@@ -87,7 +87,7 @@ describe('task board presentation', () => {
     view.rerender(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('unknown', null)]} from={0} setsize={1} />
+          <TaskBoard items={[item('unknown', null)]} positions={[1]} setsize={1} />
         </MemoryRouter>,
       ),
     );
@@ -104,7 +104,7 @@ describe('task board presentation', () => {
     render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('working-task', 'working')]} from={0} setsize={1} counts={counts} />
+          <TaskBoard items={[item('working-task', 'working')]} positions={[1]} setsize={1} counts={counts} />
         </MemoryRouter>,
       ),
     );
@@ -122,7 +122,7 @@ describe('task board presentation', () => {
     render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('working-task', 'working')]} from={0} setsize={1} />
+          <TaskBoard items={[item('working-task', 'working')]} positions={[1]} setsize={1} />
         </MemoryRouter>,
       ),
     );
@@ -172,7 +172,7 @@ describe('task board presentation', () => {
     render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('a', 'waiting')]} from={0} setsize={1} onSelect={onSelect} />
+          <TaskBoard items={[item('a', 'waiting')]} positions={[1]} setsize={1} onSelect={onSelect} />
         </MemoryRouter>,
       ),
     );
@@ -194,7 +194,7 @@ describe('task board presentation', () => {
     const view = render(
       <I18nProvider value={i18n}>
         <MemoryRouter>
-          <TaskBoard items={[a, b]} from={0} setsize={2} />
+          <TaskBoard items={[a, b]} positions={[1, 2]} setsize={2} />
         </MemoryRouter>
       </I18nProvider>,
     );
@@ -204,7 +204,7 @@ describe('task board presentation', () => {
         <MemoryRouter>
           <TaskBoard
             items={[{ ...a }, { ...b, attention: record('b', { work_state: 'working', situation: 'stuck' }) }]}
-            from={0}
+            positions={[1, 2]}
             setsize={2}
           />
         </MemoryRouter>

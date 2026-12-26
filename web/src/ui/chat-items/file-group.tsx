@@ -52,7 +52,7 @@ function FileGroup({ item }: ChatItemProps) {
       </button>
       {open && (
         <div id={id}>
-          {/* in the order of the run: the first files at the start, "Show more files" at the end */}
+          {/* in the order of the run: the first files at the start */}
           <WindowedList
             listId="chat.files"
             items={files}
@@ -64,12 +64,8 @@ function FileGroup({ item }: ChatItemProps) {
             maxRows={FILES_MAX}
             className="flex flex-col gap-2 border-l-2 border-gray-200 pl-4"
             testId="chat.files.list"
-            testIds={{ older: 'chat.files.more', newer: 'chat.files.previous', newest: 'chat.files.first' }}
-            labels={{
-              older: 'chat-list.files.more',
-              newer: 'chat-list.files.previous',
-              newest: 'chat-list.files.first',
-            }}
+            testIds={{ newest: 'chat.files.first' }}
+            newestLabel="chat-list.files.first"
           />
         </div>
       )}

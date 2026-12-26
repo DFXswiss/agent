@@ -1,0 +1,62 @@
+// When the reader comes near an end of a windowed list (`WindowedList.tsx`): each end is watched by an
+// `IntersectionObserver`, so the list brings its next rows by itself and needs no control for them. The list watches
+// anew after every change, because an observer reports a change only: an end that is still near then reports again.
+// A browser without `IntersectionObserver` keeps the keyboard's way (the focus on the first or last row shown).
+
+export type EndName = 'older' | 'newer';
+
+/** How far beyond the visible part an end counts as near: half of its height. */
+export const NEAR_END_MARGIN = '50% 0px';
+
+/** The element that scrolls `node`: the nearest scrollable ancestor, else the page. */
+export function scrollParent(node: Element): Element | Window {
+  for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
+    const { overflowY } = getComputedStyle(parent);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight) return parent;
+  }
+  return window;
+}
+
+/**
+ * The element that marks an end: the row at the edge when the window scrolls in a box of its own inside the list (a
+ * capped table: the end of the list stays in view below the box, however far the box is scrolled), else the list's own
+ * element at that end. `first`: the end at the top.
+ */
+export function endMark(list: Element | null, end: Element, first: boolean): Element {
+  const rows = list?.querySelectorAll('[data-key]') ?? [];
+  const row = rows[first ? 0 : rows.length - 1];
+  if (row === undefined) return end;
+  const box = scrollParent(row);
+  return box !== window && list!.contains(box as Element) ? row : end;
+}
+
+/** Whether `row` is in view or within one height of the visible part above or below it: such a row is never dropped. */
+export function nearView(row: Element): boolean {
+  const { top, bottom, height } = row.getBoundingClientRect();
+  if (!(height > 0)) return false;
+  const box = scrollParent(row);
+  const view = box === window ? { top: 0, bottom: window.innerHeight } : (box as Element).getBoundingClientRect();
+  const margin = view.bottom - view.top;
+  return bottom > view.top - margin && top < view.bottom + margin;
+}
+
+/** Watches the marks of the ends until the returned function is called. `onNear` says whether it did something: after
+ *  that nothing more is reported, the list watches anew once the change is on screen. */
+export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: EndName) => boolean): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => undefined;
+  let done = false;
+  const observers = [...marks].map(([name, mark]) => {
+    const box = scrollParent(mark);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!done && entries.some((entry) => entry.isIntersecting)) done = onNear(name);
+      },
+      { root: box === window ? null : (box as Element), rootMargin: NEAR_END_MARGIN },
+    );
+    observer.observe(mark);
+    return observer;
+  });
+  return () => {
+    for (const observer of observers) observer.disconnect();
+  };
+}

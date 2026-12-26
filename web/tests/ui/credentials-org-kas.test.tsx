@@ -34,6 +34,7 @@ import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptio
 import { seed } from '../core/credentials/world';
 import { actor, idOf, World } from '../core/log/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const consoleText: string[] = [];
 
@@ -1689,7 +1690,7 @@ describe("the words and the behaviour of the section on the card and its full li
     expect(screen.getByTestId('orgkas.org')).not.toHaveTextContent('(private)');
   });
 
-  it('titles the full list, names its way back and shows its remaining rows on request', async () => {
+  it('titles the full list, names its way back and shows its remaining rows at the end', async () => {
     const w = await kasWorld();
     // more organizations than the window's 50 rows
     await manyOrgs(w, 54);
@@ -1699,7 +1700,7 @@ describe("the words and the behaviour of the section on the card and its full li
     expect(screen.getByTestId('calm.filter.search')).toHaveAccessibleName('Search organizations');
     await waitFor(() => expect(screen.getAllByTestId('orgkas.row').length).toBeGreaterThan(0));
     expect(screen.getAllByTestId('orgkas.row')).toHaveLength(50);
-    fireEvent.click(screen.getByText('5 more entries – show'));
+    readOn('orgkas.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('orgkas.row')).toHaveLength(55));
   });
 });

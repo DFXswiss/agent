@@ -25,6 +25,7 @@ import { type SupportWorld, supportWorld, TASK } from '../core/support/world';
 import { taskRow } from '../core/tasks/world';
 import { mount, names } from './org-world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -308,7 +309,8 @@ describe('support area', () => {
       return { tasks: targets.length === 1 ? [row] : [], next_before: targets.length === 1 ? 'older' : null };
     });
     mount(samWorld(s), supportRoutes as never, `/support/${s.w.org}/${s.one}`);
-    fireEvent.click(await screen.findByTestId('support.tasks.load-more'));
+    await screen.findByTestId('support.tasks.older');
+    readOn('support.tasks');
     await waitFor(() => expect(targets.some((target) => target.includes('before=older'))).toBe(true));
   });
 

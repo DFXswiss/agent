@@ -179,13 +179,13 @@ export function LinkList({
             page={PAGE}
             maxRows={MAX_ROWS}
             testId="pulls.list"
-            testIds={{ loadMore: 'pulls.more' }}
             className="flex flex-col divide-y divide-gray-200"
             rowHeight="md"
             // a row whose action menu is open (`ActionGroup`) paints beyond its own box (as in `FullListPage`)
             rowClassName={ROW}
             hasMore={list.nextCursor !== null}
             loading={list.status === 'loading'}
+            failed={list.status === 'error'}
             onLoadMore={links.more}
           />
         </div>

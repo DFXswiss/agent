@@ -215,6 +215,7 @@ function TimelineAllList() {
       ready={read.ids.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="timeline.page"
       rowAttributes={(item) => ({ 'data-testid': 'timeline.page.item', 'data-task': item.row.task_id })}

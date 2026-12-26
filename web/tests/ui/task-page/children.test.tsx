@@ -20,6 +20,7 @@ import { TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
 import { heard, held, named, stored, TASK, titled } from './kit';
+import { readOn, toEnd } from '../reach';
 
 afterEach(cleanup);
 
@@ -352,17 +353,15 @@ describe('the full list of the children', () => {
     await waitFor(() => expect(screen.getAllByTestId('task.children.item').length).toBeGreaterThan(0));
     const first = new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)[0]!.target, 'https://x');
     expect(first.searchParams.get('limit')).toBe('200');
-    // more than one page: at the end of the window "Load more" reads the next by the cursor
-    for (let step = 0; step < 20 && screen.queryByTestId(/load-more$/) === null; step += 1) {
-      fireEvent.click(screen.getByTestId(/\.older$/));
-    }
-    fireEvent.click(screen.getByTestId(/load-more$/));
+    // more than one page: the end of the window reads the next by the cursor
+    toEnd('task.children.page.rows');
+    readOn('task.children.page.rows');
     await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2));
     const second = new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)[1]!.target, 'https://x');
     expect(second.searchParams.get('before')).toBe(child(200));
   });
 
-  it('reads a further page that failed again with "Load more", and offers the order by status only once all are read', async () => {
+  it('reads a further page that failed again on "Try again", and offers the order by status only once all are read', async () => {
     const { t, rows } = await world(205);
     const answer = t.client.routes.get(`GET /v1/workgroups/${t.wg}/tasks`)!;
     let failures = 0;
@@ -379,24 +378,19 @@ describe('the full list of the children', () => {
     const options = () =>
       [...screen.getByTestId('task.children.page.sort').querySelectorAll('option')].map((o) => o.value);
     expect(options()).toEqual(['rank']);
-    for (let step = 0; step < 20 && screen.queryByTestId(/load-more$/) === null; step += 1) {
-      fireEvent.click(screen.getByTestId(/\.older$/));
-    }
-    fireEvent.click(screen.getByTestId(/load-more$/));
-    // the further page failed: said above the list, the rows read stay, "Load more" is offered again (not "Loading")
+    toEnd('task.children.page.rows');
+    readOn('task.children.page.rows');
+    // the further page failed: said above the list, the rows read stay, and the end of the list offers "Try again"
     expect(await screen.findByTestId('task.children.page.failed')).toHaveTextContent('could not be read');
     expect(screen.getByTestId('task.children.page.failed')).toHaveAttribute('role', 'alert');
-    const more = await screen.findByTestId(/load-more$/);
-    expect(more).not.toBeDisabled();
-    expect(more).toHaveTextContent('Load more');
-    fireEvent.click(more);
+    readOn('task.children.page.rows');
     await waitFor(() => expect(screen.queryByTestId('task.children.page.failed')).toBeNull());
     const reads = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
     expect(reads).toHaveLength(3);
     // the same page again: the cursor of the failed read
     expect(new URL(reads[2]!.target, 'https://x').searchParams.get('before')).toBe(rows[199]!.task_id);
     await waitFor(() => expect(options()).toEqual(['rank', 'status']));
-    expect(screen.queryByTestId(/load-more$/)).toBeNull();
+    expect(screen.queryByTestId('task.children.page.rows.retry')).toBeNull();
   });
 
   it('shows each child on one line: the row of the task page in a flex row', async () => {

@@ -135,6 +135,7 @@ export function boardPaging(context: TasksContext, location: BoardLocation, load
   return {
     hasMore: load !== null && load.next !== null,
     loading: load?.status === 'loading',
+    failed: load?.status === 'error',
     loadMore: () => void loadBoardPage(context, location),
   };
 }
@@ -231,6 +232,7 @@ export function historyPaging(
   return {
     hasMore: load !== null && load.next !== null,
     loading: load?.status === 'loading',
+    failed: load?.status === 'error',
     loadMore: () => void loadHistoryPage(context, location, entry),
   };
 }

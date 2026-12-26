@@ -43,6 +43,7 @@ export function CostsPersonScreen() {
       page={50}
       hasMore={read.hasMore}
       loading={read.loadingMore}
+      failed={read.error !== null}
       onLoadMore={read.loadMore}
       intro={
         <>

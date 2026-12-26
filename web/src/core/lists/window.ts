@@ -20,7 +20,7 @@ export type NewestAt = 'start' | 'end';
 export interface WindowConfig {
   /** Rows shown at first and after "Jump to the newest". */
   readonly size: number;
-  /** Rows added by one move ("Show earlier", "Show more"). */
+  /** Rows added by one move towards an end. */
   readonly page: number;
   /** The most rows the window ever holds. */
   readonly maxRows: number;
@@ -173,12 +173,14 @@ export function keepRow(
 }
 
 // Server paging of a windowed list (ADR-086 section 1): what a list's loader tells the view. A view loads at most what
-// it shows plus one page ahead; "Load more" (or the window reaching the loaded end) asks for the next page.
+// it shows plus one page ahead; the window reaching the loaded end asks for the next page.
 export interface ListPaging {
   /** The server has items beyond the oldest loaded one. */
   readonly hasMore: boolean;
   /** A page is being loaded. */
   readonly loading: boolean;
+  /** The last read failed: the view says so and reads on only when the person asks for it. */
+  readonly failed: boolean;
   /** Loads the next older page. */
   readonly loadMore: () => void;
 }

@@ -37,8 +37,6 @@
   "reload": "Try again",
   "history.diff.show": "Show changes",
   "history.diff.hide": "Hide changes",
-  "history.older": "{count} older versions – show",
-  "history.newer": "{count} newer versions – show",
   "history.newest": "Jump to the newest version",
   "diff.none": "No lines changed.",
   "entries": "Entries",

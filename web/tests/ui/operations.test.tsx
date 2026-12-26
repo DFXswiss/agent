@@ -18,6 +18,7 @@ import { actor } from '../core/log/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 import { labelDevice } from './device-labels';
+import { readOn, toEnd } from './reach';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -573,9 +574,9 @@ describe('Operations tab', () => {
     expect(items.map((item) => item.getAttribute('data-operation'))).toEqual([OP2, OP]);
     act(() => putOperations(t.store, [row(t, { operation_id: 'op-odd-time', created_at: 'not a time' })]));
     expect(await screen.findByText('not a time')).toBeVisible();
-    fireEvent.click(screen.getByTestId('operations.more'));
+    readOn('operations.list');
     await waitFor(() => expect(screen.getAllByTestId('operations.item')).toHaveLength(4));
-    expect(screen.queryByTestId('operations.more')).toBeNull();
+    expect(screen.queryByTestId('operations.list.older')).toBeNull();
     const step = (n: number, state: string, by: string | null, code: string | null = null) => ({
       seq: n,
       state,
@@ -674,7 +675,8 @@ describe('Operations tab', () => {
       throw new HubError('rate_limited', 429);
     });
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=operations`);
-    fireEvent.click(await screen.findByTestId('operations.more'));
+    await screen.findByTestId('operations.list.older');
+    readOn('operations.list');
     expect(await screen.findByTestId('operations.failed')).toHaveTextContent('Too many attempts');
   });
 
@@ -717,20 +719,17 @@ describe('Operations tab under volume', () => {
     expect(within(list).getAllByTestId('operations.item')[0]).toHaveAttribute('data-operation', `op-${COUNT - 1}`);
     expect(list).toHaveAttribute('data-total', String(COUNT));
     await waitFor(() => expect(t.store.getState().operations.tasks[TASK]?.nextBefore).toBe('c1'));
-    expect(screen.getByTestId('operations.list.older')).toHaveTextContent(String(COUNT - WINDOW));
-    expect(screen.queryByTestId('operations.more')).toBeNull();
-    fireEvent.click(screen.getByTestId('operations.list.older'));
+    readOn('operations.list');
     expect(within(list).getAllByTestId('operations.item')).toHaveLength(WINDOW + PAGE);
-    while (screen.queryByTestId('operations.list.older') !== null) {
-      fireEvent.click(screen.getByTestId('operations.list.older'));
-      expect(within(list).getAllByTestId('operations.item').length).toBeLessThanOrEqual(MAX_ROWS);
-    }
+    toEnd('operations.list');
+    expect(within(list).getAllByTestId('operations.item')).toHaveLength(MAX_ROWS);
+    expect(pages).toBe(1);
     // the window reached the loaded end: the next page from the hub
-    fireEvent.click(screen.getByTestId('operations.more'));
-    await waitFor(() => expect(screen.getByTestId('operations.more')).toBeDisabled());
+    readOn('operations.list');
+    await waitFor(() => expect(screen.getByTestId('operations.list.older')).toHaveTextContent('Loading…'));
     act(() => arrive());
     await waitFor(() => expect(list.querySelector('[data-operation="op-old"]')).not.toBeNull());
-    expect(screen.queryByTestId('operations.more')).toBeNull();
+    expect(screen.queryByTestId('operations.list.older')).toBeNull();
     expect(list.querySelector('[data-operation="op-foreign"]')).toBeNull();
   });
 

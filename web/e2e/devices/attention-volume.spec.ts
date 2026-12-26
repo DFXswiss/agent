@@ -9,6 +9,7 @@ import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { setOnline } from '../helpers/director.ts';
 import { openDetail, openSituations } from '../helpers/home.ts';
+import { scrollToListEnd } from '../helpers/lists.ts';
 import { freshUser, openComposer, sendPrompt } from '../helpers/tasks.ts';
 import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -175,26 +176,25 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   await expect(group(page).getByTestId('attention.item')).toHaveCount(WINDOW, { timeout: 60_000 });
   console.log(`KOR-39 ${label} history: first page after ${Date.now() - loaded} ms`);
   expect(await total(page)).toBe(WINDOW);
-  // the shared windowed list: the next page of the hub loads on request ("Load more"), never by itself
-  await group(page).getByTestId('attention.list.load-more').click();
+  // the shared windowed list: the next page of the hub is read when the reader comes near the end, not before
+  await page.waitForTimeout(1000);
+  expect(await total(page)).toBe(WINDOW);
+  await scrollToListEnd(group(page), 'attention.list', 'older');
   await expect.poll(() => total(page), { timeout: 30_000 }).toBeGreaterThanOrEqual(2 * WINDOW);
-  // further on with "… more entries – show" / "Load more": the DOM keeps one window
-  const further = group(page).locator(
-    '[data-testid="attention.list.older"], [data-testid="attention.list.load-more"]:not([disabled])',
-  );
-  for (let clicks = 0; clicks < 20 && (await total(page)) < 5 * WINDOW; clicks += 1) {
-    await further.first().click();
+  // further on: the DOM keeps one window, larger only by the rows the screen shows at once
+  for (let steps = 0; steps < 40 && (await total(page)) < 5 * WINDOW; steps += 1) {
+    await scrollToListEnd(group(page), 'attention.list', 'older');
     await page.waitForTimeout(300);
-    expect(await rendered(page)).toBeLessThanOrEqual(WINDOW);
+    expect(await rendered(page)).toBeLessThanOrEqual(2 * WINDOW);
   }
   expect(await total(page)).toBeGreaterThanOrEqual(5 * WINDOW);
-  await expect(group(page).getByTestId('attention.list.newer')).toBeVisible();
+  await expect(group(page).getByTestId('attention.list.newer')).toBeAttached();
   // the window moved: its first entry is no longer the newest one
   const position = async () =>
     Number(await group(page).getByTestId('attention.list').locator('> li').first().getAttribute('aria-posinset'));
   const from = await position();
   expect(from).toBeGreaterThan(1);
-  await group(page).getByTestId('attention.list.newer').click();
+  await scrollToListEnd(group(page), 'attention.list', 'newer');
   await expect.poll(position).toBeLessThan(from);
   await page.evaluate(() => window.scrollTo(0, 0));
   await quiet(page, `${label} history`, 'search');

@@ -357,8 +357,8 @@ export function AttentionGroup({
         </p>
       )}
       {limit === undefined || allTo === undefined ? (
-        // the full list: the shared windowed list, newest first as the hub orders it; "Load more" reads the hub's
-        // next page on request
+        // the full list: the shared windowed list, newest first as the hub orders it; it reads the hub's next page
+        // when the reader comes near its end
         <WindowedList<AttentionItemProps>
           listId="attention.list"
           items={entries}
@@ -373,6 +373,7 @@ export function AttentionGroup({
           rowClassName="min-w-0"
           hasMore={group.nextBefore !== null}
           loading={group.status === 'loading'}
+          failed={group.code !== null}
           onLoadMore={() => void loadGroupMore(app.tasks, org, category, filter)}
         />
       ) : (

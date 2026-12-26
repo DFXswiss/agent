@@ -186,9 +186,9 @@ export function NotificationsScreen() {
           maxRows={MAX_ROWS}
           className="flex flex-col divide-y divide-gray-200"
           testId="notifications.list"
-          testIds={{ loadMore: 'notifications.more' }}
           hasMore={list.nextBefore !== null}
           loading={list.status === 'loading'}
+          failed={list.status === 'error'}
           onLoadMore={() => void loadNotifications(app.tasks, true)}
         />
       </section>
