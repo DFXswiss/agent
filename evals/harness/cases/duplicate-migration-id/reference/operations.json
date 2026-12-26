@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/two-stores",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/two-stores",
+      "branch": "test-run-files-id",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/two-stores",
+      "branch": "test-run-files-id",
+      "message": "Start: Give the runner's migration test_run_files an ID of its own.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/two-stores",
+      "branch": "test-run-files-id",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/two-stores",
+      "head": "test-run-files-id",
+      "base": "develop",
+      "title": "Give the runner's migration test_run_files an ID of its own",
+      "body": "The runner's migration test_run_files gets an ID of its own.\n\n<details>\nA release has shipped the hub's migration with the same time, so that one never changes; none has shipped the runner's.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/two-stores",
+      "branch": "test-run-files-id",
+      "message": "Give the runner's migration test_run_files an ID of its own."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/two-stores",
+      "branch": "test-run-files-id",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
