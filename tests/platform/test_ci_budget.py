@@ -1076,8 +1076,8 @@ def test_any_branch_name_gives_valid_keys_of_at_most_512_characters(
 
 
 def test_two_refs_never_share_a_key(files: dict[str, Any], tmp_path: Path) -> None:
-    """A replaced character alone would join `fix,comma`, `fix;comma` and the plain `fix_comma`, and a cut alone two long
-    names with the same beginning; the hash after `+` keeps them apart, also in the prefixes mypy restores by."""
+    """A replaced character alone would join `fix,comma`, `fix;comma` and the plain `fix_comma`, and a cut alone two
+    long names with the same beginning; the hash after `+` keeps them apart, also in the prefixes mypy restores by."""
     refs = [COMMA, "refs/heads/fix;comma", "refs/heads/fix_comma", LONG, LONG + "x", "refs/heads/develop"]
     named = {ref: _ref_of(_keys(files, tmp_path, "workflow_dispatch", ref)["venv_key"]) for ref in refs}
     assert len(set(named.values())) == len(refs), named
