@@ -199,7 +199,8 @@ def entries(connection: Connection) -> list[dict[str, Any]]:
 TOTAL_MAX = 10_000
 """The most entries `page` counts exactly; a total of `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"."""
 _PAGE = (
-    "SELECT t.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.market_price LIMIT %(bound)s) AS c)"
+    "SELECT t.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.market_price"
+    " ORDER BY resource, valid_from LIMIT %(bound)s) AS c)"
     f" AS t LEFT JOIN LATERAL (SELECT {_COLUMNS} FROM hub.market_price WHERE %(at)s::timestamptz IS NULL"
     " OR valid_from < %(at)s::timestamptz OR (valid_from = %(at)s::timestamptz AND resource > %(resource)s::text)"
     " ORDER BY valid_from DESC, resource LIMIT %(limit)s) AS r ON true"
@@ -213,7 +214,8 @@ _NOW = (
 def page(connection: Connection, now: datetime, window: paging.Window) -> dict[str, Any]:
     """One page of `entries` in the same order with `next_before`, the `total` of all entries, counted in the same
     statement up to `TOTAL_MAX` + 1, and `in_force`, per resource the entry in force at `now` whatever the page holds
-    (contracts/changes/LISTS-BILLING.md). An entry is unique by its valid-from and resource: these are its cursor."""
+    (contracts/changes/LISTS-BILLING.md). An entry is unique by its valid-from and resource: these are its cursor, and
+    the count reads the index of that constraint in its order."""
     at, resource = (None, None) if window.before is None else window.before
     found = connection.execute(
         _PAGE, {"at": at, "resource": resource, "limit": window.limit + 1, "bound": TOTAL_MAX + 1}

@@ -178,10 +178,15 @@ def test_the_totals_stop_at_the_bound(spent: Bill, monkeypatch: pytest.MonkeyPat
 @pytest.mark.parametrize(
     ("params", "pointer"),
     [
+        ({"part": ""}, "/part"),
         ({"part": "balance"}, "/part"),
+        ({"limit": ""}, "/limit"),
         ({"limit": "0"}, "/limit"),
+        ({"part": "days", "limit": ""}, "/limit"),
         ({"part": "days", "limit": "201"}, "/limit"),
+        ({"before": ""}, "/before"),
         ({"before": "17"}, "/before"),
+        ({"part": "credits", "before": ""}, "/before"),
         ({"part": "credits", "before": "x"}, "/before"),
         ({"part": "days", "before": "2026-13-01"}, "/before"),
         ({"part": "people", "before": "17"}, "/before"),

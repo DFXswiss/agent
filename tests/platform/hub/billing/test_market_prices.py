@@ -63,7 +63,10 @@ def test_the_total_stops_at_the_bound(priced: Bill, monkeypatch: pytest.MonkeyPa
     assert _get(priced, limit="1")["total"] == whole - 1
 
 
-@pytest.mark.parametrize(("params", "pointer"), [({"limit": "0"}, "/limit"), ({"before": "x"}, "/before")])
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [({"limit": ""}, "/limit"), ({"limit": "0"}, "/limit"), ({"before": ""}, "/before"), ({"before": "x"}, "/before")],
+)
 def test_other_values_are_refused(bill: Bill, params: dict[str, str], pointer: str) -> None:
     response = bill.scene.admin.browser.get(
         f"/v1/orgs/{bill.org}/market-prices", params=params, extensions={"contract": False}
