@@ -10,7 +10,9 @@ the platform already uses for the task's GitHub operations.
 1. the runs: `run_id` -> `GET /repos/{r}/actions/runs/{run_id}`; `number` -> the head commit of the pull request
    (`GET /pulls/{n}`), `ref` -> the commit it names (`GET /commits/{ref}`; `404`/`422` -> `not_found`), then the runs
    of that commit, newest first (`GET /actions/runs?head_sha=<sha>`; at most `RUNS_SHOWN`, `truncated` when there were
-   more) - the runs of a pull request from a fork are in the repository the pull request goes to;
+   more) - the runs of a pull request from a fork are in the repository the pull request goes to. For `number` and
+   `ref` the hub's mirror is asked first (`mirror.runs`, ADR-2032 S9e): while it keeps the runs current it names the
+   commit, its runs and which of them have a failed job, and step 2 reads the jobs of those alone;
 2. the jobs of each run (`GET /actions/runs/{id}/jobs`, the latest attempt) and of them the **failed** ones: finished
    with a conclusion other than `success`, `neutral` or `skipped` (as `github.get_checks` counts a failure), and
    whose name contains `job` (any case) when it is given; at most `JOBS_SHOWN` (`truncated`). A job names its steps
@@ -58,7 +60,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from agent_runner import bulkio
-from agent_runner.github import access, joblogs, objects, ops, reach
+from agent_runner.github import access, joblogs, mirror, objects, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError, log_allowed, refused_here
 from agent_runner.github.merge import GOOD_CONCLUSIONS, NAME_LENGTH, WORD_RE
 from agent_runner.operations import results
@@ -163,11 +165,22 @@ async def _head(github: GitHubClient, repo: str, params: Any) -> str:
         raise
 
 
-async def _runs(github: GitHubClient, repo: str, params: Any) -> tuple[str, list[dict[str, Any]], bool]:
-    """The head commit, its runs (newest first, at most `RUNS_SHOWN`) and whether there were more."""
+async def _runs(
+    ctx: OperationContext, github: GitHubClient, repo: str
+) -> tuple[str, list[dict[str, Any]], bool, set[int]]:
+    """The head commit, its runs (newest first, at most `RUNS_SHOWN`), whether there were more, and the runs whose jobs
+    are read: every run, or of the hub's (`mirror.runs`) those with a failed job."""
+    params = ctx.params
     if "run_id" in params:
         run = await read_run(github, repo, int(params["run_id"]), OperationFailed)
-        return ops.text(run.get("head_sha"), ops.SHA_RE), [run_entry(run)], False
+        found_run = run_entry(run)
+        return ops.text(run.get("head_sha"), ops.SHA_RE), [found_run], False, {found_run["id"]}
+    kept = await mirror.runs(ctx, repo, int(params["number"]) if "number" in params else str(params["ref"]))
+    if kept is not None:
+        named = [ops.obj(item) for item in kept["runs"]]
+        runs = [run_entry(item) for item in named[:RUNS_SHOWN]]
+        failed = {run["id"] for run, item in zip(runs, named, strict=False) if item.get("failed") is not False}
+        return ops.text(kept.get("head_sha"), ops.SHA_RE), runs, ops.integer(kept.get("total")) > len(runs), failed
     sha = await _head(github, repo, params)
     query: dict[str, str | int] = {"head_sha": sha, "per_page": 100}
     answer = await github.request("GET", f"/repos/{repo}/actions/runs", params=query)
@@ -176,7 +189,7 @@ async def _runs(github: GitHubClient, repo: str, params: Any) -> tuple[str, list
     if not isinstance(listed, list) or not isinstance(total, int):
         raise ops.invalid()
     runs = [run_entry(item) for item in listed[:RUNS_SHOWN]]
-    return sha, runs, total > len(runs)
+    return sha, runs, total > len(runs), {run["id"] for run in runs}
 
 
 def _steps(value: object) -> list[dict[str, Any]]:
@@ -231,9 +244,11 @@ async def _log(github: GitHubClient, repo: str, job: dict[str, Any], size: int) 
 async def get_job_logs(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo = str(ctx.params["repo"])
     wanted = ctx.params.get("job")
-    sha, runs, truncated = await _runs(github, repo, ctx.params)
+    sha, runs, truncated, failed = await _runs(ctx, github, repo)
     jobs: list[dict[str, Any]] = []
     for run in runs:
+        if run["id"] not in failed:
+            continue
         for item in await github.items(f"/repos/{repo}/actions/runs/{run['id']}/jobs", key="jobs"):
             found = _failed(item, run["id"], wanted)
             if found is not None:
