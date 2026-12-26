@@ -333,6 +333,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   Since E-66 the archives
   (`*_removed`) and `row_history` grow by design and raise the figure as well: then size the disk (section 6); never
   delete from them outside a class the owner approved (section 3).
+  The exception is `context_chunk_removed`, which the hub itself keeps at 72 hours ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 - Alert `agent-hub-database-growth` (warning, 1 h): `agent_hub_database_bytes` is more than **2 GiB** above its value
   24 hours earlier (two samples of the same series in Prometheus, no state in the hub).
   Basis of the figure, measured on 2026-12-14 on a hub after `20261214104832_drop_unneeded_archives` (ADR-111 addendum
@@ -362,13 +363,14 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 
 ## 6. Growth under E-66 and sizing the disk
 
-Nothing the hub received is deleted any more, so the database grows.
+Under E-66 nothing the hub received is deleted, so the database grows, except for what [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) bounds: archived context chunks go after 72 hours, the events `session.hook` and `platform.read` after 14 days, and work VMs write no events.
+The figures of this section were measured before that decision, so the checkpoint archives below now hold at most three days of their daily growth.
 The expected growth per table, each figure with
 its basis (cadence in the code with file and line, the measurement of 1 December, the row size from the column list),
 is the table of [ADR-111](../adr/111-bounded-hub-storage.md) §7.
 In short: about 352 MB a day for receipts, raw
 samples and (from day 90) rollups; the checkpoint archives at most about 19 GB a day (0.8 GB/h on 30 November,
-smaller since, no figure since - the main risk; a runner takes one checkpoint per main session at each end of a turn
+smaller since, no figure since - the main risk until ADR-3022; a runner takes one checkpoint per main session at each end of a turn
 and one per 600 s of work within a turn, counted from the prompt that opens the turn, so
 `session.context_saved` rows of one session seconds apart at every turn's end mean a runner of a release before 2026-12-14); in `row_history` up to 2.9 MB a day per session that makes requests
 all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
@@ -422,8 +424,8 @@ Measure the real daily growth after a cleanup with the `growth` line of
   Look at `agent_hub_table_bytes`; the usual
   cause is `context_chunk` or, since E-66, its archive `context_chunk_removed`.
   The job `storage.context_retention`
-  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move frees no disk, and nothing
-  is deleted by hand from the archives (rule E-66), so neither a shorter window nor a delete is an answer to this alert.
+  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move alone frees no disk, and
+  nothing is deleted by hand from the archives (rule E-66), so a delete is no answer to this alert.
   `context_chunk_removed` empties itself after 72 hours ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)); when it still grows, look for the log line `storage.context_archive chunks= bytes=`.
   Grow
   the volume (section 6) or free space outside the database.

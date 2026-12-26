@@ -691,6 +691,7 @@ Until then this section holds as written and is not extended.
   platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool refill (no
   image is offered, every entry would go), the pool part of giving way to a workgroup VM (`capacity.reclaim`) and the
   credit passes of the reconcile step (work VMs stop, browser sessions close).
+  A VM the hub placed on another device (ML-18, §8) has no disk on that volume: the credit passes, the idle pass of the browser sessions and its sweep still end it meanwhile.
   These holds read the answer of the
   round's look.
   Every deletion a pass decides because something is absent waits for a fresh look (log
@@ -1073,7 +1074,7 @@ machine-id at first boot (cloud-init new instance-id).
   The VM of an idle session stays, since it may wait for a test run or a review.
   On a platform device the
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
-  `credit_exhausted`; not while the volume of the slot homes is away, §6.1).
+  `credit_exhausted`; while the volume of the slot homes is away, §6.1, only a VM on another device, which it deletes, below).
   A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
   queue, in its own slot once that slot is free and its RAM fits.
@@ -1314,6 +1315,17 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.workvm_mirror`; `runner.workvm_image`.
   Runtime = `ended_at − started_at` (seconds, to the millisecond).
   No destination log.
+- A work VM the hub placed on another device (ML-18, runner migration `20261226224858_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
+  Its `slot` is NULL, `lima_name` is `placed-<id>`, and `remote_placement`, `remote_target` and `remote_ticket` name the hub's placement, the device that holds the VM and the ticket whose polls answer the placement.
+  `remote_key` holds the placement's call key, sealed with the storage key (purpose `work_call_key`), and goes when the row becomes `deleted`.
+  The session's calls use the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, and the jobs are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.
+  The start waits for the hub's word that the target started the VM, within the time a queued start has; a placement refused or lost before that is the hub's to place again, and its next answer names the new one.
+  A placed VM uses no slot, RAM or disk of the session's device and is not in its health, metrics or billing, which are the target's.
+  It has no stopped state: its disk is on the target and goes with the placement, so what stops a VM of this device (idle, a paused session, no credit) deletes a placed one, and what was installed in it is gone.
+  The idle end looks at the last use again under the VM's lock, so a call that ended just before keeps the VM; the end for missing credit and the end of an idle or orphaned browser VM do not wait while this device's volume is away.
+  Every end of the VM ends its placement at the hub (`POST /v1/device/work-placements/cancel`); while the hub does not take that, the row stays `deleting` and the daemon task `workvm_placed` tells it again.
+  That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
+  No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.
   No runner writes `workvm.run` or `workvm.state`, here and wherever this document names one, and the hub acknowledges those of an older runner without storing them.
   Both kinds stay in the contracts, because the events stored before stay readable; their form was:

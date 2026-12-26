@@ -870,7 +870,8 @@ def verify_events(
     those the terminal cleanup accounted for (HOT-37, `hub.event_pruned`): per scope the kept events and the pruned
     count make up the head, and the XOR of the kept seqs and the pruned XOR is the XOR of 1 to the head. The
     event-contents cleanup (class `event-contents-2026-12`, ADR-111 addendum 2026-12-15 on event contents) and the
-    browser cleanup account in the same rows, so their gaps are checked the same way. Holds one event and a few
+    browser cleanup account in the same rows, and so does the retention of the hook and read records (ADR-3022), so
+    their gaps are checked the same way. Holds one event and a few
     counters per scope."""
     counts: dict[str, int] = {}
     xors: dict[str, int] = {}

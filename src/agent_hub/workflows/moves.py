@@ -786,7 +786,6 @@ def _one_step(context: Any, move: Move) -> int:
     after `due` may have replaced with its next generation, else the one `due` read. The tasks it moved."""
     moved_tasks: Moved = []
     taken: list[Move] = []
-    # one time for the read ahead and the step: the audit rows `warm` builds are those the step appends
     now = context.clock()
     try:
         with context.pool.connection() as connection:

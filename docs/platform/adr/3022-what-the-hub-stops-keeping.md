@@ -36,7 +36,7 @@ It amends [ADR-111](111-bounded-hub-storage.md) (sections 2 and 7), [ADR-063](06
    The job `storage.context_archive` removes older chunks every ten minutes, the oldest first.
    The row of the removed object (`context_object_removed`: owner, size, digest, times) stays.
    This replaces the part of decision B of 2026-12-14 that kept the last checkpoint of each session in the archive without a bound.
-   A checkpoint enters the archive only once its task was closed for 30 days or a newer checkpoint of the task replaced it, so no continuation needs it.
+   The hub itself moves a checkpoint into the archive only once its task was closed for 30 days or a newer checkpoint of the task replaced it, so no continuation needs it; an operator can move further ones by hand with a class of `storage-cleanup`.
 3. **`session.hook` and `platform.read` stay 14 days.**
    The first is one record per hook call and shows only in the full view of a session; the second is one record per read of a platform tool and shows in no view.
    What must stay of them stays in the audit: `hook.denied` for a refused tool call, `read.session.<tool>` for a read.
@@ -58,6 +58,7 @@ It amends [ADR-111](111-bounded-hub-storage.md) (sections 2 and 7), [ADR-063](06
 ## Consequences
 
 - A checkpoint removed by mistake can be taken from the archive for 72 hours, after that only from a backup.
+  Take the chunks out before the restored hub starts: its job removes again what is older than 72 hours.
 - The full view of a session shows no hook records older than 14 days; its conversation, tool calls and files stay.
 - A person sees no more which commands ran in a work VM.
   The session's own transcript names them.
