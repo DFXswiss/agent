@@ -386,7 +386,7 @@ def test_the_server_is_stopped_and_its_directory_goes(
     monkeypatch.setattr(measure, "programs", lambda: tmp_path)
     monkeypatch.setattr(measure.subprocess, "run", run)
     monkeypatch.setattr(measure.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(measure.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(measure.times.tempfile, "tempdir", str(tmp_path))
     if failing == "start":
         with pytest.raises(measure.Unmeasured, match="why"), measure.server():
             pytest.fail("the server did not start")
@@ -432,7 +432,7 @@ def test_a_measurement_older_than_the_row_is_not_said_to_be_entered(
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
     assert measure.main(["GET /a", "--file", str(file)]) == 2
     said = capsys.readouterr()
-    assert (said.out, "holds a newer row" in said.err) == ("", True)
+    assert (said.out, "already holds" in said.err) == ("", True)
     assert file.read_text("utf-8") == f"{HEADER}GET /a,1.0,{NEW},\n"
 
 
@@ -453,6 +453,90 @@ def test_a_line_whose_call_fails_is_no_measurement(
     assert measure.main(["GET /a", "--file", str(file)]) == 2
     assert "was not answered as the line says" in capsys.readouterr().err
     assert not file.exists()
+
+
+def test_a_measurement_that_cannot_be_entered_is_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A wrong clock's row is replaced; a row as new, a file of another form and one nobody can write end with 2."""
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(NEW, "/a", "7.5") + "\n", "utf-8")
+        return 0
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    file = tmp_path / "times.csv"
+    entered = f"{HEADER}GET /a,7.5,{NEW},\n"
+    file.write_text(f"{HEADER}GET /a,1.0,2999-01-01T00:00:00.000Z,\n", "utf-8")
+    assert measure.main(["GET /a", "--file", str(file)]) == 0
+    assert file.read_text("utf-8") == entered
+    capsys.readouterr()
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    said = capsys.readouterr()
+    assert (said.out, file.read_text("utf-8")) == ("", entered)
+    assert "GET /a: not measured: the file already holds" in said.err
+    file.write_text("another form\n", "utf-8")
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    assert measure.main(["GET /a", "--file", str(tmp_path)]) == 2
+    huge = f"{HEADER}GET /a,{'1' * 200_000},{OLD},\n"  # a field over the limit of the CSV reader
+    file.write_text(huge, "utf-8")
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    assert file.read_text("utf-8") == huge
+    assert capsys.readouterr().err.count("GET /a: not measured: ") == 3
+
+
+def test_a_directory_that_stays_never_takes_an_entered_measurement_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The directories of the list, the log and the server are removed after the row was entered."""
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(NEW, "/a", "7.5") + "\n", "utf-8")
+        return 0
+
+    def rmtree(directory: str) -> None:
+        raise OSError("busy")
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        if command[-1] == "stop":
+            raise OSError("no such program")
+        return subprocess.CompletedProcess(command, 0, stderr=b"")
+
+    monkeypatch.setattr(measure, "programs", lambda: tmp_path)
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    monkeypatch.setattr(measure.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(measure.times.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(measure.times.shutil, "rmtree", rmtree)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,0,0,\n", "utf-8")
+    assert measure.main(["GET /a", "--file", str(file)]) == 0
+    said = capsys.readouterr()
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,7.5,{NEW},\n"
+    assert said.out.startswith("GET /a: 7.5 ms")
+    assert (said.err.count("was not removed: busy"), "the server was not stopped" in said.err) == (3, True)
+
+
+def test_a_machine_without_the_user_postgres_measures_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The server refuses to run as root, so root hands its directory to that user."""
+
+    def chown(*_: object) -> None:
+        raise LookupError("no such user: 'postgres'")
+
+    monkeypatch.setattr(measure, "programs", lambda: tmp_path)
+    monkeypatch.setattr(measure.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(measure.shutil, "chown", chown)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(tmp_path / "times.csv")]) == 2
+    assert "GET /a: not measured: no such user" in capsys.readouterr().err
 
 
 def test_the_recorder_writes_only_successful_answers_in_the_form_the_file_takes(
