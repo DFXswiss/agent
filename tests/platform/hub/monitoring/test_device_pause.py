@@ -195,8 +195,8 @@ def test_a_closed_device_counts_as_offline_for_every_new_placement(watch: Watch)
     with desk.hub.pool.connection() as connection:
         # every device closed: as every device offline
         assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == NoPlacement("device_offline")
-    response = desk.create(desk.scene.writer)
-    assert (response.json()["task"]["state"], response.json()["task"]["state_reason"]) == (
+    task = desk.placed(desk.create(desk.scene.writer))["task"]
+    assert (task["state"], task["state_reason"]) == (
         "scheduling",
         "device_offline",
     )
@@ -263,8 +263,7 @@ def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_goes_elsewhere(wat
         task_id = new_id()
         body = {"task_id": task_id, "wg_id": desk.wg, "events": desk.task_events(operator, task_id)}
         response = writer.post("/v1/tasks", json={**body, "placement": {"device_id": device}})
-        assert response.status_code == 200, response.text
-        return dict(response.json())
+        return desk.placed(response)  # placed right after the answer (ADR-2431 decision 9 as amended)
 
     assert create(chosen)["session"]["device_id"] == chosen
     close(operator, chosen)
