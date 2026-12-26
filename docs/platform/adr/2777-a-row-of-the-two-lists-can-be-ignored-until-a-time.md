@@ -32,7 +32,7 @@ insbesondere wenn agents sehen dass andere session bereits daran arbeiten besond
 3. While its time is valid, a row holds nothing back, whether it is red, too old, never ran or over 100 ms.
    That holds for the light check of a pull request into `develop` (`scripts/due_tests.py check`, `scripts/response_times_touched.py`) and for the checks of the release (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`).
 4. Nothing is ignored silently: each of these checks names the count in its first line and every ignored row with its result and its time.
-   A green verdict that names until when it holds ends at the latest when the first ignored row counts again.
+   A check judges that at the moment of its run; a green verdict names no time until which it holds.
 5. Only the script of a list writes the column: `--ignore "<name>" <time>` and `--unignore "<name>"`.
    A passed run or a value of at most 100 ms that the script enters empties it, a red run or a slower value leaves it, and ignoring never changes a result or a value.
 6. When a row may be ignored, what the pull request says about it and who repairs it stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, for every core repository.
