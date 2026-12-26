@@ -564,6 +564,14 @@ def test_a_stream_that_cannot_be_opened_fails_the_start_after_its_attempts() -> 
 Record = tuple[bytes, dict[str, Any], bytes, int]
 """`(kind, header without the call, body, number)`."""
 STARTED: Record = (remote.STARTED, {}, b"", 0)
+COLLECT: dict[str, Any] = {
+    "kind": "collect",
+    "argv": ["sudo", "-n", jobs.HELPER, "collect", "20", "1024"],
+    "timeout": 5.0,
+    "limit": 64,
+    "input": True,
+}
+"""The opening of a call with an input, without its ID."""
 
 
 @pytest.mark.parametrize(
@@ -614,20 +622,90 @@ def test_the_target_ends_a_stream_that_breaks_the_rules(tmp_path: Path, records:
         [(remote.END, {}, b"", 2)],
         [(remote.END, {}, b"", 1), (remote.END, {}, b"", 2)],
         [(remote.DATA, {"more": False, "count": 1}, b"", 1), (remote.END, {}, b"", 2)],
+        [(remote.DATA, {"more": False, "count": 2}, b"", 1)],
     ],
-    ids=["gap", "given-up-twice", "after-the-input"],
+    ids=["gap", "given-up-twice", "after-the-input", "another-count"],
 )
-def test_the_target_ends_a_stream_that_gives_up_a_call_out_of_place(tmp_path: Path, records: list[Record]) -> None:
+def test_the_target_ends_a_stream_whose_input_is_out_of_place(tmp_path: Path, records: list[Record]) -> None:
     async def body() -> None:
         server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept")
         to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
-        argv = ["sudo", "-n", jobs.HELPER, "collect", "20", "1024"]
-        fields = {"kind": "collect", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
-        opening: Record = (remote.OPEN, fields, b"", 0)
+        opening: Record = (remote.OPEN, COLLECT, b"", 0)
         for kind, header, content, number in [opening, *records]:
             named = {"call": CALL, **header}
             to_target.put_nowait(remote.sealed(server.seal, "source", number, kind, named, body=content))
         await asyncio.wait_for(server.serve(Pipe(to_target, asyncio.Queue())), 10.0)  # it left the stream by itself
+
+    asyncio.run(body())
+
+
+def test_the_rest_of_the_input_of_a_refused_call_is_dropped(tmp_path: Path) -> None:
+    """The source sends on until it hears the refusal: the target counts these records, keeps none and serves on."""
+
+    async def body() -> None:
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept")
+        to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        to_source: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        serving = asyncio.ensure_future(server.serve(Pipe(to_target, to_source)))
+
+        def send(number: int, kind: bytes, header: dict[str, Any], content: bytes = b"") -> None:
+            named = {"call": CALL, **header}
+            to_target.put_nowait(remote.sealed(server.seal, "source", number, kind, named, body=content))
+
+        send(0, remote.OPEN, {**COLLECT, "argv": ["bash"]})
+        answer = await asyncio.wait_for(to_source.get(), 10.0)
+        assert isinstance(answer, bytes)
+        kind, header, _body, _number = remote.opened(server.seal, "target", answer)
+        assert (kind, header) == (remote.REFUSED, {"call": CALL, "error": "call_refused"})
+        await asyncio.sleep(0.05)  # the call's task has ended
+        send(1, remote.DATA, {"more": True}, b"x")
+        send(2, remote.DATA, {"more": False, "count": 2})
+        await until(to_target.empty)
+        await asyncio.sleep(0.05)
+        assert not serving.done()
+        assert (server.executions, to_source.empty()) == (0, True)
+        to_target.put_nowait(None)
+        with pytest.raises(ConnectionError):
+            await asyncio.wait_for(serving, 10.0)
+
+    asyncio.run(body())
+
+
+def test_the_end_of_an_older_stream_leaves_the_current_one_alone(tmp_path: Path) -> None:
+    """A failure or an idle close that belongs to a stream before this one ends no process and closes nothing."""
+
+    async def body() -> None:
+        shell, hub = scene(tmp_path, Program(ECHO))
+        process = await shell.spawn(AGENT)
+        older = Pipe(asyncio.Queue(), asyncio.Queue())
+        shell._fail(older)
+        assert await drive(process, b"one") == (b"onetotal 3", 3)
+        await until(lambda: not shell._processes)
+        current = shell._link
+        shell._idle_close(older)
+        await asyncio.sleep(0.05)
+        assert current is not None
+        assert shell._link is current
+        assert hub.streams == 1
+        await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_record_whose_sending_is_cancelled_frees_the_stream_for_the_next() -> None:
+    """The end of the event loop cancels the sending itself: its turn is given back all the same."""
+
+    async def body() -> None:
+        shell = remote.RemoteShell(scripted(lambda _call: [])[0], seal())
+        link = Pipe(asyncio.Queue(), asyncio.Queue(maxsize=1))
+        link.outbox.put_nowait(b"full")  # the next send waits
+        putting = asyncio.ensure_future(shell._put(link, CALL, 0, remote.record(remote.END, {"call": CALL})))
+        await until(lambda: shell._sending is not None)
+        assert shell._sending is not None
+        shell._sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await putting
+        await asyncio.wait_for(shell._send.acquire(), 10.0)
 
     asyncio.run(body())
 

@@ -6,7 +6,7 @@ All changes are additive, except that one frame no runner waits for is no longer
 
 - The sealed records between the two devices (`agent_runner.workvm.remote`) carry two long-lived processes beside the calls: the kinds `browser.stream` (the browser's screencast) and `agent` (the relay of a job's SSH agent).
   Their `call.open` is `{call, kind, argv}`; new are `call.started`, `call.grant {call, n}` and `call.end`, and `call.data` and `call.out` of such a process go both ways while it runs, `more` false being the half close.
-  A `call.end` in place of the rest of a call's input gives that call up: the target drops the partial input and never runs it.
+  A `call.end` in place of the rest of a call's input gives that call up: the target drops the partial input, which starts nothing; a call that already runs from an earlier stream runs on.
   The hub sees none of it: the records are sealed end to end as before.
 - Each direction of each process has a window of 128 KiB, granted again as the reader takes it, and at most 16 processes of one placement run at once.
 - A stream that breaks ends its processes, and no start and no byte of one is repeated.

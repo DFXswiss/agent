@@ -207,7 +207,7 @@ hub/sprints,2026-12-25T03:50:53Z,66.960,4,fail,2027-01-24T00:00:00Z
 
 hub/storage,2026-12-25T14:34:25Z,114.095,2,fail,2027-01-10T00:00:00Z
 
-hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,
+hub/stream,2026-12-26T15:51:46Z,240.324,2,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
@@ -341,7 +341,7 @@ runner/queries,2026-12-25T02:28:13Z,43.654,4,pass,
 
 runner/quota,2026-12-25T11:40:34Z,62.584,2,pass,
 
-runner/requests and reviews,2026-12-24T21:13:40Z,42.011,1,pass,
+runner/requests and reviews,2026-12-26T14:47:56Z,30.024,4,pass,
 
 runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
 
@@ -363,11 +363,11 @@ runner/vm: golden image,2026-12-25T02:52:21Z,101.705,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-24T13:45:57Z,189.346,4,pass,
+runner/workvm,2026-12-26T14:50:06Z,123.733,4,pass,
 
-runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
+runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-25T03:02:50Z,75.890,4,pass,
+runner/workvm: manager and remote shell,2026-12-26T15:02:04Z,118.901,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-24T13:53:44Z,113.655,4,pass,
 

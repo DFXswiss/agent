@@ -22,7 +22,8 @@ body:
 - `i` call.data (source to target): `{call, more}` and up to `CHUNK` bytes of the call's input; the last one
   (`more` false) closes the input with `count`, the number of its call.data records.
 - `k` call.end (source to target): `{call}` in place of the rest of the input, the call's last record: its caller was
-  cancelled or could not read the input. The target drops what came of it, and the call never runs.
+  cancelled or could not read the input. The target drops what came of it, and this input starts nothing; a call that
+  already runs from an earlier stream runs on.
 - `u` call.out (target to source): `{call, more}` and up to `CHUNK` bytes of the call's output.
 - `c` call.close (target to source): `{call, returncode, truncated, count}` after the last `call.out`; `count` is the
   number of its call.out records.
@@ -1013,23 +1014,22 @@ Input = asyncio.Queue[tuple[bytes, bool] | None]
 def _fed(
     expected: dict[str, int | None],
     inputs: dict[str, Input],
-    kind: bytes,
     header: dict[str, Any],
-    body: bytes,
+    body: bytes | None,
     number: int,
 ) -> bool:
-    """Hand a call.data record, or the call.end in its place, to its call; False when it ends the stream
+    """Hand a call.data record, or the call.end in its place (`body` None), to its call; False when it ends the stream
     (`RemoteServer.serve`)."""
     call = str(header["call"])
     if expected.get(call) is None or number != expected[call]:
         return False  # an unknown call, a closed input, a record dropped, repeated or out of order
-    more = kind == DATA and header.get("more") is True
-    if kind == DATA and not more and _count(header) != number:
+    more = body is not None and header.get("more") is True
+    if body is not None and not more and _count(header) != number:
         return False  # the count of its call.data records closes the input
     expected[call] = number + 1 if more else None
     queue = inputs.get(call)
     if queue is not None:
-        queue.put_nowait((body, more) if kind == DATA else None)
+        queue.put_nowait(None if body is None else (body, more))
     return True
 
 
@@ -1290,7 +1290,7 @@ class RemoteServer:
                         return
                     continue
                 if kind in (DATA, END):
-                    if not _fed(expected, inputs, kind, header, body, number):
+                    if not _fed(expected, inputs, header, None if kind == END else body, number):
                         return
                     continue
                 if kind != OPEN or call in expected or number != 0:
