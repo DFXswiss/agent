@@ -4266,7 +4266,8 @@ costs in the span answers zeros, not `404`):
 - `?part=&before=&limit=` (`limit` default 50): one page of one list alone, in the order of its sort parameter: the span as in the whole answer, `part`, the rows under the name the whole answer gives them, `next_before` (null at the end) and `total`, the rows of the whole list, counted up to 10001: 10001 means more than 10000.
   `part` is `people`, `tasks` or `models`, of a person `tasks` or `models`, of the AI value overview `tasks`, `people`, `models` or `subscriptions`.
   A client that reads on sends `period=range` with the `from` and `to` of the first page, so every page sums the same span.
-  An amount may still grow while the list is read: a row that rises above the cursor is missing until the list is read again.
+  Every page sums the span anew: a row whose amounts or person changed between two pages moves.
+  In front of the cursor it is missing until the list is read again, behind the cursor it comes a second time.
 - `people=all` and `tasks=all` go together with neither (`400 request_invalid`, `/people` or `/tasks`); another `part`, a `limit` out of range, a malformed `before` and, except of a person, a `before` without `part` are `400` with the parameter's pointer.
 - `part=subscriptions` is an `org:admin`'s: another member gets `403 forbidden`, as from the settings below.
 

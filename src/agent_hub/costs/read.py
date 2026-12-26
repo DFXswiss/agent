@@ -664,10 +664,11 @@ def cursor(key: int, computed: int, real: int, task: UUID) -> str:
 
 
 def parse_cursor(text: str) -> tuple[int, int, int, UUID]:
-    """`(sort value, computed, real, task)` of a `before`; `400 request_invalid` (`/before`) for any other text."""
+    """`(sort value, computed, real, task)` of a `before`; `400 request_invalid` (`/before`) for any other text, also
+    for a number longer than those of a page's cursor (`pages.DIGITS`)."""
     parts = text.split("_")
     try:
-        if len(parts) != 4 or not all(part.isdigit() for part in parts[:3]):
+        if len(parts) != 4 or not all(part.isdigit() and len(part) <= pages.DIGITS for part in parts[:3]):
             raise ValueError(text)
         return int(parts[0]), int(parts[1]), int(parts[2]), UUID(parts[3])
     except ValueError:

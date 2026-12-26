@@ -9,7 +9,7 @@ A request without one of the new parameters gets exactly the answer of before.
 - `api/org-costs-person.request.json`: optional `part` (`tasks` or `models`) and `limit`; `before` without `part` goes on with the tasks as before.
 - `api/org-costs-value.request.json`: optional `part` (`tasks`, `people`, `models` or `subscriptions`), `before` and `limit`.
 - `api/org-costs.response.json`, `api/org-costs-person.response.json` and `api/org-costs-value.response.json`: optional `part`, `next_before` and `total`.
-  An answer has every field that was required before, or it is a page with the span, `part`, `next_before` and `total`.
+  An answer has every field that was required before, or it is a page with the span, `part`, the rows, `next_before` and `total`, never both.
   `tasks` of a person holds at most 200 entries instead of 50, because a page has up to 200.
 
 ## Hub
@@ -24,7 +24,9 @@ A request without one of the new parameters gets exactly the answer of before.
 - The total is counted in the statement of its rows, under the same condition, up to 10001: 10001 means more than 10000.
 - `part=subscriptions` is an admin's; another member gets `403 forbidden`, as from the settings.
 - `people=all` or `tasks=all` together with `limit` or `part` is `400 request_invalid`.
-- An amount may still grow while the list is read: a row that rises above the cursor is missing until the list is read again.
+  So is a `limit` that is no number from 1 to 200 and a `before` with a number of more than 30 digits, however long the text is.
+- Every page sums the span anew: a row whose amounts or person changed between two pages moves.
+  In front of the cursor it is missing until the list is read again, behind the cursor it comes a second time.
 - Both overviews read their figures in one statement each and run without JIT compilation.
 - The hub keeps the sums of the computed costs per UTC day (ADR-1010 section 4a, hub migration `20261226115850_cost_day`), and the three routes read whole days from them.
   With 25 sessions around the clock a span of 92 days otherwise took about 210 ms.
@@ -37,8 +39,8 @@ A request without one of the new parameters gets exactly the answer of before.
 
 ## Fixtures
 - `org-costs.request`, `org-costs-person.request` and `org-costs-value.request`: `valid/limited.json`, `valid/part.json`, `valid/part-models.json`, `invalid/part-unknown.json`, `invalid/limit-over.json`.
-- `org-costs.response`: `valid/limited.json`, `invalid/page-without-total.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
-- `org-costs-person.response`: `invalid/page-of-people.json`, `invalid/page-total-over-bound.json`.
-- `org-costs-value.response`: `invalid/page-without-next.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
+- `org-costs.response`: `valid/limited.json`, `invalid/page-with-totals.json`, `invalid/page-without-total.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
+- `org-costs-person.response`: `invalid/page-of-people.json`, `invalid/page-with-totals.json`, `invalid/page-total-over-bound.json`.
+- `org-costs-value.response`: `invalid/page-with-totals.json`, `invalid/page-without-next.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
 - The valid pages come with the web part: `web/tests/core/costs` reads every valid answer of the three routes with the web client's parser, which knows no page before it.
   Until then `tests/platform/hub/costs/test_lists.py` checks the hub's own pages against the contracts.

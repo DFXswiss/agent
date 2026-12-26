@@ -481,6 +481,34 @@
   ],
   "anyOf": [
     {
+      "type": "object",
+      "description": "every figure of the span with its lists; each field is checked by the properties above",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "egress_through": {},
+        "totals": {},
+        "by_type": {},
+        "models": {},
+        "models_truncated": {},
+        "models_count": {},
+        "limits": {},
+        "by_person": {},
+        "people_more": {},
+        "people_truncated": {},
+        "series": {},
+        "top_tasks": {},
+        "tasks_more": {},
+        "tasks_truncated": {},
+        "rates": {}
+      },
       "required": [
         "totals",
         "by_type",
@@ -493,14 +521,36 @@
         "top_tasks",
         "tasks_more",
         "rates"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
+      "type": "object",
+      "description": "one page of the list part names, without the figures",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "egress_through": {},
+        "models": {},
+        "by_person": {},
+        "top_tasks": {},
+        "part": {},
+        "next_before": {},
+        "total": {}
+      },
       "required": [
         "part",
         "next_before",
         "total"
-      ]
+      ],
+      "additionalProperties": false
     }
   ],
   "additionalProperties": false,

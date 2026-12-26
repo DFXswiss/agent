@@ -292,6 +292,30 @@
   ],
   "anyOf": [
     {
+      "type": "object",
+      "description": "every figure of the person with their lists; each field is checked by the properties above",
+      "properties": {
+        "org_id": {},
+        "user_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "egress_through": {},
+        "totals": {},
+        "by_type": {},
+        "models": {},
+        "models_truncated": {},
+        "models_count": {},
+        "limits": {},
+        "series": {},
+        "tasks": {},
+        "next": {}
+      },
       "required": [
         "totals",
         "by_type",
@@ -301,14 +325,36 @@
         "series",
         "tasks",
         "next"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
+      "type": "object",
+      "description": "one page of the list part names, without the figures",
+      "properties": {
+        "org_id": {},
+        "user_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "egress_through": {},
+        "models": {},
+        "tasks": {},
+        "part": {},
+        "next_before": {},
+        "total": {}
+      },
       "required": [
         "part",
         "next_before",
         "total"
-      ]
+      ],
+      "additionalProperties": false
     }
   ],
   "additionalProperties": false,

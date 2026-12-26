@@ -615,6 +615,40 @@
   ],
   "anyOf": [
     {
+      "type": "object",
+      "description": "every figure of the span with its lists; each field is checked by the properties above",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "totals": {},
+        "api": {},
+        "subscription": {},
+        "factor": {},
+        "factor_reason": {},
+        "tiers": {},
+        "unassigned": {},
+        "subscriptions": {},
+        "subscriptions_truncated": {},
+        "series": {},
+        "tasks": {},
+        "tasks_more": {},
+        "tasks_truncated": {},
+        "people": {},
+        "people_more": {},
+        "people_truncated": {},
+        "models": {},
+        "models_count": {},
+        "models_truncated": {},
+        "limits": {},
+        "assumptions": {}
+      },
       "required": [
         "totals",
         "api",
@@ -632,14 +666,36 @@
         "models_count",
         "limits",
         "assumptions"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
+      "type": "object",
+      "description": "one page of the list part names, without the figures",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "subscriptions": {},
+        "tasks": {},
+        "people": {},
+        "models": {},
+        "part": {},
+        "next_before": {},
+        "total": {}
+      },
       "required": [
         "part",
         "next_before",
         "total"
-      ]
+      ],
+      "additionalProperties": false
     }
   ],
   "additionalProperties": false,

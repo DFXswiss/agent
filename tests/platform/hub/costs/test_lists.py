@@ -12,7 +12,7 @@ monitoring, of a person's costs and of the AI value overview.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -39,10 +39,14 @@ AMOUNTS = [(100, 10), (100, 20), (300, 20), (300, 20), (300, 20), (200, 5)]
 """`(computed, real)` per task: ties on the first amount, on the second and on both."""
 CURSOR = "1_1_1_0193000d-0000-7000-8000-00000000000d"
 DIGEST = "1_1_1_" + "0" * 32
+LONG = "9" * 399
+"""In front of a cursor: its first number has 400 digits."""
 VOLUME_HOURS, VOLUME_SESSIONS, SESSION_HOURS, VOLUME_CHARGES = 92 * 24, 25, 3, 10_000
 """25 sessions with a VM around the clock for the longest span, a new task every three hours, and five times the charges
 of the volume data set (`scripts/hub_test_volume.py`)."""
 VOLUME_TASKS = VOLUME_HOURS // SESSION_HOURS * VOLUME_SESSIONS
+VOLUME_SUBSCRIPTIONS, VOLUME_SERVED = 50, 10
+"""The subscriptions of the AI value and those of them that count only because they served the organization."""
 
 
 @pytest.fixture
@@ -252,12 +256,16 @@ def _refused(response: httpx.Response, pointer: str) -> None:
         ({"limit": ""}, "/limit"),
         ({"limit": "0"}, "/limit"),
         ({"limit": "201"}, "/limit"),
+        ({"limit": "9" * 5000}, "/limit"),
+        ({"part": "tasks", "limit": "9" * 5000}, "/limit"),
         ({"part": "tasks", "limit": "many"}, "/limit"),
         ({"part": "tasks", "limit": ""}, "/limit"),
         ({"part": "tasks", "before": ""}, "/before"),
         ({"part": "tasks", "before": "1_2_3"}, "/before"),
         ({"part": "tasks", "before": DIGEST}, "/before"),
         ({"part": "models", "before": CURSOR}, "/before"),
+        ({"part": "tasks", "before": LONG + CURSOR}, "/before"),
+        ({"part": "models", "before": LONG + DIGEST}, "/before"),
     ],
 )
 def test_a_parameter_out_of_form_is_refused(ai: Value, params: dict[str, str], pointer: str) -> None:
@@ -277,6 +285,16 @@ def test_a_parameter_out_of_form_is_refused(ai: Value, params: dict[str, str], p
 def test_a_whole_list_and_a_page_exclude_each_other(ai: Value, params: dict[str, str], pointer: str) -> None:
     _refused(ai.costs.get(contract=False, params=params), pointer)
     _refused(ai.get(contract=False, params=params), pointer)
+
+
+@pytest.mark.parametrize("place", range(3))
+@pytest.mark.parametrize("digits", [31, 400, 5000])
+def test_a_long_number_in_the_cursor_of_a_person_is_refused(ai: Value, place: int, digits: int) -> None:
+    """`before` without `part`, as before this change: the tasks go on after a cursor the hub wrote."""
+    numbers = ["1", "1", "1"]
+    numbers[place] = "9" * digits
+    before = "_".join((*numbers, CURSOR.rpartition("_")[2]))
+    _refused(ai.costs.get_person(ai.scene.writer.id, contract=False, params={"before": before}), "/before")
 
 
 def test_the_lists_of_another_route_are_refused(ai: Value) -> None:
@@ -334,12 +352,58 @@ def test_the_snapshot_of_a_read_compiles_nothing(costs: Costs) -> None:
     assert shown == [("repeatable read",), ("off",), ("0",), (routes.WORK_MEM,)]
 
 
+def _named(kind: int, number: str) -> str:
+    """SQL: the ID number `number` (SQL) of the rows of one kind."""
+    return f"('01930000-0000-7000-900{kind}-' || lpad(to_hex({number}), 12, '0'))::uuid"
+
+
+def _subscribed(owner: psycopg.Connection[Any], values: dict[str, Any]) -> None:
+    """`VOLUME_SUBSCRIPTIONS` subscriptions, created two days apart, of two tiers with a price change each. The last
+    `VOLUME_SERVED` have no use mirror and served a session in every hour of the longest span; the others are released
+    for the organization."""
+    values = {**values, "subscriptions": VOLUME_SUBSCRIPTIONS, "released": VOLUME_SUBSCRIPTIONS - VOLUME_SERVED}
+    owner.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        f" is_primary) SELECT {_named(6, 'n')}, %(owner)s, 'claude_subscription', 1, 1, 'h', '\\x00'::bytea,"
+        " decode(repeat('00', 64), 'hex'), t.at, t.at, false FROM generate_series(1, %(subscriptions)s::int) AS n,"
+        " LATERAL (SELECT %(top)s - 2 * n * interval '1 day' AS at) AS t",
+        values,
+    )
+    owner.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        f" SELECT {_named(6, 'n')}, %(owner)s, false, jsonb_build_array(%(org)s::text), %(top)s"
+        " FROM generate_series(1, %(released)s::int) AS n",
+        values,
+    )
+    owner.execute(
+        "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
+        f" SELECT %(org)s, {_named(6, 'n')}, %(top)s, CASE WHEN n %% 2 = 0 THEN 'pro' ELSE 'max_5x' END, %(owner)s"
+        " FROM generate_series(1, %(subscriptions)s::int) AS n",
+        values,
+    )
+    owner.execute(
+        "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
+        " SELECT %(org)s, tier, %(top)s - days * interval '1 day', 20000000 + 100000 * days, %(owner)s"
+        " FROM unnest(ARRAY['pro', 'max_5x']) AS tier, unnest(ARRAY[60, 10]) AS days",
+        values,
+    )
+    owner.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+        f" SELECT {_named(6, 'n')}, %(owner)s, %(owner)s, %(org)s, {_named(3, 'n')}, %(top)s - h * interval '1 hour',"
+        " 1, 10, 0, 0, 0 FROM generate_series(%(released)s::int + 1, %(subscriptions)s::int) AS n,"
+        " generate_series(1, %(hours)s::int) AS h",
+        values,
+    )
+
+
 @pytest.fixture
 def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
     """`VOLUME_TASKS` (18,400) tasks of 31 people and `VOLUME_CHARGES` charges, beside as many tasks without a cost. A
     session hour has its five rows: the tokens and what `record.add_reserved` writes for a VM the session held in that
     hour (`held`, `vcpu`, `memory`, `disk`) - 55,200 session hours and 276,000 rows in 92 days, 90,000 of them in the
-    last 30. The rows are stored as a migration or a restore leaves them, and the job sums them (`costs.days`)."""
+    last 30. The rows are stored as a migration or a restore leaves them, and the job sums them (`costs.days`). The
+    subscriptions of the AI value stand beside them (`_subscribed`)."""
     values = {
         "org": ai.org,
         "wg": ai.scene.wg,
@@ -353,21 +417,18 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
         "width": VOLUME_SESSIONS,
     }
 
-    def named(kind: int, number: str) -> str:
-        return f"('01930000-0000-7000-900{kind}-' || lpad(to_hex({number}), 12, '0'))::uuid"
-
     with statement_budget.fixture_setup("many"):
         owner.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
-            f" assignee_id) SELECT {named(1, 'n')}, %(org)s, %(wg)s, %(owner)s, 'idle', %(top)s, %(top)s, %(top)s,"
-            f" 100000 + n, CASE WHEN n %% 31 > 0 THEN {named(2, 'n %% 31')} END"
+            f" assignee_id) SELECT {_named(1, 'n')}, %(org)s, %(wg)s, %(owner)s, 'idle', %(top)s, %(top)s, %(top)s,"
+            f" 100000 + n, CASE WHEN n %% 31 > 0 THEN {_named(2, 'n %% 31')} END"
             " FROM generate_series(1, 2 * %(tasks)s::int) AS n",
             values,
         )
         owner.execute("SET agent_hub.restoring = 'on'")
         owner.execute(
             "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
-            f" value_micro_usd) SELECT %(top)s - h * interval '1 hour', {named(3, 'n')}, {named(1, 'n')}, %(org)s,"
+            f" value_micro_usd) SELECT %(top)s - h * interval '1 hour', {_named(3, 'n')}, {_named(1, 'n')}, %(org)s,"
             " %(wg)s, 'tokens', CASE WHEN n %% 50 = 0 THEN '' ELSE 'm-' || (n + h) %% 60 END, 1000 * (n %% 70 + 1),"
             " 500 * (n %% 5 + 1) FROM generate_series(1, %(hours)s::int) AS h, generate_series(1, %(width)s::int) AS s,"
             " LATERAL (SELECT ((h - 1) / %(length)s) * %(width)s + s AS n) AS x",
@@ -389,16 +450,18 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
         )
         owner.execute(
             "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
-            f" amount_micro_usd, price_version, quantity) SELECT {named(4, 'n')}, %(org)s, %(wg)s,"
-            f" {named(1, '1 + n %% %(tasks)s::int')}, {named(3, '1 + n %% %(tasks)s::int')}, %(device)s, 1000000 + n,"
+            f" amount_micro_usd, price_version, quantity) SELECT {_named(4, 'n')}, %(org)s, %(wg)s,"
+            f" {_named(1, '1 + n %% %(tasks)s::int')}, {_named(3, '1 + n %% %(tasks)s::int')}, %(device)s, 1000000 + n,"
             " 'runtime', %(top)s - (1 + n %% %(hours)s::int) * interval '1 hour', 100 * (n %% 4 + 1), 1,"
             " '{\"runtime_ms\": 1000}'::jsonb FROM generate_series(1, %(charges)s::int) AS n",
             values,
         )
+        _subscribed(owner, values)
         kept.run(ai.costs.hub.app.state.hub, sleep=lambda _seconds: None)
         assert owner.execute("SELECT state, drifts FROM hub.cost_day_org").fetchall() == [("ready", 0)]
     sums = (f"cost_day{name}" for name in ("", "_task", "_task_hours", "_session", "_model", "_task_model"))
-    quiet(migrated_db, *(f"hub.{name}" for name in ("task", "cost_hour", "charge", "usage_counter", *sums)))
+    used = ("credential", *(f"subscription_{name}" for name in ("use", "usage", "tier_assignment", "tier_price")))
+    quiet(migrated_db, *(f"hub.{name}" for name in ("task", "cost_hour", "charge", "usage_counter", *sums, *used)))
     return ai
 
 
@@ -454,14 +517,30 @@ def without_assignee(many: Value, migrated_db: HubDatabase, owner: psycopg.Conne
     return many
 
 
+def _with_later(
+    ask: Callable[..., dict[str, Any]], span: dict[str, str], choice: dict[str, str]
+) -> Iterator[dict[str, str]]:
+    """The choice and, for a page and for a person's tasks, the same after the first ten rows; only a list of at most
+    ten rows has no such page."""
+    yield choice
+    if choice and "part" not in choice:
+        return
+    first = ask(**span, **(choice | {"limit": "10"}))
+    before = first["next_before"] if "part" in choice else first.get("next")
+    assert before is not None or "part" not in choice or first["total"] <= 10, choice
+    if before is not None:
+        yield choice | {"before": before}
+
+
 def _slowest(ai: Value, ask: Callable[..., dict[str, Any]], choices: list[dict[str, str]], tasks: int) -> None:
-    """Ten requests of every choice over the longest span in two zones and over 30 days, each within the bound; the
-    figures beside a shortened list are those of the whole span."""
+    """Ten requests of every choice, and of a later page of its list (`_with_later`), over the longest span in two
+    zones and over 30 days, each within the bound; the figures beside a shortened list are those of the whole
+    span."""
     top = ai.hour()
     long = {"period": "range", "from": format_time(top - VOLUME_HOURS * H), "to": format_time(top)}
     worst: dict[str, float] = {}
     for span in (long, long | {"tz": "Europe/Zurich"}, {"period": "30d"}):
-        for choice in choices:
+        for choice in (asked for wanted in choices for asked in _with_later(ask, span, wanted)):
             took: list[float] = []
             with contracts_after():
                 for _ in range(10):
@@ -484,8 +563,11 @@ WHOLE = {"people": "all", "tasks": "all"}
 
 @pytest.mark.timing
 def test_every_request_at_volume_stays_within_100_ms(many: Value) -> None:
-    """Every single request of the three routes. A statement over 100 ms fails the test as well
-    (`tests/platform/hub/statement_budget.py`)."""
+    """The three routes whole, with a limit, with every person and task, and the first and a later page of each of their
+    lists. A statement over 100 ms fails the test as well (`tests/platform/hub/statement_budget.py`)."""
+    span = {"period": "range", "from": format_time(many.hour() - VOLUME_HOURS * H), "to": format_time(many.hour())}
+    listed = [many.read(part=part, limit="1", **span)["total"] for part in value.PARTS]
+    assert listed == [pages.TOTAL_MAX + 1, 31, 61, VOLUME_SUBSCRIPTIONS]
     _slowest(many, many.costs.overview, _choices(read.PARTS, WHOLE), VOLUME_TASKS)
     _slowest(many, many.read, _choices(value.PARTS, WHOLE), VOLUME_TASKS)
     own = len(range(1, VOLUME_TASKS + 1, 31))

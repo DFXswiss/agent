@@ -8,8 +8,11 @@ contracts/changes/LISTS-COSTS.md).
   the ID; the tokens of no known model come last.
 
 `before` is `<sort value>_<value>_<value>_<ID>` of the last row, as `next` of a person's tasks. A model ID may be longer
-than a cursor and hold any character, so the cursor names its MD5 digest; the statement finds the ID among the rows. A
-model that left the span meanwhile repeats at most the models with exactly its values, and none is missing.
+than a cursor and hold any character, so the cursor names its MD5 digest; the statement finds the ID among the rows. If
+the cursor's model left the span meanwhile, the models with exactly its values come again and none is missing for that.
+
+Every page sums the span anew. A row whose amounts or person changed between two pages moves: in front of the cursor it
+is missing until the list is read again, behind the cursor it comes a second time.
 
 The rows and the total come from one statement, under the same condition: `listed` is the whole list, grouped once,
 which the order needs anyway. The total is cut at `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`".
@@ -25,6 +28,7 @@ from typing import Any
 import psycopg
 
 from agent_hub.costs.periods import invalid
+from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.events.routes import parse_count
 
@@ -33,7 +37,9 @@ TOTAL_MAX = 10_000
 PEOPLE, TASKS, MODELS, SUBSCRIPTIONS = "people", "tasks", "models", "subscriptions"
 Cursor = tuple[int, int, int, str]
 """The sort value, the two further values and the ID (of a model: its digest) of a page's last row."""
-_VALUES = r"([0-9]{1,30})_([0-9]{1,30})_([0-9]{1,30})_"
+DIGITS = 30
+"""The most digits of a number of a cursor."""
+_VALUES = rf"([0-9]{{1,{DIGITS}}})_" * 3
 _UUID = re.compile(_VALUES + r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
 _DIGEST = re.compile(_VALUES + r"([0-9a-f]{32})")
 _AFTER_UUID = "%(after_id)s::uuid"
@@ -53,6 +59,17 @@ class Wanted:
     after: Cursor | None = None
 
 
+def _count(limit: str | None) -> int:
+    """The rows `limit` asks for; `400 request_invalid` (`/limit`) for any other text. The length is checked first:
+    Python does not convert a text of thousands of digits."""
+    if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
+        raise invalid("/limit")
+    try:
+        return parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
+    except HubError:
+        raise invalid("/limit") from None
+
+
 def asked(parts: Sequence[str], *, part: str | None, before: str | None, limit: str | None) -> Wanted | None:
     """The request of the parameters, None without one; `400 request_invalid` for a value of another form and for a
     cursor without its list."""
@@ -60,7 +77,7 @@ def asked(parts: Sequence[str], *, part: str | None, before: str | None, limit: 
         return None
     if part is not None and part not in parts:
         raise invalid("/part")
-    count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
+    count = _count(limit)
     if before is None:
         return Wanted(part, count)
     found = None if part is None else (_DIGEST if part == MODELS else _UUID).fullmatch(before)
