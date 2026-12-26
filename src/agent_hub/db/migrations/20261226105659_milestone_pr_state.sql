@@ -5,17 +5,28 @@
 -- `milestone_pr.state` is the state of ADR-1049 section 3 (`agent_hub.milestones.state.pr_state`): `missing` when the
 -- link row is gone, `merged` or `closed` by its outcome or its watch, else `open`. The milestone list needs the figures
 -- of every open milestone of an organization, up to 500 with 100 pull requests each; reading their link and watch rows
--- took hundreds of milliseconds, counting this column takes a few. Every existing row gets its value here.
+-- took hundreds of milliseconds, counting this column takes a few.
 --
 -- The database keeps the column in the transaction of every write of its inputs, for the live rows:
 --   1. a pull request linked to a milestone (`milestone_pr_state_new`): its own value;
 --   2. a link row written, deleted or its outcome changed (`pr_link_milestones`, `pr_link_milestones_outcome`);
 --   3. a watch row that names or named an end (`pr_link_watch_milestones`, `pr_link_watch_milestones_state`,
 --      `pr_link_watch_milestones_gone`).
--- An ended row keeps the value it had. Two transactions that link a pull request to a milestone and end that pull
--- request at the same moment do not see each other; no lock guards that, since a writer of a link row may ask for the
--- audit lock the other one holds. The job `milestones.evaluate` corrects such a row within its next pass, a minute
--- (`agent_hub.milestones.service.evaluate_open`), and the milestone itself and its parts always read the link rows.
+-- An ended row keeps the value it had.
+--
+-- No writer of a link row or its watch waits for a row of `milestone_pr`: it holds link rows then and asks for the
+-- audit lock or for the next link afterwards, so a wait closes a circle with whoever holds the row (`unlink_pr`, or
+-- another writer with the same pull requests in another order). `milestone_pr_state_kept` takes the rows that are free
+-- (`FOR NO KEY UPDATE SKIP LOCKED`) and leaves a held one as it is. That, and two transactions that link a pull
+-- request to a milestone and end that pull request at the same moment, which do not see each other, can leave a wrong
+-- value. The job `milestones.evaluate` corrects it in the first pass that reads the milestone after the commit: 60
+-- seconds and the length of a pass later at most, unless the row is held again at that moment
+-- (`agent_hub.milestones.service.evaluate_open`). Only the list of the open milestones counts this column; the ended
+-- ones, a milestone itself and its parts read the link rows.
+--
+-- The existing rows get their value last: creating the triggers waits for every open write of `pr_link` and
+-- `pr_link_watch` and holds new ones back until this migration commits, so the fill sees every end and none falls
+-- between the two.
 --
 -- A change of the column alone keeps no version (`agent_hub.storage.history`: only `ended_at` and `ended_by` are
 -- watched). The previous hub code writes the same rows and names the column nowhere: its default and the triggers fill
@@ -37,8 +48,6 @@ $$;
 REVOKE ALL ON FUNCTION hub.milestone_pr_state(uuid, integer, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hub.milestone_pr_state(uuid, integer, text) TO {writer};
 
-UPDATE hub.milestone_pr SET state = hub.milestone_pr_state(wg_id, epoch, tag);
-
 CREATE FUNCTION hub.milestone_pr_state_new() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -54,10 +63,16 @@ CREATE FUNCTION hub.milestone_pr_state_kept() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   link  record := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  free  uuid[];
+  kept  text;
 BEGIN
-  UPDATE hub.milestone_pr m SET state = hub.milestone_pr_state(m.wg_id, m.epoch, m.tag)
+  free := ARRAY(SELECT m.id FROM hub.milestone_pr m
     WHERE m.wg_id = link.wg_id AND m.epoch = link.epoch AND m.tag = link.tag AND m.ended_at IS NULL
-      AND m.state <> hub.milestone_pr_state(m.wg_id, m.epoch, m.tag);
+    FOR NO KEY UPDATE SKIP LOCKED);
+  IF cardinality(free) > 0 THEN  -- read after the lock, so it sees what the holder before committed
+    kept := hub.milestone_pr_state(link.wg_id, link.epoch, link.tag);
+    UPDATE hub.milestone_pr m SET state = kept WHERE m.id = ANY (free) AND m.state <> kept;
+  END IF;
   RETURN NULL;
 END
 $$;
@@ -74,3 +89,5 @@ CREATE TRIGGER pr_link_watch_milestones_state AFTER UPDATE OF state ON hub.pr_li
   EXECUTE FUNCTION hub.milestone_pr_state_kept();
 CREATE TRIGGER pr_link_watch_milestones_gone AFTER DELETE ON hub.pr_link_watch
   FOR EACH ROW WHEN (OLD.state IN ('merged', 'closed')) EXECUTE FUNCTION hub.milestone_pr_state_kept();
+
+UPDATE hub.milestone_pr SET state = hub.milestone_pr_state(wg_id, epoch, tag);

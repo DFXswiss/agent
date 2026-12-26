@@ -19,6 +19,9 @@ Lock order of every write (the order of an operation's registration, `agent_hub.
 event of the request (`agent_hub.events.store.append_events`: org rows, scope heads, then the audit lock), the global
 audit lock, then the row of the milestone (`FOR UPDATE`), under which the rights and the state are checked again. The
 job takes the audit lock and the row the same way. So two evaluations of one milestone record at most one transition.
+A row of `hub.milestone_pr` is locked before the audit lock (`unlink_pr`) or without waiting (the triggers of
+`hub.pr_link` and `hub.pr_link_watch`, whose writers take the audit lock afterwards, and the job's repair): never waited
+for under the audit lock.
 
 Every write evaluates the milestone in its transaction (`record`, cause `write`); a transition is recorded when the
 computed state differs from the newest `hub.milestone_transition` row (a change of reasons alone is none), sets
@@ -336,6 +339,18 @@ _PR_COUNTS = (
     "SELECT milestone_id, state, count(*) FROM hub.milestone_pr WHERE milestone_id = ANY(%s) AND ended_at IS NULL"
     " GROUP BY milestone_id, state"
 )
+_LINK_COUNTS = (
+    "SELECT m.milestone_id, CASE WHEN l.found IS NULL THEN 'missing'"
+    " WHEN 'merged' IN (l.outcome, w.state) THEN 'merged' WHEN 'closed' IN (l.outcome, w.state) THEN 'closed'"
+    " ELSE 'open' END, count(*) FROM hub.milestone_pr m"
+    " LEFT JOIN LATERAL (SELECT true AS found, l.outcome FROM hub.pr_link l"
+    " WHERE l.wg_id = m.wg_id AND l.epoch = m.epoch AND l.tag = m.tag LIMIT 1) l ON true"
+    " LEFT JOIN LATERAL (SELECT w.state FROM hub.pr_link_watch w"
+    " WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag LIMIT 1) w ON true"
+    " WHERE m.milestone_id = ANY(%s) AND m.ended_at IS NULL GROUP BY 1, 2"
+)
+"""`_PR_COUNTS` from the link rows, by the rule of `hub.milestone_pr_state`, for a page of ended milestones (at most
+`PAGE_MAX`): one lookup of each primary key per pull request (`LIMIT 1`), whatever the planner expects."""
 _ITEM_COUNTS = (
     "SELECT milestone_id, count(*), count(done_at) FROM hub.milestone_item WHERE milestone_id = ANY(%s)"
     " AND ended_at IS NULL GROUP BY milestone_id"
@@ -346,14 +361,18 @@ _TASK_COUNTS = (
 )
 
 
-def counted(connection: Connection, rows: Sequence[Row], now: datetime) -> dict[UUID, rule.State]:
+def counted(
+    connection: Connection, rows: Sequence[Row], now: datetime, *, by_links: bool = False
+) -> dict[UUID, rule.State]:
     """The state now, the reasons and the figures of each milestone of `rows` without their `missing` lists and without
     the number of tasks (`with_tasks`), by the same rule as `evaluate`: the pull requests are counted by the state the
     database keeps in `hub.milestone_pr.state` (migration `20261226105659_milestone_pr_state`), never read row by row
-    with their links, so 500 milestones of 100 pull requests stay within 100 ms (ADR-1191)."""
+    with their links, so 500 milestones of 100 pull requests stay within 100 ms (ADR-1191). The job
+    corrects the kept states of the milestones neither reached nor cancelled only (`evaluate_open`), so the ended ones
+    of a page are counted `by_links`, from the link rows (`_LINK_COUNTS`)."""
     ids = [row.id for row in rows]
     prs: dict[UUID, dict[str, int]] = {milestone: {} for milestone in ids}
-    for milestone, state, count in connection.execute(_PR_COUNTS, (ids,)).fetchall():
+    for milestone, state, count in connection.execute(_LINK_COUNTS if by_links else _PR_COUNTS, (ids,)).fetchall():
         prs[milestone][state] = count
     items = {row[0]: (row[1], row[2]) for row in connection.execute(_ITEM_COUNTS, (ids,)).fetchall()}
     found: dict[UUID, rule.State] = {}
@@ -640,7 +659,8 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
     neither reached nor cancelled by their state now, each the length of the list with that `status` -, `live` (all of
     those), `ended` (reached or cancelled, up to `ENDED_TOTAL_MAX` + 1) and `all`; the numbers a page shows in "Show
     all {n}", so no client counts. The open ones are read once, at most `OPEN_MAX`: their states make the counts, the
-    filter `status` and the page (`counted`: from counted rows, not from the pull requests themselves)."""
+    filter `status` and the page (`counted`: from counted rows, not from the pull requests themselves). The ended ones
+    of a page, at most `PAGE_MAX`, are counted from their link rows, which the milestone itself reads too."""
     where, params = _scope_filter(connection, user, org_id, query)
     after = None if query.cursor is None else decode_cursor(query.cursor)
     open_rows = [
@@ -679,7 +699,7 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
         ]
     page = found_rows[: query.limit]
     if query.state == ENDED:
-        states = counted(connection, page, now)
+        states = counted(connection, page, now, by_links=True)
     shown = with_tasks(connection, {row.id: states[row.id] for row in page})
     next_cursor = None
     if len(found_rows) > query.limit:
@@ -1086,11 +1106,17 @@ def cancel(connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID,
     return _finish(connection, row.id, now, {})
 
 
-def _writable(connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID) -> Row:
-    """The milestone, locked, for a contributor's change of its scope or items (module docstring)."""
+def _writable(connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID, pr: UUID | None = None) -> Row:
+    """The milestone, locked, for a contributor's change of its scope or items (module docstring); its pull request
+    `pr`, which the change ends, is locked first, before the audit lock."""
     row = readable(connection, actor.user, org_id, milestone_id)
     if not is_contributor(connection, actor.user, row):
         raise HubError("forbidden")
+    if pr is not None:
+        connection.execute(
+            "SELECT 1 FROM hub.milestone_pr WHERE id = %s AND milestone_id = %s AND ended_at IS NULL FOR NO KEY UPDATE",
+            (pr, milestone_id),
+        )
     row = _lock(connection, milestone_id)
     if row.ended:
         raise _ended()
@@ -1189,7 +1215,7 @@ def unlink_pr(
     connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID, link_id: UUID, *, now: datetime
 ) -> Outcome:
     """End a live pull request of the milestone (`404 not_found` for one that is not live in it)."""
-    row = _writable(connection, actor, org_id, milestone_id)
+    row = _writable(connection, actor, org_id, milestone_id, link_id)
     values = connection.execute(
         "SELECT id, milestone_id, wg_id, epoch, tag, task_id, added_at, added_by, session_id FROM hub.milestone_pr"
         " WHERE id = %s AND milestone_id = %s AND ended_at IS NULL",
@@ -1396,17 +1422,22 @@ def remove_item(
 JOB_PAGE = 50
 """How many milestones one pass reads at once with every pull request and its link: 5,000 rows at `PRS_MAX`, so each
 statement stays within 100 ms (ADR-1191)."""
-_REPAIR = (
-    "UPDATE hub.milestone_pr SET state = hub.milestone_pr_state(wg_id, epoch, tag) WHERE id = ANY(%s::uuid[])"
-    " AND ended_at IS NULL"
-)
+REPAIR_PAGE = 1000
+"""How many kept states one transaction of the job corrects, so its two statements stay within 100 ms and it holds the
+rows for that time only."""
+_FREE = "SELECT id FROM hub.milestone_pr WHERE id = ANY(%s::uuid[]) AND ended_at IS NULL FOR NO KEY UPDATE SKIP LOCKED"
+"""The rows to repair that nobody holds: a writer of their link rows may ask for a lock the job holds next. The next
+pass reads the others again."""
+_REPAIR = "UPDATE hub.milestone_pr SET state = hub.milestone_pr_state(wg_id, epoch, tag) WHERE id = ANY(%s::uuid[])"
+"""After `_FREE`, a statement of its own: it sees what the holders before it committed."""
 
 
 def evaluate_open(pool: Any, now: Callable[[], datetime]) -> int:
     """One pass of `milestones.evaluate` (section 4): every milestone neither reached nor cancelled, in pages of
     `JOB_PAGE` by due time, one transaction per milestone that changed its state; the number of transitions. A pull
-    request whose kept state differs from its link rows (two transactions that did not see each other, migration
-    `20261226105659_milestone_pr_state`) gets it again."""
+    request whose kept state differs from its link rows (a row the trigger found held, or two transactions that did
+    not see each other, migration `20261226105659_milestone_pr_state`) gets it again: 60 seconds, the interval of the
+    job, and the length of a pass after the commit at the latest, unless it is held again at that moment."""
     recorded = 0
     after: tuple[datetime, UUID] | None = None
     while True:
@@ -1425,11 +1456,13 @@ def evaluate_open(pool: Any, now: Callable[[], datetime]) -> int:
             given = inputs(connection, [row.id for row in rows])
             computed = {row.id: evaluate(row, given[row.id], at) for row in rows}
             differing = [values[0] for found in given.values() for pr, values in found.prs if values[12] != pr.state]
-            if differing:
-                connection.execute(_REPAIR, (differing,))
             changed = [
                 row.id for row in rows if (last_state(connection, row.id) or (0, ""))[1] != computed[row.id].state
             ]
+        for start in range(0, len(differing), REPAIR_PAGE):
+            with transaction(pool) as connection:
+                free = connection.execute(_FREE, (differing[start : start + REPAIR_PAGE],)).fetchall()
+                connection.execute(_REPAIR, ([found[0] for found in free],))
         for milestone_id in changed:
             with transaction(pool) as connection:
                 row = _lock(connection, milestone_id)

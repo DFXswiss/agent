@@ -640,8 +640,10 @@ Size limits from `04-crypto.md` E8.
     index (`task_id`) WHERE live (hub migration `20261226103700_milestone_list_indexes`),
     `state` CHECK in (`merged`,`open`,`closed`,`missing`) (hub migration `20261226105659_milestone_pr_state`)
   - Notes: the pull requests of a milestone; unlinking ends a row.
-    `state` is the state of ADR-1049 §3, kept by triggers on this table, `pr_link` and `pr_link_watch` in the transaction of every write of its inputs, so the milestone list counts it without reading the link rows; an ended row keeps its last one.
-    The job `milestones.evaluate` corrects a live row whose link rows say otherwise.
+    `state` is the state of ADR-1049 §3, kept by triggers on this table, `pr_link` and `pr_link_watch` in the transaction of every write of its inputs, so the list of the open milestones counts it without reading the link rows; an ended row keeps its last one.
+    A trigger leaves a row another transaction holds as it is and never waits for it.
+    The job `milestones.evaluate` corrects a live row of a milestone neither reached nor cancelled whose link rows say otherwise, 60 seconds and the length of a pass later at most;
+    a row of a reached or cancelled milestone may stay different, and no read uses it: the list reads the link rows of those milestones.
 - Table: `milestone_task`
   - Columns: `id` PK, `milestone_id` FK, `task_id` FK `task`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`task_id`) WHERE live, index (`task_id`) WHERE live
   - Notes: the tasks of a milestone (they do not decide its state)

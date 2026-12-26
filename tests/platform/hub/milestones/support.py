@@ -186,8 +186,9 @@ class Board:
         )
         return found
 
-    def outcome(self, link: Link, outcome: str | None) -> None:
-        """What the device of the session reported (`agent_hub.tasks.completion._record`): merged, closed, or open."""
+    def outcome(self, link: Link, outcome: str | None, connection: Any = None) -> None:
+        """What the device of the session reported (`agent_hub.tasks.completion._record`): merged, closed, or open; in
+        the open transaction of `connection` when one is given."""
         self.execute(
             "UPDATE hub.pr_link SET outcome = %s, outcome_at = %s, outcome_seen_at = %s"
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
@@ -197,10 +198,12 @@ class Board:
             link.wg,
             link.epoch,
             link.tag,
+            connection=connection,
         )
 
-    def watch(self, link: Link, state: str) -> None:
-        """The merge state the platform keeps for a link (`hub.pr_link_watch`, ADR-608)."""
+    def watch(self, link: Link, state: str, connection: Any = None) -> None:
+        """The merge state the platform keeps for a link (`hub.pr_link_watch`, ADR-608); in the open transaction of
+        `connection` when one is given."""
         self.execute(
             "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
             " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state",
@@ -210,6 +213,7 @@ class Board:
             state,
             self.now(),
             self.now(),
+            connection=connection,
         )
 
     def remove_link(self, link: Link) -> None:
@@ -234,7 +238,10 @@ class Board:
     def rows(self, query: str, *params: object) -> list[tuple[Any, ...]]:
         return self.scene.world.rows(query, *params)
 
-    def execute(self, query: str, *params: object) -> None:
+    def execute(self, query: str, *params: object, connection: Any = None) -> None:
+        if connection is not None:
+            connection.execute(query, params)
+            return
         with self.hub.pool.connection() as connection, connection.transaction():
             connection.execute(query, params)
 
