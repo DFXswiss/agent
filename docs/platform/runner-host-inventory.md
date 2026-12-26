@@ -106,6 +106,17 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Host prerequisites | runbook runner-installation.md section 1 | Python 3.12, PostgreSQL binaries, Node.js with npm, the repository | removed; Lima stays, pinned |
 | Logs | `service.py`, `install/daemons.py` | `runner.out.log`, `runner.err.log`, `maintenance.log`, unbounded | launcher: one log of fixed size (L9) |
 
+The base state of the VMs (rule [E-96](KONZEPT.md#e-96), amendment of 2026-12-26) is what a device holds before a VM starts and keeps after it ended:
+
+| Boot image | Kept | Size on the device |
+|---|---|---|
+| Golden, for session VMs | one, a stopped instance in the runner's Lima home; an older one only while a VM still names it | at most 15 GiB (`images/golden.yaml` `disk`); the written size is not measured on its own yet |
+| Work image, for every other VM | one, the exported disk `/private/var/agent-workvm/images/<image>.img` | at most 15 GiB (`images/workvm.yaml` `disk`); 6 GiB written, measured on 2026-12-26 |
+
+So the boot images take at most 30 GiB, however many VMs ran.
+An image built before 2026-12-19 may be larger until the device builds the next one.
+macOS, Lima and today's runner are the rest of the base state; the measured run of [device-state.md](runbooks/device-state.md) states their size.
+
 The launchd limit key is a removed risk, not only a removed file entry.
 launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
 The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included.

@@ -7,22 +7,40 @@ Every step below only reads the device, and nothing is installed or left on it.
 ## 1. Before
 
 1. Take a device that gets no other work during the measurement, else the difference belongs to the other VMs as well.
-2. Read at the hub what it reserves on the device (`<device>` is its ID):
+2. Read at the hub what it holds for the device (`<device>` is its ID).
+   The figures are those the hub reserves by (`agent_hub.scheduler.diskroom`): the growth the device reported, its VMs, the disk of the starts granted in the last ten minutes, of the placed test runs, work VMs and image builds that still live, and its sessions without a VM.
 
    ```sql
-   SELECT coalesce((capacity->>'disk_container_growth_mib')::bigint, 0) FROM hub.device WHERE id = '<device>';
+   SELECT 'growth_mib=' || (d.capacity->>'disk_container_growth_mib')
+     || ',vms=' || (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted')
+     || ',starts_mib=' || (SELECT coalesce(sum(w.disk_mib), 0) FROM hub.work_start w
+          WHERE w.caller = d.id AND w.granted_at > now() - interval '10 minutes')
+     || ',runs_mib=' || (SELECT coalesce(sum(r.disk_mib), 0) FROM hub.run_placement r
+          WHERE r.target = d.id AND r.state IN ('placed', 'accepted', 'running'))
+     || ',work_vms_mib=' || (SELECT coalesce(sum(p.disk_mib), 0) FROM hub.work_placement p
+          WHERE p.target = d.id AND p.state IN ('placed', 'accepted', 'running'))
+     || ',images_mib=' || (SELECT coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b
+          WHERE b.device_id = d.id AND b.state IN ('placed', 'started', 'built'))
+     || ',sessions_without_vm=' || (SELECT count(*) FROM hub.session s
+          WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ('requested', 'vm_assigning', 'vm_ready',
+          'sandbox_ready', 'agent_starting', 'prompt_delivering', 'working', 'idle', 'resuming', 'stopping'))
+   FROM hub.device d WHERE d.id = '<device>';
    ```
 
-3. Record the device; the script goes through standard input:
+   A device that reports no growth gives an empty answer; the script refuses it, and the measurement waits for a device that reports it.
+
+3. Record the device with that answer as `<figures>`; the script goes through standard input:
 
    ```sh
-   ssh <device> 'sudo /usr/bin/python3 - record --hub-reserved-mib <figure>' < scripts/device_state.py > before.json
+   ssh <device> 'sudo /usr/bin/python3 - record --hub <figures>' < scripts/device_state.py > before.json
    ```
+
+   `/usr/bin/python3` belongs to the Command Line Tools; on a device without them name the Python 3.12 of the runner by its full path.
 
 ## 2. The VM
 
 Start one VM on the device, let it work, and end it.
-Wait two heartbeats (30 seconds), so the hub has the device's new figures.
+Wait eleven minutes: a granted start counts at the hub for ten.
 
 ## 3. After
 
@@ -33,10 +51,11 @@ python3 scripts/device_state.py compare before.json after.json
 ```
 
 The exit code is 0 without a difference, 1 with one and 2 when a record is unusable.
-Each line names the volume, entry, process, account, mount or reservation that differs, with both values.
+Each line names the volume, entry, process, account, mount or figure of the hub that differs, with both values.
 
 macOS writes to its own volumes at any time.
 Take two records without a VM between them first; the largest change of a volume in them is the drift, which `--drift-mib <n>` allows for the volumes alone.
+Use the second of them as `before.json`, so whatever the sign-in itself starts on the device is in both records.
 Report the drift together with the result.
 
 ## 4. What still differs today

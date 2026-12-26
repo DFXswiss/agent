@@ -1053,7 +1053,12 @@ def test_the_base_of_a_retired_image_is_deleted_unless_a_vm_still_names_it(world
         failed = await vms._delete_orphans("sweep")
         assert bases[old] in world.instances
         world.fail = set()
-        return failed, await vms._delete_orphans("sweep")
+        async with vms._base_lock(vm.slot):  # a clone of the slot in flight: the base goes after it
+            sweep = asyncio.create_task(vms._delete_orphans("sweep"))
+            await asyncio.sleep(0.2)
+            assert not sweep.done()
+            assert bases[old] in world.instances
+        return failed, await sweep
 
     assert world.run(body) == (0, 0)
     assert bases[old] not in world.instances

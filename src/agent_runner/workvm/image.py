@@ -407,9 +407,9 @@ def retire_superseded(
 ) -> list[str]:
     """Retire every `ready` work image older than the `KEEP_READY` newest (HOT-60 review): the root maintenance builds
     one per change of the image's sources, and each kept its instance in the runner's Lima home and its exported disk.
-    Per image the instance is deleted, the exported disk and the clone template the slots made from it
-    (`<export_dir>/<name>.img`, `.yaml`) are removed, and its record becomes `retired`. A VM is a clone of its own and
-    keeps running. An image that cannot be removed stays `ready` and is tried again after the next build
+    Per image the instance is deleted, the exported disk and the template an earlier version of the runner kept beside
+    it (`<export_dir>/<name>.img`, `.yaml`) are removed, and its record becomes `retired`. A VM is a clone of its own
+    and keeps running. An image that cannot be removed stays `ready` and is tried again after the next build
     (`workvm.image.retire_failed name=<name>`). Returns the retired names, oldest first."""
     newest_first = sorted(
         (row for row in list_images(dsn) if row.state == "ready"),

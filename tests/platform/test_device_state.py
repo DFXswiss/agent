@@ -34,6 +34,11 @@ ds = _load()
 Change = Callable[[dict[str, Any]], None]
 
 
+HUB = {"growth_mib": 0, "vms": 0}
+READING = 40
+"""The process that reads the device: sshd (10) -> zsh (20) -> sudo (30) -> this one, which starts `ps` (50)."""
+
+
 def device(used: int = 100 * ds.MIB, processes: str = "") -> Callable[[Sequence[str]], bytes]:
     plist = plistlib.dumps(
         {
@@ -48,7 +53,11 @@ def device(used: int = 100 * ds.MIB, processes: str = "") -> Callable[[Sequence[
     )
     answers = {
         ds.VOLUMES: plist,
-        ds.PROCESSES: f"root     /sbin/launchd\nroot /bin/ps\nadmin -zsh\nagentrunner limactl\n{processes}".encode(),
+        ds.PROCESSES: (
+            "    1     0 root     /sbin/launchd\n   10     1 root sshd\n   20    10 admin -zsh\n   30    20 root sudo\n"
+            "   40    30 root /Library/Python 3/python3\n   50    40 root /bin/ps\n   60     1 agentrunner limactl\n"
+            f"{processes}"
+        ).encode(),
         ds.ACCOUNTS: b"agentrunner\nroot\nwvm00\n",
         ds.MOUNTS: b"/dev/disk3s1 on / (apfs)\n",
     }
@@ -67,15 +76,16 @@ def home(tmp_path: Path) -> Path:
 
 
 def test_a_vm_that_came_and_went_leaves_no_difference(home: Path) -> None:
-    before = ds.record([str(home)], 0, device(), "admin")
+    before = ds.record([str(home)], HUB, device(), READING)
     (home / "wvm-1").mkdir()
     (home / "wvm-1" / "disk").write_bytes(b"x" * 65536)
-    during = ds.record([str(home)], 15360, device(200 * ds.MIB, "wvm00 limactl\n"), "admin")
+    running = device(200 * ds.MIB, "   70     1 wvm00 limactl\n")
+    during = ds.record([str(home)], {"growth_mib": 15360, "vms": 0}, running, READING)
     shutil.rmtree(home / "wvm-1")
-    after = ds.record([str(home)], 0, device(), "admin")
+    after = ds.record([str(home)], HUB, device(), READING)
     assert ds.differences(before, after) == []
     found = "\n".join(ds.differences(before, during))
-    for part in ("volume disk3 AgentWorkVM", f"entry {home}/wvm-1:", "process wvm00 limactl", "hub hub_reserved_mib"):
+    for part in ("volume disk3 AgentWorkVM", f"entry {home}/wvm-1:", "process wvm00 limactl", "hub growth_mib"):
         assert part in found
 
 
@@ -104,7 +114,7 @@ def leave_mount(state: dict[str, Any]) -> None:
 
 
 def leave_reservation(state: dict[str, Any]) -> None:
-    state["hub_reserved_mib"] = 1
+    state["hub"]["growth_mib"] = 1
 
 
 def leave_bytes(state: dict[str, Any]) -> None:
@@ -125,14 +135,34 @@ def leave_bytes(state: dict[str, Any]) -> None:
     ],
 )
 def test_everything_left_behind_is_one_difference(home: Path, change: Change) -> None:
-    before = ds.record([str(home)], 0, device(), "admin")
+    before = ds.record([str(home)], HUB, device(), READING)
     after = copy.deepcopy(before)
     change(after)
     assert len(ds.differences(before, after)) == 1
 
 
+def test_an_empty_entry_left_far_below_a_root_is_a_difference(tmp_path: Path) -> None:
+    """It may hold no block of its own, so the bytes alone would not show it."""
+    deep = tmp_path / "a" / "b" / "c" / "d"
+    deep.mkdir(parents=True)
+    before = ds.entries(str(tmp_path))
+    (deep / "left").touch()
+    after = ds.entries(str(tmp_path))
+    assert before.keys() == after.keys()
+    assert after[str(tmp_path)]["below"] == before[str(tmp_path)]["below"] + 1 == 5
+
+
+def test_an_instance_of_a_slot_is_listed_by_its_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    left = tmp_path / "wvm00" / "lima" / "agent-wvm-1"
+    left.mkdir(parents=True)
+    assert ds.DEPTHS == {"/private/var/agent-workvm": 3}
+    assert "/private/var/agent-workvm" in ds.ROOTS
+    monkeypatch.setattr(ds, "DEPTHS", {str(tmp_path): 3})
+    assert str(left) in ds.record([str(tmp_path)], HUB, device(), READING)["entries"]
+
+
 def test_the_drift_covers_the_volumes_alone(home: Path) -> None:
-    before = ds.record([str(home)], 0, device(), "admin")
+    before = ds.record([str(home)], HUB, device(), READING)
     after = copy.deepcopy(before)
     after["volumes"]["disk3 AgentWorkVM"] += ds.MIB
     assert ds.differences(before, after, drift_mib=1) == []
@@ -143,9 +173,17 @@ def test_the_drift_covers_the_volumes_alone(home: Path) -> None:
 
 
 def test_a_missing_root_is_empty_and_the_reading_itself_is_left_out(tmp_path: Path) -> None:
-    found = ds.record([str(tmp_path / "gone")], 0, device(), "admin")
+    left = device(processes="   80     1 root sudo\n   90    80 root sh\n")
+    found = ds.record([str(tmp_path / "gone")], HUB, left, READING)
     assert found["entries"] == {}
-    assert found["processes"] == {"root launchd": 1, "agentrunner limactl": 1}
+    assert found["processes"] == {"root launchd": 1, "agentrunner limactl": 1, "root sudo": 1, "root sh": 1}
+
+
+@pytest.mark.parametrize("text", ["", "growth_mib", "growth_mib=", "=1", "a=1,a=2", "a=1,"])
+def test_a_missing_figure_of_the_hub_is_refused(text: str) -> None:
+    with pytest.raises(SystemExit) as refused:
+        ds.main(["record", "--hub", text])
+    assert refused.value.code == 2
 
 
 def test_links_are_not_followed_and_a_hard_link_counts_once(tmp_path: Path) -> None:
@@ -161,11 +199,11 @@ def test_links_are_not_followed_and_a_hard_link_counts_once(tmp_path: Path) -> N
 
 
 def test_the_commands(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
-    monkeypatch.setattr(ds, "record", lambda roots, mib, reader=None: {"roots": roots, "mib": mib})
-    assert ds.main(["record", "--hub-reserved-mib", "3", "--root", "/x"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"roots": ["/x"], "mib": 3}
+    monkeypatch.setattr(ds, "record", lambda roots, hub: {"roots": roots, "hub": hub})
+    assert ds.main(["record", "--hub", "growth_mib=3,vms=0", "--root", "/x"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"roots": ["/x"], "hub": {"growth_mib": 3, "vms": 0}}
     monkeypatch.undo()
-    state = ds.record([str(home)], 0, device(), "admin")
+    state = ds.record([str(home)], HUB, device(), READING)
     before, after = tmp_path / "before.json", tmp_path / "after.json"
     before.write_text(json.dumps(state))
     after.write_text(json.dumps(state))
@@ -182,6 +220,6 @@ def test_the_commands(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 def test_records_of_other_roots_are_unusable(home: Path) -> None:
-    before = ds.record([str(home)], 0, device())
+    before = ds.record([str(home)], HUB, device())
     with pytest.raises(ds.Unusable):
         ds.differences(before, {**before, "roots": ["/other"]})

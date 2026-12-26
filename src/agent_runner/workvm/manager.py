@@ -4929,7 +4929,8 @@ class WorkVms:
 
         In the same listing the clone base of every work image `image build` retired (`image.base_suffix`, HOT-60) is
         deleted - `base_deleted` / `base_delete_failed` (tried again in the next pass), never counted as an orphan -
-        unless a live row or pool entry still names that image (its start may clone from it right now). A base is
+        unless a live row or pool entry still names that image, and under the slot's base lock (`_base_lock`): a start
+        that inserted its row since has cloned by then, or finds no base and makes a new one (`_base`). A base is
         decided on a retired image, not on an absent row, so it needs no look at the volume: an instance the listing
         named is deleted, and one the volume took out of sight is not listed. A listed slot without a row or pool entry
         that still has a base (a deletion that failed or was cut off) loses it as well (`_end_bases`, which looks at
@@ -4964,7 +4965,8 @@ class WorkVms:
                 if instance.name.startswith(marker) and instance.name not in known:
                     orphans.append((slot, lima, instance.name))
                 elif instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
-                    await self._delete_orphan(step, slot, lima, instance.name, kind="base")
+                    async with self._base_lock(slot):
+                        await self._delete_orphan(step, slot, lima, instance.name, kind="base")
         if not orphans or await self.volume_gone(step, f"orphans={len(orphans)}", evidence):
             return 0
         deleted = 0

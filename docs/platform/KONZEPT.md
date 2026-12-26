@@ -4390,7 +4390,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      A VM that ended leaves no disk, clone base, cache, log or record of its own on the device.
   3. **A fixed base state.**
      What must exist before a VM starts is the base state of the device: macOS, Lima, the one program of the platform and one current boot image per kind of VM.
-     It is listed, its size is stated, and it never grows with the number of VMs that ran.
+     It is listed with its size in [runner-host-inventory.md](runner-host-inventory.md), and it never grows with the number of VMs that ran.
   4. **Only the packages of the job.**
      Only the software that hosting a Lima VM needs is installed; everything else is uninstalled.
   5. The target lies in points 1 to 4 and in the rule above; what an installation carries beyond it until its work package is an open deviation, named in [runner-host-inventory.md](runner-host-inventory.md), never a permission.

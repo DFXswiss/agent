@@ -9,15 +9,17 @@ part that could not be read is an error, never "no difference").
 What is recorded:
 
 - `volumes`: the bytes in use of every APFS volume and the free bytes of every container;
-- `entries`: every directory entry down to `DEPTH` levels below each root (`ROOTS`) with its kind and allocated bytes
-  (a directory with everything below it, a hard link once);
-- `processes`: how many processes run per account and program (no arguments: they may hold content);
+- `entries`: every directory entry down to `DEPTH` levels below each root (`ROOTS`; `DEPTHS` where the instances lie
+  deeper) with its kind, its allocated bytes (a directory with everything below it, a hard link once) and the number of
+  entries below it, so an empty directory or file left further down counts as well;
+- `processes`: how many processes run per account and program (no arguments: they may hold content), without the reading
+  itself: this process, the ones it descends from and the ones it starts;
 - `accounts` and `mounts`;
-- `hub_reserved_mib`: what the hub reserves on the device, read at the hub at the same moment and passed in.
+- `hub`: what the hub holds for the device, read at the hub at the same moment and passed in (`name=number,...`).
 
 `--drift-mib` lets the bytes of a volume differ by that much, for what macOS itself writes meanwhile; the default is 0,
-the figure used is printed, and it never applies to a directory entry, a process, an account, a mount or the hub's
-reservation. Standard library only, for the Python 3.9 that macOS brings.
+the figure used is printed, and it never applies to a directory entry, a process, an account, a mount or a figure of
+the hub. Standard library only, for the Python 3.9 of the Command Line Tools.
 """
 
 from __future__ import annotations
@@ -41,14 +43,13 @@ ROOTS = (
     "/private/var/agent-workvm",
     "/private/var/agent-workvm.quota",
 )
-PARTS = ("volumes", "entries", "processes", "accounts", "mounts", "hub_reserved_mib")
+DEPTHS = {"/private/var/agent-workvm": 3}
+"""The slots' instances lie at `<root>/<account>/lima/<instance>`: each one is listed by its name."""
+PARTS = ("volumes", "entries", "processes", "accounts", "mounts", "hub")
 VOLUMES = ("/usr/sbin/diskutil", "apfs", "list", "-plist")
-PROCESSES = ("/bin/ps", "-axo", "user=,comm=")
+PROCESSES = ("/bin/ps", "-axo", "pid=,ppid=,user=,comm=")
 ACCOUNTS = ("/usr/bin/dscl", ".", "-list", "/Users")
 MOUNTS = ("/sbin/mount",)
-OWN = frozenset({"ps", "sudo", "sshd", "sshd-session", "bash", "zsh", "sh", "python3", "Python"})
-"""Programs of the reading itself, left out for root and the account that signed in, never for the runner's accounts."""
-
 Run = Callable[[Sequence[str]], bytes]
 
 
@@ -57,19 +58,20 @@ def system(argv: Sequence[str]) -> bytes:
     return subprocess.run(list(argv), check=True, capture_output=True, timeout=60).stdout
 
 
-def allocated(path: str, seen: set[tuple[int, int]]) -> int:
-    """The allocated bytes of `path` and everything below it, no symbolic link followed; `seen` counts a hard link
-    once."""
+def allocated(path: str, seen: set[tuple[int, int]]) -> tuple[int, int]:
+    """The allocated bytes of `path` and everything below it, no symbolic link followed, and how many entries lie below
+    it; `seen` counts the bytes of a hard link once, its names each."""
     found = os.lstat(path)
     key = (found.st_dev, found.st_ino)
-    if key in seen:
-        return 0
+    total = 0 if key in seen else found.st_blocks * 512
     seen.add(key)
-    total = found.st_blocks * 512
+    count = 0
     if stat.S_ISDIR(found.st_mode):
         for name in sorted(os.listdir(path)):
-            total += allocated(os.path.join(path, name), seen)
-    return total
+            size, below = allocated(os.path.join(path, name), seen)
+            total += size
+            count += 1 + below
+    return total, count
 
 
 def kind(mode: int) -> str:
@@ -85,7 +87,8 @@ def entries(root: str, depth: int = DEPTH) -> dict[str, dict[str, Any]]:
     if not os.path.lexists(root):
         return {}
     mode = os.lstat(root).st_mode
-    found = {root: {"kind": kind(mode), "bytes": allocated(root, set())}}
+    size, below = allocated(root, set())
+    found = {root: {"kind": kind(mode), "bytes": size, "below": below}}
     if depth > 0 and stat.S_ISDIR(mode):
         for name in sorted(os.listdir(root)):
             found.update(entries(os.path.join(root, name), depth - 1))
@@ -103,31 +106,48 @@ def volumes(plist: bytes) -> dict[str, int]:
     return found
 
 
-def processes(text: str, reader: str | None = None) -> dict[str, int]:
-    """How many processes run per `account program`, without those of the reading itself (`OWN`)."""
+def processes(text: str, own: int) -> dict[str, int]:
+    """How many processes run per `account program`, without those of the reading itself: the process `own`, the ones it
+    descends from (the sign-in) below the first process, and the ones it started."""
+    rows = [(*line.split(None, 3), "")[:4] for line in text.splitlines() if line.strip()]
+    parents = {int(row[0]): int(row[1]) for row in rows}
+    reading, pid = set(), own
+    while pid > 1 and pid not in reading:
+        reading.add(pid)
+        pid = parents.get(pid, 0)
     found: dict[str, int] = {}
-    for line in text.splitlines():
-        user, _, command = line.strip().partition(" ")
-        program = os.path.basename(command.strip()).lstrip("-")
-        if not program or (user in ("root", reader) and program in OWN):
+    for row in rows:
+        if int(row[0]) in reading or int(row[1]) == own:
             continue
-        found[f"{user} {program}"] = found.get(f"{user} {program}", 0) + 1
+        name = f"{row[2]} {os.path.basename(row[3].strip()).lstrip('-')}"
+        found[name] = found.get(name, 0) + 1
     return found
 
 
-def record(roots: Sequence[str], hub_reserved_mib: int, run: Run = system, reader: str | None = None) -> dict[str, Any]:
-    """The state of this device (module docstring)."""
+def hub_figures(text: str) -> dict[str, int]:
+    """The figures of the hub from `name=number,...`; an empty text or a figure without a number is refused."""
+    found: dict[str, int] = {}
+    for item in text.strip().split(","):
+        name, _, value = item.partition("=")
+        if not name or name in found:
+            raise ValueError(text)
+        found[name] = int(value)
+    return found
+
+
+def record(roots: Sequence[str], hub: dict[str, int], run: Run = system, own: int | None = None) -> dict[str, Any]:
+    """The state of this device (module docstring); `own` is the process that reads, this one by default."""
     listed: dict[str, dict[str, Any]] = {}
     for root in roots:
-        listed.update(entries(root))
+        listed.update(entries(root, DEPTHS.get(root, DEPTH)))
     return {
         "roots": list(roots),
         "volumes": volumes(run(VOLUMES)),
         "entries": listed,
-        "processes": processes(run(PROCESSES).decode("utf-8", "replace"), reader),
+        "processes": processes(run(PROCESSES).decode("utf-8", "replace"), os.getpid() if own is None else own),
         "accounts": sorted(run(ACCOUNTS).decode("utf-8", "replace").split()),
         "mounts": sorted(run(MOUNTS).decode("utf-8", "replace").splitlines()),
-        "hub_reserved_mib": hub_reserved_mib,
+        "hub": hub,
     }
 
 
@@ -163,15 +183,14 @@ def differences(before: dict[str, Any], after: dict[str, Any], drift_mib: int = 
     for part in ("accounts", "mounts"):
         old, new = dict.fromkeys(before[part], "present"), dict.fromkeys(after[part], "present")
         lines += _changes(part.rstrip("s"), old, new)
-    reserved = "hub_reserved_mib"
-    return lines + _changes("hub", {reserved: before[reserved]}, {reserved: after[reserved]})
+    return lines + _changes("hub", before["hub"], after["hub"])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Record the state of a runner device, or compare two records.")
     commands = parser.add_subparsers(dest="command", required=True)
     taking = commands.add_parser("record")
-    taking.add_argument("--hub-reserved-mib", type=int, required=True)
+    taking.add_argument("--hub", type=hub_figures, required=True, metavar="NAME=NUMBER,...")
     taking.add_argument("--root", action="append", help="a directory to list (default: the runner's own)")
     comparing = commands.add_parser("compare")
     comparing.add_argument("before", type=Path)
@@ -179,7 +198,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     comparing.add_argument("--drift-mib", type=int, default=0)
     args = parser.parse_args(argv)
     if args.command == "record":
-        found = record(args.root or ROOTS, args.hub_reserved_mib, reader=os.environ.get("SUDO_USER"))
+        found = record(args.root or ROOTS, args.hub)
         print(json.dumps(found, indent=1, sort_keys=True))
         return 0
     try:

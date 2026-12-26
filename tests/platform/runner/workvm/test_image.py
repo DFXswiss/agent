@@ -436,6 +436,23 @@ def test_superseded_images_are_retired_and_only_the_newest_stays(runner_dsn: str
     assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports) == []
 
 
+def test_sources_built_again_on_one_day_are_the_newest_image(runner_dsn: str, rig: Rig) -> None:
+    """An image's name holds its day and its sources, so a way back on the same day builds a retired name again: the
+    device keeps that image and retires the one between."""
+    assert migrate(runner_dsn).status == "applied"
+    first, second = f"{PREFIX}wimg-a", f"{PREFIX}wimg-b"
+    for hour, (name, retired) in enumerate(((first, []), (second, [first]), (first, [second])), start=8):
+        built = rig.builder(
+            export=True,
+            now=lambda hour=hour: AT.replace(hour=hour),
+            register=lambda name, at: image.register_ready(runner_dsn, name, at),
+        ).build(name.removeprefix(f"{PREFIX}wimg-"))
+        assert built.name == name
+        assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports) == retired
+        assert [path.name for path in rig.exports.iterdir()] == [f"{name}.img"]
+    assert _states(runner_dsn) == {first: "ready", second: "retired"}
+
+
 def test_an_image_that_cannot_be_removed_stays_ready(runner_dsn: str, rig: Rig) -> None:
     """A failed delete of the instance or of the exported disk keeps the image `ready` (tried after the next build);
     in self mode (no export directory) only the instance goes."""

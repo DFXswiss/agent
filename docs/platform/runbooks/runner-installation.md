@@ -46,7 +46,8 @@ What this runbook installs on macOS - the runner daemon, its PostgreSQL, Python,
 The target installation is the launcher alone, which starts, stops and deletes Lima VMs on the hub's order; the work packages of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, and ML-12 rewrites this runbook for the launcher.
 Install nothing beyond what this runbook already installs.
 A runner device has one job, to host Lima VMs, and looks the same after every VM (amendment of 2026-12-26): only the packages this job needs are installed, and everything else is uninstalled.
-Until the work packages end, the installed list is Lima and what today's runner itself still needs (Python 3.12, the PostgreSQL version its cluster runs on, the operator's remote access and egress client); every other package, application and service is left over and is removed.
+Until the work packages end, three things stay installed: Lima, what this runbook installs for today's runner, and what [runner-host-inventory.md](../runner-host-inventory.md#outside-this-repository) lists with a condition that is not met yet (the metrics exporter, the log and metrics agent, the egress client, remote access).
+Each of them goes when its work package or its condition is met, never before; every other package, application and service is left over and is removed.
 [device-state.md](device-state.md) shows how to prove that a VM left nothing on a device.
 
 ## 1. Prerequisites

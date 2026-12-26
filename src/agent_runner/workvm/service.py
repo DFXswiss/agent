@@ -747,9 +747,9 @@ class Bases:
     A base has the disk `disk_gib`: the smallest disk of the device class's table, so every clone grows it
     to exactly the disk of its cores (rule E-84, ADR-1085 D3), but never less than the exported disk of the
     image - Lima creates no disk smaller than its source image ("specified size ... is smaller than the
-    original image size"), and the image has the disk of its build VM (`images/workvm.yaml`). Its template
-    `<image>.yaml` is written again whenever its `disk:` differs (a template from before has the image's
-    50 GiB). A base of a larger disk than that (made before) is deleted and created again: the start that
+    original image size"), and the image has the disk of its build VM (`images/workvm.yaml`). Its template is
+    written for its creation alone and removed after it, so a VM leaves no file beside the exported disk.
+    A base of a larger disk than that (made before) is deleted and created again: the start that
     asks holds the slot, so no other clone from this slot's base is in flight, and a clone made from it
     before is a copy of its own (`runner.workvm.base.replaced`). When the deletion fails the base stays and
     the clone keeps its larger disk (`WorkVms._clone_disk`, `runner.workvm.base.replace_failed`).
@@ -814,20 +814,18 @@ class Bases:
             if not await bulkio.run(disk.is_file):
                 self.log(f"runner.workvm.base.failed slot={slot} path={disk}")
                 raise WorkVmError("workvm_image_missing", image)
-            path = self.images / f"{image}.yaml"
-            await bulkio.run(self._write_spec, path, disk, wanted, slot)
-            await blocking(lima.create, name, str(path))
+            path = self.images / f".{image}.{slot}.yaml"  # one per slot: another slot may create its base meanwhile
+            try:
+                await bulkio.run(self._write_spec, path, disk, wanted)
+                await blocking(lima.create, name, str(path))
+            finally:
+                await bulkio.run(path.unlink, True)
         return name
 
-    def _write_spec(self, path: Path, disk: Path, wanted: int, slot: int) -> None:
-        """Write the base template `path` when it is missing or differs (class docstring); file work (`bulkio.run`)."""
-        text = base_template(self.template.read_text(encoding="utf-8"), disk, wanted)
-        if path.exists() and path.read_text(encoding="utf-8") == text:
-            return
-        part = path.with_name(f".{path.name}.{slot}.part")  # slots may write it at once: never half a file
-        part.write_text(text, encoding="utf-8")
-        part.chmod(0o644)
-        part.replace(path)
+    def _write_spec(self, path: Path, disk: Path, wanted: int) -> None:
+        """Write the base template `path`, readable for the slot account; file work (`bulkio.run`)."""
+        path.write_text(base_template(self.template.read_text(encoding="utf-8"), disk, wanted), encoding="utf-8")
+        path.chmod(0o644)
 
 
 def _file_size(path: Path) -> int | None:

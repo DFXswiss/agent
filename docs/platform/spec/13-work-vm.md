@@ -106,7 +106,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; `images/workvm.yaml` builds the image with 15 GiB (ADR-1085 addendum of 2026-12-19), so a base holds 15 GiB; an image built before with 50 GiB keeps its bases at 50 GiB until the device builds the new one.
   That a VM then holds a larger disk than its row is the owner's decision of 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
   With the 15 GiB image the bases follow the class minimum, so every clone gets exactly the disk of its row.
-  The runner writes the base template `<image>.yaml` again whenever its `disk:` differs, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
+  The runner writes the template of a base for its creation and removes it afterwards, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
   A clone gets the larger of the disk of its cores and its base's disk (`WorkVms._clone_gib`): the disk checks reserve that disk before the clone, and the row records it (`disk_gib`).
   If a base is larger still (its deletion failed, or the image instance in self mode), the clone keeps that base's disk, which the runner reads from Lima before every clone and records (`WorkVms._clone_disk`, `runner.workvm clone_disk`).
 - Scope `task` (default for the main session): the VM of the task.
@@ -504,7 +504,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   The VMs keep using the old image until the new one is `ready`.
   After each build only the
   newest `ready` image stays (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
-  and its clone template and becomes `retired`; one that cannot be removed stays `ready` until the next build.
+  and the template an earlier version kept beside it and becomes `retired`; one that cannot be removed stays `ready` until the next build.
   A start that read an image just before it was retired is made from the one that is ready now (`WorkVms._base`).
   The
   daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
