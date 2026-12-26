@@ -1,0 +1,19 @@
+# Totals of the invitations, production logs, agent profiles and the account audit
+
+Additive change of five reads, so that a page that shows at most ten rows of such a list names the hub's total beside
+its one link to the whole list.
+
+- `api/org-invites-list.request.json`: optional `kind` (`user`, `device`) and `state` (`open`: neither used nor revoked
+  nor expired; `current`: also the used ones until their expiry).
+  Both filter the rows and the `total` alike.
+- `api/org-invites-list.response.json`, `api/platform-invites-list.response.json`, `api/workgroup-logs.response.json`,
+  `api/me-audit.response.json`: optional `total`, present only when the request names `before` or `limit`.
+  It is the same on every page and counted in the statement of the rows.
+  It is bounded: the hub counts at most 10001 rows, so 10001 means more than 10000 (`maximum` 10001).
+- `api/workgroup-agent-profiles.request.json`: optional `limit`, only the first profiles by name.
+- `api/workgroup-agent-profiles.response.json`: optional `total`, present only with `limit`, every usable profile.
+
+An older client works with a newer hub: without the new parameters each route answers its rows as before, and `total` is
+an unknown field an older client ignores.
+A hub of before this change refuses `kind`, `state` and the `limit` of the profiles with `400 request_invalid`, so the
+hub is released before a client that sends them.

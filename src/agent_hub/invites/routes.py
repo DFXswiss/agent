@@ -89,13 +89,22 @@ async def create_invite(org: str, body: CreateInvite, context: Context, principa
 
 @router.get("/v1/orgs/{org}/invites", auth="browser", right="org:admin", read_resource="org.invites")
 async def list_invites(
-    org: str, context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+    org: str,
+    context: Context,
+    principal: CurrentPrincipal,
+    before: str | None = None,
+    limit: str | None = None,
+    kind: str | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     org_id = _org(org)
     window = paging.window(before, limit, orgs.MAX_LISTED)
+    only = orgs.Filter(kind, state)
     now = context.clock()
     user = user_id(principal)
-    return await _in_transaction(context, lambda c: orgs.listing(c, org_id=org_id, user=user, now=now, window=window))
+    return await _in_transaction(
+        context, lambda c: orgs.listing(c, org_id=org_id, user=user, now=now, window=window, only=only)
+    )
 
 
 @router.post("/v1/orgs/{org}/invites/{id}/revoke", auth="browser", right="org:admin")

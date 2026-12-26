@@ -88,6 +88,12 @@
     "truncated": {
       "type": "boolean",
       "const": true
+    },
+    "total": {
+      "description": "only with `before` or `limit`: the invitations the caller may list (without the role only its own), the same on every page; counted in the statement of the rows and bounded: 10001 means more than 10000",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001
     }
   },
   "required": [

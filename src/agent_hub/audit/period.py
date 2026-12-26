@@ -7,8 +7,8 @@
   view (`agent_hub.audit.query.parse_window`, `GET /v1/orgs/{org}/audit`, `GET /v1/me/audit`) passes `from` and the
   end of the millisecond `to` names, because the view's `to` includes the rows shown with that millisecond.
 
-The indexes `audit_org_at`, `audit_actor_at` and `audit_agent_at` (hub migration `0084_audit_time_window`) serve the
-periods of the org audit and the account audit.
+The index `audit_org_at` (hub migration `0084_audit_time_window`) serves the periods of the org audit,
+`audit_account_own` and `audit_account_agent` (`20261226104000_audit_account_total`) those of the account audit.
 """
 
 from __future__ import annotations

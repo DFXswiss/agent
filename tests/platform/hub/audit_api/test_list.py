@@ -12,8 +12,9 @@ import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
-    ACCOUNT_ROWS,
     SEQ_MAX,
+    Window,
+    account_statement,
     decode_before,
     encode_before,
     list_account_audit,
@@ -22,10 +23,13 @@ from agent_hub.audit.query import (
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
+from agent_hub.events import totals
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
+
+EVERY_TIME = Window()
 
 
 def add(
@@ -38,10 +42,11 @@ def add(
     at: datetime | None = None,
     account: bool = False,
     agent: UUID | None = None,
+    cause: str | None = None,
     **ids: str,
 ) -> int:
     """One audit row of the org (`mine` unless `org`; none for an `account` row) at `at` (default now), written by a
-    request of `agent` if given; its `seq`."""
+    request of `agent` if given, with another `cause` in its detail if given; its `seq`."""
     with watch.hub.pool.connection() as connection:
         stored = append_audit(
             connection,
@@ -57,7 +62,7 @@ def add(
                 session_id=UUID(ids["session"]) if "session" in ids else None,
                 target_kind="test",
                 target_id=action,
-                detail=valid_detail(action),
+                detail=valid_detail(action) if cause is None else {**valid_detail(action), "cause": cause},
                 agent_id=agent,
             ),
         )
@@ -260,18 +265,85 @@ def test_the_time_window_has_its_indexes(watch: Watch, owner: psycopg.Connection
     assert "audit_org_at" in found, found
 
 
-def test_the_time_window_of_the_account_audit_has_its_indexes(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """The account audit finds a window in the past by `at` through both of its indexes (`ACCOUNT_ROWS`): the user's
-    own rows through `audit_actor_at`, the rows of the user's agent through `audit_agent_at`."""
+def account_plan(watch: Watch, user: UUID, *, cursor: int | None = None, window: Window = EVERY_TIME) -> str:
+    """The plan of a page of the account audit, run once (`never executed` names the parts it did not need)."""
+    statement, params = account_statement(user, cursor=cursor, limit=10, window=window)
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        found = connection.execute(f"EXPLAIN (ANALYZE, TIMING OFF) {statement}", params).fetchall()
+    return "\n".join(str(line[0]) for line in found)
+
+
+def test_the_account_audit_reads_its_two_indexes_and_the_rows_of_its_page(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows of the account audit are found through `audit_account_own` and `audit_account_agent` alone, those of the
+    page by their `seq`; only an account with more rows than the bound walks the audit (`account_statement`)."""
     now = watch.now()
     user = UUID(watch.admin.id)
     agent = stored_agent(watch.hub, user).agent_id
     for hour in range(24 * 60, 0, -1):  # sixty days of the user's account audit and of the agent, one row an hour each
         add(watch, "auth.login", watch.admin, account=True, at=now - timedelta(hours=hour))
         add(watch, "operation.accepted", watch.admin, at=now - timedelta(hours=hour), agent=agent)
-    found = plan(watch, owner, [ACCOUNT_ROWS], [user, user])
-    assert "audit_actor_at" in found, found
-    assert "audit_agent_at" in found, found
+    owner.execute("VACUUM ANALYZE hub.audit")
+    start = now - timedelta(days=30)
+    past = parse_window(format_time(start), format_time(start + timedelta(minutes=1)))
+    newest = watch.world.rows("SELECT max(seq) FROM hub.audit")[0][0]
+    for cursor, window in ((None, EVERY_TIME), (newest, EVERY_TIME), (None, past), (newest, past)):
+        found = account_plan(watch, user, cursor=cursor, window=window)
+        assert "audit_account_own" in found, found
+        assert "audit_account_agent" in found, found
+        walked = [line for line in found.splitlines() if "Backward" in line]
+        assert all("never executed" in line for line in walked), found
+    monkeypatch.setattr(totals, "TOTAL_MAX", 5)
+    walked = [line for line in account_plan(watch, user).splitlines() if "Backward" in line]
+    assert [line for line in walked if "never executed" not in line], walked
+
+
+def test_the_account_audit_names_the_total_of_what_it_lists(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`total` is the number of the rows every page together lists: the user's own rows outside any org and every row of
+    the user's agents, each once, without the spread rows no list answers and without anyone else's; walked or found by
+    their `seq`, a page holds the same rows."""
+    base = watch.now().replace(microsecond=0) - timedelta(hours=1)
+    user = UUID(watch.member.id)
+    agent = stored_agent(watch.hub, user).agent_id
+    stranger = stored_agent(watch.hub).agent_id
+    mine: list[int] = []
+    for minute in range(3):
+        at = base + timedelta(minutes=minute)
+        mine += [
+            add(watch, "auth.login", watch.member, account=True, at=at),
+            add(watch, "auth.login", watch.member, account=True, at=at, agent=agent),  # both sets would hold it
+            add(watch, "operation.accepted", watch.member, at=at, agent=agent),
+        ]
+        add(watch, "operation.accepted", watch.member, at=at)  # an org's row the user wrote without an agent
+        add(watch, "operation.accepted", watch.admin, at=at, agent=stranger)
+        add(watch, "auth.login", watch.admin, account=True, at=at)
+        for hidden in (None, agent):
+            add(watch, "task.rank", watch.member, account=hidden is None, at=at, agent=hidden, cause="spread")
+    span = {"from": format_time(base), "to": format_time(base + timedelta(minutes=3))}
+
+    def pages(limit: int, **query: str) -> tuple[list[int], set[int]]:
+        found, named, before = list[int](), set[int](), None
+        while True:
+            params = {"limit": str(limit), **query, **({} if before is None else {"before": before})}
+            page = watch.member.browser.get("/v1/me/audit", params=params).json()
+            found += seqs(page["rows"])
+            named.add(page["total"])
+            before = page["next_before"]
+            if before is None:
+                return found, named
+
+    newest = sorted(mine, reverse=True)
+    assert pages(4, **span) == (newest, {9})
+    assert pages(9, **span) == (newest, {9})
+    assert pages(2, **{**span, "to": format_time(base)}) == (newest[-3:], {3})
+    assert "total" not in watch.member.browser.get("/v1/me/audit", params=span).json()
+    later, earlier = span["to"], span["from"]
+    none = watch.member.browser.get("/v1/me/audit", params={"from": later, "to": earlier, "limit": "1"}).json()
+    assert none == {"rows": [], "next_before": None, "total": 0}
+    for bound in (1, 4, 8, 9):  # an account with more rows than the bound: the same pages, `total` one above it
+        monkeypatch.setattr(totals, "TOTAL_MAX", bound)
+        assert pages(4, **span) == (newest, {min(bound + 1, 9)})
 
 
 def test_the_time_window_of_the_account_audit(watch: Watch) -> None:

@@ -32,7 +32,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.config import LIMITS
 from agent_hub.crypto.encoding import b64u_decode, format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, totals
 
 MAX_LISTED = 1000
 MAX_HOURS = LIMITS["invite_max_seconds"] // 3600
@@ -156,24 +156,27 @@ def _time(value: datetime | None) -> str | None:
 
 def listing(connection: psycopg.Connection[Any], user: UUID, now: datetime, window: paging.Window) -> dict[str, Any]:
     """The platform user invitations, newest first (`created_at DESC, id DESC`): at most `MAX_LISTED` (`truncated:
-    true` when cut), or one page of `window` with `next_before` (`agent_hub.events.paging`, ADR-086 section 2); a user
-    without the role sees only its own."""
-    every = require_inviter(connection, user)
-    clauses = ["scope = 'platform'", "kind = 'user'", "(%(every)s OR created_by = %(user)s)"]
-    params: dict[str, Any] = {"limit": window.limit + 1, "every": every, "user": user}
+    true` when cut), or one page of `window` with `next_before` (`agent_hub.events.paging`, ADR-086 section 2) and the
+    bounded `total` (`agent_hub.events.totals`); a user without the role sees and counts only its own. The whole list
+    is one range of the index `invite_platform`, a user's own one of `invite_platform_by`."""
+    own = "" if require_inviter(connection, user) else " AND created_by = %(user)s"
+    listed = f"scope = 'platform' AND kind = 'user'{own}"
+    params: dict[str, Any] = {"user": user}
+    keyset = ""
     if window.before is not None:
         # the ID ties in byte order, whatever the database's collation (as `contexts.store` orders its tags)
-        clauses.append('(created_at, id COLLATE "C") < (%(at)s, %(id)s)')
+        keyset = ' AND (created_at, id COLLATE "C") < (%(at)s, %(id)s)'
         params["at"], params["id"] = window.before
-    rows, more = paging.cut(
-        connection.execute(
-            "SELECT id, created_by, created_at, expires_at, registered_user, used_at, revoked_at FROM hub.invite"
-            f' WHERE {" AND ".join(clauses)} ORDER BY created_at DESC, id COLLATE "C" DESC'
-            " LIMIT %(limit)s",
-            params,
-        ).fetchall(),
-        window.limit,
+    page = totals.read(
+        connection,
+        window,
+        params,
+        count=f"SELECT 1 FROM hub.invite WHERE {listed}",
+        rows="SELECT id, created_by, created_at, expires_at, registered_user, used_at, revoked_at FROM hub.invite"
+        f' WHERE {listed}{keyset} ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT %(limit)s',
+        order='r.created_at DESC, r.id COLLATE "C" DESC',
     )
+    rows, more = page.rows, page.more
     invites = [
         {
             "invite_id": invite_id,
@@ -188,7 +191,7 @@ def listing(connection: psycopg.Connection[Any], user: UUID, now: datetime, wind
         }
         for invite_id, created_by, created_at, expires_at, registered_user, used_at, revoked_at in rows
     ]
-    return {"invites": invites, **window.extra((rows[-1][2], rows[-1][0]) if more else None)}
+    return {"invites": invites, **window.extra((rows[-1][2], rows[-1][0]) if more else None), **page.fields}
 
 
 def revoke(connection: psycopg.Connection[Any], user: UUID, invite_id: str, now: datetime) -> None:

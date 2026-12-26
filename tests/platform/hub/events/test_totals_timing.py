@@ -1,0 +1,169 @@
+"""U-HUB-events (timing, rule E-87, ADR-1191 sections 2 and 6): the lists that name their total answer within 100 ms on
+every single call at a volume like production's: `GET /v1/orgs/{org}/invites` (also filtered),
+`GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`,
+`GET /v1/workgroups/{wg}/agent-profiles` and `GET /v1/me/audit`.
+
+The account audit is measured for three users over an audit of `AUDITED` rows: one whose few rows are the oldest of the
+chain (the list once walked every newer row of everyone to find them), one with more rows than a total counts, and one
+without a row. The calls are measured at the hub (`HubTime`); the time at the client holds the harness's own check of
+every answer and is printed only."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.events.totals import TOTAL_MAX
+from tests.platform.hub import statement_budget
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import V7, HubTime, _at_hub
+
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+INVITED = 50_000
+"""Invitations of the organization, and as many of the platform, one a minute."""
+QUERIED = 50_000
+AUDITED = 1_000_000
+FEW = 100
+"""Rows of the user with few, the oldest of the audit."""
+SEEDED = ("hub.invite", "hub.log_query", "hub.audit", "hub.agent")
+
+_CODE = "translate(rtrim(encode(decode(md5(%(scope)s::text || i), 'hex'), 'base64'), '='), '+/', '-_')"
+_INVITES = f"""
+INSERT INTO hub.invite (id, scope, kind, org_id, log_seq, created_by, created_at, expires_at, revoked_at)
+SELECT {_CODE}, %(scope)s::text, CASE WHEN %(scope)s::text = 'org' AND i %% 2 = 0 THEN 'device' ELSE 'user' END,
+  %(org)s::uuid,
+  CASE WHEN %(scope)s::text = 'org' THEN 1 END, CASE WHEN i %% 2 = 0 THEN %(first)s ELSE %(second)s END::uuid,
+  %(now)s - i * interval '1 minute', %(now)s - i * interval '1 minute' + interval '3 days',
+  CASE WHEN i %% 5 = 0 THEN %(now)s END
+FROM generate_series(1, %(count)s) i
+"""
+_QUERIES = f"""
+INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id, logql,
+  range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)
+SELECT {V7}, 1, %(org)s::uuid, %(wg)s::uuid, {V7}, {V7}, %(user)s::uuid, {V7}, repeat('x', 300),
+  %(now)s - interval '1 hour', %(now)s, 100, 'backward', 'ok', 3, %(now)s - i * interval '1 minute', %(now)s
+FROM generate_series(1, %(count)s) i
+"""
+_AUDIT = """
+WITH head AS (SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1)
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, agent_id, detail, prev_hash, hash)
+SELECT head.seq + i, %(now)s - (%(count)s - i) * interval '1 second',
+  CASE WHEN i <= %(few)s THEN %(sparse)s WHEN i %% 10 = 0 THEN %(heavy)s ELSE %(other)s END::uuid, 'user',
+  'read.org.audit', 'ok', CASE WHEN i > %(few)s AND i %% 10 <> 0 THEN %(org)s::uuid END,
+  CASE WHEN i > %(few)s AND i %% 10 = 1 THEN %(agent)s::uuid END, '{}'::jsonb,
+  CASE WHEN i = 1 THEN head.hash ELSE encode(sha256(convert_to((head.seq + i - 1)::text, 'UTF8')), 'hex') END,
+  encode(sha256(convert_to((head.seq + i)::text, 'UTF8')), 'hex')
+FROM head, generate_series(1, %(count)s) i
+"""
+
+
+class Estate:
+    """The organization of `founder`, who holds the platform role; `heavy` and `sparse` own rows of the audit."""
+
+    def __init__(self, world: World, owner: psycopg.Connection[Any]) -> None:
+        self.world = world
+        self.draft: OrgDraft = world.public_org()
+        self.founder = self.draft.founder
+        self.heavy, self.sparse, self.nobody = world.user(), world.user(), world.user()
+        agent = stored_agent(world.hub, UUID(self.heavy.id)).agent_id
+        now, org = world.hub.clock(), self.draft.id
+        owner.execute(
+            "INSERT INTO hub.platform_role (user_id, role, granted_seq) VALUES (%s, 'inviter', 1)", (self.founder.id,)
+        )
+        owner.execute("INSERT INTO hub.platform_policy (name, \"on\", seq) VALUES ('open_platform_invites', true, 1)")
+        shared = {"now": now, "first": self.founder.id, "second": self.heavy.id, "count": INVITED}
+        owner.execute(_INVITES, {**shared, "scope": "org", "org": org})
+        owner.execute(_INVITES, {**shared, "scope": "platform", "org": None})
+        owner.execute(
+            _QUERIES,
+            {"org": org, "wg": self.draft.default_wg, "user": self.founder.id, "now": now, "count": QUERIED},
+        )
+        owner.execute(
+            _AUDIT,
+            {
+                "now": now,
+                "count": AUDITED,
+                "few": FEW,
+                "sparse": self.sparse.id,
+                "heavy": self.heavy.id,
+                "other": self.founder.id,
+                "org": org,
+                "agent": agent,
+            },
+        )
+
+
+@pytest.fixture
+def estate(world: World, owner: psycopg.Connection[Any]) -> Iterator[Estate]:
+    """The seeded lists; their bulk inserts are the test's own SQL (`tests/platform/hub/statement_budget.py`)."""
+    with statement_budget.fixture_setup("estate"):
+        found = Estate(world, owner)
+    yield found
+
+
+@pytest.mark.timing
+def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
+    estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet(migrated_db, *SEEDED)
+    app = estate.world.hub.app
+    assert app.middleware_stack is not None
+    hub_time = HubTime(app.middleware_stack)
+    monkeypatch.setattr(app, "middleware_stack", hub_time)
+    figures: dict[str, float] = {}
+    more = TOTAL_MAX + 1
+
+    def measure(actor: Actor, path: str, rows: str, count: int, total: int | None, **query: str) -> Any:
+        answers: list[Any] = []
+
+        def call() -> None:
+            response = actor.browser.get(path, params=query)
+            assert response.status_code == 200, response.text
+            answers.append(response.json())
+
+        ask: Callable[[], None] = call
+        hub, client = _at_hub(hub_time, ask)
+        shown = {name: value if name != "before" else "..." for name, value in query.items()}
+        name = f"GET {path} {shown} ({count} rows, total {total})"
+        figures[name] = max(hub)
+        print(f"{name}: at the hub {max(hub) * 1000:.1f} ms, at the client {max(client) * 1000:.1f} ms")
+        assert all((len(answer[rows]), answer.get("total")) == (count, total) for answer in answers), name
+        return answers[-1]
+
+    org, wg = f"/v1/orgs/{estate.draft.id}/invites", estate.draft.default_wg
+    first = measure(estate.founder, org, "invites", 10, more, limit="10")
+    measure(estate.founder, org, "invites", 200, more, limit="200", before=first["next_before"])
+    # three days of one invitation a minute, a fifth of them revoked; half are of devices
+    standing = 3 * 24 * 60 - 1 - (3 * 24 * 60 - 1) // 5
+    measure(estate.founder, org, "invites", 10, standing, limit="10", state="open")
+    measure(estate.founder, org, "invites", 200, standing, limit="200", state="current")
+    measure(estate.founder, org, "invites", 1000, None)
+    platform = "/v1/platform/invites"
+    first = measure(estate.founder, platform, "invites", 10, more, limit="10")
+    measure(estate.founder, platform, "invites", 200, more, limit="200", before=first["next_before"])
+    measure(estate.heavy, platform, "invites", 10, more, limit="10")
+    measure(estate.nobody, platform, "invites", 0, 0, limit="10")
+    logs = f"/v1/workgroups/{wg}/logs"
+    first = measure(estate.founder, logs, "queries", 10, more, limit="10")
+    measure(estate.founder, logs, "queries", 200, more, limit="200", before=first["next_before"])
+    profiles = f"/v1/workgroups/{wg}/agent-profiles"
+    whole = len(estate.founder.browser.get(profiles).json()["profiles"])
+    measure(estate.founder, profiles, "profiles", min(10, whole), whole, limit="10")
+    audit = "/v1/me/audit"
+    until = {"to": "2026-11-21T11:59:59.000Z"}  # before the reads this test itself writes to the audit
+    first = measure(estate.heavy, audit, "rows", 10, more, limit="10", **until)
+    measure(estate.heavy, audit, "rows", 200, more, limit="200", before=first["next_before"], **until)
+    first = measure(estate.sparse, audit, "rows", 10, FEW, limit="10", **until)
+    measure(estate.sparse, audit, "rows", FEW - 10, FEW, limit="200", before=first["next_before"], **until)
+    measure(estate.sparse, audit, "rows", 50, None, **until)
+    measure(estate.nobody, audit, "rows", 0, 0, limit="10", **until)
+    over = {name: f"{seconds * 1000:.1f} ms" for name, seconds in figures.items() if seconds > BOUND}
+    assert over == {}, f"over 100 ms: {over}"

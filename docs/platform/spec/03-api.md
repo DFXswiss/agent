@@ -518,9 +518,9 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{entry` (log `invite` entry)`,package_ct}` → `{invite_id,seq}` (atomic with the log append)
 - Endpoint: `GET /v1/orgs/{org}/invites`
   - Right: org:admin
-  - Request → Response: `?before=&limit=` (optional, §1 Pagination) → open and recent invites (state `open|used|revoked|expired`, `registered`, `opened_at`: first answered lookup from the audit or null, KOR-36; `registered_user`: the account that registered with it or null, ADR-073;
+  - Request → Response: `?before=&limit=&kind=&state=` (each optional, §1 Pagination; `kind` `user|device`, `state` `open`: neither used nor revoked nor expired, `current`: also the used ones until their expiry; both filter rows and `total` alike) → open and recent invites (state `open|used|revoked|expired`, `registered`, `opened_at`: first answered lookup from the audit or null, KOR-36; `registered_user`: the account that registered with it or null, ADR-073;
     `status`: where it stands for the inviter, computed by the hub – `revoked` > `expired` (an accepted one too, past its expiry) > `accepted` > `settled` (the registered account is an active member now) > `registered` > `opened` > `open` –, and `accepted_by`: the principal its accept admitted (`accepted`) or the registered account (`settled`), else null;
-    the web client and the agent tool show `status` and only check it against their verified log: `accepted` needs the log's `accept`, an open status an invitation the log has neither revoked nor accepted, `settled` an `accepted_by` that is an active user member of the log; other rows are left out), newest first; without paging at most 1 000 (`truncated`)
+    the web client and the agent tool show `status` and only check it against their verified log: `accepted` needs the log's `accept`, an open status an invitation the log has neither revoked nor accepted, `settled` an `accepted_by` that is an active user member of the log; other rows are left out), newest first; without paging at most 1 000 (`truncated`); with `before` or `limit` also `total`, bounded: 10001 means more than 10000
 - Endpoint: `POST /v1/orgs/{org}/invites/{id}/revoke`
   - Right: org:admin
   - Request → Response: `{entry` (`invite_revoke`)`}` → `{seq}`
@@ -530,7 +530,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `pk_inv` not an Ed25519 public key → `400 params_invalid`; the same ID with other values → `409 id_conflict`; ADR-043)
 - Endpoint: `GET /v1/platform/invites` / `POST /v1/platform/invites/{id}/revoke`
   - Right: platform:inviter
-  - Request → Response: list (`?before=&limit=` optional, §1 Pagination; without paging at most 1 000, `truncated`) / revoke (a user without the role, allowed by the switch: only its own invitations; another's is `404 not_found`)
+  - Request → Response: list (`?before=&limit=` optional, §1 Pagination, with `total` of the invitations the caller may list, bounded: 10001 means more than 10000; without paging at most 1 000, `truncated`) / revoke (a user without the role, allowed by the switch: only its own invitations; another's is `404 not_found`)
 
 ### 4.3 Organizations, membership log, wraps
 
@@ -660,8 +660,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     The hub sends it with every session of the device state as `vm_cpus` (§6.1): a new workgroup VM gets that size, a running one keeps its size and its sessions until it is replaced.
 - Endpoint: `GET /v1/workgroups/{wg}/logs` / `PUT …/logs` **(LOKI-01, ADR-775 §3)**
   - Right: wg:read / org:admin
-  - Request → Response: `?before&limit` → `{released, set_by, set_at, configured, queries:[{operation_id, attempt, task_id, session_id, owner_id, triggered_by, query, start, end, limit, direction, outcome, entries, started_at, finished_at}], next_before?, truncated?}` / `{enabled:bool}` → `{released, set_by, set_at}`: the release of the workgroup for production logs (off by default;
-    only an admin of its organization switches it, not on an archived workgroup, `403`; audit `logs.release` `{enabled}`; the same state again changes nothing) and the record of its log queries newest first (ADR-086 paging, key `(started_at, operation_id/attempt)`; without `before`/`limit` the newest 200 and `truncated` when cut) - the LogQL text and metadata, never a log line;
+  - Request → Response: `?before&limit` → `{released, set_by, set_at, configured, queries:[{operation_id, attempt, task_id, session_id, owner_id, triggered_by, query, start, end, limit, direction, outcome, entries, started_at, finished_at}], next_before?, truncated?, total?}` / `{enabled:bool}` → `{released, set_by, set_at}`: the release of the workgroup for production logs (off by default;
+    only an admin of its organization switches it, not on an archived workgroup, `403`; audit `logs.release` `{enabled}`; the same state again changes nothing) and the record of its log queries newest first (ADR-086 paging, key `(started_at, operation_id/attempt)`; without `before`/`limit` the newest 200 and `truncated` when cut, with either `total`, bounded: 10001 means more than 10000) - the LogQL text and metadata, never a log line;
     `configured`: the hub holds a login at the log store
 - Endpoint: `PUT /v1/workgroups/{wg}/host` **(ADR-904 stage S4a, decision 13)**
   - Right: wg:write (the person or the user's personal agent; the agent of a platform session `403 personal_agent_only`, stage S4b)
@@ -3918,7 +3918,8 @@ Follow-up requests
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
 - Endpoint: `GET /v1/me/audit`
   - Right: user
-  - Request → Response: `?before=&limit=&from=&to=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit
+  - Request → Response: `?before=&limit=&from=&to=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
+    with `before` or `limit` also `total`, the rows of the time window, bounded: 10001 means more than 10000
 
 **Rows no list answers.**
 Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`
@@ -4351,7 +4352,7 @@ valid only next to `browser.open`) is what the browser tools that act in a page 
 
 - Endpoint: `GET /v1/workgroups/{wg}/agent-profiles`
   - Right: wg:read
-  - Purpose: `{profiles:[{name,operations,reads,scope:"builtin"|"org"|"wg",updated_at}], classes:{type:class}}` (read resource `workgroup.agent_profiles`); the built-in `task_orchestrator` only while the feature `task_handling` is on (ADR-1012 §6)
+  - Purpose: `?limit=` (optional, 1 to 200: only the first profiles by name) → `{profiles:[{name,operations,reads,scope:"builtin"|"org"|"wg",updated_at}], classes:{type:class}, total?}` (`total`: every usable profile, only with `limit`; read resource `workgroup.agent_profiles`); the built-in `task_orchestrator` only while the feature `task_handling` is on (ADR-1012 §6)
 - Endpoint: `PUT /v1/workgroups/{wg}/agent-profiles/{name}`
   - Right: wg:write
   - Purpose: `{operations,reads}` → `{}`; unknown types `400 request_invalid` with pointers, a built-in name `400 request_invalid` `/name`; audited `agent_profile.set`

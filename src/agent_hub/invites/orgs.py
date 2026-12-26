@@ -22,7 +22,9 @@ The package is also deleted when the invitation is used (the `accept` of the org
 `used` > `revoked` > `expired` > `open` (the precedence of the platform invitations, `agent_hub.platform.invites`)
 and the inviter's `status` with `accepted_by` (`status_of`; the web client and the agent tool show it and compute
 none of their own): at most `MAX_LISTED`, or page by page with `before`/`limit` (ADR-086 section 2,
-`agent_hub.events.paging`).
+`agent_hub.events.paging`), every page with the bounded `total` of the list (`agent_hub.events.totals`). `kind` keeps
+the invitations of people or of devices, `state` those that still stand (`STATES`): rows and total alike, so a client
+that shows only open invitations names the hub's number of them.
 Audit: `invite.create`/`invite.revoke` (metadata only) next to the `log.<type>` rows of the log service.
 """
 
@@ -44,7 +46,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.config import LIMITS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, totals
 from agent_hub.orgs import logs, rights
 from agent_hub.orgs.append import Appender, AppendResult, Extra, append_batch
 from agent_hub.platform.invites import state_of
@@ -52,6 +54,15 @@ from agent_hub.platform.invites import state_of
 Connection = psycopg.Connection[Any]
 MAX_LISTED = 1000
 EXPIRES_POINTER = "/entry/body/expires"
+KINDS = ("user", "device")
+_STANDS = " AND i.revoked_at IS NULL AND i.expires_at > %(now)s AND i.created_at > %(since)s"
+STATES = {"open": f"{_STANDS} AND i.used_at IS NULL", "current": _STANDS}
+"""The values of the query parameter `state` and the condition of each: `open` as the row's `state` (`state_of`: neither
+used nor revoked nor expired), `current` also the used ones until their expiry (`status_of`: `accepted`). The creation
+time bounds the read: an invitation expires at most `invite_max_seconds` after it was created (module docstring), so
+only the range of `invite_org` since then can hold one that stands, however many the organization ever had."""
+_STANDS_WITHIN = timedelta(seconds=LIMITS["invite_max_seconds"], days=1)
+"""How long after its creation an invitation can stand, with a day to spare."""
 
 
 @dataclass(frozen=True)
@@ -292,33 +303,63 @@ def status_of(
     return ("opened" if opened_at is not None else "open"), None
 
 
+@dataclass(frozen=True)
+class Filter:
+    """The filters of the list: a kind and a state of `STATES`, each None for every invitation."""
+
+    kind: str | None = None
+    state: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind is not None and self.kind not in KINDS:
+            raise HubError("request_invalid", detail={"pointers": ["/kind"]})
+        if self.state is not None and self.state not in STATES:
+            raise HubError("request_invalid", detail={"pointers": ["/state"]})
+
+    def sql(self) -> str:
+        """The conditions on `hub.invite i`; they take `kind`, `now` and `since`."""
+        kind = "" if self.kind is None else " AND i.kind = %(kind)s"
+        return kind + ("" if self.state is None else STATES[self.state])
+
+
+EVERY = Filter()
+
+
 def listing(
-    connection: Connection, *, org_id: UUID, user: UUID, now: datetime, window: paging.Window
+    connection: Connection,
+    *,
+    org_id: UUID,
+    user: UUID,
+    now: datetime,
+    window: paging.Window,
+    only: Filter = EVERY,
 ) -> dict[str, Any]:
     """The org's invitations, newest first (`created_at DESC, id DESC`): at most `MAX_LISTED` (`truncated: true` when
     cut), or one page of `window` with `next_before` (`agent_hub.events.paging`); with the time of the first lookup
     (`opened_at`), the account that registered with the invitation once it is an active member of the org
     (`registered_user`, ADR-073: an invitation of a person admitted directly is settled by the admitting client; no
     other account is named) and the inviter's `status` with `accepted_by` (`status_of`, the one computation of it:
-    the web client and the agent tool show it)."""
+    the web client and the agent tool show it). `only` filters the rows and the `total` of a page alike."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
-    clauses = ["org_id = %(org)s"]
-    params: dict[str, Any] = {"org": org_id, "limit": window.limit + 1}
+    listed = f"i.org_id = %(org)s{only.sql()}"
+    params: dict[str, Any] = {"org": org_id, "kind": only.kind, "now": now, "since": now - _STANDS_WITHIN}
+    keyset = ""
     if window.before is not None:
         # the invitation ID is text: it ties in byte order, whatever the database's collation
-        clauses.append('(created_at, id COLLATE "C") < (%(at)s, %(id)s)')
+        keyset = ' AND (i.created_at, i.id COLLATE "C") < (%(at)s, %(id)s)'
         params["at"], params["id"] = window.before
-    rows, more = paging.cut(
-        connection.execute(
-            "SELECT id, kind, log_seq, created_by, created_at, expires_at, registered_user, used_at, used_by,"
-            " revoked_at, EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = i.org_id"
-            " AND m.principal_id = i.registered_user AND m.removed_seq IS NULL)"
-            f' FROM hub.invite i WHERE {" AND ".join(clauses)} ORDER BY created_at DESC, id COLLATE "C" DESC'
-            " LIMIT %(limit)s",
-            params,
-        ).fetchall(),
-        window.limit,
+    page = totals.read(
+        connection,
+        window,
+        params,
+        count=f"SELECT 1 FROM hub.invite i WHERE {listed}",
+        rows="SELECT i.id, i.kind, i.log_seq, i.created_by, i.created_at, i.expires_at, i.registered_user, i.used_at,"
+        " i.used_by, i.revoked_at, EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = i.org_id"
+        " AND m.principal_id = i.registered_user AND m.removed_seq IS NULL) AS member"
+        f' FROM hub.invite i WHERE {listed}{keyset} ORDER BY i.created_at DESC, i.id COLLATE "C" DESC LIMIT %(limit)s',
+        order='r.created_at DESC, r.id COLLATE "C" DESC',
     )
+    rows, more = page.rows, page.more
     opened = _opened(connection, org_id, [str(row[0]) for row in rows])
     invites = []
     for (
@@ -366,4 +407,4 @@ def listing(
                 "revoked_at": _time(revoked_at),
             }
         )
-    return {"invites": invites, **window.extra((rows[-1][4], rows[-1][0]) if more else None)}
+    return {"invites": invites, **window.extra((rows[-1][4], rows[-1][0]) if more else None), **page.fields}

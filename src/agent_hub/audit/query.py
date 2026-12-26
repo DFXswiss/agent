@@ -33,7 +33,10 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
-org audit.
+org audit. A request with `before` or `limit` also gets `total`, the rows of the time window, the same on every page and
+bounded (`agent_hub.events.totals`). Count and page are found from two indexes that hold only such rows with their
+`seq` (`account_statement`): a row of the audit read from the table is one random read on a cold cache, and a user with
+few rows must not walk the audit of everyone else.
 
 **Verify.** `verify` is the full check of the operator's `agent-hub audit verify` (`agent_hub.audit.cli`); the route
 `GET /v1/orgs/{org}/audit/verify` (admin) answers the stored verification of `agent_hub.audit.verification` instead,
@@ -72,6 +75,7 @@ from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.events import totals
 from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
@@ -357,9 +361,59 @@ def _target_window(
 ACCOUNT_ROWS = (
     "((actor_id = %s AND org_id IS NULL) OR agent_id = ANY(ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)))"
 )
-"""The rows of a user's account audit (parameters: the user twice). The agents are read once into an array, so the
-time window is found through `audit_actor_at` and `audit_agent_at`; an `IN (SELECT ...)` would be a filter on every row.
-"""
+"""The rows of a user's account audit (parameters: the user twice). The agents are read once into an array; an
+`IN (SELECT ...)` would be a filter on every row."""
+
+
+def _account_set(user: UUID, cursor: int | None, window: Window) -> tuple[str, list[Any]]:
+    """The `seq` of at most `totals.TOTAL_MAX` + 1 rows of the account audit, with its parameters: the rows of
+    `ACCOUNT_ROWS` that are not `HIDDEN`, as two sets without a row in common - the user's own rows outside any org that
+    no agent wrote, and every row of the user's agents. Each is read from a partial index that holds only such rows with
+    their `seq` (`audit_account_own`, `audit_account_agent`; a user's row is never a device's), never from the table."""
+    own = ["actor_id = %s", "org_id IS NULL", "agent_id IS NULL", "actor_kind <> 'device'", HIDDEN]
+    agents = ["agent_id = ANY(ARRAY(SELECT id FROM hub.agent WHERE user_id = %s))", HIDDEN]
+    bound = totals.TOTAL_MAX + 1
+    parts, params = [], []
+    for clauses in (own, agents):
+        values: list[Any] = [user]
+        if cursor is not None:
+            clauses.append("seq < %s::bigint")
+            values.append(cursor)
+        window.apply(clauses, values)
+        parts.append(f"(SELECT seq FROM hub.audit WHERE {' AND '.join(clauses)} LIMIT %s)")
+        params += [*values, bound]
+    return f"{' UNION ALL '.join(parts)} LIMIT %s", [*params, bound]
+
+
+def account_statement(user: UUID, *, cursor: int | None, limit: int, window: Window) -> tuple[str, list[Any]]:
+    """The one statement of a page of the account audit and its parameters: `limit` + 1 rows and the `total`
+    (`totals.joined`).
+
+    `counted` holds the rows of the window, `below` those below the cursor (the same set without one), each bounded
+    (`_account_set`). While `below` is complete, the page is its newest rows, read by their `seq`: a user with few rows
+    never walks the audit of everyone else to find them. Only an account with more rows than the bound below the cursor
+    walks `audit_pkey` backwards, where so many rows of its own are met soon. The other branch is never run."""
+    bound = totals.TOTAL_MAX + 1
+    counted, params = _account_set(user, None, window)
+    sets, below = f"WITH counted AS MATERIALIZED ({counted})", "counted"
+    if cursor is not None:
+        rest, values = _account_set(user, cursor, window)
+        sets, below = f"{sets}, below AS MATERIALIZED ({rest})", "below"
+        params += values
+    clauses, walked = [ACCOUNT_ROWS, HIDDEN], list[Any]([user, user])
+    if cursor is not None:
+        clauses.append("seq < %s::bigint")
+        walked.append(cursor)
+    window.apply(clauses, walked)
+    size = f"(SELECT count(*) FROM {below})"
+    page = (
+        f"(SELECT {COLUMNS} FROM hub.audit WHERE {size} < %s"
+        f" AND seq = ANY(ARRAY(SELECT seq FROM {below} ORDER BY seq DESC LIMIT %s)))"
+        f" UNION ALL (SELECT {COLUMNS} FROM hub.audit WHERE {size} >= %s AND {' AND '.join(clauses)}"
+        " ORDER BY seq DESC LIMIT %s)"
+    )
+    statement = f"{sets} {totals.joined('SELECT 1 FROM counted', page, 'r.seq DESC')}"
+    return statement, [*params, bound, limit + 1, bound, *walked, limit + 1]
 
 
 def list_account_audit(
@@ -369,25 +423,19 @@ def list_account_audit(
     before: str | None,
     limit: int,
     window: Window,
+    counted: bool = False,
 ) -> dict[str, Any]:
     """A page of the user's account audit (`GET /v1/me/audit`, KOR-24): the rows the user wrote outside any org
     (`actor_id` = the user, no org) and every row written by a request of one of the user's agents, newest first,
-    inside the time window (`parse_window`)."""
+    inside the time window (`parse_window`); `counted`: with the `total` of the window (module docstring)."""
     cursor = None if before is None else decode_before(before)
-    if window.empty:
-        return {"rows": [], "next_before": None}
-    clauses = [ACCOUNT_ROWS, HIDDEN]
-    params: list[Any] = [user, user]
-    if cursor is not None:
-        clauses.append("seq < %s::bigint")
-        params.append(cursor)
-    window.apply(clauses, params)
-    found = connection.execute(
-        f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
-        (*params, limit + 1),
-    ).fetchall()
+    total, found = 0, list[tuple[Any, ...]]()
+    if not window.empty:
+        statement, params = account_statement(user, cursor=cursor, limit=limit, window=window)
+        total, found = totals.split(connection.execute(statement, params).fetchall())
     rows = [row(record) for record in found[:limit]]
-    return {"rows": rows, "next_before": encode_before(rows[-1]["seq"]) if len(found) > limit else None}
+    page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"]) if len(found) > limit else None}
+    return {**page, "total": total} if counted else page
 
 
 def checkpoint_json(checkpoint: AuditCheckpoint) -> dict[str, Any]:
