@@ -1013,7 +1013,8 @@ machine-id at first boot (cloud-init new instance-id).
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
   §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `decisions.idle.workvm_s` or gave its
   slot to a waiting request; no longer written), `resized` (the VM was smaller than the resource declaration of a
-  job's script and was replaced by a larger one, §2.1).
+  job's script and was replaced by a larger one, §2.1), `placement_ended` (the hub's placement of the VM on this
+  device ended, §12.2d).
   Runs still `running` at teardown are recorded with
   state `lost`.
   The teardown is shielded from cancellation and waits (at most 300 s) for the memory timeline reports of the VM's ended jobs (JOB-TIMELINE); no log is captured any more (ADR-080, addendum of 2026-12-12).
@@ -1668,6 +1669,14 @@ Example, two parts and their combination:
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage run --data-file=parts/.coverage.b -m pytest tests/b", "files": ["parts"]}}
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage combine .test-runs/*/parts/.coverage.* && coverage report --fail-under=100", "files_from": ["tr-0123456789ab", "tr-0123456789ac"]}}
 ```
+
+### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
+- The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`; no runner announces it yet, so nothing of this section runs until the rest of ML-18 is merged.
+- The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
+- The VM idles, stops, starts again at the next call and goes after its keep time like the device's own work VMs, by the time of the last call it served.
+- Its session need not run on this device: the VM's runtime is billed to that session, its samples name it with the role `session`, and the device sends no `workvm.state` event for it.
+- The placement ends when the hub lists it no more, also when the whole section is missing, when a report finds it ended, or when its VM went: the calls end, the VM is deleted (`placement_ended`), its scratch directory goes, and `ended` is reported with the reason.
+- After a restart of the runner a running placement is not taken up again: which calls already ran is known in memory only, so its VM is deleted and `ended` reported with the reason `restart`, and no command runs twice.
 
 ### 12.3 Logs
 - The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.

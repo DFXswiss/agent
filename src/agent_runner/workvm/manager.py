@@ -431,6 +431,11 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no `workvm.state` events, no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
+PLACED_SCOPE = "placed"
+"""The work VM the hub placed on this device for a session of any device (ML-18, `agent_runner.workvm.placed_target`).
+Not an owned scope: it idles, stops, keeps its disk and gives way like the device's own work VMs, by its last call. Its
+session need not have a row here, so no pass asks for one (`_unused`, `_needed`); it sends no `workvm.state` (the
+session's device does, `_emit_state`), and a restart of the daemon never takes it up again (`_adoptable`)."""
 
 
 def lima_reason(detail: str) -> str:
@@ -3408,6 +3413,12 @@ class WorkVms:
     # -- events ------------------------------------------------------------------------------------------------
 
     async def _emit_state(self, vm: WorkVm, state: str, *, reason: str | None = None) -> None:
+        """The event `workvm.state` of the VM; none for a placed one (`PLACED_SCOPE`): its session's device writes the
+        session's events."""
+        if vm.scope == PLACED_SCOPE:
+            if state == "deleted":
+                self.requested.pop(vm.id, None)
+            return
         ended = self.deps.now() if state in ("deleted", "stopped") else None
         runtime = 0 if ended is None else max(0, int((ended - vm.created_at).total_seconds() * 1000))
         body = {
@@ -3662,9 +3673,12 @@ class WorkVms:
 
     async def _unused(self, vm: WorkVm) -> bool:
         """No use for `decisions.idle.workvm_s`, or no working session (not final, not suspended) that may use the VM:
-        its own session for a session VM, any session of the task for a task VM."""
+        its own session for a session VM, any session of the task for a task VM. A placed VM (`PLACED_SCOPE`) is unused
+        by the time alone: whether its session works is not known here."""
         if self.deps.now() - self._last_use(vm) >= timedelta(seconds=self.deps.settings.idle_seconds):
             return True
+        if vm.scope == PLACED_SCOPE:
+            return False
         return await records.working_sessions(self.deps.db, vm.task_id, session_id=vm.session_id) == 0
 
     async def stop(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
@@ -4152,7 +4166,10 @@ class WorkVms:
 
     async def _needed(self, vm: WorkVm) -> bool:
         """A session of this device may still use the VM: its own session (scope `session`), else any session of the
-        task that has not ended."""
+        task that has not ended. A placed VM (`PLACED_SCOPE`) is needed until its placement ends: `placed_target`
+        deletes it then."""
+        if vm.scope == PLACED_SCOPE:
+            return True
         if vm.session_id is not None:
             return await records.session_live(self.deps.db, vm.session_id)
         return await records.active_sessions(self.deps.db, vm.task_id) > 0
@@ -4800,8 +4817,9 @@ class WorkVms:
 
     @staticmethod
     def _adoptable(vm: WorkVm) -> bool:
-        """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case."""
-        return vm.scope not in OWNED_SCOPES and vm.state in ("running", "stopped", "stopping")
+        """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case, a placed
+        VM too: what ran in it was known to the former daemon only (`placed_target`, "After a restart")."""
+        return vm.scope not in OWNED_SCOPES | {PLACED_SCOPE} and vm.state in ("running", "stopped", "stopping")
 
     async def _adopt(self, vm: WorkVm, statuses: dict[str, str] | None) -> bool:
         """Whether a VM left over from before a restart is taken up again (`reconcile`); a running VM whose instance

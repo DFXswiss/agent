@@ -19,7 +19,7 @@ from agent_runner.metrics import workvm as metrics_workvm
 from agent_runner.metrics.workvm import GIB, WorkvmEntry, entries
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import work_cap
-from agent_runner.workvm.manager import CI_SCOPE, RUN_SCOPE, WorkVms
+from agent_runner.workvm.manager import CI_SCOPE, PLACED_SCOPE, RUN_SCOPE, WorkVms
 from agent_runner.workvm.service import install
 
 from ..workvm.kit import SESSION, START, World, session
@@ -71,6 +71,14 @@ def test_each_work_vm_names_its_assignment_while_the_hub_takes_it(world: World) 
     assert after[check] is not None
     assert "ci" not in after[check]
     assert after[check]["executing"] is False
+
+
+def test_a_placed_work_vm_is_its_sessions_own() -> None:
+    """A work VM the hub placed here (ML-18, scope `placed`) carries the role `session`, one the hub knows."""
+    row = SimpleNamespace(id="wvm-0a1b2c3d", scope=PLACED_SCOPE, image="work-1")
+    vms = SimpleNamespace(executing=lambda _vm: False, ci_checks={})
+    found = metrics_workvm.assignment_of(vms, row)  # type: ignore[arg-type]
+    assert found == {"role": "session", "executing": False, "image": "work-1"}
 
 
 def test_a_role_outside_the_contract_names_no_assignment() -> None:
