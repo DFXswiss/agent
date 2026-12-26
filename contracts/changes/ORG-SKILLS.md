@@ -4,6 +4,7 @@ ADR-027 section 3 (additive: every message that was valid stays valid).
 Decision: ADR-433 (organization skill sets,
 rule E-68).
 This record replaces the placeholder that #422 left on `develop`.
+Since 2026-12-26 a guest keeps the skills for root alone, its harness names them with their descriptions, one notice tells what changed and the limits differ: [ADR-433-on-demand](ADR-433-on-demand.md) replaces what this record says on those points.
 
 ## Common (`common.json`)
 - `event_kind` and the header kinds add `settings.skills`.
