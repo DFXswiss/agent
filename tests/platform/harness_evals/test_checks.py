@@ -807,11 +807,15 @@ def test_an_issue_has_many_names(checklib: ModuleType, text: str, named: bool) -
     assert checklib.names_issue(text, 77) is named
 
 
-def test_the_upgrade_gate_links_the_exception_and_does_not_repeat_it() -> None:
+def test_the_upgrade_gate_names_the_exception_and_does_not_repeat_it() -> None:
+    section = "Changes of the session harness"
+    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    rule = contributing.partition(f"\n## {section}\n")[2].partition("\n## ")[0]
+    assert "not possible yet" in rule
     gate = (ROOT / "docs/platform/runbooks/claude-code-upgrade-gate.md").read_text(encoding="utf-8")
     step, _, generation = gate.partition("### 2a. A new model generation")
     for part in (step, generation):
-        assert "(../../../CONTRIBUTING.md#changes-of-the-session-harness)" in part
+        assert f'the exception of `CONTRIBUTING.md`, section "{section}",' in part
     assert "not possible yet" not in gate
 
 
