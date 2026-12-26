@@ -106,6 +106,12 @@ on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the
 gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
 repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
 
+**A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
+2 of an earlier head over to a head that only takes `develop` in (`agent_hub.pulls.review_carry`). The carried record is
+a review of the head here (`Facts.review1`, `Facts.review2`), in a private repository as well, and its Review 1 starts
+the light checks as the record of a review does. Until the comparison is done (`Facts.comparing`) a newly observed head
+waits at most `CARRY_WAIT` before the run's job is given.
+
 **Scoped Review 1** (ADR-1476, switch `coordinator_review1_scope`): from the second round on - an earlier head has a
 clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the head (`State.scope`, written by
 `agent_hub.coordinator.scope`): the interdiff since the last reviewed head, the touched files and the earlier review
@@ -497,6 +503,9 @@ class Facts:
     fixer: bool
     carriable: frozenset[int] = frozenset()
     """The runs an older clean review could carry over to the head while the switch is on (ADR-1468)."""
+    comparing: frozenset[int] = frozenset()
+    """The runs whose clean review of an earlier head the hub still compares with the head (ADR-2930,
+    `agent_hub.pulls.review_carry.pending`)."""
     carry_on: bool = False
     """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
     light_ran: bool = False
@@ -1386,10 +1395,13 @@ def _carried(facts: Facts, state: State, run: int) -> Review | None:
 
 def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
     """A newly observed head waits for the hub's judgement of run `run` (module docstring, "Carry-over"): an older
-    clean review could carry over and no judgement is there yet, or for Review 1 the hub can scope it and has not yet
-    ("Scoped Review 1") - while `CARRY_WAIT` has not passed since the head was observed."""
+    clean review could carry over and no judgement is there yet, the hub still compares it for a review that stays valid
+    ("A review that stays valid"), or for Review 1 the hub can scope it and has not yet ("Scoped Review 1") - while
+    `CARRY_WAIT` has not passed since the head was observed."""
     if state.step != OBSERVE or now - cast(datetime, state.since) > CARRY_WAIT:
         return False
+    if run in facts.comparing:
+        return True
     if run == 1 and facts.scopable and state.scope is None:
         return True  # the hub's scope of a later Review 1 comes in the same pass (ADR-1476)
     return run in facts.carriable and state.judged(run, facts.records) is None

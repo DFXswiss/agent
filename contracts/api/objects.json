@@ -13180,6 +13180,39 @@
                       "type": "null"
                     }
                   ]
+                },
+                "carried": {
+                  "description": "of a review the hub carried over to a head that only takes develop in: the record of the review, the head that was reviewed and what proved it (ADR-2930); null for a review of the head itself, absent from a hub before it",
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "record_id": {
+                          "$ref": "../common.json#/$defs/uuid"
+                        },
+                        "head_sha": {
+                          "type": "string",
+                          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "proof": {
+                          "type": "string",
+                          "enum": [
+                            "patch",
+                            "lists"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "record_id",
+                        "head_sha",
+                        "proof"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [

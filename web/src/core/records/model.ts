@@ -121,12 +121,46 @@ export const MAX_RELEASE_FINDINGS = 1000;
 /** Blockers of a stored decision (the CHECK of `hub.core_pull_decision.blockers`). */
 export const MAX_BLOCKERS = 64;
 
+/** What proved that a head only takes `develop` in and changes nothing of the pull request's own change
+ *  (`hub.pull_record_comparison.proof`, ADR-2930), and why a review lapsed at a new head (`.reason`). */
+export const CARRY_PROOFS = ['patch', 'lists'] as const;
+export type CarryProof = (typeof CARRY_PROOFS)[number];
+export const CARRY_REASONS = [
+  'own_commit',
+  'other_branch',
+  'too_many',
+  'own_change',
+  'too_large',
+  'unreadable',
+] as const;
+export type CarryReason = (typeof CARRY_REASONS)[number];
+
+/** The review a record carried over to a later head comes from: its record, the head that was reviewed and the proof. */
+export interface Carried {
+  readonly record_id: string;
+  readonly head_sha: string;
+  readonly proof: CarryProof;
+}
+
+/** The hub's comparison of a head with the head a review names (`review_carry` of the pull request's answer): `proof`
+ *  when the review stays valid, else the `reason` it lapsed. */
+export interface ReviewCarry {
+  readonly run: 1 | 2;
+  readonly reviewed_head: string;
+  readonly record_id: string;
+  readonly proof: CarryProof | null;
+  readonly reason: CarryReason | null;
+  readonly at: string;
+}
+
 export interface ReviewFacts {
   readonly run: 1 | 2;
   readonly passes: number;
   /** The model number of each lane, in lane order. */
   readonly models: readonly string[];
   readonly counts: Readonly<Record<FindingClass, number>>;
+  /** Of a review carried over; null for a review of the head itself, absent from a hub before ADR-2930. */
+  readonly carried?: Carried | null;
 }
 
 /** `hub.pull_record.ci_outcomes`: the result of one job of a local CI record. */
@@ -302,8 +336,21 @@ const isId = (value: unknown): value is string | null => value === null || isUui
 const among = <T extends string>(list: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && (list as readonly string[]).includes(value);
 
+const isCarried = (value: unknown): value is Carried =>
+  isRecord(value) && isUuid(value.record_id) && isSha(value.head_sha) && among(CARRY_PROOFS, value.proof);
+
+export const isReviewCarry = (value: unknown): value is ReviewCarry =>
+  isRecord(value) &&
+  (value.run === 1 || value.run === 2) &&
+  isSha(value.reviewed_head) &&
+  isUuid(value.record_id) &&
+  isTime(value.at) &&
+  // exactly one of the two (the CHECK `pull_record_comparison_outcome`)
+  (value.proof === null ? among(CARRY_REASONS, value.reason) : among(CARRY_PROOFS, value.proof) && value.reason === null);
+
 function isReview(value: unknown): value is ReviewFacts {
   if (!isRecord(value) || !(value.run === 1 || value.run === 2)) return false;
+  if (!(value.carried === undefined || value.carried === null || isCarried(value.carried))) return false;
   if (!Number.isSafeInteger(value.passes) || (value.passes as number) < 1 || (value.passes as number) > MAX_PASSES)
     return false;
   const models = value.models;

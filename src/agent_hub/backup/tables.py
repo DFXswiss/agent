@@ -348,6 +348,8 @@ RULES: tuple[TableRule, ...] = (
     # pull request outside the core repositories (its last step) before the records and to-dos that name its row
     TableRule("pull_record_pull", ORG_ROWS),
     TableRule("pull_record", ORG_ROWS, append_only=True),
+    # the comparisons of a new head with the head a review record names (ADR-2930), after the record (foreign key)
+    TableRule("pull_record_comparison", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),

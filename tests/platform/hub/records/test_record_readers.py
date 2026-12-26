@@ -11,7 +11,7 @@ from pathlib import Path
 import agent_hub
 
 NAMES = re.compile(
-    r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
+    r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_record_comparison|pull_finding|task_todo_item)\b"
     r"|\b(open_todos|open_blockers|todos_left|contained_open_todos)\b"
 )
 """A statement on a table of the records, or a column of their counts."""
@@ -59,6 +59,10 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The tree of the merge conditions reads the review records of the head and the harms of their merge blockers
       (`merging/conditions.py`, `REVIEWS`) only while `records_decide` is on
       (`tests/platform/hub/merging/test_merge_conditions.py`).
+    - The comparison of a new head with a reviewed one and the condition which record of a head decides (ADR-2930):
+      `pulls/review_carry.py` compares, stores and carries over only while `records_decide` is on
+      (`tests/platform/hub/pulls/test_review_carry.py`); `records/lists.py` holds the condition `DECIDING`, which
+      `coordinator/store.py` and the readers above put into their statements.
     - The operator's evidence report `agent-hub evaluation self-merge` reads the stored decisions and the review
       records in one read-only snapshot (`evaluation/cli.py`, `evaluation/replay.py`, `RECORDS`): a command a person
       runs by hand, under no switch, that writes nothing (`tests/platform/hub/evaluation/test_replay.py`)."""
@@ -72,6 +76,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "automerge/review_columns.py",
         "coordinator/carry.py",
         "coordinator/scope.py",
+        "coordinator/store.py",
         "evaluation/cli.py",
         "evaluation/replay.py",
         "mergepolicy/assess.py",
@@ -79,10 +84,12 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "merging/conditions.py",
         "operations/local_ci_records.py",
         "prflow/start.py",
+        "pulls/review_carry.py",
         "pulls/store.py",
         "records/contained.py",
         "records/device_local_ci.py",
         "records/hub_records.py",
+        "records/lists.py",
         "records/operations.py",
         "records/outside.py",
         "records/outside_merge.py",

@@ -54,6 +54,7 @@ from agent_hub.pulls import a38_reviews, derive, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
+from agent_hub.records.lists import DECIDING
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -389,24 +390,27 @@ class Context:
 HEAD_REVIEWS = (
     "SELECT v.run, v.head_sha, v.result, v.defects, v.model, v.at FROM hub.pull_record x"
     " JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s"
-    " AND x.kind = 'review'"
+    " AND " + DECIDING
 )
-"""The review rows of the review records of a head: at most one per run (the unique index `pull_record_review` of the
-records, each record's row by the unique index `core_review_record`), so at most two rows. A row of a comment has no
+"""The review rows of the review records of a head: at most one per run - the review of the head itself, else the one
+carried over to it (`records.lists.DECIDING`), each record's row by the unique index `core_review_record` -, so at most
+two rows. A row of a comment has no
 record and is never read here: it stays as history and authorizes nothing."""
 HEAD_REVIEWS_OF_ROW = (
     "SELECT w.run, w.head_sha, w.result, w.defects, w.model, w.at FROM hub.pull_record x"
     " JOIN hub.core_review w ON w.record_id = x.id WHERE x.repo_id = r.id AND x.number = p.number"
-    " AND x.head_sha = %(head)s AND x.kind = 'review'"
+    " AND x.head_sha = %(head)s AND " + DECIDING
 )
 """`HEAD_REVIEWS` as the lateral of a statement that names the repository `r`, the pull request `p` and the head
 `%(head)s` (`agent_hub.pulls.device_reviews.BY_NUMBER`, `BY_HEAD`): the same rows by the same unique indexes."""
 RECORD_COUNTS = (
-    "SELECT count(*) FILTER (WHERE run = 1), count(*) FILTER (WHERE run = 2) FROM hub.core_review"
-    " WHERE repo_id = %s AND number = %s AND record_id IS NOT NULL"
+    "SELECT count(*) FILTER (WHERE v.run = 1), count(*) FILTER (WHERE v.run = 2) FROM hub.core_review v"
+    " WHERE v.repo_id = %s AND v.number = %s AND v.record_id IS NOT NULL"
+    " AND (SELECT x.kind FROM hub.pull_record x WHERE x.id = v.record_id) = 'review'"
 )
-"""How many review records of each run the pull request has over all its heads (one index range of
-`core_review_number`): the counts of the review columns, apart from the runs of the head, so no limit drops a run."""
+"""How many review records of each run the pull request has over all its heads, a review carried over to a later head
+counted once (one index range of `core_review_number`, each record by its primary key): the counts of the review
+columns, apart from the runs of the head, so no limit drops a run."""
 
 
 def recorded_runs(

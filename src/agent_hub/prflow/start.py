@@ -50,6 +50,7 @@ from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
 from agent_hub.mergepolicy import inputs
+from agent_hub.records.lists import DECIDING
 
 from . import facts, plan, routes
 from .plan import Assessment, Intent, LightState
@@ -77,12 +78,12 @@ _STARTED = (
     " FROM hub.core_pull_intent i WHERE i.repo_id = x.repo_id AND i.number = x.number AND i.head_sha = x.head_sha"
     " AND i.kind IN ('ci_dispatch', 'ci_recover') AND (i.detail ->> 'records') = 'true'"
     " AND COALESCE(i.detail ->> 'cycle', '0') = %s) s"
-    " WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s AND x.kind = 'review' AND x.run = 1"
-    " AND v.result = 'no_defect'"
+    " WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s AND x.run = 1 AND v.result = 'no_defect'"
+    " AND " + DECIDING
 )
 """When a start of the head with a clean Review 1 record became possible by the hub's rows, whether the hub carried one
-out in the open cycle, and whether the pull request is a fork's (module docstring): at most one record
-(`pull_record_review`), each part by its key."""
+out in the open cycle, and whether the pull request is a fork's (module docstring): at most one record, the review of
+the head or the one carried over to it (`records.lists.DECIDING`), each part by its key."""
 
 
 def _light(row: Any, found: Mapping[str, Any], pull: Pull) -> LightState:

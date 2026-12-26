@@ -7,14 +7,36 @@ compares them with the migrated schema. A sibling that adds a value adds it here
 
 from __future__ import annotations
 
-from typing import Final, Literal
+from typing import Final, Literal, LiteralString
 
 RecordKind = Literal["review", "local_ci", "visual_review", "release", "closing", "notice"]
 RECORD_KINDS: Final = ("review", "local_ci", "visual_review", "release", "closing", "notice")
-"""`hub.pull_record.kind`: what the record replaces of today's comments ("What a record is")."""
+"""The kinds a record is given and answered with: what it replaces of today's comments ("What a record is");
+`hub.pull_record.kind` stores one more (`STORED_KINDS`)."""
 HUB_KINDS: Final = ("closing", "notice")
 """The kinds the hub gives itself: no session, no sealed half, facts only as codes. A `notice` may also come from a
 session, with its sealed half (migration `20261223201000_pull_record_codes`)."""
+
+CARRIED: Final = "carried_review"
+"""The stored kind of a review record carried over to a head that only takes the base branch in (ADR-2930, migration
+`20261226150000_review_carry`): written by `agent_hub.records.store.carry_record` alone, answered as a `review` that
+names the review it comes from (`Record.carried`)."""
+STORED_KINDS: Final = (*RECORD_KINDS, CARRIED)
+"""`hub.pull_record.kind`: every stored kind, the order of the CHECK `pull_record_kind_check`."""
+DECIDING: Final[LiteralString] = (
+    "x.kind IN ('review', 'carried_review') AND (x.kind = 'review' OR (SELECT true FROM hub.pull_record o"
+    " WHERE o.repo_id = x.repo_id AND o.number = x.number AND o.head_sha = x.head_sha AND o.run = x.run"
+    " AND o.kind = 'review' LIMIT 1) IS NULL)"
+)
+"""The condition on a row `x` of `hub.pull_record` that decides as the review of its run at its head: the review of the
+head itself, else the record carried over to it - so at most one row per run and head, whatever their times (each kind
+has one: `pull_record_review`, `pull_record_carried`). The other review is a scalar probe of `pull_record_review`, never
+an `EXISTS`, which beside the `OR` could become a hashed subplan over every review record (ADR-1191)."""
+CARRY_PROOFS: Final = ("patch", "lists")
+"""`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same patch, or a list or
+Markdown file holds both sides as well."""
+CARRY_REASONS: Final = ("own_commit", "other_branch", "too_many", "own_change", "too_large", "unreadable")
+"""`hub.pull_record_comparison.reason`: why the review does not stay valid (`agent_hub.pulls.review_carry`)."""
 
 CLOSING_CODES: Final = ("finished", "review1_carried", "review2_carried")
 """`hub.pull_record.codes` of a `closing` record: `finished` first (both reviews of the head are clean and every check

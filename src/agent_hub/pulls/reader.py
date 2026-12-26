@@ -31,10 +31,12 @@ pass at a time. A pass:
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
-   After it the pass reads the lists of test runs and response times whose blob ID a reconciliation named as another
-   one than the hub holds (`agent_hub.pulls.lists`, ADR-2784): one query per repository for all of them, at most every
-   `LISTS_SECONDS`, also across a restart. A failure of that read is logged alone; the next reconciliation names the
-   files again, and until they are read the stored rows stay and `hub.core_list` says that a newer file waits;
+   After it the pass carries the reviews over to heads that only took the base branch in
+   (`agent_hub.pulls.review_carry.judge_due`, ADR-2930), before the builds that read the reviews. Then the pass reads
+   the lists of test runs and response times whose blob ID a reconciliation named as another one than the hub holds
+   (`agent_hub.pulls.lists`, ADR-2784): one query per repository for all of them, at most every `LISTS_SECONDS`, also
+   across a restart. A failure of that read is logged alone; the next reconciliation names the files again, and until
+   they are read the stored rows stay and `hub.core_list` says that a newer file waits;
 4. builds the facts of auto-merge of the due pull requests (`agent_hub.automerge.hubfacts.build_due`, ADR-1316 P5:
    after the reader wrote a pull request again, its head moved, or the build aged; up to `hubfacts.PER_PASS`, the
    changes first, `hubfacts.CONCURRENT` at once), then the carry-over
@@ -195,6 +197,10 @@ class Reader:
             with transaction(context.pool) as connection:
                 readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
+            # the reviews of heads that only took the base branch in (ADR-2930), before the builds that read the reviews
+            from agent_hub.pulls import review_carry  # noqa: PLC0415 - the records import the pulls area
+
+            changed |= await review_carry.judge_due(context, self.app, [repo.id for repo in readable])
             await self._read_lists(context, readable, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})

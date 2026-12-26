@@ -97,8 +97,9 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.modes import store as modes
-from agent_hub.pulls import review_source
+from agent_hub.pulls import review_carry, review_source
 from agent_hub.records import hub_records, kinds
+from agent_hub.records.lists import DECIDING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
@@ -299,12 +300,14 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
 _REVIEWS = {
     records: "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review v WHERE repo_id = %s"
     f" AND number = %s AND head_sha = %s AND {review_source.row(records)}"
-    " ORDER BY run, at DESC, comment_id DESC, id DESC"
+    + (f" AND (SELECT {DECIDING} FROM hub.pull_record x WHERE x.id = v.record_id)" if records else "")
+    + " ORDER BY run, at DESC, comment_id DESC, id DESC"
     for records in (False, True)
 }
 """The review rows of the head, the newest of each run first (`reviews_of`, `review2_unread`), by the switch
 `records_decide` (`review_source.row`): of the review records while on, of the A38 review comments while off; the rows
-of the other source stay as history and count for nothing."""
+of the other source stay as history and count for nothing. Of the records only the one that decides its run is read, a
+review of the head before one carried over to it (`records.lists.DECIDING`, each record by its primary key)."""
 
 
 def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
@@ -779,6 +782,9 @@ def _facts_of(
         found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author, records=records))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
+    comparing: frozenset[int] = frozenset()
+    if records and state == "open" and pull[19] == "ok" and pull[23] == review_carry.BASE:  # ADR-2930, every open one
+        comparing = review_carry.pending(connection, repo_id, number, head) - reviews.keys()
     newest = newest_main(connection, task_id)
     session, device = (None, None) if newest is None else (newest[1], newest[2])
     busy_since, quiet_since = helpers_of(connection, task_id)
@@ -816,6 +822,7 @@ def _facts_of(
         operating=operating(connection, task_id) if work is None else work.operating,
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
+        comparing=comparing,
         carry_on=carry_on,
         # the light checks have a run on the head, whatever the freshness of the facts' other values (ADR-1468)
         light_ran=pull[13] == head and built is not None and built.get("light_missing") is False,

@@ -1,0 +1,53 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["run", "smallint"],
+    ["reviewed_head", "text"],
+    ["record_id", "uuid"],
+    ["proof", "text"],
+    ["reason", "text"],
+    ["old_base", "text"],
+    ["new_base", "text"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "number", "head_sha", "run"],
+  "closed": [
+    ["proof", ["patch", "lists"]],
+    ["reason", ["own_commit", "other_branch", "too_many", "own_change", "too_large", "unreadable"]]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "repo_id": null,
+    "number": 1,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "run": 1,
+    "reviewed_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "record_id": null,
+    "proof": null,
+    "reason": "own_change",
+    "old_base": null,
+    "new_base": null,
+    "at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "one comparison of a new head of a core pull request with the head a review record names, per run: what proved that",
+      "the new head only takes develop in, or why the review lapsed; SHAs and codes only, no file name and no content",
+      "(ADR-2930, migration 20261226150000_review_carry)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
+    ],
+    "append_only_sample": [
+      "`repo_id` and `record_id` are set by `_insert` (foreign keys, a record of a core repository)"
+    ]
+  }
+}

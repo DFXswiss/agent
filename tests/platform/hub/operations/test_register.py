@@ -476,6 +476,7 @@ CORE_REPO_REFERRERS = (
     # platform names the core pull request `(repo_id, number)` and head it is about, a to-do of a task the pull request
     # of its origin and the one that did it, each bound to a listed core repository; their texts are sealed events
     "pull_record",
+    "pull_record_comparison",
     "task_todo_item",
     # docs/platform/pull-request-records.md, "Releases" (migration `20261224090000_release_todos_due`): the queue of the
     # count of open to-dos of a release, one row per listed core repository of one organization, no pull request state
@@ -639,6 +640,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_finding",),
         ("pull_record",),
+        # the comparison of a new head with the head a review record names (ADR-2930, migration
+        # `20261226150000_review_carry`): SHAs and codes of a listed core repository's pull request
+        ("pull_record_comparison",),
         # the last step of docs/platform/pull-request-records.md (migration `20261223213000_pull_record_pull`): one row
         # per pull request outside the core repositories a task created, pushed to or rebased through the platform, with
         # repository, number, head and task in the clear, of one organization and behind the switch
