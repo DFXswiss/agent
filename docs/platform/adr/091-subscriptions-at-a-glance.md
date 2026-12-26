@@ -362,7 +362,7 @@ subscriptions of the operator, records measured by the central executor, and end
      without a figure has none.
      The legend names every line once; the tooltip and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview.
-     A phone's sparkline
+     The drawing below 861 px (over the full width of the card, [ADR-1189](1189-start-page-net-free.md) section 11)
      draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the
      dot at 100 %), labelled with each line's value at now (the figure the list shows, never an older or a foreseen
      one) and the caption of the preview.

@@ -6,7 +6,7 @@
 // accessibility finding.
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
-import { expectStacked } from '../helpers/charts.ts';
+import { expectStacked, expectStackedAtEveryWidth } from '../helpers/charts.ts';
 import { axeViolations, layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -50,9 +50,10 @@ test('the start page shows net free of DFX Workspace and the two charts as "My s
   const free = card.getByTestId('home.availability.free');
   await expect(free).toHaveText('29.5% free');
   await expect(card.getByTestId('home.availability.usable')).toHaveText(/^1 of 1 /);
-  // the two charts of "My subscriptions" (owner, 2026-12-26) on one range switch and one time axis
+  // the two charts of "My subscriptions" (owner, 2026-12-26) on one range switch and one time axis, the drawings as
+  // wide as their cards on a phone, a tablet and a desktop
   const charts = card.getByTestId('home.availability.charts');
-  await expectStacked(charts);
+  await expectStackedAtEveryWidth(page, charts);
   await charts.getByTestId('subscriptions.history.range.7d').click();
   for (const chart of ['subscriptions.history', 'subscriptions.hours'])
     await expect(charts.getByTestId(chart)).toHaveAttribute('data-range', '7d');
@@ -65,5 +66,5 @@ test('the start page shows net free of DFX Workspace and the two charts as "My s
   await card.getByTestId('home.availability.subscriptions').click();
   await expect(page).toHaveURL(/\/subscriptions$/);
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('29.5%');
-  await expectStacked(page.getByTestId('subscriptions.charts'));
+  await expectStackedAtEveryWidth(page, page.getByTestId('subscriptions.charts'));
 });

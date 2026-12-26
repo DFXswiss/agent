@@ -516,7 +516,7 @@ For this page only, therefore:
    Directly below them stand the two charts of
    [ADR-091](091-subscriptions-at-a-glance.md) §3c and SUB-HOURS ("net free" over time and the token use per hour)
    with their range switch, open, without a click and without a parameter, one below the other (point 6), on a phone
-   with a sparkline per line, as before.
+   with a drawing over the full width of the card each ([ADR-1189](1189-start-page-net-free.md) section 11).
    This is an exception to C6 for these two charts: on this
    page they are the main content, not a detail.
 2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,

@@ -213,14 +213,19 @@ The owner ordered on 2026-12-26: „die beiden diagrame dürfen nicht nebeneinad
   `NetFreeChart` renders both charts itself, so no page can order them otherwise.
 - **One range switch and one switch "Preview" for both**, first the last 24 hours.
 - **One time axis.**
-  Both plots begin and end at the same x: the value axis of each is as wide as the wider one of the two (`web/src/ui/charts/gutter.ts`); the sparklines below 861 px draw the bars on the axis of the course, with its line "now".
+  Both plots begin and end at the same x: the value axis of each is as wide as the wider one of the two (`web/src/ui/charts/gutter.ts`).
+- **The full width below 861 px too.**
+  On a phone and a tablet the drawing of each of the two charts spans the content width of its card, 128 px high, with the names and values of its lines below it, and the bars stand on the axis of the course with its line "now" at the same x (`fullSpark` of `ChartProps`).
+  Only these two charts set it: every other sparkline of the app stays the small drawing beside its label.
 - **States as on "My subscriptions".**
   Without use in the range the chart says "No data"; a person without a subscription sees the token use per hour alone with a range switch of its own (`TokenUseSection`); a failed read of the hours is one line with "Reload" in place of that chart.
 - **Nothing waits for it.**
   The hours are asked for after the figures and beside them, the code of the charts beside both; a slow or failed read of the hours leaves every other part of the page standing.
 - **Exceptions.**
   The order is the written exception from rule E-61 for the second chart ([KONZEPT E-61](../KONZEPT.md#e-61), "Ausnahme (2026-12-26)") and from C6 (both charts open).
-  It is also the exception from C2: with the two charts Home is higher than C2 allows in its form with `start_net_free` off too (1 559 px at 1470 × 923 with the workspace's figures and empty task cards, measured with fixture data, limit 1 385 px), so `C2_ACCEPTED` of `web/e2e/volume/calm.ts` names `route:/o/:org` as well; every other criterion applies.
+  It is also the exception from C2, decided on 2026-12-26 as a direct consequence of the order, as [ADR-796](796-calm-pages.md) section 8 point 6 decided it for `/subscriptions`: two charts one below the other in the full width do not fit into the limit of 1 385 px at 1470 × 923.
+  `C2_ACCEPTED` of `web/e2e/volume/calm.ts` therefore names `route:/o/:org` next to `route:/o/:org (start_net_free)`; every other criterion applies.
+  Measured on 2026-12-26 at 1470 × 923 with both task cards filled (12 open tasks) and without the card of the devices: 1 774 px before and 2 493 px after the change, with `start_net_free` on and off alike.
 
 ## Consequences
 

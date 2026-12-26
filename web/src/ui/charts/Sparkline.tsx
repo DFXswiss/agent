@@ -4,25 +4,30 @@
 // to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
 // of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
-// (`stacked`), on the time axis of the chart above when it shares one (`ChartAxis`).
+// (`stacked`), on the time axis of the chart above when it shares one (`ChartAxis`). In its form over the full width
+// (`ChartProps.fullSpark`: the two charts of the subscriptions, owner 2026-12-26) the drawing spans the content width of
+// its card and the names with their values stand below it, each beside its colour.
 import '../../core/i18n/lazy/monitoring';
+import { Fragment } from 'react';
 import { type ChartData, lastValue } from '../../core/monitoring/series';
 import { axisPlace, sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';
 import { seriesColor, useChartColors } from './colors';
 import type { ChartPreview, ChartProps } from './types';
 
-const WIDTH = 120;
-const HEIGHT = 32;
-/** The box of every sparkline: never narrower for a long label beside it, so two of them below each other on one time
- *  axis keep the same width. */
-const BOX = {
-  viewBox: `0 0 ${WIDTH} ${HEIGHT}`,
-  width: WIDTH,
-  height: HEIGHT,
-  className: 'shrink-0',
-  role: 'img',
-} as const;
+/** The coordinates a sparkline is drawn in. */
+interface Box {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** The small drawing beside its label: its coordinates are its pixels. */
+const SMALL: Box = { width: 120, height: 32 };
+/** The drawing over the full width: stretched to the content width and `h-32` (128 px, lower than the plot of the wide
+ *  screens' chart), so its coordinates are finer than the pixels of any screen it is drawn on. */
+const FULL: Box = { width: 1200, height: 320 };
+/** Room above and below the full drawing (3 px of its height), so a line at 0 % or 100 % is not cut in half. */
+const PAD = 8;
 
 /** The top of the scale of `series`: the largest value (at least 1 when all are 0 or missing). */
 export const sparkMax = (series: readonly (readonly (number | null)[])[]): number =>
@@ -30,8 +35,8 @@ export const sparkMax = (series: readonly (readonly (number | null)[])[]): numbe
 
 /** SVG path segments of `values` scaled into the sparkline box (top `max`, default their own largest value); a null
  *  value starts a new segment. */
-export function sparkPath(values: readonly (number | null)[], max = sparkMax([values])): string {
-  const step = values.length > 1 ? WIDTH / (values.length - 1) : 0;
+export function sparkPath(values: readonly (number | null)[], max = sparkMax([values]), box = SMALL): string {
+  const step = values.length > 1 ? box.width / (values.length - 1) : 0;
   let path = '';
   let open = false;
   values.forEach((value, index) => {
@@ -40,7 +45,7 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
       return;
     }
     const x = (index * step).toFixed(1);
-    const y = (HEIGHT - (value / max) * HEIGHT).toFixed(1);
+    const y = (box.height - (value / max) * box.height).toFixed(1);
     path += `${open ? 'L' : 'M'}${x} ${y} `;
     open = true;
   });
@@ -65,6 +70,7 @@ export function sparkAhead(
   data: ChartData,
   preview: ChartPreview,
   max: number,
+  box = SMALL,
 ): {
   readonly now: number;
   readonly measured: string[];
@@ -73,8 +79,8 @@ export function sparkAhead(
 } {
   const [first, last] = preview.span ?? [data.x[0]!, data.x.at(-1)!];
   const span = last - first;
-  const px = (seconds: number) => (((seconds - first) / span) * WIDTH).toFixed(1);
-  const py = (value: number) => (HEIGHT - (value / max) * HEIGHT).toFixed(1);
+  const px = (seconds: number) => (((seconds - first) / span) * box.width).toFixed(1);
+  const py = (value: number) => (box.height - (value / max) * box.height).toFixed(1);
   const part = (values: readonly (number | null)[], inPart: (seconds: number) => boolean, step: boolean) => {
     let path = '';
     let open = false;
@@ -106,6 +112,36 @@ export function sparkAhead(
   };
 }
 
+/** A dot of the drawing: a circle, or over the full width, where a circle would be stretched, the round end of a line
+ *  without a length. */
+function Dot({
+  full,
+  x,
+  y,
+  r,
+  fill,
+  part,
+}: {
+  readonly full: boolean;
+  readonly x: number | string;
+  readonly y: number | string;
+  readonly r: number;
+  readonly fill: string;
+  readonly part?: string;
+}) {
+  if (!full) return <circle cx={x} cy={y} r={r} fill={fill} data-part={part} />;
+  return (
+    <path
+      d={`M${x} ${y} h0.01`}
+      stroke={fill}
+      strokeWidth={2 * r}
+      strokeLinecap="round"
+      vectorEffect="non-scaling-stroke"
+      data-part={part ?? 'dot'}
+    />
+  );
+}
+
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
   // the colours of the page's theme (`colors.ts`)
@@ -115,106 +151,153 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   // named as now, and the preview by its caption, so the dashes are not its only sign
   const shown =
     props.preview === undefined ? series.map((item) => lastValue(item.values)) : nowValues(props.data, props.preview);
-  const values = shown
-    .map((value, index) => `${props.labels[index]}: ${value === null ? props.emptyLabel : props.format(value)}`)
-    .join(' · ');
-  const label = props.preview === undefined ? values : `${values} (${props.preview.now}) · ${props.preview.caption}`;
-  if (props.bars !== undefined) {
-    // a bar chart (`bars.ts`): the stacked bars of every series as one path in its colour, each over the ones before,
-    // on the scale of the highest stack
-    const tops = stacked(series.map((item) => item.values));
-    const top = props.yMax ?? sparkMax(tops);
-    // on the time axis of the chart above, with its preview's background and its line "now" (`ChartAxis`)
-    const { axis, bars } = props;
-    const { x } = props.data;
-    const at = (seconds: number) => axisPlace(seconds, axis!.span, WIDTH);
-    const place = axis && ((index: number) => [at(x[index]!), at(x[index]! + bars)] as const);
-    const now = axis?.ahead === undefined ? null : at(axis.ahead.from);
-    return (
-      <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
-        <svg {...BOX} aria-label={label}>
-          {now !== null && (
-            <rect x={now} y={0} width={WIDTH - now} height={HEIGHT} fill={colors.previewFill} data-part="ahead" />
-          )}
+  const values = shown.map(
+    (value, index) => `${props.labels[index]}: ${value === null ? props.emptyLabel : props.format(value)}`,
+  );
+  const tail = props.preview === undefined ? '' : ` (${props.preview.now}) · ${props.preview.caption}`;
+  const label = `${values.join(' · ')}${tail}`;
+  const full = props.fullSpark === true;
+  const box = full ? FULL : SMALL;
+  // the lines keep their width in pixels when the drawing is stretched
+  const stroke = full ? ({ vectorEffect: 'non-scaling-stroke' } as const) : {};
+  // the background of the preview and the line "now", from the top of the drawing to its bottom
+  const [top, bottom] = full ? [-PAD, box.height + PAD] : [0, box.height];
+  const background = (now: number) => (
+    <rect x={now} y={top} width={box.width - now} height={bottom - top} fill={colors.previewFill} data-part="ahead" />
+  );
+  const nowLine = (now: number) => (
+    <line x1={now} x2={now} y1={top} y2={bottom} stroke={colors.now} data-part="now" {...stroke} />
+  );
+  const drawing = () => {
+    if (props.bars !== undefined) {
+      // a bar chart (`bars.ts`): the stacked bars of every series as one path in its colour, each over the ones before,
+      // on the scale of the highest stack
+      const tops = stacked(series.map((item) => item.values));
+      const highest = props.yMax ?? sparkMax(tops);
+      // on the time axis of the chart above, with its preview's background and its line "now" (`ChartAxis`)
+      const { axis, bars } = props;
+      const { x } = props.data;
+      const at = (seconds: number) => axisPlace(seconds, axis!.span, box.width);
+      const place = axis && ((index: number) => [at(x[index]!), at(x[index]! + bars)] as const);
+      const now = axis?.ahead === undefined ? null : at(axis.ahead.from);
+      return (
+        <>
+          {now !== null && background(now)}
           {series.map((item, index) => (
             <path
               key={item.metric}
-              d={sparkBars(tops[index]!, top, WIDTH, HEIGHT, place)}
+              d={sparkBars(tops[index]!, highest, box.width, box.height, place)}
               fill={seriesColor(colors, index)}
               data-part="bars"
             />
           ))}
-          {now !== null && <line x1={now} x2={now} y1={0} y2={HEIGHT} stroke={colors.now} data-part="now" />}
+          {now !== null && nowLine(now)}
+        </>
+      );
+    }
+    if (props.preview === undefined) {
+      return series.flatMap((item, index) => [
+        <path
+          key={item.metric}
+          d={sparkPath(item.values, max, box)}
+          fill="none"
+          stroke={seriesColor(colors, index)}
+          strokeWidth="2"
+          {...stroke}
+        />,
+        // with `isolated`, a point between two gaps is a dot: a path of one point draws nothing
+        ...(props.isolated === true
+          ? isolatedIndices(item.values).map((at) => (
+              <Dot
+                key={`${item.metric}:${at}`}
+                full={full}
+                x={(item.values.length > 1 ? (at * box.width) / (item.values.length - 1) : 0).toFixed(1)}
+                y={(box.height - (item.values[at]! / max) * box.height).toFixed(1)}
+                r={2}
+                fill={seriesColor(colors, index)}
+                part="isolated"
+              />
+            ))
+          : []),
+      ]);
+    }
+    const ahead = sparkAhead(props.data, props.preview, max, box);
+    return (
+      <>
+        {background(ahead.now)}
+        {series.flatMap((item, index) => [
+          <path
+            key={item.metric}
+            d={ahead.measured[index]}
+            fill="none"
+            stroke={seriesColor(colors, index)}
+            strokeWidth="2"
+            {...stroke}
+          />,
+          <path
+            key={`${item.metric}:ahead`}
+            d={ahead.foreseen[index]}
+            fill="none"
+            stroke={seriesColor(colors, index)}
+            strokeWidth="2"
+            strokeDasharray="4 3"
+            data-part="preview"
+            {...stroke}
+          />,
+        ])}
+        {nowLine(ahead.now)}
+        {ahead.dots.map((dot) => (
+          <Dot
+            key={`dot:${dot.position}`}
+            full={full}
+            x={dot.x}
+            y={dot.y}
+            r={2.5}
+            fill={seriesColor(colors, dot.position)}
+          />
+        ))}
+      </>
+    );
+  };
+  if (full)
+    return (
+      <div className="flex min-w-0 flex-col gap-2" data-testid="monitoring.chart.sparkline">
+        <svg
+          viewBox={`0 ${top} ${box.width} ${bottom - top}`}
+          preserveAspectRatio="none"
+          className="block h-32 w-full"
+          role="img"
+          aria-label={label}
+        >
+          {drawing()}
         </svg>
-        <span className="text-sm tabular-nums">{label}</span>
+        {/* the names with their values, each beside its colour in the drawing */}
+        <p className="text-sm tabular-nums">
+          {values.map((value, index) => (
+            <Fragment key={series[index]!.metric}>
+              {index > 0 && ' · '}
+              <span
+                aria-hidden="true"
+                className="mr-1 inline-block h-2.5 w-2.5"
+                style={{ backgroundColor: seriesColor(colors, index) }}
+              />
+              {value}
+            </Fragment>
+          ))}
+          {tail}
+        </p>
       </div>
     );
-  }
-  const ahead = props.preview === undefined ? null : sparkAhead(props.data, props.preview, max);
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
-      <svg {...BOX} aria-label={label}>
-        {ahead === null
-          ? series.flatMap((item, index) => [
-              <path
-                key={item.metric}
-                d={sparkPath(item.values, max)}
-                fill="none"
-                stroke={seriesColor(colors, index)}
-                strokeWidth="2"
-              />,
-              // with `isolated`, a point between two gaps is a dot: a path of one point draws nothing
-              ...(props.isolated === true
-                ? isolatedIndices(item.values).map((at) => (
-                    <circle
-                      key={`${item.metric}:${at}`}
-                      cx={(item.values.length > 1 ? (at * WIDTH) / (item.values.length - 1) : 0).toFixed(1)}
-                      cy={(HEIGHT - (item.values[at]! / max) * HEIGHT).toFixed(1)}
-                      r={2}
-                      fill={seriesColor(colors, index)}
-                      data-part="isolated"
-                    />
-                  ))
-                : []),
-            ])
-          : [
-              <rect
-                key="ahead"
-                x={ahead.now}
-                y={0}
-                width={WIDTH - ahead.now}
-                height={HEIGHT}
-                fill={colors.previewFill}
-              />,
-              ...series.flatMap((item, index) => [
-                <path
-                  key={item.metric}
-                  d={ahead.measured[index]}
-                  fill="none"
-                  stroke={seriesColor(colors, index)}
-                  strokeWidth="2"
-                />,
-                <path
-                  key={`${item.metric}:ahead`}
-                  d={ahead.foreseen[index]}
-                  fill="none"
-                  stroke={seriesColor(colors, index)}
-                  strokeWidth="2"
-                  strokeDasharray="4 3"
-                  data-part="preview"
-                />,
-              ]),
-              <line key="now" x1={ahead.now} x2={ahead.now} y1={0} y2={HEIGHT} stroke={colors.now} />,
-              ...ahead.dots.map((dot) => (
-                <circle
-                  key={`dot:${dot.position}`}
-                  cx={dot.x}
-                  cy={dot.y}
-                  r={2.5}
-                  fill={seriesColor(colors, dot.position)}
-                />
-              )),
-            ]}
+      <svg
+        viewBox={`0 0 ${box.width} ${box.height}`}
+        width={box.width}
+        height={box.height}
+        role="img"
+        aria-label={label}
+      >
+        {drawing()}
       </svg>
       <span className="text-sm tabular-nums">{label}</span>
     </div>

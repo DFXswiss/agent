@@ -33,6 +33,10 @@ export interface ChartProps {
   /** A point between two gaps (null values) is drawn as a dot, so a value the hub answered alone stays visible (the
    *  history of the open pull requests, ADR-1516 section 8); absent, a line chart shows no points. */
   readonly isolated?: boolean | undefined;
+  /** Below the breakpoint of the wide screens the drawing spans the content width of the card, with the names and
+   *  values below it, so two charts one below the other begin and end at the same x there too (the two charts of the
+   *  subscriptions; owner, 2026-12-26); absent, the small sparkline beside its label. */
+  readonly fullSpark?: boolean | undefined;
 }
 
 /** The total of every point as the hub sums it, in the order of `ChartData.x`; null where the hub has none (an hour

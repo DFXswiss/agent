@@ -363,8 +363,9 @@ describe('the sparkline of a bar chart', () => {
     // the hour of 1250 tokens fills the box, the hour without use has no bar, 37 tokens a low one
     expect(bars[0]).toHaveAttribute('d', 'M0.0 32 V0.0 H40.0 V32 Z M80.0 32 V31.1 H120.0 V32 Z');
     expect(screen.getByRole('img')).toHaveAccessibleName('Tokens: 37 tokens');
-    // a long label beside it never makes it narrower: two sparklines below each other share one time axis
-    expect(screen.getByRole('img')).toHaveClass('shrink-0');
+    // the small drawing of every other chart: its size in pixels, its label beside it
+    expect(screen.getByRole('img')).toHaveAttribute('width', '120');
+    expect(screen.getByRole('img')).not.toHaveAttribute('preserveAspectRatio');
     expect(document.querySelector('[data-part="now"]')).toBeNull();
   });
 
@@ -382,5 +383,28 @@ describe('the sparkline of a bar chart', () => {
     expect(part('bars')).toHaveAttribute('d', 'M0.0 32 V0.0 H40.0 V32 Z M80.0 32 V31.1 H120.0 V32 Z');
     expect(part('now')).toBeNull();
     expect(part('ahead')).toBeNull();
+  });
+
+  it('spans the content width with `fullSpark`, the names with their values and colours below it', () => {
+    const axis = { span: [0, 21_600] as const, ahead: { from: 10_800, now: 'now' } };
+    const view = render(<Sparkline {...two()} axis={axis} emptyLabel="–" fullSpark />);
+    const svg = screen.getByRole('img');
+    // stretched to the width of its card, whatever its label: no width in pixels
+    expect(svg).toHaveClass('block', 'w-full', 'h-32');
+    expect(svg).not.toHaveAttribute('width');
+    expect(svg).toHaveAttribute('preserveAspectRatio', 'none');
+    expect(svg).toHaveAttribute('viewBox', '0 -8 1200 336');
+    // "now" in the middle of the shared axis, over the full height of the drawing, its stroke not stretched
+    const now = view.container.querySelector('[data-part="now"]')!;
+    expect(['x1', 'x2', 'y1', 'y2'].map((name) => now.getAttribute(name))).toEqual(['600', '600', '-8', '328']);
+    expect(now).toHaveAttribute('vector-effect', 'non-scaling-stroke');
+    const label = 'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens';
+    expect(svg).toHaveAccessibleName(label);
+    const names = svg.nextElementSibling!;
+    expect(names).toHaveTextContent(label);
+    expect([...names.querySelectorAll('span')].map((swatch) => swatch.style.backgroundColor)).toEqual([
+      'rgb(29, 78, 216)',
+      'rgb(180, 83, 9)',
+    ]);
   });
 });

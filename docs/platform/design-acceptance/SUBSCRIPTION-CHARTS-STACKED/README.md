@@ -4,16 +4,31 @@ The pictures of the charts "Net free over time" and "Token use per hour" on the 
 A record of its time: the pictures are not kept up to date afterwards.
 
 **How they were made.**
-With Playwright (Chromium) in a work VM: the two screens with the client's own stylesheet and the fixture answers of `web/tests/ui/start-net-free.test.tsx`, without the app's frame, with a fixed clock.
-The fixture answers no task list, so the two task cards of the start page show their error line; that is no state of this change.
+With Chromium in a work VM: the built web client served by the hub test server (`scripts/hub_test_server.py`) with a fresh account, one connected subscription and 12 open tasks.
+Sample values, not real ones: the course before "now" and the token use per hour with its three people, two of whom the account does not know, so the page calls them "Name not known yet".
+The 12 tasks were set to wait for the person in the database of the test server, and the card of the devices was switched off.
+For each picture the window is as high as the page, so that the frame's bar at the lower edge covers nothing.
 Phone: 390 CSS px wide.
 Tablet: 820 CSS px wide.
 Desktop: 1440 CSS px wide.
 
-**Measured in the same browser.**
-At 1440 px the plots of both charts begin at the same x and have the same width: 138 px and 1228 px on the start page, 162 px and 1204 px on "My subscriptions", also after the range was switched to 7 days.
-At 820 px and 390 px the two small drawings begin at the same x and are both 120 px wide.
+**Measured in the same browser** (left and right edge in px of the window, the same for both charts of a page).
+
+| | 390 px | 820 px | 1440 px |
+|---|---|---|---|
+| Start page | 50 to 340 | 50 to 770 | 372 to 1366 |
+| My subscriptions | 74 to 340 | 74 to 770 | 396 to 1366 |
+
+At 390 px and 820 px these edges are the edges of the card's content, each drawing is 128 px high, and "now" of both stands at the same x.
+At 1440 px the value axis stands to the left of the plot, and each plot is 168 px high.
 No page scrolls sideways at any of the three widths.
+
+**Height of the start page at 1470 × 923**, both task cards filled, without the card of the devices:
+
+| | `start_net_free` on | `start_net_free` off |
+|---|---|---|
+| Before (`develop` at `e52778e2`) | 1 774 px | 1 774 px |
+| After | 2 493 px | 2 493 px |
 
 **File names.**
 `<number>-<page>-<light|dark>-<phone|tablet|desktop>.png`.

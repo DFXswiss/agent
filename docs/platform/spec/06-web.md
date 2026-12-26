@@ -899,7 +899,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
-  width and on one time axis (owner, 2026-12-11, ADR-796 §8 point 6), on a phone with a sparkline per line, as before.
+  width and on one time axis (owner, 2026-12-11, ADR-796 §8 point 6), below 861 px as a drawing over the full content width of each card with the names and values below it (owner, 2026-12-26, ADR-1189 §11).
   The owner,
   2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende.
   Die müssen nach oben.
@@ -1096,7 +1096,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      closed until asked for, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
      total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
      x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
-     sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable".
+     drawing over the full width of the card below 861 px (`fullSpark`, ADR-1189 §11) and the accessible data table (§9.1); it follows "Fable".
      Every point is the hub's
      (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
      the step that holds now, so its point is the total the categories show; a record used up until a release that has
@@ -1128,7 +1128,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      end) and the exact value of each line under the mouse (none beside the bars), and on the keyboard – the chart takes
      the focus, the arrow keys, Page Up and Page Down (a day), Home and End choose a bar on the time axis (a bar cut by an
      end of the shared axis counts, one beside it not), its tooltip shows and is read out (a live region) –, a
-     sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
+     drawing of stacked bars over the full content width on a phone and a tablet (`fullSpark`, ADR-1189 §11) and the data table with the hours and the exact value of each line, newest
      first (at most 360 rows, §9.1: for 30 and
      90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
      keyboard).
@@ -1219,7 +1219,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
      written, "already now", "not within 7 days").
      The legend names every line once, without values; the tooltip and the data table mark the foreseen values
-     ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
+     ("· preview", now "· now"); the drawing below 861 px draws the preview the same way, labelled with each line's value at
      "now" (the figure the list shows) and the caption.
      Off, the chart is the course alone, "now" at its right end.
      Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days

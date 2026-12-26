@@ -4,7 +4,7 @@
 // everybody's use of that line's subscriptions in that hour as the hub sums them, and the user's own use of
 // subscriptions the page does not list as a line of its own; the hours of the viewer's clock, an hour without use an
 // empty slot. The chart of the monitoring screens (`Chart`: uPlot with legend, tooltip and keyboard on wide screens, a
-// sparkline on a phone, the data table with one column per line and the exact values), the value axis in short numbers ("2B"); loading,
+// drawing over the full width of the card below 861 px, the data table with one column per line and the exact values), the value axis in short numbers ("2B"); loading,
 // failure with reload and the empty state as the course shows them. Read when shown (or with the page that shows it,
 // `hours`), when the range changes and every `REFRESH_MS`. A person whose page lists no subscription sees no course, but may have used other people's: then the
 // chart stands alone with the range switch of its own.
@@ -151,6 +151,7 @@ export function HoursChart({
           id="subscriptions-hours"
           title={title}
           quietTable={compact}
+          fullSpark
           info={
             <ChartInfo
               title={title}

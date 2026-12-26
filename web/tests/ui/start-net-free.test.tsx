@@ -909,6 +909,13 @@ describe('the two charts of the subscriptions (owner, 2026-12-26)', () => {
       const [, history, hours] = [...charts.children];
       for (const node of [charts, history!, hours!])
         expect(node.className).not.toMatch(/grid|flex-row|(^| )(sm|md|lg|xl):|(^| )(max-)?w-/);
+      if (drawn === 'uplot') return;
+      // below 861 px the drawing itself spans the content width, with "now" at the same place of both
+      const drawings = within(charts).getAllByRole('img');
+      expect(drawings).toHaveLength(2);
+      for (const drawing of drawings) expect(drawing).toHaveClass('block', 'w-full');
+      const now = drawings.map((drawing) => drawing.querySelector('[data-part="now"]')?.getAttribute('x1'));
+      expect(now).toEqual(['600', '600']);
     },
   );
 

@@ -1,6 +1,6 @@
 // The course of "net x% free" at the top of "My subscriptions", above the categories (ADR-091 section 3c, 2026-12-02):
 // a line per category and provider the page lists – "DFX Workspace · Claude", "View only · Claude" – (y the share left in
-// percent, 0 to 100 %; x the time), the legend and the tooltip with the exact value and time (uPlot, wide screens), a sparkline of every line on a phone, and
+// percent, 0 to 100 %; x the time), the legend and the tooltip with the exact value and time (uPlot, wide screens), a drawing over the full width of the card below 861 px, and
 // the accessible data table; a step without a measurement is a gap. Course and previews are the hub's (`history`,
 // `ahead` and `preview` of the summary, `core/subscriptions/summary.ts`, ADR-091 sections 3c and 3d) in the variant of
 // the switch "Fable" of the page; the page reads the summary with the window of the chosen range and its lead step,
