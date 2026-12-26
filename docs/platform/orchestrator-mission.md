@@ -58,12 +58,12 @@ The mission text, the repository list and the standing instructions of a user ar
 - Before: everything but the lead of a task and a pull request.
 - Closed by: the leads, which the hub also checks before a write.
 
-### D7: Merge blockers as a comment in the pull request
+### D7: Merge blockers as a note on the pull request
 
-- Duty: name the blocker, the head and what resolves it, with a new comment only on a change.
-- Needs: `op github.get_pull_request`, `op github.get_issue`, `op github.comment`
-- Before: the two reads; no comment.
-- Closed by: ADR-2807.
+- Duty: name the blocker, the head and what resolves it, with a new note only on a change; a comment only where the platform keeps no notes of the pull request.
+- Needs: `op github.get_pull_request`, `op github.get_issue`, `op pull.note`, `op pull.note_list`, `op github.comment`
+- Before: the two reads; no note and no comment.
+- Closed by: ADR-2807 for the comment, [ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md) for the notes.
 
 ### D8: Stuck tasks
 

@@ -74,7 +74,6 @@ FORBIDDEN_GROUPS = {
     "questions and agreements as operations": ["human.question", "human.approval", "person.request"],
     "the task itself": ["task.set_title", "task.complete", "task.mode"],
     "tasks captured as an operation": ["task.capture"],
-    "notes about a pull request": ["pull.note", "pull.note_list"],
     "acting in the browser": ["browser.input"],
 }
 
@@ -102,15 +101,20 @@ ORCHESTRATOR_WRITES = {
 }
 """The coordinating writes of ADR-2807 section 2, spelled out once more so a change of the set fails here."""
 
+ORCHESTRATOR_NOTES = {"pull.note", "pull.note_list"}
+"""The notes about a pull request (ADR-2925), spelled out once more so a change of the set fails here."""
+
 
 def test_the_orchestrator_allows_only_its_lookups_and_the_writes_of_its_mission() -> None:
-    """ADR-320 section 3 as amended by ADR-912 and ADR-2807: it captures tasks and manages other sessions through its
-    agent tool, looks up code and web pages read only and coordinates pull requests and issues; every other operation
-    type is refused, one of every forbidden group checked by name, all of them by the set."""
+    """ADR-320 section 3 as amended by ADR-912, ADR-2807 and ADR-2925: it captures tasks and manages other sessions
+    through its agent tool, looks up code and web pages read only, coordinates pull requests and issues and writes notes
+    about a pull request; every other operation type is refused, one of every forbidden group checked by name, all of
+    them by the set."""
     orchestrator = BUILTIN[model.ORCHESTRATOR]
-    allowed = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES
+    allowed = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES | ORCHESTRATOR_NOTES
     assert ORCHESTRATOR_LOOKUPS == model.ORCHESTRATOR_LOOKUPS
     assert ORCHESTRATOR_WRITES == model.ORCHESTRATOR_WRITES
+    assert ORCHESTRATOR_NOTES == model.ORCHESTRATOR_NOTES
     assert orchestrator.operations == model.ORCHESTRATOR_OPERATIONS == allowed
     assert orchestrator.as_json() == {"name": "orchestrator", "operations": sorted(allowed), "reads": "all"}
     assert model.ORCHESTRATOR_OPERATIONS <= OPERATION_TYPES
@@ -126,8 +130,10 @@ def test_the_orchestrator_allows_only_its_lookups_and_the_writes_of_its_mission(
     assert {CLASSES[name] for name in ORCHESTRATOR_WRITES} == {model.WRITE}
     # its writes are coordinating ones: the session that coordinates a task and writes no code has every one of them
     assert ORCHESTRATOR_WRITES <= model.COORDINATION_WRITES
-    forbidden_classes = {model.MERGE, model.REVIEW, model.SCAN, model.DELEGATE, model.ASK}
+    forbidden_classes = {model.MERGE, model.REVIEW, model.SCAN, model.DELEGATE}
     assert not any(CLASSES[name] in forbidden_classes for name in allowed)
+    # of the class that reaches a person or another task it has the note alone, no question and no request
+    assert {name for name in allowed if CLASSES[name] == model.ASK} == {"pull.note"}
     # a child can never have more (ADR-094 section 1): every role is wider than the orchestrator
     assert not any(within(role, orchestrator) for name, role in BUILTIN.items() if name != model.ORCHESTRATOR)
 

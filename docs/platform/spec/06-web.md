@@ -3761,11 +3761,13 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The notes of tasks ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md), `ui/records/PullNotes.tsx`): below the records, one card per organization that links or names the pull request, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes`; without a note, or for a pull request the hub keeps no row of, there is no card.
   Each note shows its class, its head, a link to its author's task, its time and its text; a text longer than its first line, or than 280 characters, shows its beginning and folds the whole.
   The card reads and shows the newest ten; with more, "Show all {n}" with the hub's total ("Show all notes" beyond 1000) leads to the list page `/github/:owner/:repo/pull/:number/notes/:org` (`ui/records/PullNotesAll.tsx`).
-  That page lists every note in the shared sub-page shell (list `pulls.notes`), 20 a page from the hub (`limit`, `before`), newest or oldest first, filtered by class and searched by text, class, head and task number.
+  That page lists every note in the shared sub-page shell (list `pulls.notes`), 20 a page from the hub (`limit`, `before`) while scrolling, newest or oldest first, filtered by class and searched by text, class, head and task number.
+  The texts are sealed and the hub filters no notes, so a search, the filter or "oldest first" reads the further pages by itself, one at a time, and the page says how many it has read (§12.4).
+  A further page that fails keeps the notes read so far and says so at their end with "Try again".
   The text is the `operation.params` event with `ref` = the note's ID of the author's workgroup, read by that reference and opened in the browser; one of a workgroup the person does not read, or that does not open, is said in words.
   While visible the card looks for a newer note every 30 seconds and offers it as one line with "Show"; where no note is shown yet, the first one appears by itself.
 - Test IDs of the notes: `notes.section` (`data-org`), `notes.info`, `notes.org`, `notes.fresh` (`.show`), `notes.list`, `notes.note` (`data-note`, `data-class`, `data-head`), `notes.class`, `notes.head`, `notes.task`, `notes.at`, `notes.loading`, `notes.sealed`, `notes.text`, `notes.whole` (`.text`), `notes.failed`, `notes.retry`.
-- Test IDs of their list page and the link to it: `notes.show-all` (`data-total`), `notes.all` (`.back`, `.title`, `.rows`), `notes.all.empty`, `notes.all.failed`, `notes.all.invalid`.
+- Test IDs of their list page and the link to it: `notes.show-all` (`data-total`), `notes.all` (`.back`, `.title`, `.read`, `.rows` with `.end`, `.loading`, `.failed`, `.retry`), `notes.all.empty`, `notes.all.failed`, `notes.all.retry`, `notes.all.invalid`.
 - Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.rest`, `.blockers.more`, `.note`).
 - Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
@@ -6943,6 +6945,8 @@ list then reads the further pages by itself, one request at a time, and says how
 A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched (§5.1a).
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",
 "Load more", "Load all" or "Search further"; "Jump to the newest" stays, because it leads back and brings no further entries.
+The shared list does this with its option `scrolls` (`ui/lists/useEndReached.ts`, handed through by `FullListPage`); a list
+without it keeps its controls until its area is brought to the rule (§12.3c).
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least

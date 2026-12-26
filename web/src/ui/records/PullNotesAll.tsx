@@ -2,13 +2,14 @@
 // :number/notes/:org`), below the notes card of the pull request's page (`PullNotes.tsx`), which shows the newest ten.
 //
 // - The notes come from the Agent API only (`core/records/notes.ts` `readNotes`), `NOTES_PAGE` a page, newest first; the
-//   list asks for the page before the last note read (`before`) while the hub names one (`next`). The texts are opened in
-//   the browser, page by page.
+//   list asks for the page before the last note read (`before`) while the hub names one (`next`), by itself while
+//   scrolling; a search, a filter or the other order reads every page, one at a time. The texts are opened in the
+//   browser, page by page. A further page that fails keeps the notes read so far.
 // - In the shared sub-page shell (`FullListPage`, list `pulls.notes`): search over the text, the class, the head and the
 //   number of the author's task, the filter by class, the orders newest and oldest first, the way back.
 // - An address whose pull request or organization is malformed says that it is none and reads nothing.
 import '../../core/i18n/lazy/records';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath, deepLinkRef } from '../../core/pulls/deeplink';
@@ -41,7 +42,8 @@ type Read =
       readonly kind: 'ready';
       readonly notes: readonly PullNote[];
       readonly next: string | null;
-      readonly more: boolean;
+      /** The page after `next`: not asked for, being read, or its read failed. */
+      readonly more: 'idle' | 'loading' | 'failed';
     }
   | { readonly kind: 'failed'; readonly code: string };
 
@@ -87,27 +89,40 @@ function Notes({ pull, org }: { readonly pull: PullRef; readonly org: string }) 
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [read, setRead] = useState<Read>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  /** The page being read, by the note before it: it is asked for once. */
+  const asked = useRef<string | null>(null);
   const name = pullLabel(pull);
 
   useEffect(() => {
     let live = true;
     readNotes(app.tasks, org, pull, NOTES_PAGE).then(
-      (page) => live && setRead({ kind: 'ready', notes: page.notes, next: page.next, more: false }),
+      (page) => live && setRead({ kind: 'ready', notes: page.notes, next: page.next, more: 'idle' }),
       (caught: unknown) => live && setRead({ kind: 'failed', code: requestErrorCode(caught) }),
     );
     return () => {
       live = false;
     };
-  }, [app, org, pull]);
+  }, [app, org, pull, attempt]);
 
   const loadMore = useCallback(() => {
-    if (read.kind !== 'ready' || read.next === null || read.more) return;
-    setRead({ ...read, more: true });
+    if (read.kind !== 'ready' || read.next === null || asked.current === read.next) return;
+    asked.current = read.next;
+    setRead({ ...read, more: 'loading' });
     readNotes(app.tasks, org, pull, NOTES_PAGE, read.next).then(
-      (page) => setRead({ kind: 'ready', notes: [...read.notes, ...page.notes], next: page.next, more: false }),
-      (caught: unknown) => setRead({ kind: 'failed', code: requestErrorCode(caught) }),
+      (page) => setRead({ kind: 'ready', notes: [...read.notes, ...page.notes], next: page.next, more: 'idle' }),
+      () => {
+        // the notes read so far stay; the end of the list says that the page failed
+        asked.current = null;
+        setRead({ ...read, more: 'failed' });
+      },
     );
   }, [app, org, pull, read]);
+
+  const again = () => {
+    setRead({ kind: 'loading' });
+    setAttempt((value) => value + 1);
+  };
 
   const notes = read.kind === 'ready' ? read.notes : NONE;
   const texts = useNoteTexts(org, pull.repo, notes);
@@ -153,14 +168,29 @@ function Notes({ pull, org }: { readonly pull: PullRef; readonly org: string }) 
       sorts={sorts}
       ready={read.kind === 'ready'}
       hasMore={read.kind === 'ready' && read.next !== null}
-      loading={read.kind === 'ready' && read.more}
+      loading={read.kind === 'ready' && read.more === 'loading'}
+      failed={read.kind === 'ready' && read.more === 'failed'}
       onLoadMore={loadMore}
+      scrolls
       testId="notes.all"
       empty={
         read.kind === 'failed' ? (
-          <p role="status" className="text-sm text-amber-900" data-testid="notes.all.failed" data-code={read.code}>
-            {t('records.notes.failed')}
-          </p>
+          <div
+            role="alert"
+            className="flex flex-col items-start gap-2"
+            data-testid="notes.all.failed"
+            data-code={read.code}
+          >
+            <p className="text-sm text-red-800">{t('records.notes.failed')}</p>
+            <button
+              type="button"
+              className="min-h-11 min-w-11 text-left text-sm text-blue-800 underline"
+              onClick={again}
+              data-testid="notes.all.retry"
+            >
+              {t('records.retry')}
+            </button>
+          </div>
         ) : (
           <p className="text-sm text-gray-700" data-testid="notes.all.empty" data-status={read.kind}>
             {t(read.kind === 'loading' ? 'records.notes.all.loading' : 'records.notes.all.empty')}

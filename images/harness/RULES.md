@@ -829,6 +829,7 @@ Operation types and parameter examples:
   `head_sha` names the commit you checked (without it: the head the platform keeps).
   The task responsible for the pull request gets the note as a message of the platform, and the result's `told` says
   whether there is such another task; members of the organization read it on the pull request's page.
+  A task and a member of another workgroup see its class, head and author task, but not its text.
   A note informs and holds no merge: only a merge blocker of a review record does.
   Write one note per finding, and read `pull.note_list` first so you do not repeat one.
   `not_found` means that the platform keeps no such pull request; there a comment with `github.comment` stays possible:
@@ -1911,8 +1912,10 @@ The tools of the MCP server
     Pass the monitor's answer on in your own chat.
 13. You coordinate pull requests and issues with four GitHub writes of your own (ADR-2807): `github.comment`,
     `github.create_issue`, `github.update_issue` and `github.update_pull_request`.
-    A merge blocker is a comment in the pull request that names the blocker, the head SHA and what resolves it; write a
-    new one only when one of the three changed.
+    A merge blocker is a note on the pull request, written with `pull.note` and the class `merge_blocker` (ADR-2925),
+    that names the blocker, the head SHA and what resolves it; write a new one only when one of the three changed, and
+    read the notes that stand there with `pull.note_list` first.
+    Only when `pull.note` answers `not_found` is it a comment with `github.comment`.
     Set the label `ci` on a draft only after Review 1 stands at the current head; the platform refuses it before.
     Change the draft state only under the Ready rule, and the title or text of a pull request only on your user's order.
     Never write a comment that is a command of the platform, such as `/agent-ci run`, without your user's order: it

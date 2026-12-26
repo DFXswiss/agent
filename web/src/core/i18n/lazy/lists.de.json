@@ -4,6 +4,8 @@
   "newest": "Zum Neuesten springen",
   "load-more": "Mehr laden",
   "loading": "Lädt…",
+  "failed": "Weitere Einträge liessen sich nicht lesen",
+  "retry": "Erneut versuchen",
   "range": "Einträge {from}–{to} von {total} angezeigt",
   "range.loaded": "Einträge {from}–{to} von {total} geladenen angezeigt",
   "clip.more": "Mehr anzeigen ({count} weitere Zeichen)",

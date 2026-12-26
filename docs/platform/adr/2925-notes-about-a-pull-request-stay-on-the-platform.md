@@ -36,6 +36,8 @@ Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
    The device names such a comment and the hub decides (E-76).
    A comment on an issue, in a repository the hub does not coordinate, and one that a check or another part of the platform reads is decided as before.
 9. The change has no switch, and comments posted before stay on GitHub.
+10. The hosted orchestrator gets both operations as well (`agent_hub.profiles.model.ORCHESTRATOR_NOTES`, duty D7 of [its mission](../orchestrator-mission.md)); without them point 8 would leave it no way to name a merge blocker.
+    A migration brings the stored profiles of its tasks and sessions along, because a profile is stored as a snapshot.
 
 ## Consequences
 

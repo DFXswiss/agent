@@ -4377,7 +4377,8 @@ derived from the class of every type (`contracts/ops/classes.json`), and `analys
 `read_only`; an analysis task gets it at creation, and the harness names the analysis brief to a main session with it), and
 `orchestrator` (ADR-320 §3, ADR-912, ADR-2807: only `profiles.model.ORCHESTRATOR_OPERATIONS` - the lookups: GitHub
 reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input`; and the coordinating writes
-`github.comment`, `github.create_issue`, `github.update_issue`, `github.update_pull_request` - besides
+`github.comment`, `github.create_issue`, `github.update_issue`, `github.update_pull_request`; and the notes `pull.note`,
+`pull.note_list` (ADR-2925) - besides
 capturing tasks and managing other sessions through its
 agent tool, which calls every route of its user but `agents/scope.ORCHESTRATOR_EXCEPTIONS` (ADR-1528); the hosted orchestrator's task gets it
 at creation and keeps it, and no task with it changes or clears it), and `task_orchestrator` (ADR-1012 §2: the classes

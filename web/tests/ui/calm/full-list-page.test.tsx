@@ -561,6 +561,28 @@ describe('FullListPage', () => {
     expect(address()).toBe('/all#q=zen');
   });
 
+  it('reads every entry of a list that scrolls for a search, a filter or another order, and says how many it has', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = {
+      ...{ text, sorts: SORTS, filters: FILTERS, matches, hasMore: true, onLoadMore, scrolls: true, failed: false },
+    };
+    const view = mount(page(props), 'en', '/all');
+    expect(onLoadMore).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('calm.list.read')).toBeNull();
+    fireEvent.change(screen.getByTestId('calm.list.sort'), { target: { value: 'used' } });
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('calm.list.read')).toHaveTextContent(/^3 entries read so far$/);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    fireEvent.change(screen.getByTestId('calm.list.sort'), { target: { value: 'name' } });
+    expect(screen.queryByTestId('calm.list.read')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing' } });
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('calm.list.none-loaded')).toBeVisible();
+    view.update(page({ ...props, hasMore: false }));
+    expect(screen.queryByTestId('calm.list.read')).toBeNull();
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^0 of 3 entries$/);
+  });
+
   it('says in German that no loaded entry matches', () => {
     mount(page({ text, hasMore: true }), 'de', '/all#q=nichts');
     expect(screen.getByTestId('calm.list.none-loaded')).toHaveTextContent(

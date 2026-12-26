@@ -267,7 +267,7 @@ Who writes which record, each in the transaction that writes what it records, in
   A pull request without a responsible task gets no record, because a record belongs to a workgroup.
 - `notice`, a session: `github.update_issue` with `state` closed, or `github.update_pull_request` with a label `waits-for:<login>`, with the new optional parameter `notice` (`{text}`, sealed).
   Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps, the codes `closed` and/or `waits_for` and the login.
-  `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session that posted no comment says it in one instead.
+  `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session says it in a comment instead after `not_core`, and with `pull.note` once the hub has read the pull request after `not_kept`.
   The notice names exactly what the update carries out: `github.update_issue` on a pull request changes only its state, so its notice goes with `state` closed alone, and `github.update_pull_request` never closes, so its notice goes with the label; the runner refuses anything else with `params_invalid` before it registers.
   `notice_facts` (facts that name what the update does not carry out) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
   A second update under a new operation is a second notice, as a second comment was.

@@ -37,7 +37,7 @@ MISSION = {
     "D4": {"op github.get_checks"},
     "D5": {"tool task show", "tool task prompt"},
     "D6": {"op github.get_pull_request", "op github.list_reviews", "tool task prompt"},
-    "D7": {"op github.comment"},
+    "D7": {"op pull.note", "op pull.note_list", "op github.comment"},
     "D8": {"tool task overview", "tool session stop", "tool session interrupt"},
     "D9": {"tool task close"},
     "D10": {"tool pr merge", "tool pr ready"},
@@ -105,8 +105,9 @@ def test_every_need_of_a_duty_is_granted(matrix: str) -> None:
 def test_a_duty_without_its_right_fails(matrix: str) -> None:
     """The guard bites: without one operation type or one command, exactly the duties that need it are lacking."""
     operations, commands = model.BUILTIN[model.ORCHESTRATOR].operations, leaf_commands()
-    comment = needs(section(matrix, "D7")["Needs"])
-    assert lacking(comment, operations - {"github.comment"}, commands) == {"op github.comment"}
+    blocker = needs(section(matrix, "D7")["Needs"])
+    assert lacking(blocker, operations - {"pull.note"}, commands) == {"op pull.note"}
+    assert lacking(blocker, operations - {"github.comment"}, commands) == {"op github.comment"}
     merge = needs(section(matrix, "D10")["Needs"])
     assert lacking(merge, operations, commands - {("pr", "merge")}) == {"tool pr merge"}
     # a command that exists but is refused in a session is no right either
@@ -118,7 +119,7 @@ def test_each_operation_of_the_orchestrator_serves_a_duty_or_its_lookups(matrix:
     """The other direction: no write without a duty that needs it. The lookups of ADR-912 serve every duty."""
     wanted = {need for duty in MISSION for need in needs(section(matrix, duty)["Needs"])}
     used = {need.removeprefix("op ") for need in wanted if need.startswith("op ")}
-    assert model.ORCHESTRATOR_WRITES <= used <= model.ORCHESTRATOR_OPERATIONS
+    assert model.ORCHESTRATOR_WRITES | model.ORCHESTRATOR_NOTES <= used <= model.ORCHESTRATOR_OPERATIONS
 
 
 # ADR-2807 section 4: what a text the orchestrator reads can never reach, whatever the model makes of it.

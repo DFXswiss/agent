@@ -4,6 +4,8 @@
   "newest": "Jump to the newest",
   "load-more": "Load more",
   "loading": "Loading…",
+  "failed": "Further entries could not be read",
+  "retry": "Try again",
   "range": "Showing entries {from}–{to} of {total}",
   "range.loaded": "Showing entries {from}–{to} of {total} loaded",
   "clip.more": "Show more ({count} more characters)",

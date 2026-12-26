@@ -6,6 +6,10 @@
 // - Both ends show what is not rendered as a button with its count ("4 812 more entries – show"), "Jump to the newest"
 //   and – when the window reaches the loaded end and the server has more – "Load more" (server paging), also below the
 //   empty state of a list without a row to show. Real buttons of at least 44 × 44 px.
+// - A list page with `scrolls` has none of these controls but "Jump to the newest" (06-web.md section 12.4): when an end
+//   of the window comes near while scrolling (`useEndReached`), the next rows are shown, and at the loaded end the
+//   server's next page is read, one at a time. The end says that a page is read, or that it failed with "Try again".
+//   Such a move takes no focus; only when it drops the row that has focus, focus goes to the nearest row still shown.
 // - Live inflow never takes focus away: when follow mode would drop the row that has focus (or a dialog it opened, such
 //   as an (i) sheet), the window becomes
 //   anchored (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus moves to the
@@ -46,6 +50,7 @@ import {
 } from '../../core/lists/window';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
+import { useEndReached } from './useEndReached';
 
 export interface RowProps<T> {
   readonly item: T;
@@ -109,6 +114,13 @@ export interface WindowedListProps<T> {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
+  /** A list page: the window moves and the server's next page is read by itself while scrolling (module comment). */
+  readonly scrolls?: boolean;
+  /** With `scrolls`: every further page is read by itself, one at a time, because the caller's search, filter or order
+   *  needs every row. */
+  readonly readAll?: boolean;
+  /** With `scrolls`: the last read of a further page failed. */
+  readonly failed?: boolean;
   /** Size of the whole list when the server says it (else the loaded items, or unknown while `hasMore`). */
   readonly total?: number;
   /** Shown instead of the list when there are no items; "Load more" follows it while `hasMore` (with `onLoadMore`). */
@@ -265,6 +277,31 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     props.onLoadMore!();
   };
 
+  /** Moves the window while scrolling: focus stays, unless the move drops the row that has it (module comment). */
+  const slide = (next: WindowState) => {
+    const shown = windowRange(keys, next, config);
+    const at = holding === null ? shown.from : keys.indexOf(holding);
+    if (at < shown.from || at >= shown.to) {
+      focus.current = new Set([keys[at < shown.from ? shown.from : shown.to - 1]!]);
+      setFocused(null);
+    }
+    setState(next);
+    announce(next);
+  };
+
+  const { scrolls = false, readAll = false, failed = false, onLoadMore } = props;
+  const olderEnd = useRef<HTMLDivElement>(null);
+  const newerEnd = useRef<HTMLDivElement>(null);
+  const loads = scrolls && hasMore && onLoadMore !== undefined && props.loading !== true && !failed;
+  const place = `${n} ${range.from} ${range.to}`;
+  useEndReached(olderEnd, scrolls && (range.older > 0 || (loads && !readAll)), place, () =>
+    range.older > 0 ? slide(showOlder(keys, settled, config)) : onLoadMore!(),
+  );
+  useEndReached(newerEnd, scrolls && range.newer > 0, place, () => slide(showNewer(keys, settled, config)));
+  useEffect(() => {
+    if (loads && readAll) onLoadMore();
+  }, [loads, readAll, onLoadMore]);
+
   // after a user move: focus the first candidate in display (DOM) order, or the newest row after a jump
   useLayoutEffect(() => {
     if (jump.current) {
@@ -317,7 +354,25 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, props.loading, hasMore]);
 
-  const loadButton = range.older === 0 && hasMore && props.onLoadMore !== undefined && (
+  // the end of a list page that scrolls: what is observed, and the state of the read of the next page
+  const scrollEnd = scrolls && (range.older > 0 || hasMore) && (
+    <div ref={olderEnd} className="flex min-h-px flex-col items-start gap-2" data-testid={`${testId}.end`}>
+      {range.older === 0 && props.loading === true && (
+        <p role="status" className="text-sm text-gray-600" data-testid={`${testId}.loading`}>
+          {t('lists.loading')}
+        </p>
+      )}
+      {range.older === 0 && failed && (
+        <div role="alert" className="flex flex-col items-start gap-2" data-testid={`${testId}.failed`}>
+          <p className="text-sm text-red-800">{t('lists.failed')}</p>
+          <button type="button" className={BUTTON} onClick={loadMore} data-testid={`${testId}.retry`}>
+            {t('lists.retry')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+  const loadButton = !scrolls && range.older === 0 && hasMore && props.onLoadMore !== undefined && (
     <button
       type="button"
       className={BUTTON}
@@ -336,6 +391,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       <>
         {props.empty ?? null}
         {loadButton}
+        {scrollEnd}
       </>
     );
   }
@@ -367,18 +423,20 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   );
   // "Jump to the newest" sits at the newest end while newer rows are hidden, else at the oldest end
   const newerBar = range.newer > 0 && (
-    <div className="flex flex-wrap gap-x-4">
-      {newerButton}
+    <div ref={newerEnd} className="flex flex-wrap gap-x-4" data-testid={scrolls ? `${testId}.start` : undefined}>
+      {!scrolls && newerButton}
       {newestButton}
     </div>
   );
-  const olderBar = (range.older > 0 || loadButton !== false) && (
-    <div className="flex flex-wrap gap-x-4">
-      {olderButton}
-      {loadButton}
-      {range.newer === 0 && range.older > 0 && newestButton}
-    </div>
-  );
+  const olderBar = scrolls
+    ? scrollEnd
+    : (range.older > 0 || loadButton !== false) && (
+        <div className="flex flex-wrap gap-x-4">
+          {olderButton}
+          {loadButton}
+          {range.newer === 0 && range.older > 0 && newestButton}
+        </div>
+      );
   const setsize = props.total ?? (hasMore ? -1 : n);
   const List = props.as ?? 'ul';
   const shownKeys = keys.slice(range.from, range.to);

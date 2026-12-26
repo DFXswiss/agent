@@ -283,8 +283,6 @@ SESSION_WORK = frozenset(
         "monitor.configure",
         "monitor.mute",
         "monitor.set_check",
-        "pull.note",
-        "pull.note_list",
         "review.verdict",
         "security.report",
         "telegram.find",

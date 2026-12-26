@@ -5,6 +5,7 @@
   "list.count": "{count} entries",
   "list.count.one": "1 entry",
   "list.count.filtered": "{shown} of {total} entries",
+  "list.read": "{count} entries read so far",
   "list.none": "No entry matches this selection.",
   "list.none.loaded": "No entry loaded so far matches this selection.",
   "filter.label": "Filters",

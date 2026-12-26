@@ -18,6 +18,7 @@ import { NOTES_PAGE, PullNotesAllScreen } from '../../src/ui/records/PullNotesAl
 import { AT, eventsRoute, HEAD, NO_EVENTS, NUMBER, putVerified, REPO, SESSION, TASK } from '../core/records/fixtures';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { scrollEnds } from './lists/scroll-ends';
 
 const PULL: PullRef = { repo: REPO, number: NUMBER };
 const PAGE = deepLinkPath(PULL);
@@ -54,6 +55,7 @@ function show(t: TaskWorld) {
 const shown = () => screen.getAllByTestId('notes.note').map((item) => item.getAttribute('data-note'));
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -199,10 +201,12 @@ describe('the list page', () => {
         : { notes: newest, next: newest.at(-1)!.id, total: 21 },
     );
     putText(t, 1, 'The oldest finding');
+    const ends = scrollEnds();
     const { router } = open(t, `${PAGE}/notes/${t.org}`);
     await waitFor(() => expect(shown()).toHaveLength(NOTES_PAGE));
     expect(screen.getByTestId('notes.all.title')).toHaveTextContent(`#${NUMBER}`);
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    ends.near('notes.all.rows.end');
     await waitFor(() => expect(shown()).toHaveLength(NOTES_PAGE + 1));
     expect(t.client.of(ROUTE(t)).map((call) => call.target.split('?')[1])).toEqual([
       `limit=${NOTES_PAGE}`,
@@ -226,22 +230,49 @@ describe('the list page', () => {
     await waitFor(() => expect(screen.getByTestId('notes.all.empty')).toHaveAttribute('data-status', 'ready'));
   });
 
-  it('says that a page could not be read', async () => {
+  it('reads every page by itself for the oldest first, a search or a class', async () => {
     const t = await taskWorld();
     t.client.on(ROUTE(t), (_body, target) => {
-      if (target.includes('before=')) throw new HubError('unavailable', 503);
-      return { notes: [note(t, 2)], next: id(2), total: 2 };
+      const at = Number(/before=.*?0*(\d+)$/.exec(target)?.[1] ?? 5) - 1;
+      return { notes: [note(t, at)], next: at > 1 ? id(at) : null, total: 4 };
     });
+    open(t, `${PAGE}/notes/${t.org}?sort=oldest`);
+    await waitFor(() => expect(shown()).toEqual([id(1), id(2), id(3), id(4)]));
+    expect(t.client.of(ROUTE(t))).toHaveLength(4);
+  });
+
+  it('keeps the notes read so far when a further page fails, and reads it again', async () => {
+    const t = await taskWorld();
+    let broken = true;
+    t.client.on(ROUTE(t), (_body, target) => {
+      if (!target.includes('before=')) return { notes: [note(t, 2)], next: id(2), total: 2 };
+      if (broken) throw new HubError('unavailable', 503);
+      return { notes: [note(t, 1)], next: null, total: 2 };
+    });
+    const ends = scrollEnds();
     open(t, `${PAGE}/notes/${t.org}`);
     await screen.findByTestId('notes.note');
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(await screen.findByTestId('notes.all.failed')).toBeVisible();
-    cleanup();
+    ends.near('notes.all.rows.end');
+    expect(await screen.findByTestId('notes.all.rows.failed')).toBeVisible();
+    expect(shown()).toEqual([id(2)]);
+    broken = false;
+    fireEvent.click(screen.getByTestId('notes.all.rows.retry'));
+    await waitFor(() => expect(shown()).toEqual([id(2), id(1)]));
+    expect(screen.queryByTestId('notes.all.rows.failed')).toBeNull();
+  });
+
+  it('says that the notes could not be read, and reads them again', async () => {
+    const t = await taskWorld();
+    let broken = true;
     t.client.on(ROUTE(t), () => {
-      throw new HubError('unavailable', 503);
+      if (broken) throw new HubError('unavailable', 503);
+      return { notes: [note(t, 1)], next: null, total: 1 };
     });
     open(t, `${PAGE}/notes/${t.org}`);
     expect(await screen.findByTestId('notes.all.failed')).toBeVisible();
+    broken = false;
+    fireEvent.click(screen.getByTestId('notes.all.retry'));
+    await waitFor(() => expect(shown()).toEqual([id(1)]));
   });
 
   it('says that a malformed address is none and reads nothing', async () => {

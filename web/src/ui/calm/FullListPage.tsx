@@ -1,7 +1,7 @@
 // The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
-// in the shared windowed list (a window, "Load more" only on request), or the empty state. Search, order and filters
+// in the shared windowed list (a window, "Load more" only on request; with `scrolls` it goes on while scrolling), or the empty state. Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
 // D-796-4), so a link leads to the same view; a page with `localSearch` keeps its search text in its own state
 // only, never in the address, because the text may be an e-mail address (the subscription pages). The shell
@@ -135,6 +135,12 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
+  /** The list moves on and reads the hub's next page by itself while scrolling, without "Load more" (06-web.md section
+   *  12.4). While a search, a filter or another order than the first one is set it reads every further page by itself,
+   *  one at a time, and says how many entries it has read: the hub knows neither. */
+  readonly scrolls?: boolean;
+  /** With `scrolls`: the last read of a further page failed; the end of the list says so with "Try again". */
+  readonly failed?: boolean;
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
@@ -365,11 +371,18 @@ function Listed<T>(
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
+  // the hub orders by the first order only and searches and filters nothing here: any other view needs every entry
+  const readAll = props.scrolls === true && partial && (props.filtered || sort?.id !== sorts?.[0]?.id);
   return (
     <>
       <div
-        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${partial ? 'justify-end' : 'justify-between'}`}
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${partial && !readAll ? 'justify-end' : 'justify-between'}`}
       >
+        {readAll && (
+          <p className="text-sm text-gray-600" data-testid={`${testId}.read`} data-count={items.length}>
+            {t('calm.list.read', { count: count(items.length) })}
+          </p>
+        )}
         {!partial && (
           <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
             {props.filtered
@@ -404,6 +417,8 @@ function Listed<T>(
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+          {...(props.scrolls !== undefined && { scrolls: props.scrolls, readAll })}
+          {...(props.failed !== undefined && { failed: props.failed })}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list

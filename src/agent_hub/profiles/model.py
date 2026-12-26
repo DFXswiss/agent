@@ -181,10 +181,15 @@ ORCHESTRATOR_WRITES = frozenset(
         "github.update_pull_request",
     }
 )
-"""The coordinating GitHub writes of the hosted orchestrator's mission (ADR-2807 section 2): a comment that names a
-merge blocker, the labels and draft state of a pull request, and issues. None of them changes code or merges."""
+"""The coordinating GitHub writes of the hosted orchestrator's mission (ADR-2807 section 2): a comment on an issue or a
+pull request that takes no notes, the labels and draft state of a pull request, and issues. None of them changes code
+or merges."""
 
-ORCHESTRATOR_OPERATIONS = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES
+ORCHESTRATOR_NOTES = frozenset({"pull.note", "pull.note_list"})
+"""The notes about a pull request (ADR-2925): the hosted orchestrator names a merge blocker in one, because the hub
+refuses it as a plain comment (`note_instead`)."""
+
+ORCHESTRATOR_OPERATIONS = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES | ORCHESTRATOR_NOTES
 """The operation types of the built-in `orchestrator`. Every other type stays refused (ADR-2807 section 3): no commit,
 push, branch or pull request, no merge (it asks the hub with `pr merge`), no re-run or start of a workflow of a session,
 no review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`, `web.request` with a vault item, subagent,
