@@ -387,7 +387,7 @@ tool/community and mail,2026-12-24T14:13:59Z,364.138,4,pass,
 
 tool/devices,2026-12-25T12:18:26Z,185.452,4,pass,
 
-tool/github,2026-12-25T04:33:50Z,159.116,4,pass,
+tool/github,2026-12-26T12:34:00Z,208.587,2,pass,
 
 tool/identity and keys,2026-12-26T11:58:33Z,110.598,2,pass,
 
@@ -403,7 +403,7 @@ tool/tasks,2026-12-25T04:38:13Z,122.001,4,pass,
 
 tool/telegram and vault,2026-12-24T14:06:05Z,399.683,4,pass,
 
-tool/work management,2026-12-25T03:09:26Z,142.057,4,pass,
+tool/work management,2026-12-26T12:36:09Z,169.567,2,pass,
 
 web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
@@ -417,7 +417,7 @@ web core/costs and subscriptions,2026-12-26T11:51:25Z,5.649,2,pass,
 
 web core/crypto and log,2026-12-26T11:51:45Z,24.660,2,pass,
 
-web core/monitoring and release,2026-12-25T15:39:58Z,1.015,2,pass,
+web core/monitoring and release,2026-12-26T12:48:09Z,2.825,2,pass,
 
 web core/net and store,2026-12-25T09:20:03Z,0.766,2,pass,
 
