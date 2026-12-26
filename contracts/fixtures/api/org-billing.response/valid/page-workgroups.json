@@ -1,0 +1,16 @@
+{
+  "currency": "USD",
+  "part": "workgroups",
+  "workgroups": [
+    {
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "tokens_micro_usd": 445200,
+      "runtime_micro_usd": 3000,
+      "total_micro_usd": 448200,
+      "tokens": 1100010,
+      "runtime_ms": 30000
+    }
+  ],
+  "next_before": null,
+  "total": 1
+}

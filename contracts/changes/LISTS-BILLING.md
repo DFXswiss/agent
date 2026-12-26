@@ -33,7 +33,7 @@ A request without one of the new parameters gets exactly the answer of before.
 
 ## Fixtures
 - `org-billing.request`: `valid/preview.json`, `valid/page.json`, `invalid/part-other.json`, `invalid/limit-over.json`.
-- `org-billing.response`: `valid/preview.json`, `valid/page-people.json`, `valid/page-token-prices.json`, `invalid/totals-over-bound.json`, `invalid/totals-without-days.json`, `invalid/totals-without-series.json`, `invalid/page-without-total.json`, `invalid/page-with-balance.json`, `invalid/part-other.json`.
+- `org-billing.response`: `valid/preview.json`, `valid/page-credits.json`, `valid/page-days.json`, `valid/page-workgroups.json`, `valid/page-people.json`, `valid/page-token-prices.json`, `invalid/totals-over-bound.json`, `invalid/totals-without-days.json`, `invalid/totals-without-series.json`, `invalid/page-without-total.json`, `invalid/page-with-balance.json`, `invalid/part-other.json`.
   A page and its list: `invalid/page-without-its-list.json`, `invalid/page-with-another-list.json`, `invalid/page-with-two-lists.json`.
 - `market-prices.request`: `valid/page.json`, `invalid/limit-zero.json`.
 - `market-prices.response`: `valid/page.json`, `invalid/total-over-bound.json`.
