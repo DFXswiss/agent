@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T15:06:21Z,277.836,2,fail,2027-01-10T00:00:00Z
+hub/audit,2026-12-26T16:52:18Z,148.988,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -61,7 +61,7 @@ hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
 hub/capacity,2026-12-26T14:47:49Z,314.660,4,pass,2026-12-28T00:00:00Z
 
-hub/capacity: rebalance and run placement,2026-12-25T02:06:22Z,231.042,4,pass,
+hub/capacity: rebalance and run placement,2026-12-26T16:54:22Z,257.827,4,pass,
 
 hub/capacity: work start,2026-12-26T15:16:29Z,650.828,2,fail,2027-01-24T00:00:00Z
 
