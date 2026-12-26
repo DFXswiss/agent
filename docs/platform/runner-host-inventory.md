@@ -30,6 +30,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
 | Maintenance daemon | `install/daemons.py` `maintenance_plist`, `install/root.py` `maintain` | LaunchDaemon `swiss.dfx.agent-runner.maintenance`, root, every 15 minutes | removed; updates by the release (ADR-2020 section 5) |
 | Updates of an own device | `install/update.py` | root downloads, `installer -pkg`, store clone, way back | removed; owner for own devices (O-2020-4) |
+| Update service | `scripts/release/self_update.py`, installed by `scripts/release/runner_update.py` `update_service` | LaunchDaemon `swiss.dfx.agent-runner.update`, root, once a minute, ends at once without an order | stays: the owner's exception of 2026-12-25 (E-96 point 5, ADR-1821 section 14) |
 | Watcher of the packet filter | `workvm/firewall.py` `watch_script`, `DAEMON_LABEL` | LaunchDaemon `swiss.dfx.agent-runner.pf`, root, every 2 seconds | owner (O-2020-2); target: no process |
 | CI controller | `ci/install.py` `LABEL`, `ci/controller.py` | LaunchDaemon `swiss.dfx.agent-ci` on a pool device | hub (P11a, P11b, ADR-538 P4) |
 | Lima host agents | `vm/lima.py` | one `limactl hostagent` per running VM, as the runner or a slot account | launcher's account, one per VM (L2) |
@@ -101,10 +102,21 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Lima homes | `vm/lima.py`, `workvm/accounts.py` | the runner's `~/.lima` and one per slot below `/var/agent-workvm` | install: one Lima home of the launcher's account |
 | Payload of an own device | `install/layout.py` `Layout.payload` | `/Library/Application Support/DFXAgentRunner` with Python | owner (O-2020-4) |
 | Release layout | `scripts/release/runner_update.py` `RELEASE_BASE` | bare clone, worktrees, `.venv` per release | removed; one signed binary |
-| LaunchDaemon plists | `install/layout.py`, `ci/install.py` `PLIST` | four plists in `/Library/LaunchDaemons` | install: one plist of the launcher |
+| LaunchDaemon plists | `install/layout.py`, `ci/install.py` `PLIST` | five plists in `/Library/LaunchDaemons` | install: one plist of the launcher |
 | launchd limit key of HOT-61 | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | `SoftResourceLimits.NumberOfFiles` of the runner | removed (ML-02, #2031); a removed risk, below |
 | Host prerequisites | runbook runner-installation.md section 1 | Python 3.12, PostgreSQL binaries, Node.js with npm, the repository | removed; Lima stays, pinned |
 | Logs | `service.py`, `install/daemons.py` | `runner.out.log`, `runner.err.log`, `maintenance.log`, unbounded | launcher: one log of fixed size (L9) |
+
+The base state of the VMs (rule [E-96](KONZEPT.md#e-96), amendment of 2026-12-26) is what a device holds before a VM starts and keeps after it ended:
+
+| Boot image | Kept | Size on the device |
+|---|---|---|
+| Golden, for session VMs | one, a stopped instance in the runner's Lima home; an older one only while a VM still names it | at most 15 GiB (`images/golden.yaml` `disk`); the written size is not measured on its own yet |
+| Work image, for every other VM | one, the exported disk `/private/var/agent-workvm/images/<image>.img` | at most 15 GiB (`images/workvm.yaml` `disk`); 6 GiB written, measured on 2026-12-26 |
+
+So the boot images take at most 30 GiB, however many VMs ran.
+An image built before 2026-12-19 may be larger until the device builds the next one.
+macOS, Lima, today's runner and its update service are the rest of the base state; the measured run of [device-state.md](runbooks/device-state.md) states their size.
 
 The launchd limit key is a removed risk, not only a removed file entry.
 launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
@@ -238,6 +250,13 @@ Seen on the device of the stall, not installed by this repository; ADR-2020 O-20
 - The Cloudflare client of E-10 (13-work-vm.md section 6.3).
 - Scripts of the operator.
 - Remote login (SSH) and the operating system itself (A25 point 4).
+
+Rule E-96, amendment of 2026-12-26, point 4 leaves none of these installed for good except the operating system; what each needs before it can go:
+
+- The metrics exporter and the log and metrics agent: 31 alert rules of `deploy/monitoring/alerting/agent-platform.yaml` read the runner's textfile through them, so the hub serves those figures first, from what each device already reports to it.
+- The Cloudflare client: the packet filter lets a work VM out through its tunnel alone (`workvm/firewall.py`), so it waits for O-2020-2.
+- Remote login and its tunnel: the release command reaches a device over SSH (`scripts/release/runner_update.py`), and it also sets up the update service that installs later releases without it, so they wait for the launcher and its updates (ML-08, ML-12) and for O-2020-3.
+- Screen sharing, printing, `cron`, a second PostgreSQL, a console session: nothing of this repository uses them.
 
 ## Placement of work on any device (E-78 point 6)
 

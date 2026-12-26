@@ -2553,6 +2553,8 @@ agent-platform deploy targets --wg=<wg>                          # deploy target
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
+agent-platform deploy pending [--wg=<wg>]                        # open production deploy requests and their signatures
+agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # checks, shows the text, asks; your user confirms
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
@@ -2578,7 +2580,12 @@ before your user relies on the target, and give the device the reader line for i
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
 You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
 user registers, in the card "Production release" of the pull requests page (ADR-1821).
-`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
+`deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
+signs (`no_terminal`).
+Storing the signature is a step of the person: when the hub answers `confirmation_required`, your user confirms it in
+the web client (Settings, "Confirmations", with the passkey); the command waits for that decision and then stores the
+same signature once more.
 The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
 tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
@@ -2650,8 +2657,10 @@ step.
 A subscription may belong to an organization: it is sealed under the organization's credential key, which every
 active admin of the organization and the admin's agents read, so every admin has exactly the owner's access - the
 login, its renewal, the check for humans and the subscription's own mailbox - and no admin more than another.
-`subscriptions org --org` lists them; `login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and
-`remove` take such a subscription by its `--id` like an own one.
+`subscriptions org --org` lists them, and names in `unchecked` those whose signature the hub has not checked yet: it
+makes the checks right after the answer, so list again to see whether one of them waits for a login.
+`login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and `remove` take such a subscription by its
+`--id` like an own one.
 `subscriptions transfer --org <org> --domain <domain>` moves your own further subscriptions whose address ends in
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an

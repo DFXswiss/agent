@@ -221,7 +221,7 @@ async def prepared(env: Env, dsn: str, guest: LoadGuest | None = None) -> tuple[
     sids = [await pk.add_session(n, state="working") for n in range(1, SESSIONS + 1)]
     async with pool.connection() as conn:
         await conn.execute("UPDATE runner.session SET turn_actor = credential_owner, turn_open = true")
-    for sid in sids:  # an incompressible workspace above 2 MiB: two chunks per checkpoint
+    for sid in sids:  # incompressible, `ARCHIVE_BYTES` each: a workspace, which the runner leaves out of its checkpoint
         guest.archives[sid] = archive(work={"blob.bin": os.urandom(ARCHIVE_BYTES)}, session_id=sid)
     pipeline = Pipeline(
         pk.kit.session_env,

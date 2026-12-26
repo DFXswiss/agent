@@ -805,9 +805,10 @@ point 9).
   The build fails (`golden` row stays `building` then removed) if any check fails or Landlock ABI < 4.
 - Exactly one golden is `ready` for new clones (newest); the build makes the one before `retired`.
   The daemon deletes
-  every `retired` golden that no VM (not `deleted`) references, except the previous one (the newest other one), at
-  most every 10 min (task `vm-pool`, `vm.golden_cleanup`): its own instance first, then its row and build record; a
-  shared cache only loses its row.
+  every `retired` golden that no VM (not `deleted`) references, once two passes in
+  a row found it so (task `vm-pool`, at most every 10 min, `vm.golden_cleanup`): its own instance first, then its row and
+  build record; a shared cache only loses its row.
+  The one before is not kept (rule E-96, amendment of 2026-12-26): nothing makes a retired golden `ready` again.
   Nothing is deleted while a release runs (the store's build lock is taken or a row
   is `building`; the lock is only probed).
   `image retire` deletes one at once (HOT-38).
@@ -3004,9 +3005,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   within the control timeout is `guest_left`, and the wipe
   waits (`guest`) until it is purged or its VM deleted; every entry directly below `<home>/tmp/` and
   `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
-  never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
-  blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
-  `runner.context_blob_use`; the blobs under the store's exclusive lock, a restore of a checkpoint sealed before
+  never through a link, in the bulk-file pool, and so are the
+  blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.context_blob_use`; under the store's exclusive lock, a restore of a checkpoint sealed before
   2026-12-12 holding it holds the wipe: `blobs` - since the ADR-072 addendum of 2026-12-12 no checkpoint records, writes
   or locks a blob); in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
