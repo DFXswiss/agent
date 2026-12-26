@@ -1,9 +1,9 @@
 """The events of the watched tasks that wake a user's hosted orchestrator (`hub.orchestrator_watch.event`).
 
-A watched task goes idle, asks, fails or stops when its attention record starts a new occasion, so the one writer of that
-record tells it (`agent_hub.attention.store.refresh_all`, in the same transaction): no job looks for it, and none is
-missed. A row keeps the newest event no pass has named yet: several of one task become one, and one that comes while a
-pass is open or runs stays for the next (`passes`). Only the kind is kept, never a title, a text or a reason.
+A watched task goes idle, asks, fails or stops when its attention record starts a new occasion, so the one writer of
+that record tells it (`agent_hub.attention.store.refresh_all`, in the same transaction): no job looks for it, and none
+is missed. A row keeps the newest event no pass has named yet: several of one task become one, and one that comes while
+a pass is open or runs stays for the next (`passes`). Only the kind is kept, never a title, a text or a reason.
 
 An event is recorded only for a user with a hosted orchestrator, and never for that orchestrator's own task.
 """

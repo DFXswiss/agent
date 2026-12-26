@@ -1,4 +1,4 @@
-"""`mission claim`, `mission lead` and `mission watch` (`agent_platform.missionclaim`) against a hub double: the
+"""`mission claim`, `lead`, `watch` and `passes` (`agent_platform.missionclaim`) against a hub double: the
 requests each command sends, the name a session declares, who a handover names, and the hub's refusal with its holder
 and end."""
 
@@ -31,14 +31,28 @@ READ = {
     "watched_cut": False,
 }
 
+PASSES = {
+    "state": "stopped",
+    "reason": "model_quota_exhausted",
+    "until": UNTIL,
+    "next_at": UNTIL,
+    "holder": {"agent_id": None, "name": "hosted"},
+    "paused_at": None,
+    "interval_seconds": 600,
+    "events": 2,
+    "open": None,
+    "last": {"pass_id": uuid7(), "cause": "event", "at": UNTIL, "session_id": uuid7()},
+}
+
 
 class Double:
-    """The hub's four routes: it keeps every body and the name each request declared."""
+    """The hub's routes: it keeps every body and the name each request declared."""
 
     def __init__(self, hub: HubFake, monkeypatch: pytest.MonkeyPatch) -> None:
         self.hub = hub
         self.answer: tuple[int, Any] = (200, {"ok": True})
         self.read: tuple[int, Any] = (200, READ)
+        self.passes: tuple[int, Any] = (200, PASSES)
         self.queries: list[dict[str, str]] = []
         self.names: list[str | None] = []
         handle = hub.handle
@@ -50,7 +64,8 @@ class Double:
 
         monkeypatch.setattr(hub, "handle", seen)
         hub.add_route("GET", PATH, self._read)
-        for part in ("claim", "leads", "watched"):
+        hub.add_route("GET", f"{PATH}/passes", lambda request, body: self.passes)
+        for part in ("claim", "leads", "watched", "passes"):
             hub.add_route("POST", f"{PATH}/{part}", lambda request, body: self.answer)
 
     def _read(self, request: Request, body: Any) -> tuple[int, Any]:
@@ -123,6 +138,18 @@ def test_the_watch_commands(tool: Tool, double: Double) -> None:
     assert ran(tool, "watch", "list")["watched"] == READ["watched"]
 
 
+def test_the_passes_commands(tool: Tool, double: Double) -> None:
+    shown = ran(tool, "passes", "show")
+    assert {name: shown[name] for name in PASSES} == PASSES  # the state, its reason, the last and the next pass
+    double.answer = (200, PASSES | {"state": "paused"})
+    for action in ("pause", "resume"):
+        assert ran(tool, "passes", action)["state"] == "paused"
+        assert double.sent() == ("/passes", {"action": action})
+    double.answer = (409, {"error": "conflict", "detail": {"reason": "no_orchestrator"}})
+    code, answer = tool.run("mission", "passes", "pause")
+    assert (code != 0, answer["error"], answer["reason"]) == (True, "hub_refused", "no_orchestrator")
+
+
 def test_a_session_declares_its_name_with_every_request(tool: Tool, double: Double) -> None:
     ran(tool, "claim", "show")
     ran(tool, "claim", "show", "--as", "orchestrator")
@@ -179,5 +206,6 @@ def test_the_commands_run_in_the_hosted_session_as_well() -> None:
         ["mission", "claim", "take"],
         ["mission", "lead", "set", "--task", TASK],
         ["mission", "watch", "add", "--task", TASK],
+        ["mission", "passes", "pause"],
     ):
         assert relay.refused_in_session(argv) is False

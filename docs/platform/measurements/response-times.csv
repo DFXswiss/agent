@@ -707,6 +707,10 @@ POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
 
 POST /v1/me/orchestration/leads,3.3,2026-12-26T14:05:49.021Z,
 
+GET /v1/me/orchestration/passes,0,0,
+
+POST /v1/me/orchestration/passes,0,0,
+
 POST /v1/me/orchestration/watched,3.0,2026-12-26T14:06:05.623Z,
 
 GET /v1/me/orchestrator,3.6,2026-12-26T10:59:09.068Z,

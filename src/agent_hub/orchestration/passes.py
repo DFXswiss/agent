@@ -19,7 +19,7 @@ decides each in a transaction of its own (`step`).
 | `held` | another orchestrator holds the claim | `claim_held` | its end |
 | `stopped` | the task is closed, or a person stopped the session | `task_closed`, `stopped_by_person` | |
 | `stopped` | credit or the cost bound is used up | `credit_exhausted`, `budget_exceeded` | |
-| `stopped` | the model quota is used up, or the urgency rule holds | `model_quota_exhausted`, `urgency_hold` | if known |
+| `stopped` | the model quota is used up, or the urgency rule holds | `model_quota_exhausted`, `urgency_hold` | known |
 | `waiting` | the session starts, stops, moves or connects, or a prompt waits | the step | |
 | `running` | the session works | | |
 | `ordered` | a pass waits for the session | `session_ended` while one is placed | |
@@ -382,21 +382,25 @@ def resume(connection: Connection, user: UUID, now: datetime) -> bool:
 # --- who is looked at, and what the user sees -------------------------------------------------------------------------
 
 _CANDIDATES = (
-    f"SELECT DISTINCT h.user_id FROM {ROWS} h LEFT JOIN hub.orchestrator_passes p ON p.user_id = h.user_id"
-    " WHERE h.user_id > %(after)s AND (p.pass_id IS NOT NULL OR (p.paused_at IS NULL"
+    "SELECT h.user_id, p.pass_id IS NOT NULL OR (p.paused_at IS NULL"
     " AND (p.not_before IS NULL OR p.not_before <= %(now)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.orchestrator_claim c WHERE c.user_id = h.user_id AND c.ended_at IS NULL"
     " AND c.expires_at > %(now)s AND c.holder_name <> 'hosted')"
     " AND (p.last_at IS NULL OR p.last_at <= %(quiet)s"
-    f" OR (p.last_at <= %(busy)s AND {events.working('h.user_id')}) OR {events.waking('h.user_id')})))"
-    " ORDER BY h.user_id LIMIT %(limit)s"
+    f" OR (p.last_at <= %(busy)s AND {events.working('h.user_id')}) OR {events.waking('h.user_id')}))"
+    f" FROM (SELECT DISTINCT o.user_id FROM {ROWS} o WHERE o.user_id > %(after)s ORDER BY o.user_id LIMIT %(limit)s) h"
+    " LEFT JOIN hub.orchestrator_passes p ON p.user_id = h.user_id ORDER BY h.user_id"
 )
+PAGE = 50
+"""The users one statement looks at, so it stays far below 100 ms however many there are and however much they watch."""
 
 
-def candidates(connection: Connection, now: datetime, after: UUID, limit: int) -> list[UUID]:
-    """The users after `after` with an open pass or one that may be due, at most `limit`, by their IDs."""
-    params = {"now": now, "quiet": now - QUIET, "busy": now - BUSY, "after": after, "limit": limit}
-    return [cast(UUID, row[0]) for row in connection.execute(_CANDIDATES, params).fetchall()]
+def candidates(connection: Connection, now: datetime, after: UUID) -> tuple[list[UUID], UUID | None]:
+    """Those of the next `PAGE` users after `after` with an open pass or one that may be due, by their IDs, and the last
+    user looked at, None once there is no further page."""
+    params = {"now": now, "quiet": now - QUIET, "busy": now - BUSY, "after": after, "limit": PAGE}
+    rows = connection.execute(_CANDIDATES, params).fetchall()
+    return [cast(UUID, user) for user, due in rows if due], cast(UUID, rows[-1][0]) if len(rows) == PAGE else None
 
 
 def _time(value: datetime | None) -> str | None:
