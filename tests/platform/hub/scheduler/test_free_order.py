@@ -344,7 +344,7 @@ def test_the_switch_off_reads_the_statements_of_before(monkeypatch: pytest.Monke
     class Connection:
         def execute(self, statement: str, params: object) -> Any:
             executed.append(statement)
-            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], vm_size.SOLD, 0, [])
+            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3:0"], vm_size.SOLD, 0, [])
             return SimpleNamespace(fetchall=lambda: [row])
 
     plain = diskroom.reservations(Connection(), ["d-1"], NOW)["d-1"]
@@ -363,7 +363,7 @@ def test_a_device_without_a_class_reserves_no_placed_sessions(monkeypatch: pytes
 
     class Connection:
         def execute(self, statement: str, params: object) -> Any:
-            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], None, 0, [])
+            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3:0"], None, 0, [])
             return SimpleNamespace(fetchall=lambda: [row])
 
     assert diskroom.reservations(Connection(), ["d-1"], NOW, sessions=True)["d-1"].sessions == ()

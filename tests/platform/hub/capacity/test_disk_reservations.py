@@ -128,28 +128,37 @@ def test_placed_sessions_reserve_their_session_vm_until_the_runner_names_it(scen
     assert reserved(scene).pending == ()
 
 
-def test_a_session_placed_beside_a_full_live_vm_of_its_workgroup_reserves_the_vm_it_may_need(scene: Moves) -> None:
-    """The workgroup has a live session VM on the device; the hub cannot tell whether it still has room (the runner
-    measures it and clones a second VM when it is full, migration 0018_vm_per_workgroup). So its sessions placed there
-    whose VM is not named yet keep the disk of the new session VMs the placement counts for them reserved - one for a
-    runner that measures each VM's room - and no other workgroup or work start is promised that disk meanwhile (before:
-    nothing was reserved once the workgroup had a live VM there)."""
-    scene.desk.vm(scene.short, "running")  # the workgroup's live VM, full as far as the hub knows nothing
+def test_a_session_placed_beside_a_live_vm_of_its_workgroup_reserves_no_new_vm(scene: Moves) -> None:
+    """2026-12-26: every such session kept the disk of a whole new session VM reserved until the runner named its VM,
+    so other workgroups and work starts found no room on a device with room. The live VM takes them; the sessions stay
+    counted for the work VMs they let expect. A stopped or a deleted VM is no such VM."""
+    vm = scene.desk.vm(scene.short, "running")
     scene.task()
     scene.task()
     found = reserved(scene)
-    [(wg, mib)] = found.pending  # two sessions of one workgroup: one new VM by the placement's count
-    assert found.container_mib == mib > 0
-    assert found.without(wg).container_mib == 0  # its own placement counts it in its own fit
+    assert (found.pending, found.claims) == ((), ())
+    with scene.desk.hub.pool.connection() as connection:
+        [counted] = diskroom.reservations(connection, [str(scene.short.id)], scene.now(), sessions=True).values()
+    assert [count for _wg, count in counted.sessions] == [2]
+    for state in ("stopped", "deleted"):
+        scene.desk.execute("UPDATE hub.vm SET state = %s WHERE id = %s", state, vm)
+        found = reserved(scene)
+        [(wg, mib)] = found.pending  # two sessions of one workgroup: one new VM by the placement's count
+        assert mib > 0
+        assert found.without(wg).pending == ()  # its own placement counts it in its own fit
 
 
 def test_the_new_vms_follow_the_placement_s_count() -> None:
-    """`pending_vms`: one new VM for a runner that measures each VM's room, else one per `sessions_per_vm` sessions -
-    the number `Candidate.fit` counts as `pending_new`; `_pending` names the disk of the workgroup's session VM."""
+    """`pending_vms`: for a runner that measures each VM's room none beside a live VM, else one; for an older one one
+    per `sessions_per_vm` sessions - the number `Candidate.fit` counts as `pending_new`; `_pending` names the disk of
+    the workgroup's session VM."""
     assert [diskroom.pending_vms(n, 0) for n in (0, 1, 5)] == [0, 1, 1]
+    assert [diskroom.pending_vms(n, 0, live=True) for n in (0, 1, 5)] == [0, 0, 0]
     assert [diskroom.pending_vms(n, 2) for n in (1, 2, 3, 4)] == [1, 1, 2, 2]
-    assert diskroom._pending(["wg:4:3"], "M6", 0) == (("wg", 60 * GIB),)
-    assert diskroom._pending(["wg:4:3"], "M6", 1) == (("wg", 3 * 60 * GIB),)
+    assert diskroom.pending_vms(3, 2, live=True) == 2
+    assert diskroom._pending(["wg:4:3:0"], "M6", 0) == (("wg", 60 * GIB),)
+    assert diskroom._pending(["wg:4:3:1"], "M6", 0) == ()
+    assert diskroom._pending(["wg:4:3:0"], "M6", 1) == (("wg", 3 * 60 * GIB),)
 
 
 def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene: Moves) -> None:
@@ -177,9 +186,10 @@ def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene
 
 
 def test_a_device_without_a_class_reserves_no_session_vm() -> None:
-    assert diskroom._pending(["wg:4:1"], None, 0) == ()
-    assert diskroom._pending(["wg:4:1"], "M6", 0) == (("wg", 60 * GIB),)
+    assert diskroom._pending(["wg:4:1:0"], None, 0) == ()
+    assert diskroom._pending(["wg:4:1:0"], "M6", 0) == (("wg", 60 * GIB),)
     assert diskroom._restarts(["vm-0a1b2c3d:20"]) == (("vm-0a1b2c3d", 20 * GIB),)
-    assert diskroom._claims(["wg:4:1"], None, 0) == ()
-    assert diskroom._claims(["wg:4:3"], "M6", 0) == (("wg", 4, 1),)
-    assert diskroom._claims(["wg:4:3"], "M6", 2) == (("wg", 4, 2),)
+    assert diskroom._claims(["wg:4:1:0"], None, 0) == ()
+    assert diskroom._claims(["wg:4:3:0"], "M6", 0) == (("wg", 4, 1),)
+    assert diskroom._claims(["wg:4:3:1"], "M6", 0) == ()
+    assert diskroom._claims(["wg:4:3:0"], "M6", 2) == (("wg", 4, 2),)

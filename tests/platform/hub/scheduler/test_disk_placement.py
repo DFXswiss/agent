@@ -103,25 +103,41 @@ def test_the_disk_strain_comes_from_the_measured_room(figures: dict[str, int], s
     assert WORK_DISK_MIN_MIB == 15 * GIB
 
 
-def test_a_session_beside_a_live_vm_needs_the_disk_of_the_vm_it_may_cause() -> None:
-    """#1855: the runner measures its VM's room and clones another when it is full, and the hub reserves that possible
-    VM for the placed session (`diskroom.RESERVED_SQL`). So a session beside the workgroup's running, stopped or pending
-    VM is placed only where that VM fits - also when another workgroup's pending VM was promised the room first (the
-    reverse order of review 1 at 0be2b9d: the container's last 15 GiB reserved for workgroup B, then workgroup A's
-    session beside its full running VM)."""
-    from agent_hub.scheduler.core import RUNNING, STOPPED, Vm  # noqa: PLC0415 - only this test
+def test_a_session_beside_a_live_vm_needs_no_new_disk() -> None:
+    """2026-12-26: a device with 240.3 GiB of room beside running session VMs of 16 cores was asked for the 240 GiB of
+    another one by every session, so devices with room refused sessions. A live VM (running or in another state) takes
+    the session; the runner refuses a clone its measured disk does not hold. A stopped or a pending VM alone still
+    needs the disk of the one new VM (#1855) - also when another workgroup's pending VM was promised the room first."""
+    from agent_hub.scheduler.core import OTHER, RUNNING, STOPPED, Vm  # noqa: PLC0415 - only this test
 
     taken_by_b = Reserved(pending=(("b", 15 * GIB),))
-    for vms, pending in (((Vm("vm-a", RUNNING, 3),), 0), ((Vm("vm-a", STOPPED, 0),), 0), ((), 1)):
+    for room, reserved in ((0, Reserved()), (15, taken_by_b)):
+        assert candidate(measured(room), vms=(Vm("vm-a", RUNNING, 40),), reserved=reserved).fit().level == 1
+        assert candidate(measured(room), vms=(Vm("vm-a", OTHER, 0),), reserved=reserved).fit().level == 3
+        assert candidate(measured(room), vms=(Vm("vm-a", RUNNING, 3),), pending=5, reserved=reserved).fit().level == 1
+    beside_stopped = (Vm("vm-a", RUNNING, 3), Vm("vm-b", STOPPED, 0))
+    assert candidate(measured(0), vms=beside_stopped).fit().level == 1
+    for vms, pending in (((Vm("vm-a", STOPPED, 0),), 0), ((), 1)):
         assert candidate(measured(15), vms=vms, pending=pending, reserved=taken_by_b).fit().level == 0
         assert candidate(measured(30), vms=vms, pending=pending, reserved=taken_by_b).fit().level > 0
     # an older runner names the room of its VMs itself: a VM with room takes the session without new disk
     one = {"sessions_per_vm": 2}
     assert candidate(measured(15, **one), vms=(Vm("vm-a", RUNNING, 1),), reserved=taken_by_b).fit().level == 1
+    # ... and beside a full one the session needs the disk of a new VM
+    assert candidate(measured(15, **one), vms=(Vm("vm-a", RUNNING, 2),), reserved=taken_by_b).fit().level == 0
     # a session pinned to its own VM (a resume) never causes a new VM
     assert (
         candidate(measured(15), vms=(Vm("vm-a", RUNNING, 3),), pinned_vm="vm-a", reserved=taken_by_b).fit().level == 1
     )
+
+
+def test_the_work_vm_a_new_session_lets_expect_must_fit_also_beside_a_live_vm() -> None:
+    """ML-22: a device whose disk holds no work VM takes no new session, whatever its session VMs' room."""
+    from agent_hub.scheduler.core import RUNNING, Vm  # noqa: PLC0415 - only this test
+
+    live = (Vm("vm-a", RUNNING, 3),)
+    assert candidate(measured(14), vms=live, work_disk_mib=15 * GIB).fit(expect_work=True).level == 0
+    assert candidate(measured(15), vms=live, work_disk_mib=15 * GIB).fit(expect_work=True).level == 1
 
 
 POOL_ONE = {"pool_ready": 1, "vm_pool_cpus": 1}

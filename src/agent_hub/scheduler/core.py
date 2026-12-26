@@ -45,6 +45,8 @@ that fails one point is no candidate, whatever its score:
    older runner that still reports a fixed `capacity.sessions_per_vm` bounds it to that number minus its sessions.
    Pending sessions use the room of the running VMs first, then of VMs in another state, then of stopped ones; what is
    left needs new VMs (one per `sessions_per_vm` sessions, a single one without that number), each taking a free slot.
+   A live VM of a runner that measures its room takes the session without new disk: the runner clones another VM when
+   it finds that one full, and refuses the session when its measured disk does not hold the clone.
    The device has room when a VM of the workgroup has room left or a new VM is possible: a ready pool VM or a free slot
    (after the pending sessions' new VMs) and, when the device reports `disk_free_mib`, at least `NEW_VM_DISK_MIB` free.
    No fixed number of VMs per workgroup exists: the free resources of the devices decide. Which case applies gives the
@@ -734,11 +736,20 @@ class Candidate:
             pending_new = 1 if per_vm == 0 else -(-remaining // per_vm)
             left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
         slots = capacity.vm_slots_free - pending_new
-        # a runner that measures each VM's room (`sessions_per_vm` 0) may find the workgroup's VM full and clone another
-        # (05-runner.md section 3.3): the hub reserves that VM for every session placed there until the runner names its
-        # VM (`diskroom.RESERVED_SQL`, `pending_vms`), so it places one beside a live, stopped or pending VM only where
-        # that one new VM fits - the disk is promised once, whichever placement comes first (#1855)
-        if capacity.sessions_per_vm == 0 and self.pinned_vm is None and not self.disk_fits(max(pending_new, 1), extra):
+        # on a runner that measures each VM's room (`sessions_per_vm` 0) a live VM of the workgroup takes the session
+        # without new disk. The runner may find it full and clone another (05-runner.md section 3.3): it does so only
+        # where its own measured disk holds the clone and refuses the session otherwise, which the hub then places
+        # elsewhere (`refused`) - as for the RAM of that clone. Asking for that VM's whole disk beforehand refused every
+        # device with less than one whole new VM of room, also beside running VMs with room (2026-12-26: 60 GiB per
+        # session of a 4-core workgroup). Without a live VM the one new VM the session or the pending ones need, also
+        # the one a stopped VM without room may turn into, must fit: the hub reserves it (`diskroom.pending_vms`, #1855)
+        live = any(vm.state != STOPPED for vm in self.vms)
+        if (
+            capacity.sessions_per_vm == 0
+            and self.pinned_vm is None
+            and not live
+            and not self.disk_fits(max(pending_new, 1), extra)
+        ):
             return Fit(0, False, slots, pending_new)
         if left[RUNNING] > 0:
             return Fit(1, False, slots, pending_new)

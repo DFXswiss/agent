@@ -215,9 +215,12 @@ RESERVED_SQL = (
     f" AND coalesce(v.taken_at, v.created_at) > {_SINCE} AND coalesce(v.taken_at, v.created_at) > %(floor)s"
     " AND v.state <> 'deleted'),"
     # per workgroup with sessions placed on the device whose VM is not known yet - also beside a live VM of the
-    # workgroup, which the runner may find full and then clones another (05-runner.md section 3.3, `VmManager.ensure_vm`
-    # step 4; migration 0018_vm_per_workgroup): its cores and how many such sessions (`pending_vms`)
-    " (SELECT coalesce(array_agg(p.wg || ':' || p.cpus || ':' || p.n), '{}') FROM (SELECT s.wg_id::text AS wg,"
+    # workgroup -: its cores, how many such sessions (`pending_vms`) and whether such a live VM is there (1 or 0), which
+    # takes them (`_pending`); the workgroups of the device's live VMs are read once per device
+    " (SELECT coalesce(array_agg(p.wg || ':' || p.cpus || ':' || p.n || ':' || (p.wg = ANY(ARRAY("
+    "SELECT j.wg_id::text FROM hub.vm j WHERE j.device_id = d.id AND j.wg_id IS NOT NULL"
+    " AND j.state NOT IN ('stopped', 'deleted'))))::int), '{}')"
+    " FROM (SELECT s.wg_id::text AS wg,"
     " g.session_vm_cpus AS cpus, count(*) AS n FROM hub.session s JOIN hub.wg g ON g.id = s.wg_id"
     f" WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
     " GROUP BY s.wg_id, g.session_vm_cpus) p),"
@@ -247,10 +250,11 @@ received after it never ends that grant's reservation. A VM is counted here unti
 and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions placed on the device whose
 VM is not known yet (`vm_id` NULL, index `session_device_pending`) reserves the new session VMs those sessions need by
 the placement's own model (`pending_vms`, as `Candidate.fit` counts `pending_new`), each with the disk of the
-workgroup's session VM on the device's class, until the runner names their VM: also beside a live VM of the
-workgroup, since the hub cannot tell whether that one still has room (the runner measures it and clones another VM
-when it has none). A session that then takes a ready pool VM or room on a live VM only overstates it for those
-seconds. A grant whose
+workgroup's session VM on the device's class, until the runner names their VM. None beside a live VM of the workgroup
+on a runner that measures each VM's room: that VM takes them (`Candidate.fit`). When the runner finds it full it
+clones another only where its own measured disk holds it, and otherwise refuses the session, which the hub places
+elsewhere - as for the RAM of such a VM. A session that takes a ready pool VM only overstates it for those seconds. A
+grant whose
 start never cloned counts until that next change - on the safe side -, but never longer than `WINDOW`: the floor
 `%(floor)s` is also what keeps the statement within 100 ms (ADR-1191) - against the correlated bound alone the planner
 guessed a thousand grants per device, and at 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of
@@ -420,12 +424,21 @@ class Reads:
         )
 
 
+def _placed(found: Iterable[str]) -> list[tuple[str, int, int, bool]]:
+    """The `wg:cores:sessions:live` of the statement: per workgroup its cores, its placed sessions without a session VM
+    and whether it has a live VM (neither stopped nor deleted) on the device."""
+    return [
+        (wg, int(cpus), int(sessions), live == "1")
+        for wg, cpus, sessions, live in (item.split(":", 3) for item in found)
+    ]
+
+
 def _sessions(found: Iterable[str], vm_class: object) -> tuple[tuple[str, int], ...]:
-    """`Reserved.sessions` from the same `wg:cores:sessions` as `_pending`: per workgroup its placed sessions without a
-    session VM; none on a device without a class, which takes no placement (as `_pending`)."""
+    """`Reserved.sessions` from the same rows as `_pending`: per workgroup its placed sessions without a session VM,
+    also beside a live VM; none on a device without a class, which takes no placement (as `_pending`)."""
     if vm_class not in vm_size.CLASSES:
         return ()
-    return tuple((wg, int(sessions)) for wg, _cpus, sessions in (item.split(":", 2) for item in found))
+    return tuple((wg, sessions) for wg, _cpus, sessions, _live in _placed(found))
 
 
 def _restarts(found: Iterable[str]) -> tuple[tuple[str, int], ...]:
@@ -433,38 +446,40 @@ def _restarts(found: Iterable[str]) -> tuple[tuple[str, int], ...]:
     return tuple((vm, int(gib) * 1024) for vm, gib in (item.rsplit(":", 1) for item in found))
 
 
-def pending_vms(sessions: int, per_vm: int) -> int:
+def pending_vms(sessions: int, per_vm: int, *, live: bool = False) -> int:
     """The new session VMs `sessions` placed sessions of one workgroup need on a device, as the placement counts them
-    (`agent_hub.scheduler.core.Candidate.fit`, `pending_new`): one for a runner that measures each VM's room
-    (`sessions_per_vm` 0: a new VM takes them all), else one per `per_vm` sessions."""
+    (`agent_hub.scheduler.core.Candidate.fit`, `pending_new`): for a runner that measures each VM's room
+    (`sessions_per_vm` 0) none beside a `live` VM of the workgroup, which takes them, else one that takes them all; for
+    an older runner one per `per_vm` sessions."""
     if sessions <= 0:
         return 0
-    return 1 if per_vm <= 0 else -(-sessions // per_vm)
+    if per_vm <= 0:
+        return 0 if live else 1
+    return -(-sessions // per_vm)
 
 
 def _pending(found: Iterable[str], vm_class: object, per_vm: int) -> tuple[tuple[str, int], ...]:
-    """`Reserved.pending` from `wg:cores:sessions` of the statement on a device of `vm_class`: per workgroup the disk of
-    its new session VMs (`pending_vms`, `vm_size.disk_gib`); none on a device without a class, which takes no
+    """`Reserved.pending` from the rows of the statement (`_placed`) on a device of `vm_class`: per workgroup that needs
+    new session VMs their disk (`pending_vms`, `vm_size.disk_gib`); none on a device without a class, which takes no
     placement."""
     if vm_class not in vm_size.CLASSES:
         return ()
-    found_pending: list[tuple[str, int]] = []
-    for item in found:
-        wg, cpus, sessions = item.split(":", 2)
-        vms = pending_vms(int(sessions), per_vm)
-        found_pending.append((wg, vms * vm_size.disk_gib(int(cpus), str(vm_class)) * 1024))
-    return tuple(found_pending)
+    return tuple(
+        (wg, vms * vm_size.disk_gib(cpus, str(vm_class)) * 1024)
+        for wg, cpus, sessions, live in _placed(found)
+        if (vms := pending_vms(sessions, per_vm, live=live))
+    )
 
 
 def _claims(found: Iterable[str], vm_class: object, per_vm: int) -> tuple[tuple[str, int, int], ...]:
-    """`Reserved.claims` from the same `wg:cores:sessions` as `_pending`: per workgroup its cores and new VMs."""
+    """`Reserved.claims` from the same rows as `_pending`: per workgroup its cores and new VMs."""
     if vm_class not in vm_size.CLASSES:
         return ()
-    found_claims: list[tuple[str, int, int]] = []
-    for item in found:
-        wg, cpus, sessions = item.split(":", 2)
-        found_claims.append((wg, int(cpus), pending_vms(int(sessions), per_vm)))
-    return tuple(found_claims)
+    return tuple(
+        (wg, cpus, vms)
+        for wg, cpus, sessions, live in _placed(found)
+        if (vms := pending_vms(sessions, per_vm, live=live))
+    )
 
 
 class Refusal(Enum):
