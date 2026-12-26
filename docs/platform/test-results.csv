@@ -81,7 +81,7 @@ hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
 hub/contexts: merge obligations,2026-12-26T12:40:27Z,379.324,4,fail,2027-01-10T00:00:00Z
 
-hub/contexts: pull request links and people,2026-12-25T19:52:28Z,283.382,2,pass,
+hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T14:15:01Z,484.485,4,pass,
 
@@ -147,7 +147,7 @@ hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
 hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,2027-01-24T00:00:00Z
 
-hub/models: subscriptions,2026-12-26T14:33:08Z,540.147,2,fail,2027-01-24T00:00:00Z
+hub/models: subscriptions,2026-12-26T19:16:43Z,472.545,4,fail,2027-01-24T00:00:00Z
 
 hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 
@@ -421,7 +421,7 @@ web core/monitoring and release,2026-12-26T17:29:29Z,2.082,4,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 
-web core/pulls and records,2026-12-26T11:20:51Z,4.775,4,pass,
+web core/pulls and records,2026-12-26T14:33:16Z,7.216,2,pass,
 
 web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
 
@@ -439,7 +439,7 @@ web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24
 
 web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,
 
-web e2e devices/github and pulls,2026-12-26T16:19:43Z,54.914,4,pass,
+web e2e devices/github and pulls,2026-12-26T19:18:36Z,67.605,4,pass,
 
 web e2e devices/models and subscriptions,2026-12-24T16:09:31Z,339.423,4,fail,2027-01-24T00:00:00Z
 
@@ -469,7 +469,7 @@ web e2e volume/task page,2026-12-26T13:18:57Z,367.506,4,pass,
 
 web e2e volume/tasks,2026-12-26T15:26:08Z,88.974,4,pass,
 
-web e2e volume/topics and timeline,2026-12-24T23:41:09Z,534.281,4,pass,
+web e2e volume/topics and timeline,2026-12-26T12:12:22Z,565.517,4,pass,
 
 web e2e/account and passkeys,2026-12-26T16:10:34Z,51.399,4,pass,
 
