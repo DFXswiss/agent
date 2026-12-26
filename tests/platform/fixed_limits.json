@@ -2696,7 +2696,10 @@
   },
   "src/agent_hub/automerge/rules/migrations.py": {
    "MAX_DECLARATION_BYTES": "size",
-   "MAX_SERIES": "answer"
+   "MAX_LISTED": "external",
+   "MAX_NEW": "rate",
+   "MAX_SERIES": "answer",
+   "REQUIRED_MAX": "size"
   },
   "src/agent_hub/automerge/rules/paths.py": {
    "MAX_CLASS_PATTERNS": "size"
