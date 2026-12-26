@@ -36,6 +36,7 @@ from uuid import UUID
 from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -68,6 +69,15 @@ class VoidRequest(Strict):
     """Body of `POST /v1/tasks/{task}/worklogs/{worklog}/void`."""
 
     remaining_seconds: Estimate | None = None
+
+
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
 
 
 def _list(context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int) -> dict[str, Any]:
@@ -120,7 +130,7 @@ def _void(
 async def get_worklogs(
     context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
-    count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
+    count = _count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_list, context, user, path_id(task), before, count)
 

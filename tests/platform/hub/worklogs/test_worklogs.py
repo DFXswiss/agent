@@ -290,7 +290,7 @@ _FAR = [
 @pytest.mark.parametrize(
     "params",
     [
-        *({"limit": value} for value in ("", "0", "201", "x")),
+        *({"limit": value} for value in ("", "0", "201", "x", "9" * 5000)),
         *({"before": value} for value in ("", "nope", "x" * 300, *_FAR)),
     ],
 )
