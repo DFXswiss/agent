@@ -262,7 +262,8 @@ LATE_CAUSES = tuple(sorted({*LATE_WAITS, LIGHT_MISSING}))
 """Why a start is late (`State.late`)."""
 LATE_AFTER = DELIVERY_BOUND
 """How long a finished head may go without its review job, or without a run of its light checks after its clean
-Review 1, before it is an error: the delivery bound of the hub's supervision (ADR-1490), after which nothing else holds the machine silently either (`MERGE_WAIT`), as long as `LIGHT_WAIT`, and longer than each bounded wait alone
+Review 1, before it is an error: the delivery bound of the hub's supervision (ADR-1490), after which nothing else holds
+the machine silently either (`MERGE_WAIT`), as long as `LIGHT_WAIT`, and longer than each bounded wait alone
 (`CARRY_WAIT`), so only waits that add up or never end are late."""
 WAITS = (
     CHECKS_PENDING,

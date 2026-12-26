@@ -509,7 +509,7 @@ Who may read the task reads the page; nobody else.
   the commit the controller runs ("Check the running commit", step 6).
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
-- A draft without the label `ci` shows nothing in the log and gets no status (§11).
+- A draft without the label `ci` shows nothing in the log and gets no status (§11), except where the review records decide and its head has a clean Review 1 record.
   For a pull request a platform
   session opened (on any pool device) that is no draft or carries the label `ci`, `/var/agent-ci/log/agent-ci.log`
   shows, in this order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` (`k` its light
@@ -696,6 +696,8 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   comment.
   Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
+  The exception (2026-12-26): where the review records decide, a clean Review 1 record of the current head starts its light checks on the next poll, on a draft without the label as well, and nobody sets `ci` there.
+  A release rule's pull request keeps the label as its condition.
 - A pull request that is no draft, or a draft with the label `ci` (any case), queues the light checks of the current
   head on the next poll; they start once the head's Review 1 comment exists (a release rule's pull request: at once).
   They run once per head: leaving draft never restarts a light check the head already ran.

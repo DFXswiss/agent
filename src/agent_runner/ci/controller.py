@@ -57,8 +57,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    Review 1 record of exactly that head (`_recorded`; not for a release rule's pull request): there the record starts
    the light checks and the label is no condition, so such a head counts below like one under the label.
    Once accepted, a head gets runs only for what it may start (`_grow`): its **light** checks
-   (`definition.Check.kind`) while its pull request is not a draft or carries the label `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held" below,
-   ADR-902); a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
+   (`definition.Check.kind`) while its pull request is not a draft or carries the label `ci`, also a release
+   rule's head - queued, they start only once the head's Review 1 comment exists ("held" below, ADR-902);
+   a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
    comment and no other release rule starts one. The one exception (ADR-1929, the owner's decision of 2026-12-21):
    the head of a release pull request of the rule `staging` -> `main` (`RELEASE_HEAVY`, `Head.release_heavy`) queues
    every heavy check of the base's definition once, as a person's command without names would, but like the light

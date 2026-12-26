@@ -29,6 +29,7 @@ of the pull request that added this file.
 - kind: admit, policy-check
 - decides: that a head's light checks may start only while its pull request is no draft or carries the label `ci` (compared without case); that a running light check no command ordered is cancelled `stopped` in the runner and queued again, paused, when its pull request becomes such a draft again, and starts under a new key (`Run.attempt`) once the label or ready for review comes back;
   that every check, light ones included, waits for the head's Review 1 comment (`Head.held`, ADR-902, extending MQ-07); and that `agent/ci` stays `pending` while a light check of the definition has no run, so its `success` stands for every light check (post-merge Review 2 of #889).
+  The hub's answer about the review records narrows this item: a clean Review 1 record of exactly the head that the hub names starts the light checks of a draft without the label too (`Controller._recorded`, #3061); it moves with WP-20 like the rest of the item.
 - inputs: GitHub's `draft` and label names of the pull request at each poll, the base's definition, the runs of the head.
 - hub knows today: nothing of it; it sees the audit rows `accepted` and `ended` (`cancelled`, `stopped`) and the `ci.check` reports.
 - two devices differ: a device with a controller of another version, or one that polled before a label change, starts, stops or holds the light checks of the same head differently and posts another `agent/ci`; the merge gate (GA-48) and the guard's ready rule read those statuses.
