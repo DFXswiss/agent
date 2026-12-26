@@ -7,7 +7,7 @@
 | `GET /v1/operations/{id}` | `task:read` | `read` |
 
 The registration runs in one transaction in a worker thread (run once more when PostgreSQL aborts it as a deadlock
-victim, like the outbox push; for a `person.request` or `task.capture`, which may capture a task, a deadlock of that
+victim, like the outbox push, or when another call stored its params event since the checks; for a `person.request` or `task.capture`, which may capture a task, a deadlock of that
 second run or a serialization failure is `409 conflict` with `detail.reason` `hierarchy`,
 `agent_hub.workitems.store.concurrent`); its frames, hints and signals go out after the commit through
 `agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for unknown, malformed and
@@ -66,6 +66,12 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
         try:
             return attempt()
         except psycopg.errors.DeadlockDetected:
+            with guard():
+                return attempt()
+        except psycopg.errors.UniqueViolation as error:
+            if error.diag.table_name != "event":
+                raise
+            # another call stored the same params event since the checks: the second run finds it (E9)
             with guard():
                 return attempt()
         except psycopg.errors.SerializationFailure:
