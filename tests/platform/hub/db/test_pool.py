@@ -181,7 +181,12 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
         owner.execute("LOCK TABLE hub.principal IN ACCESS EXCLUSIVE MODE")
         begun = time.perf_counter()
         pool = pool_module._open(
-            parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1, timeout=5.0, name="t", warm=True
+            parse_connection_string(migrated_db.writer_url),
+            min_size=1,
+            max_size=1,
+            timeout=5.0,
+            name="t",
+            setup=pool_module.configure_warm,
         )
         try:
             opened = time.perf_counter() - begun
@@ -242,6 +247,41 @@ def test_both_served_lanes_open_all_their_connections_warm(
         assert row == (migrated_db.writer_role, "0")
     finally:
         pool.close()
+
+
+def test_only_the_device_lane_keeps_more_prepared_statements(migrated_db: HubDatabase) -> None:
+    """V1: every connection of the device lane keeps `PREPARED_MAX` prepared statements, also one the pool opened later
+    in place of a broken one; the general lane keeps psycopg's own number."""
+    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
+    try:
+        general = pool.general
+        assert general is not None
+        with pool.lane(10) as connections:
+            assert [connection.prepared_max for connection in connections] == [500] * pool_module.DEVICE_POOL_MAX
+            connections[0].close()  # broken while it was lent: the pool opens another one
+        pool.wait(timeout=30)
+        with pool.lane(10) as connections:
+            assert [connection.prepared_max for connection in connections] == [500] * pool_module.DEVICE_POOL_MAX
+        with general.lane(10) as connections:
+            assert [connection.prepared_max for connection in connections] == [100] * GENERAL_POOL_MAX
+    finally:
+        pool.close()
+
+
+def test_statements_are_prepared_at_their_first_use_inside_the_block_alone(migrated_db: HubDatabase) -> None:
+    """`prepared_at_first_use`: psycopg prepares each statement at its first use inside the block and at its sixth
+    outside of it, also after a block that raised."""
+    names = "SELECT statement FROM pg_prepared_statements ORDER BY statement"
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
+        usual = connection.prepare_threshold
+        assert usual == 5
+        with pool_module.prepared_at_first_use(connection):
+            connection.execute("SELECT 1")
+        connection.execute("SELECT 2")
+        assert connection.execute(names, prepare=False).fetchall() == [("SELECT 1",)]
+        with pytest.raises(psycopg.errors.DivisionByZero), pool_module.prepared_at_first_use(connection):
+            connection.execute("SELECT 1 / 0")
+        assert connection.prepare_threshold == usual
 
 
 def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(

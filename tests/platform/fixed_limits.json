@@ -749,7 +749,6 @@
   },
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT_SECONDS": "time",
-   "PREPARED_MAX": "rate",
    "limit_reached": "time"
   },
   "src/agent_hub/device/routes.py": {
@@ -833,7 +832,8 @@
   },
   "src/agent_hub/db/pool.py": {
    "DEVICE_POOL_MAX": "rate",
-   "GENERAL_POOL_MAX": "rate"
+   "GENERAL_POOL_MAX": "rate",
+   "PREPARED_MAX": "rate"
   },
   "src/agent_hub/db/arrays.py": {
    "ENTITY_TEXT_MAX": "size"

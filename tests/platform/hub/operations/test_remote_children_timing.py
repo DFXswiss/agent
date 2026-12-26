@@ -23,7 +23,8 @@ so they run without parallel workers and JIT; every statement of the hub runs as
 served hub (`hub_pool`): every single request within 100 ms, the cold first ones included. Nothing here hides a call.
 Before its first request each test prepares the connections of the device calls with the function the served hub calls
 at its start, before it listens (`_started`): here after the seed, since the served hub starts on a database that has
-its rows. So the first request is the first one after a start of the served hub.
+its rows. So the first request is the first one after a start of the served hub. One test lets the pool replace those
+connections while `CLIENTS` devices ask, as the served hub does once an hour.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
@@ -59,6 +60,11 @@ from tests.platform.hub.quiet import quiet
 CLIENTS = 8
 """Devices' clients that ask for the device state at the same time (`test_the_device_state_answers_within_100_ms_for_
 concurrent_clients`), each with its own connection, signature and nonces."""
+LIFETIME = 10.0
+"""The seconds a connection of the device lane lives where the pool replaces them while the devices ask; the served hub
+keeps psycopg_pool's hour."""
+SPAN = 25.0
+"""How long the devices ask there: every connection is replaced at least twice."""
 
 
 @pytest.fixture
@@ -394,6 +400,49 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
     assert max(seen) < BOUND, sorted(seen)[-10:]
 
 
+def _eight_devices(ops: Ops) -> list[Any]:
+    """A client of each of `CLIENTS` distinct devices: the measured one with its history and enrolled ones."""
+    devices = [ops.device, *(_third(ops) for _ in range(CLIENTS - 1))]
+    assert len({device.id for device in devices}) == CLIENTS
+    return [ops.fleet.client(device) for device in devices]
+
+
+def _backends(pool: HubPool) -> set[int]:
+    """The process IDs of the backends of the device lane's connections."""
+    with pool.lane(10) as connections:
+        return {connection.info.backend_pid for connection in connections}
+
+
+def _at_once(
+    ops: Ops, pool: HubPool, clients: list[Any], monkeypatch: pytest.MonkeyPatch, goes_on: Callable[[int], bool]
+) -> tuple[list[float], list[str]]:
+    """Every client asks for its device's state at the same time, from the start of the hub on, as long as `goes_on`
+    says so for the number of requests it sent: the seconds of every request at the hub, and the answers but 200."""
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    failures: list[str] = []
+    start = threading.Barrier(len(clients))
+
+    def run(client: Any) -> None:
+        start.wait()
+        sent = 0
+        while goes_on(sent):
+            response = client.get("/v1/device/state")
+            sent += 1
+            if response.status_code != 200:
+                failures.append(response.text)
+                return
+
+    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    _started(ops, pool)
+    gc.collect()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return list(timer.seen), failures
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
@@ -404,30 +453,8 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
     request on: no two requests share a read (`agent_hub.device.routes._coalesced_state` joins only one device's
     requests), and every single request at the hub stays within 100 ms, the cold first ones included."""
     ops, _child = seeded
-    devices = [ops.device, *(_third(ops) for _ in range(CLIENTS - 1))]
-    assert len({device.id for device in devices}) == CLIENTS
-    timer = Timer(ops.hub.app.middleware_stack)
-    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
-    clients = [ops.fleet.client(device) for device in devices]
-    failures: list[str] = []
-    start = threading.Barrier(CLIENTS)
-
-    def run(client: Any) -> None:
-        start.wait()
-        for _ in range(TRIES):
-            response = client.get("/v1/device/state")
-            if response.status_code != 200:
-                failures.append(response.text)
-                return
-
-    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
-    _started(ops, hub_pool)
-    gc.collect()
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    seen = list(timer.seen)
+    clients = _eight_devices(ops)
+    seen, failures = _at_once(ops, hub_pool, clients, monkeypatch, lambda sent: sent < TRIES)
     print(
         f"\nE-87 GET /v1/device/state, {CLIENTS} devices at once: worst {max(seen) * 1000:.1f} ms,"
         f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
@@ -435,4 +462,40 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
     )
     assert failures == [], failures
     assert len(seen) == CLIENTS * TRIES, len(seen)
+    assert max(seen) < BOUND, sorted(seen)[-10:]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_device_state_answers_within_100_ms_while_the_pool_replaces_its_connections(
+    seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same devices at the same time for `SPAN` seconds, while every connection of the device lane reaches its
+    lifetime and the pool opens another one in its place: once an hour in the served hub, every `LIFETIME` seconds here,
+    more than once within the span. A connection opened then has no statement prepared. Every single request at the hub
+    stays within 100 ms, the first ones on the new connections included."""
+    ops, _child = seeded
+    clients = _eight_devices(ops)
+    hub_pool.max_lifetime = LIFETIME  # of the connections opened from here on
+    hub_pool.drain()  # and the pool opens all of them now, after the seed, as at the start of the served hub
+    hub_pool.wait(timeout=30)
+    before = _backends(hub_pool)
+    ends: list[float] = []
+
+    def goes_on(_sent: int) -> bool:
+        if not ends:
+            ends.append(time.monotonic() + SPAN)
+        return time.monotonic() < ends[0]
+
+    seen, failures = _at_once(ops, hub_pool, clients, monkeypatch, goes_on)
+    after = _backends(hub_pool)
+    over = sorted((value for value in seen if value >= BOUND), reverse=True)
+    print(
+        f"\nE-87 GET /v1/device/state, {CLIENTS} devices at once, connections of {LIFETIME:.0f} s: worst"
+        f" {max(seen) * 1000:.1f} ms, {len(over)} of {len(seen)} over 100 ms;"
+        f" the 20 slowest of them ms {[round(value * 1000, 1) for value in over[:20]]}"
+    )
+    assert failures == [], failures
+    assert len(before) == len(after) == hub_pool.max_size
+    assert before.isdisjoint(after), "every connection was replaced while the devices asked"
     assert max(seen) < BOUND, sorted(seen)[-10:]

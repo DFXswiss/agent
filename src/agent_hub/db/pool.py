@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import select
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, LiteralString
 
@@ -187,6 +187,35 @@ def configure_warm(connection: psycopg.Connection[Any]) -> None:
         _session(connection, warm_part(offset))
 
 
+PREPARED_MAX = 500
+"""The prepared statements a connection of the served hub's device lane keeps (`configure_device`). psycopg keeps 100 per
+connection and drops the one unused for longest; the device state alone runs about sixty and the other device calls
+share the connection, so with 100 they could drop the state's between two of its requests, and the next one would plan
+them again."""
+
+
+def configure_device(connection: psycopg.Connection[Any]) -> None:
+    """`configure_warm` for the connections of the device lane (`open_served_pool`), which keep `PREPARED_MAX` prepared
+    statements: those opened before the hub serves and every one the pool opens later in place of another."""
+    configure_warm(connection)
+    connection.prepared_max = PREPARED_MAX
+
+
+@contextmanager
+def prepared_at_first_use(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """A block in which psycopg prepares every statement of `connection` at its first use instead of its sixth
+    (`prepare_threshold`); afterwards the connection prepares as before, also when the block raises. It is for reads of
+    many statements that repeat on every connection: a connection without them - the pool opened it in place of another,
+    or a transaction or savepoint on it rolled back, after which psycopg drops all of them - then has them after one
+    read. A statement that is prepared already costs nothing more."""
+    threshold = connection.prepare_threshold
+    connection.prepare_threshold = 0
+    try:
+        yield
+    finally:
+        connection.prepare_threshold = threshold
+
+
 def reset(connection: psycopg.Connection[Any]) -> None:
     """Undo what a borrower changed in the session (settings, role) before the connection is lent again."""
     _session(connection, "RESET ALL; " + SESSION)
@@ -253,14 +282,15 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> HubPool
     the jobs and the threads of the process - holds its `GENERAL_POOL_MAX`, so no browser call waits for them either
     (V7): before, each lane started with one connection and its first requests opened the others. The number of
     connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`. The statements of the device state
-    are prepared on the device lane afterwards, once and only at the start (`agent_hub.device.rehearsal.prepare`)."""
+    are prepared on the device lane afterwards, before the hub serves (`agent_hub.device.rehearsal.prepare`); on a
+    connection without them the next read of the state prepares them (`agent_hub.device.routes`)."""
     pool = _open(
         dsn,
         min_size=DEVICE_POOL_MAX,
         max_size=DEVICE_POOL_MAX,
         timeout=timeout,
         name="agent-hub",
-        warm=True,
+        setup=configure_device,
     )
     try:
         pool.general = _open(
@@ -269,7 +299,7 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> HubPool
             max_size=GENERAL_POOL_MAX,
             timeout=timeout,
             name="agent-hub-general",
-            warm=True,
+            setup=configure_warm,
         )
     except BaseException:
         pool.close()
@@ -278,7 +308,13 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> HubPool
 
 
 def _open(
-    dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float, name: str, warm: bool = False
+    dsn: ConnectionString,
+    *,
+    min_size: int,
+    max_size: int,
+    timeout: float,
+    name: str,
+    setup: Callable[[psycopg.Connection[Any]], None] = configure,
 ) -> HubPool:
     pool = HubPool(
         "",
@@ -288,7 +324,7 @@ def _open(
         max_size=max_size,
         timeout=timeout,
         name=name,
-        configure=configure_warm if warm else configure,
+        configure=setup,
         reset=reset,
         check=check,
         open=False,
