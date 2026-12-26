@@ -85,9 +85,11 @@ with the default of 4 MB the planner sorted the hour rows by task first (15 of 6
 def _snapshot(connection: read.Connection) -> None:
     """One snapshot for every statement of the transaction, the sums in memory (`WORK_MEM`) and no JIT compilation: the
     planner's estimate of the joined base relations grows far faster than their rows, and compiling then took more than
-    a second, against the bound of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
+    a second, against the bound of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms").
+    And no parallel workers: starting two of them and joining their parts took longer than these sums."""
     connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
     connection.execute("SET LOCAL jit = off")
+    connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
     connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
 
 

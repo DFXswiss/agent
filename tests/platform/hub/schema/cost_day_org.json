@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["state", "text"],
+    ["cursor_day", "date"],
+    ["ready_at", "timestamp with time zone"],
+    ["checked_at", "timestamp with time zone"],
+    ["drifts", "integer"],
+    ["drift_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id"],
+  "closed": [
+    ["state", ["building", "ready"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the state of an organization's kept sums: building until the job costs.days summed its hour rows, then ready (ADR-1010 section 4a, migration 20261226115850_cost_day)"
+    ],
+    "primary_key": [
+      "ADR-1010 section 4a"
+    ]
+  }
+}

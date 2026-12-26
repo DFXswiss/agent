@@ -25,8 +25,10 @@ A request without one of the new parameters gets exactly the answer of before.
 - `part=subscriptions` is an admin's; another member gets `403 forbidden`, as from the settings.
 - `people=all` or `tasks=all` together with `limit` or `part` is `400 request_invalid`.
 - An amount may still grow while the list is read: a row that rises above the cursor is missing until the list is read again.
-- Both overviews read their figures in one statement each, which sums the hour rows once for all of them, and run without JIT compilation: an overview of 30 days otherwise took longer than 100 ms at twice the volume of the test data set.
-  The figures and their order are the same.
+- Both overviews read their figures in one statement each and run without JIT compilation.
+- The hub keeps the sums of the computed costs per UTC day (ADR-1010 section 4a, hub migration `20261226115850_cost_day`), and the three routes read whole days from them.
+  With 25 sessions around the clock a span of 92 days otherwise took about 210 ms.
+  Every answer is byte for byte the one summed from the hour rows; until the hub has summed the stored hours of an organization it reads the hour rows as before.
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters.

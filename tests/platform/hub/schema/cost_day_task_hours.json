@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["task_id", "uuid"],
+    ["amount", "bigint[]"]
+  ],
+  "primary_key": ["org_id", "day", "task_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "beside hub.cost_day_task the 24 running sums of the amount of each of the six types (ADR-1010 section 4a, migration 20261226115850_cost_day)"
+    ],
+    "primary_key": [
+      "ADR-1010 section 4a"
+    ]
+  }
+}

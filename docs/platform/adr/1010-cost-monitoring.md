@@ -249,13 +249,64 @@ are then complete for every period; the course before `recorded_since` - the tim
 `hub.schema_version.applied_at` of version 20261212093011 - is an even spread, and the page and the tool say so where a
 period reaches back before it.
 
+### 4a. The kept sums per UTC day
+
+A session with a VM writes five hour rows per hour, so 25 sessions around the clock are 276,000 rows in the longest span of 92 days.
+Summing them took about 210 ms for one request, and single requests passed 100 ms at 90,000 rows already ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+Since the hub migration `20261226115850_cost_day` the hub keeps the sums of whole UTC days, and a request reads the hour rows only for the hours before the first and after the last whole day of its span (`agent_hub.costs.kept`).
+`hub.cost_hour` stays the record: no row of it changes, and every kept sum can be computed from it again.
+
+**The write.**
+Three statement triggers on `hub.cost_hour` insert the difference a statement makes into `hub.cost_day_delta`, one row per hour row it changes, in the writer's transaction.
+They cover every writer: the `usage` and `runtime` items, the egress fold, a correction, a deletion and the previous hub code.
+A writer only inserts, so two sessions of one organization never wait for each other and no lock order changes, the pattern of `hub.session_open_delta`.
+The difference holds the amount the read computes: `prices.AMOUNT_SQL` over the row, rounded once per row.
+A market price never changes (`hub.market_price` is append-only, a new price has a new ID), so the amount of an hour row changes only with the row itself, also when a later price replaces the price ID 0.
+
+**The sums.**
+The job `costs.days` moves the differences into the sums every 10 s, at most 500 per transaction, under an advisory lock; it is their only writer.
+One statement deletes the differences and adds them, so a request's snapshot sees a difference or the sums that took it in, never both and never neither.
+
+- `hub.cost_day`: per organization, day and type, as 24 running sums over the hours of the day.
+  A calendar day of any time zone is cut out of two UTC days by subtracting two of them; a zone with a half-hour offset needs no finer cut, because a day holds the hours whose start lies in it (section 5).
+- `hub.cost_day_task`: per organization, day and task, a column per type; the responsible person is found at the read, as before.
+- `hub.cost_day_task_hours`: the running sums of a task's amounts, read only for a person's course in a zone whose midnight lies inside a UTC day.
+- `hub.cost_day_session`, `hub.cost_day_model`, `hub.cost_day_task_model`: the tokens and their value per session (for the token bases), per model, and per task and model (for a person's models).
+
+**The answers are the same to the byte.**
+All kept figures are whole numbers (micro-USD, tokens, milliseconds, MiB-ms), and a sum of sums of the same whole numbers is their sum; nothing is rounded before the one rounding per hour row the read always did.
+`tests/platform/hub/costs/test_kept.py` compares every request of the three routes with the answer read from the hour rows, over random rows, corrections, a price that arrives later and deletions, before, between and after the folds.
+
+**The backfill.**
+The migration sums nothing.
+It enters every organization that has hour rows as `building` in `hub.cost_day_org`, and the job then sums one organization and day per transaction, 11 ms each and 37 ms at most, with a pause of 50 ms after each.
+An organization with 92 days is through after about 6 s.
+Until its last day is summed, its requests read the hour rows as before this change: the answers are right and take as long as before.
+
+**A deviation and its repair.**
+Once a day the job compares every day's sums of an organization with its hour rows, one day per transaction.
+A difference is written to the hub's log (`costs.day_drift` with the day and the number of rows), counted in `hub.cost_day_org.drifts` with its time in `drift_at`, and repaired by summing that day again.
+To build an organization's sums anew by hand, set its row to `building` with `cursor_day` null ([runbook](../runbooks/export-restore.md) section 4); its requests read the hour rows until the job is through.
+A restore writes no difference, because it may write the hour rows before the market prices: it marks the organization `building` as the migration does, and no export carries the kept tables.
+
+**The time.**
+In a work VM with 1 core and PostgreSQL 16, 276,000 hour rows, 18,400 tasks of three hours, another model every hour, 10,000 charges, the median request before and after:
+
+- the overview with every person and task 217 and 51 ms; a page of its people 150 and 31 ms;
+- a person's costs 137 and 53 ms; those of one person responsible for every task 359 and 54 ms;
+- the AI value overview with every person and task 102 and 34 ms.
+
+With sessions of eight hours (6,900 tasks) the overview with every person and task takes 33 ms instead of 172.
+Of 5,380 measured requests three took longer than 100 ms (100.8, 102.9 and 105.8 ms), of kinds whose medians are 20 to 52 ms; the cause of these three is not known, and the volume test decides.
+A `usage` item writes 0.10 instead of 0.055 ms (median, one hour row), a `runtime` item with its four rows 0.18 instead of 0.12 ms.
+
 ### 5. The answers
 
 `GET /v1/orgs/{org}/costs` (the overview) and `GET /v1/orgs/{org}/costs/people/{user}` (one person's tasks), right
 `org:member`, read-logged (`read.org.costs`, `read.org.costs.person`), only while the feature `cost_monitoring` is on;
 contract in [03-api.md §4.11b](../spec/03-api.md#411b-cost-monitoring).
 Every figure, share and order is the hub's,
-summed in SQL over `cost_hour`, `charge`, `market_price`, `task`, `event` and `agent` of one snapshot (`REPEATABLE
+summed in SQL over `cost_hour` and its kept sums (section 4a), `charge`, `market_price`, `task`, `event` and `agent` of one snapshot (`REPEATABLE
 READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the database holds", E-58).
 
 - **The span** is half open, `[from, to)`, with `from` widened down to its UTC hour: the hour rows whose hour starts in
@@ -336,7 +387,9 @@ behind the switch: it only adds rows, and a period switched on later must alread
 
 - One hour row per session, type, model and price for every hour a session consumed: about 10 rows per active session
   hour.
-  The reads filter by (`org_id`, `hour`) and stay bounded by the period (at most 92 days).
+  The reads filter by (`org_id`, `hour`) and stay bounded by the period (at most 92 days); whole UTC days come from the kept sums (section 4a).
+- The money figures of the overview, of a person and of the AI value are read from sums the hub keeps beside the record.
+  A daily comparison with the record finds, counts and repairs a deviation (section 4a).
 - The course before the migration is an even spread and says so; from the migration on it is exact to the hour (egress
   to the final 5-minute bucket).
 - A change of a task's assignee moves its whole cost to the new person at the next read - also costs of earlier days.
@@ -375,6 +428,13 @@ Three decisions of the owner; the hub, the page and the tool are built as descri
   overview would read two tables of different grains (five minutes by person, hour by session with task and
   workgroup) instead of one indexed query over `(org_id, hour)`.
   Kept: `cost_hour` books its own token rows.
+- **Update the kept sums in the writer's transaction instead of folding differences (section 4a).**
+  Every session of an organization would then update the same row of its day, so the pushes of all devices would wait for each other, and two of them that touch their rows in different orders would end in a deadlock.
+  Rejected for the pattern `hub.session_open_delta` already has.
+- **Keep sums per hour instead of per day (section 4a).**
+  One row per organization, hour, task and type is as many rows as the hour table has for tasks with one session.
+- **Keep the sums per person (section 4a).**
+  The person follows the current assignee also for earlier days, so a change of one task would rewrite its whole history.
 - **Use `metric_rollup` for vCPU and memory.**
   The rollups hold the measured use, not the reservation the equivalent
   prices, they are not per task beyond 7 hours and leave the live tables after 90 days.

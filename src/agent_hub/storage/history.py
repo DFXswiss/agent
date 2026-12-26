@@ -1117,6 +1117,29 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
         ),
+        "cost_day_delta": (
+            "3c",
+            "the differences the triggers of hub.cost_hour insert, deleted when the job costs.days folds them into the"
+            " kept sums; every hour row is in hub.cost_hour (ADR-1010 section 4a, 20261226115850_cost_day)",
+        ),
+        "cost_day": (
+            "3c",
+            "the computed costs summed per UTC day and type, written only by the job costs.days from the rows of"
+            " hub.cost_hour, which are never deleted (ADR-1010 section 4a)",
+        ),
+        "cost_day_task": ("3c", "as cost_day, per UTC day and task (ADR-1010 section 4a)"),
+        "cost_day_task_hours": (
+            "3c",
+            "as cost_day, per UTC day and task the running sums per hour (ADR-1010 section 4a)",
+        ),
+        "cost_day_session": ("3c", "as cost_day, the tokens per UTC day and session (ADR-1010 section 4a)"),
+        "cost_day_model": ("3c", "as cost_day, the tokens per UTC day and model (ADR-1010 section 4a)"),
+        "cost_day_task_model": ("3c", "as cost_day, the tokens per UTC day, task and model (ADR-1010 section 4a)"),
+        "cost_day_org": (
+            "3c",
+            "the state of an organization's kept sums and the times and number of their checks, written by the job"
+            " costs.days and a restore; a difference is also in the hub's log (ADR-1010 section 4a)",
+        ),
         "metric_latest": (
             "3c",
             "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"

@@ -114,6 +114,7 @@ def read(
         f" ORDER BY l.ends, l.k {direction}, l.a DESC, l.b DESC, l.id LIMIT %(limit)s) AS r ON true"
         f" ORDER BY r.ends, r.k {direction}, r.a DESC, r.b DESC, r.id",
         values,
+        prepare=False,
     ).fetchall()
     beside = 1 + len(whole)
     listed, more = paging.cut([row[beside:] for row in found if row[beside] is not None], wanted.limit)

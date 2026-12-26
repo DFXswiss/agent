@@ -14,6 +14,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import httpx
@@ -21,7 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.consumption import prices
-from agent_hub.costs import pages, read, routes, value
+from agent_hub.costs import kept, pages, read, routes, value
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
@@ -38,9 +39,10 @@ AMOUNTS = [(100, 10), (100, 20), (300, 20), (300, 20), (300, 20), (200, 5)]
 """`(computed, real)` per task: ties on the first amount, on the second and on both."""
 CURSOR = "1_1_1_0193000d-0000-7000-8000-00000000000d"
 DIGEST = "1_1_1_" + "0" * 32
-VOLUME_TASKS, VOLUME_CHARGES = 6000, 10_000
-"""Five times the tasks with consumption of the volume data set (`scripts/hub_test_volume.py`), three session hours
-each, and five times its charges."""
+VOLUME_HOURS, VOLUME_SESSIONS, SESSION_HOURS, VOLUME_CHARGES = 92 * 24, 25, 3, 10_000
+"""25 sessions with a VM around the clock for the longest span, a new task every three hours, and five times the charges
+of the volume data set (`scripts/hub_test_volume.py`)."""
+VOLUME_TASKS = VOLUME_HOURS // SESSION_HOURS * VOLUME_SESSIONS
 
 
 @pytest.fixture
@@ -301,7 +303,7 @@ def test_who_reads_a_page(ai: Value) -> None:
 
 
 def test_the_fast_amount_of_an_hour_row_is_the_exact_one(costs: Costs) -> None:
-    """`read._AMOUNT` computes in `double precision` only what rounds to the micro-USD of `prices.AMOUNT_SQL`: at
+    """`kept.AMOUNT` computes in `double precision` only what rounds to the micro-USD of `prices.AMOUNT_SQL`: at
     products of exactly a half, next to it, beyond the safe bound and with the price of another resource."""
     now = costs.now()
     costs.price("vcpu", "1.8", now)  # half a micro-USD per vCPU-ms: every odd quantity is a half
@@ -312,9 +314,9 @@ def test_the_fast_amount_of_an_hour_row_is_the_exact_one(costs: Costs) -> None:
     quantities = [*range(2_000), *(10**power + step for power in range(4, 16) for step in range(-3, 4)), 2**53 - 1]
     with costs.hub.pool.connection() as connection:
         found = connection.execute(
-            f"SELECT count(*), count(DISTINCT p.resource), count(*) FILTER (WHERE {read._AMOUNT} IS DISTINCT FROM"
+            f"SELECT count(*), count(DISTINCT p.resource), count(*) FILTER (WHERE {kept.AMOUNT} IS DISTINCT FROM"
             f" {prices.AMOUNT_SQL}) FROM (SELECT q AS quantity, s AS source, s AS resource"
-            f" FROM unnest(%s::bigint[]) AS q, unnest(%s::text[]) AS s) r CROSS JOIN {read._RATES_PER_UNIT} p",
+            f" FROM unnest(%s::bigint[]) AS q, unnest(%s::text[]) AS s) r CROSS JOIN {kept.RATES_PER_UNIT} p",
             (quantities, list(prices.PRICED)),
         ).fetchone()
     assert found == (len(quantities) * len(prices.PRICED) ** 2, len(prices.PRICED), 0)
@@ -323,17 +325,17 @@ def test_the_fast_amount_of_an_hour_row_is_the_exact_one(costs: Costs) -> None:
 def test_the_snapshot_of_a_read_compiles_nothing(costs: Costs) -> None:
     with costs.hub.pool.connection() as connection, connection.transaction():
         routes._snapshot(connection)
-        names = ("transaction_isolation", "jit", "work_mem")
+        names = ("transaction_isolation", "jit", "max_parallel_workers_per_gather", "work_mem")
         shown = [connection.execute(f"SHOW {name}").fetchone() for name in names]
-    assert shown == [("repeatable read",), ("off",), (routes.WORK_MEM,)]
+    assert shown == [("repeatable read",), ("off",), ("0",), (routes.WORK_MEM,)]
 
 
 @pytest.fixture
 def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
-    """`VOLUME_TASKS` tasks of 31 people with three session hours each and `VOLUME_CHARGES` charges, all within 29
-    days, beside as many tasks without a cost. A session hour has its five rows: the tokens and what
-    `record.add_reserved` writes for a VM the session held in that hour (`held`, `vcpu`, `memory`, `disk`) - 18,000
-    session hours and 90,000 rows, as 25 sessions with a VM around the clock for 30 days."""
+    """`VOLUME_TASKS` (18,400) tasks of 31 people and `VOLUME_CHARGES` charges, beside as many tasks without a cost. A
+    session hour has its five rows: the tokens and what `record.add_reserved` writes for a VM the session held in that
+    hour (`held`, `vcpu`, `memory`, `disk`) - 55,200 session hours and 276,000 rows in 92 days, 90,000 of them in the
+    last 30. The rows are stored as a migration or a restore leaves them, and the job sums them (`costs.days`)."""
     values = {
         "org": ai.org,
         "wg": ai.scene.wg,
@@ -342,6 +344,9 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
         "top": ai.hour(),
         "tasks": VOLUME_TASKS,
         "charges": VOLUME_CHARGES,
+        "hours": VOLUME_HOURS,
+        "length": SESSION_HOURS,
+        "width": VOLUME_SESSIONS,
     }
 
     def named(kind: int, number: str) -> str:
@@ -355,12 +360,13 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
             " FROM generate_series(1, 2 * %(tasks)s::int) AS n",
             values,
         )
+        owner.execute("SET agent_hub.restoring = 'on'")
         owner.execute(
             "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
-            f" value_micro_usd) SELECT %(top)s - (1 + (n * 37 + h * 97) %% 690) * interval '1 hour', {named(3, 'n')},"
-            f" {named(1, 'n')}, %(org)s, %(wg)s, 'tokens', CASE WHEN n %% 50 = 0 THEN '' ELSE 'm-' || (n + h) %% 60"
-            " END, 1000 * (n %% 70 + 1), 500 * (n %% 5 + 1)"
-            " FROM generate_series(1, %(tasks)s::int) AS n, generate_series(1, 3) AS h",
+            f" value_micro_usd) SELECT %(top)s - h * interval '1 hour', {named(3, 'n')}, {named(1, 'n')}, %(org)s,"
+            " %(wg)s, 'tokens', CASE WHEN n %% 50 = 0 THEN '' ELSE 'm-' || (n + h) %% 60 END, 1000 * (n %% 70 + 1),"
+            " 500 * (n %% 5 + 1) FROM generate_series(1, %(hours)s::int) AS h, generate_series(1, %(width)s::int) AS s,"
+            " LATERAL (SELECT ((h - 1) / %(length)s) * %(width)s + s AS n) AS x",
             values,
         )
         owner.execute(
@@ -372,44 +378,79 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
             " WHERE c.org_id = %(org)s AND c.source = 'tokens'",
             values,
         )
+        owner.execute("RESET agent_hub.restoring")
+        owner.execute(
+            "INSERT INTO hub.usage_counter (session_id, cost_basis, updated_at) SELECT DISTINCT c.session_id,"
+            " 'provider', now() FROM hub.cost_hour c",
+        )
         owner.execute(
             "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
             f" amount_micro_usd, price_version, quantity) SELECT {named(4, 'n')}, %(org)s, %(wg)s,"
             f" {named(1, '1 + n %% %(tasks)s::int')}, {named(3, '1 + n %% %(tasks)s::int')}, %(device)s, 1000000 + n,"
-            " 'runtime', %(top)s - (1 + n %% 690) * interval '1 hour', 100 * (n %% 4 + 1), 1,"
+            " 'runtime', %(top)s - (1 + n %% %(hours)s::int) * interval '1 hour', 100 * (n %% 4 + 1), 1,"
             " '{\"runtime_ms\": 1000}'::jsonb FROM generate_series(1, %(charges)s::int) AS n",
             values,
         )
-    quiet(migrated_db, "hub.task", "hub.cost_hour", "hub.charge")
+        kept.run(ai.costs.hub.app.state.hub, sleep=lambda _seconds: None)
+        assert owner.execute("SELECT state, drifts FROM hub.cost_day_org").fetchall() == [("ready", 0)]
+    sums = (f"cost_day{name}" for name in ("", "_task", "_task_hours", "_session", "_model", "_task_model"))
+    quiet(migrated_db, *(f"hub.{name}" for name in ("task", "cost_hour", "charge", "usage_counter", *sums)))
     return ai
+
+
+PERSON = "01930000-0000-7000-9002-000000000001"
+"""One of the 31 people of `many`, with every 31st task."""
+
+
+@pytest.fixture
+def one_for_all(many: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
+    """`many` with `PERSON` responsible for every task."""
+    with statement_budget.fixture_setup("one_for_all"):
+        owner.execute("UPDATE hub.task SET assignee_id = %s", (PERSON,))
+    quiet(migrated_db, "hub.task")
+    return many
+
+
+def _slowest(ai: Value, ask: Callable[..., dict[str, Any]], choices: list[dict[str, str]], tasks: int) -> None:
+    """Ten requests of every choice over the longest span in two zones and over 30 days, each within the bound; the
+    figures beside a shortened list are those of the whole span."""
+    top = ai.hour()
+    long = {"period": "range", "from": format_time(top - VOLUME_HOURS * H), "to": format_time(top)}
+    worst: dict[str, float] = {}
+    for span in (long, long | {"tz": "Europe/Zurich"}, {"period": "30d"}):
+        for choice in choices:
+            took: list[float] = []
+            with contracts_after():
+                for _ in range(10):
+                    started = time.perf_counter()
+                    body = ask(**span, **choice)
+                    took.append((time.perf_counter() - started) * 1000)
+            worst[f"{span} {choice}"] = max(took)
+            if span["period"] == "range" and "part" not in choice:
+                assert body["totals"]["tasks"] == tasks
+    print(worst)
+    assert max(worst.values()) <= BOUND_MS, worst
+
+
+def _choices(parts: tuple[str, ...], *whole: dict[str, str]) -> list[dict[str, str]]:
+    return [{}, {"limit": "10"}, *whole, *({"part": part, "limit": "200"} for part in parts)]
+
+
+WHOLE = {"people": "all", "tasks": "all"}
 
 
 @pytest.mark.timing
 def test_every_request_at_volume_stays_within_100_ms(many: Value) -> None:
-    """Every single request, the slowest known case first: the costs with the rows of the VMs. A statement over 100 ms
-    fails the test as well (`tests/platform/hub/statement_budget.py`)."""
-    person = "01930000-0000-7000-9002-000000000001"
+    """Every single request of the three routes. A statement over 100 ms fails the test as well
+    (`tests/platform/hub/statement_budget.py`)."""
+    _slowest(many, many.costs.overview, _choices(read.PARTS, WHOLE), VOLUME_TASKS)
+    _slowest(many, many.read, _choices(value.PARTS, WHOLE), VOLUME_TASKS)
+    own = len(range(1, VOLUME_TASKS + 1, 31))
+    _slowest(many, partial(many.costs.person, PERSON), _choices(read.PERSON_PARTS), own)
 
-    def one(**params: str) -> dict[str, Any]:
-        return many.costs.person(person, **params)
 
-    routes_and_parts: tuple[tuple[Callable[..., dict[str, Any]], tuple[str, ...]], ...] = (
-        (many.costs.overview, read.PARTS),
-        (one, read.PERSON_PARTS),
-        (many.read, value.PARTS),
-    )
-    worst: dict[str, float] = {}
-    for ask, parts in routes_and_parts:
-        requests: list[dict[str, str]] = [{}, {"limit": "10"}, *({"part": part, "limit": "200"} for part in parts)]
-        for params in requests:
-            took = []
-            with contracts_after():
-                for _ in range(10):
-                    started = time.perf_counter()
-                    body = ask(period="30d", **params)
-                    took.append((time.perf_counter() - started) * 1000)
-            worst[f"{getattr(ask, '__name__', ask)} {params}"] = max(took)
-            if ask is not one and params == {"limit": "10"}:
-                assert body["totals"]["tasks"] == VOLUME_TASKS
-    print(worst)
-    assert max(worst.values()) <= BOUND_MS, worst
+@pytest.mark.timing
+def test_a_person_responsible_for_every_task_is_read_within_100_ms(one_for_all: Value) -> None:
+    ask = partial(one_for_all.costs.person, PERSON)
+    _slowest(one_for_all, ask, _choices(read.PERSON_PARTS), VOLUME_TASKS)
+    _slowest(one_for_all, one_for_all.costs.overview, _choices(read.PARTS, WHOLE), VOLUME_TASKS)

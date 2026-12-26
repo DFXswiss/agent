@@ -4166,6 +4166,7 @@ The hub widens `from` down to the start of its first hour (the hour table's unit
 `from` and `to` of the answer.
 The span is half open, `[from, to)`: it sums the `cost_hour` rows whose hour starts in
 it and the charges whose `at` lies in it.
+The whole UTC days of the span come from sums the hub keeps of these rows ([ADR-1010](../adr/1010-cost-monitoring.md) section 4a); the figures are the same.
 Both limits (92 days, hour buckets up to 7 days) measure the span as asked,
 before the widening; `to` before `from` is `400` (`/to`).
 A `day` bucket holds the hours whose start lies in that

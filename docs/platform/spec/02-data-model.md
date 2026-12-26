@@ -2367,7 +2367,27 @@ The backup exports none of them: a restored hub projects its audit again.
     the egress fold each final bucket's bytes to the hour of its start - each in the transaction of the counter it mirrors; resource rows are priced at read (`prices.AMOUNT_SQL`).
     The migration back-filled the existing session totals evenly over each session's lifetime (`spread` true).
     The same `usage` item also writes `token_usage` (ADR-896 §8), a different job: per five-minute slot and person by access kind, its slot clamped to the receive time only, its history before its migration only the subscription-served requests without value - so `cost_hour` keeps its own token rows (ADR-1010, Alternatives considered).
-    Read by the cost monitoring (03-api.md §4.11b)
+    Read by the cost monitoring (03-api.md §4.11b), its whole UTC days from the kept sums below; statement triggers `cost_day_delta`, `cost_day_delta_change` and `cost_day_delta_delete` (enabled always) leave the difference of every statement in `cost_day_delta`
+- Table: `cost_day_delta` (ADR-1010 §4a, hub migration `20261226115850_cost_day`)
+  - Columns: `id` bigint identity PK, `org_id`, `hour`, `session_id`, `task_id`, `source`, `model_id`, `spread` as in `cost_hour`; `quantity`, `amount` (micro-USD, rounded once per hour row), `unpriced` (the quantity without a price) bigint, each the change; index (`org_id`,`hour`)
+  - Notes: inserted only by the trigger function `hub.cost_day_delta` in the writer's transaction, none for a statement that changes nothing; the job `costs.days` folds and deletes the rows every 10 s, a request adds those not folded yet.
+    With `agent_hub.restoring` on the function writes none and sets the organization to `building`
+- Table: `cost_day`
+  - Columns: (`org_id`,`day`,`source`,`spread`) PK; `day` date (UTC); `quantity`, `amount` bigint[24] (element k: the sum of the day's hours before hour k), `unpriced` bigint (the whole day)
+  - Notes: the kept sums of `cost_hour` per type; this and the following tables are written only by the job `costs.days` (`agent_hub.costs.kept`, an advisory lock), derived from `cost_hour`, in no export
+- Table: `cost_day_task`
+  - Columns: (`org_id`,`day`,`task_id`) PK; bigint `amount_<type>` (`tokens`, `vcpu`, `memory`, `disk`, `mac`, `egress`), `quantity_<type>` (also `held`), `unpriced_<type>` (without `tokens`), `amount_spread` (of the back-filled hours)
+- Table: `cost_day_task_hours`
+  - Columns: (`org_id`,`day`,`task_id`) PK; `amount` bigint[144]: 24 running sums per type, in the order of `amount_<type>`
+- Table: `cost_day_session`
+  - Columns: (`org_id`,`day`,`session_id`) PK; `tokens`, `value` (micro-USD) bigint
+- Table: `cost_day_model`
+  - Columns: (`org_id`,`day`,`model_id`) PK; `tokens`, `value` bigint
+- Table: `cost_day_task_model`
+  - Columns: (`org_id`,`day`,`task_id`,`model_id`) PK; `tokens`, `value` bigint
+- Table: `cost_day_org`
+  - Columns: `org_id` PK, `state` CHECK in (`building`,`ready`), `cursor_day` date NULL (the next day of the running backfill or check), `ready_at`, `checked_at` NULL, `drifts` integer (default 0), `drift_at` NULL
+  - Notes: a request reads the sums of an organization that is `ready` or has no row (it had no hour row at the migration), else the hour rows; `drifts` counts the days the daily check found different and repaired
 - Table: `subscription_tier_price` [AO]
   - Columns: (`org_id`,`tier`,`valid_from`) PK; `tier` CHECK in (`pro`,`max_5x`,`max_20x`,`team_standard`,`team_premium`,`enterprise`), `monthly_price_micro_usd` bigint NULL (0–10¹²; null: no price from then on), `set_by` uuid
   - Notes: an organization's monthly price of one subscription of a tier (ADR-1164 §4, hub migration `20261214135959_ai_value_settings`), written by an admin with `PUT /v1/orgs/{org}/costs/value/settings`; a tier's price at a time is its row with the latest `valid_from` at or before it, before its first row the first row; a later row applies from its `valid_from` on only.
@@ -2853,6 +2873,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
   - Tables (ADR-108 section 1b): `task_count`, `task_count_closed`, `task_count_key`, `task_count_wg`, `task_count_job`, `task_count_by`, `task_count_by_closed` (counted again by the job `tasks.counts` from `task` and `task_attention`)
+  - Tables (ADR-1010 §4a): `cost_day_delta`, `cost_day`, `cost_day_task`, `cost_day_task_hours`, `cost_day_session`, `cost_day_model`, `cost_day_task_model`, `cost_day_org` (summed again by the job `costs.days` from `cost_hour`)
   - Tables ([pull request records](../pull-request-records.md), section "Releases"): `release_todos_due` (the open request of a repository's count, overwritten by every request; the count is in `core_pull.contained_open_todos`, whose changes `core_pull` keeps)
   - Tables ([ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md)): `model_retry_due` (the open mark of a model credential write that left tasks, overwritten by every such write; the attempts are in `session`, their transitions and the audit chain)
   - Tables ([ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md)): `org_rotation_record` (a record on its way into `credential`, removed after the rotation or after an hour; the rotation is in the audit chain)

@@ -18,7 +18,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.costs import periods, value
+from agent_hub.costs import kept, periods, value
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.billing.support import Bill
@@ -681,9 +681,11 @@ def test_the_statements_read_by_index(ai: Value) -> None:
     ai.tokens(session, top - H, 1, 1)
     with ai.costs.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_seqscan = off")
-        statement = value._base(*value._SETS) + value._TOTALS
-        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params))
-        assert "cost_hour_org_hour" in plan, plan
+        for source, index in ((kept.HOURS, "cost_hour_org_hour"), (kept.DAYS, "cost_day_delta_org_hour")):
+            statement = value._base(source, *value._SETS) + value._TOTALS
+            plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params))
+            assert index in plan, plan
+            assert "Seq Scan on cost_" not in plan, plan
 
 
 USAGE_ROWS = (

@@ -14,6 +14,11 @@
   ],
   "primary_key": ["hour", "session_id", "source", "model_id", "price_id", "spread"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["cost_day_delta", "A", ["insert"], "cost_day_delta"],
+    ["cost_day_delta_change", "A", ["update"], "cost_day_delta"],
+    ["cost_day_delta_delete", "A", ["delete"], "cost_day_delta"]
+  ],
   "notes": {
     "columns": [
       "the computed costs per UTC hour (ADR-1010 section 4, migration 20261212093011_cost_hour)"

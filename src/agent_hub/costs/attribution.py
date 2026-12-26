@@ -9,18 +9,12 @@ the next read; nothing is copied):
    of the task's own workgroup (`scope_seq`; the creator rule of ADR-715, `agent_hub.sessions.starts`);
 3. else the task's owner (`task.owner_id`, never null) - so there is no group "unknown".
 
-Each of the three is taken as the person it acts for (`acting`, `agent_hub.agents.store.acting_user`): an agent with
-a person is that person; an account of an agent alone (ADR-071, no person behind it) stays that account. The real
+Each of the three is taken as the person it acts for (`responsible`, `agent_hub.agents.store.acting_user`): an agent
+with a person is that person; an account of an agent alone (ADR-071, no person behind it) stays that account. The real
 charges without a task belong to no person (`agent_hub.costs.read`).
 """
 
 from __future__ import annotations
-
-
-def acting(principal: str) -> str:
-    """SQL: the person the principal (an SQL expression of a user or agent ID, possibly null) acts for."""
-    return f"coalesce((SELECT a.user_id FROM hub.agent a WHERE a.id = {principal}), {principal})"
-
 
 FIRST_META = (
     "(SELECT e.author_id FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id AND e.kind = 'task.meta'"
@@ -28,10 +22,16 @@ FIRST_META = (
 )
 """SQL over the task row `t`: the author of its first `task.meta` by a user or an agent (module docstring, rule 2)."""
 
-RESPONSIBLE = (
-    f"(SELECT {acting('p.id')} FROM (SELECT coalesce(t.assignee_id,"
-    f" CASE WHEN t.request_operation_id IS NULL THEN {FIRST_META} END, t.owner_id) AS id OFFSET 0) p)"
-)
-"""SQL over the task row `t`: the responsible person (module docstring). The three rules name one principal, whose
-person is looked up once per task; `OFFSET 0` keeps the planner from copying the rules into every place that reads
-it."""
+PRINCIPAL = f"coalesce(t.assignee_id, CASE WHEN t.request_operation_id IS NULL THEN {FIRST_META} END, t.owner_id)"
+"""SQL over the task row `t`: the user or agent the three rules name (module docstring)."""
+
+
+def responsible(tasks: str, columns: str) -> str:
+    """SQL: the rows of `tasks` (a FROM item with the task row `t`, possibly with a condition) with `columns` and the
+    responsible person `user_id` (module docstring). The principal is computed once per row (`OFFSET 0` keeps the
+    planner from copying the rules into every place that reads it), and its person is joined, not looked up per row: a
+    subquery per task took 10 ms more for 18 400 tasks."""
+    return (
+        f"SELECT p.*, coalesce(a.user_id, p.principal) AS user_id FROM (SELECT {columns}, {PRINCIPAL} AS principal"
+        f" FROM {tasks} OFFSET 0) p LEFT JOIN hub.agent a ON a.id = p.principal"
+    )

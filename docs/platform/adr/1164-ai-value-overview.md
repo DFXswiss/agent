@@ -185,6 +185,7 @@ The settings tables are not behind the switch in the database (the migration alw
 ## Consequences
 
 - One more read over `cost_hour` (the same index `(org_id, hour)`, in six statements of one snapshot) plus the subscription tables, bounded by the span of at most 92 days.
+  Since the migration `20261226115850_cost_day` the whole UTC days of the span come from the sums the hub keeps ([ADR-1010](1010-cost-monitoring.md) section 4a), in one statement; the times below are those of the read before it.
 - The responsible person of each task with tokens is computed once per task (a materialized relation, `agent_hub.costs.value._BASE`), not once per token row, which also keeps each statement below the planner's JIT threshold.
   Its lookup of a task's first `task.meta` has an index of its own (hub migration `20261214162345_event_task_meta_scope`: `hub.event (task_id, scope_id, scope_seq) WHERE kind = 'task.meta'`); without it the planner could combine two indexes and read every event of the workgroup per task (3.5 s instead of 36 ms for the read on the volume data set).
   Those two times were measured on a head no later than commit `d44dfe10` of this pull request.
