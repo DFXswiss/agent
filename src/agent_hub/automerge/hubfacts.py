@@ -201,9 +201,9 @@ moves to the hub's CI settings). The build runs the gate for exactly these (`_ga
 its merge call instead, which no device makes any more. Empty: no repository is gated, as a device without `merge_gate`
 answered."""
 NAMED_LIGHT = frozenset(entry.key for entry in core_repos.load() if entry.when_reached)
-"""The repositories (full name, lower case) that must name a light check: the core repositories that wait for the App
-(ADR-2869), whose checks this repository's documents cannot promise. A head of one whose trusted `.github/pr-guard.json`
-is missing or names no light check has `checks` `failure` (`_gate_holds`), so "no checks" never counts as green."""
+"""The repositories (full name, lower case) that must require a light check: the core repositories that wait for the
+App (ADR-2869), whose checks this repository's documents cannot promise. A head of one whose trusted
+`.github/pr-guard.json` is missing or requires no light workflow has `checks` `failure` (`_gate_holds`), so "no checks" never counts as green."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = "/git/blobs/"
 """The part of a REST path that names a git blob: read without keeping its answer (`AppRead.get`)."""

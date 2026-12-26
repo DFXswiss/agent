@@ -18,7 +18,7 @@ re-raised:
 
 - `light_passes(read, repo, number, head)`: the light-check rule of every merge (`rules.light`, the device's
   `checks_rule.refusal`) lets the head merge. With `named`, which the backbone gives for the repositories of
-  `agent_hub.automerge.hubfacts.NAMED_LIGHT` (ADR-2869), a repository that names no light check is held.
+  `agent_hub.automerge.hubfacts.NAMED_LIGHT` (ADR-2869), a repository that requires no light workflow is held.
 - `gate_passes(read, repo, number, head)`: agent CI's merge gate lets the head merge (`merge._decide` with the gate and
   none of the workgroup's rules). Which repositories the gate holds is a setting of the device's CI controller
   (`ci.tasks.gated`, spec 16 section 18.5, off by default) with the app account it names (`ci.tasks.checks_login`);
@@ -419,7 +419,8 @@ async def checks_of(read: GitHubRead, repo: str, ref: str) -> tuple[list[dict[st
 
 async def light_passes(read: GitHubRead, repo: str, number: int, head: str, *, named: bool = False) -> bool:
     """Whether the light-check rule of every merge lets the head merge (module docstring; `automerge.light_passes`).
-    With `named` the repository must name a light check: one that names none is held instead of let through."""
+    With `named` the repository must require a light workflow: one that requires none for this pull request is held
+    instead of let through."""
     from agent_hub.automerge.rules import light  # noqa: PLC0415 - `light` imports `Status` of this module
 
     try:
@@ -430,8 +431,10 @@ async def light_passes(read: GitHubRead, repo: str, number: int, head: str, *, n
         except ValueError:  # the guard's schema refuses the file: `light_unreadable` holds the merge
             return False
         found = light.light_of(config, base_ref, labels(pull))
+        if named and not found.required:
+            return False  # also with workflows only listed for approval: a head on which none of them ran would pass
         if not found.known():
-            return not named
+            return True
         # a known file names a workflow: its checks come only from the workflows it requires (`checks_rule.refusal`
         # reads the runs for `required` or `ran`, which `known` makes true here)
         items = await read.items(
