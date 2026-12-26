@@ -17,7 +17,17 @@ import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import archives, commit, gitobj, merge3, merge_base, merge_commit, merge_prep, snapshot
+from agent_runner.github import (
+    archives,
+    commit,
+    gitobj,
+    merge3,
+    merge_base,
+    merge_commit,
+    merge_prep,
+    objects,
+    snapshot,
+)
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.snapshot import SnapFile, Snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -26,7 +36,7 @@ from agent_runner.sessions import records as session_records
 from agent_runner.store.pool import open_pool
 
 from .conftest import REPO
-from .run10_kit import R10, FilesGuest, MockDouble, PublicHost, known_user, refused, run10
+from .run10_kit import R10, FilesGuest, MockDouble, PublicHost, known_user, no_fetch, refused, run10
 from .test_merge_base import APP, advance, root_of, world
 
 F, X, L = gitobj.FILE_MODE, gitobj.EXEC_MODE, gitobj.LINK_MODE
@@ -355,6 +365,7 @@ def test_executor_refusals(
     advance(github, "main", {APP: "x = 3\n", "CLAUDE.md": "a\nb\nC\n"})
     if answer(httpx.Request("GET", "https://x/repos/o/r/tarball/x")) is not None:
         monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)  # the contents come from archives (HOT-52)
+    monkeypatch.setattr(objects, "fetch", no_fetch)  # the refusals are those of the reads after a fetch without blobs
 
     async def body(r: R10) -> None:
         r.ok.env.context.github_options = GitHubOptions(wall=github.clock, transport=Intercept(github.url, answer))
@@ -378,6 +389,7 @@ def test_limits_of_the_executor(store_dsn: str, start_github: Any, tmp_path: Pat
         assert (op.state, op.error_code) == ("failed", "size_exceeded")
         monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 1000)
         monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)  # the contents come from archives (HOT-52)
+        monkeypatch.setattr(objects, "fetch", no_fetch)
         monkeypatch.setattr(archives, "ARCHIVE_LIMIT", 10)
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert (op.state, op.error_code) == ("failed", "size_exceeded")
@@ -402,9 +414,10 @@ def test_a_base_that_only_deletes_needs_no_archive(store_dsn: str, start_github:
         start = len(r.journal())
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
-        # the few contents of the head are read one by one (HOT-52: fewer than `BLOB_READS_CHEAP`)
+        # the contents of the head come with one Git fetch, which GitHub does not count
         assert len([line for line in r.journal()[start:] if "/tarball/" in line]) == 0
-        assert len([line for line in r.journal()[start:] if "/git/blobs/" in line]) > 0
+        assert len([line for line in r.journal()[start:] if "/git-upload-pack" in line]) == 1
+        assert not [line for line in r.journal()[start:] if "/git/blobs/" in line]
         assert not (root_of(r, sid) / "README.md").exists()
         assert (root_of(r, sid) / APP).read_text() == "x = 2\n"
 

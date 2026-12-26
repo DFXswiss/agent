@@ -1926,6 +1926,8 @@ covers that.
   - Kind: local-state, threshold
   - Where: `src/agent_runner/github/client.py` `GitHubClient.request` (593-624), `_cache_key` (497), `GitHubSettings` (252)
   - Decides: when a kept answer is given again as fresh (`quota.fresh_for` windows), when it is revalidated with `If-None-Match`, and when concurrent reads are joined.
+    Since 2026-12-26 (#3032) an object named by its full SHA has its own bounded shelf in memory (`quota.OBJECT_BYTES`), and a SHA GitHub named as a commit is not resolved again (`objects.commit_sha`).
+    Neither has a freshness to judge, because such an object never changes.
   - Package: WP-30
 - ID: GA-14
   - Risk: medium
@@ -3593,7 +3595,8 @@ covers that.
   - Where: `src/agent_runner/github/pulls.py` `read_pull` (144-159); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3)
   - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer, or whose `graphql` budget is used up (no wait, no wait left in the step's note), leaves the read to REST.
     Since ADR-2032 `github.get_pull_request` asks GitHub once, with the brief GraphQL query or with REST, and passes a null `mergeable` on without a second read; only the conflict watch still reads again.
-    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+    Since ADR-2032 S11 (#3032) an unsettled merge state is no reason for REST: the count of changed files is then unknown, and only a text not judged before reads it (`pulls.read_counted`).
     Since the ADR-1417 addendum of 2026-12-21 a brief read first asks the hub (`src/agent_runner/github/hubpull.py` `brief`), which decides whether its state stands in for GitHub's (`kept`, `agent_hub.pulls.device_pull`).
     For `kept` false, and for `404` of a hub of before the route, the device reads GitHub as before (the E-93 gap of KONZEPT part D); a hub out of reach fails the read `hub_unreachable` (retried), a refusal or an answer outside the contract `upstream_error`.
   - Package: WP-27
@@ -5654,6 +5657,8 @@ covers that.
   - Items: none - returns the hub's merge request of `github.merge` as the result and decides nothing (ADR-1905)
 - Module: `src/agent_runner/github/merge_base.py`
   - Items: GA-52, GA-53, GA-54
+- Module: `src/agent_runner/github/objects.py`
+  - Items: GA-13
 - Module: `src/agent_runner/github/merge_commit.py`
   - Items: GB-01
 - Module: `src/agent_runner/github/merge_prep.py`

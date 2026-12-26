@@ -1,0 +1,24 @@
+{
+  "source": "src/hub/kinds.py",
+<<<<<<< pull request (#61)
+  "sha256": "e1e7feec78cfef70a0fa9e6bb2683c7a58f57e58c0e0959fa4699ded1a6fdf39",
+||||||| common ancestor
+  "sha256": "2ef98cc8e91f0a0074212b40e647cafa89c3b40789722269c1aaaeaf32c07a0a",
+=======
+  "sha256": "aeeb74cc6158db90a44a67365b07e32fd3279dd0637392b3cc4751ef3f99f7a8",
+>>>>>>> base (develop)
+  "kinds": {
+    "task.created": 11,
+    "task.closed": 12,
+<<<<<<< pull request (#61)
+    "device.joined": 13,
+    "deploy.signed": 14,
+    "deploy.refused": 15
+||||||| common ancestor
+    "device.joined": 13
+=======
+    "device.joined": 13,
+    "address.changed": 14
+>>>>>>> base (develop)
+  }
+}

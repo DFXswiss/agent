@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -372,3 +373,58 @@ def test_the_label_decision_of_a_review_1_reads_github_even_with_fresh_facts(mon
     client = Client({"draft": True, "state": "open", "labels": [{"name": "ci"}], "head": {"sha": HEAD}})
     wanted = asyncio.run(comments.label_wanted(client, REPO, 1, checked(), review_body()))  # type: ignore[arg-type]
     assert (wanted, client.calls, hub.calls) == (False, [f"GET {PULL}"], [])  # GitHub's answer: ci is there
+
+
+# --- the end of a pull request (ADR-2032 S11) -------------------------------------------------------------------------
+
+ENDED = "2026-12-26T09:58:12.000Z"
+
+
+def outcome_of(monkeypatch: pytest.MonkeyPatch, answer: Any, repo: str = REPO) -> tuple[hubpull.Outcome | None, Hub]:
+    hub = use(monkeypatch, answer)
+    return asyncio.run(hubpull.outcome(None, SESSION, "op", repo, 1)), hub
+
+
+@pytest.mark.parametrize("release", [False, True])
+def test_the_outcome_of_a_pull_request_the_hub_keeps(monkeypatch: pytest.MonkeyPatch, release: bool) -> None:
+    """Open, merged or closed with GitHub's time, the head and the base, also of a release pull request; an open one
+    needs no `ended_at`, which a hub before it does not name."""
+    base = {**FACTS, "release": release}
+    found, hub = outcome_of(monkeypatch, {"kept": True, "facts": base})
+    assert found == hubpull.Outcome("open", None, HEAD, "main")
+    assert hub.calls == [f"GET /v1/device/core-pulls/{REPO}/1?session={SESSION}&operation=op"]
+    at = datetime(2026, 12, 26, 9, 58, 12, tzinfo=UTC)
+    for state in ("merged", "closed"):
+        found, _hub = outcome_of(monkeypatch, {"kept": True, "facts": {**base, "state": state, "ended_at": ENDED}})
+        assert found == hubpull.Outcome(state, at, HEAD, "main")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"kept": False, "reason": "not_core"},
+        {"kept": False, "reason": "stale"},
+        {"kept": True, "facts": {**FACTS, "state": "merged"}},  # a hub before `ended_at`
+        {"kept": True, "facts": {**FACTS, "state": "merged", "ended_at": None}},
+        {"kept": True, "facts": {**FACTS, "state": "closed", "ended_at": "yesterday"}},
+        {"kept": True, "facts": {**FACTS, "number": 2}},
+        {"kept": True, "facts": {**FACTS, "state": "reopened"}},
+        {"kept": True, "facts": {**FACTS, "head": None}},
+        {"kept": True, "facts": {**FACTS, "base": ""}},
+        {"kept": True, "facts": {**FACTS, "base": None}},
+        {"kept": True},
+        "text",
+        HubRefusal(400, "request_invalid"),
+        HubRefusal(404, "not_found"),
+        HubTransportError("unreachable"),
+    ],
+)
+def test_an_outcome_the_hub_does_not_name_is_read_at_github(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
+    assert outcome_of(monkeypatch, answer)[0] is None
+
+
+def test_no_hub_and_no_repository_name_no_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    found, hub = outcome_of(monkeypatch, {"kept": True, "facts": FACTS}, repo="nameless")
+    assert (found, hub.calls) == (None, [])
+    monkeypatch.setattr(hubpull, "runtime", lambda _context: None)
+    assert asyncio.run(hubpull.outcome(None, SESSION, "op", REPO, 1)) is None

@@ -242,6 +242,9 @@
    "MAX_STEP": "time",
    "limit": "page"
   },
+  "src/agent_hub/loki/pending.py": {
+   "MAX_KEPT": "rate"
+  },
   "src/agent_hub/loki/routes.py": {
    "MAX_MESSAGE": "size"
   },
@@ -1375,6 +1378,11 @@
   "src/agent_runner/github/merge_commit.py": {
    "MAX_NAMED": "answer"
   },
+  "src/agent_runner/github/objects.py": {
+   "CONTENT_LIMIT": "size",
+   "PACK_LIMIT": "size",
+   "WANTS_MAX": "size"
+  },
   "src/agent_runner/github/operator.py": {
    "MAX_BYTES": "size"
   },
@@ -1435,7 +1443,8 @@
    "MAX_REPOSITORIES": "page"
   },
   "src/agent_runner/github/quota.py": {
-   "limit": "size"
+   "limit": "size",
+   "object_limit": "size"
   },
   "src/agent_runner/github/snapshot.py": {
    "MAX_EXPORT_BYTES": "size",
@@ -2816,6 +2825,10 @@
   "src/agent_hub/prflow/live.py": {
    "DESCRIPTION_MAX": "external",
    "LIVE_LIMIT": "page"
+  },
+  "src/agent_hub/prflow/plan.py": {
+   "STATUS_LIMIT": "external",
+   "UNSENT_WAIT_MAX": "time"
   },
   "src/agent_hub/prflow/ready.py": {
    "CLOCK_SKEW_LIMIT": "time",

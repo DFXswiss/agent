@@ -23,11 +23,17 @@ empty line) for SHA-1 IDs, a v3 bundle (`# v3 git bundle`, the capability `@obje
 line) for SHA-256 IDs - git writes and reads SHA-256 bundles only as v3; the pack follows it unchanged. A bundle
 without prerequisites is a complete repository: `git clone x.bundle` makes a working tree with the modes of the commit
 (executable bits included).
+
+`blobs(pack, fmt, limit=)` reads the contents of a small pack of blobs (`objects.fetch`, which names single blobs as
+its wants): every object is unpacked within `limit` bytes over all of them, a delta (against an earlier object of the
+same pack, by offset or by ID) is applied, and each blob is returned under the ID its content has, so a content GitHub
+sent under another name is never taken for the wanted one.
 """
 
 from __future__ import annotations
 
 import re
+import zlib
 from collections.abc import Callable, Sequence
 
 from agent_runner.github import gitobj
@@ -198,3 +204,142 @@ class Answer:
         if self._buffer or self._state != "done":
             raise WireInvalid("the answer ended early")
         self.pack.close()
+
+
+PIECE = 64 * 1024
+BLOB, OFS_DELTA, REF_DELTA = 3, 6, 7
+"""The type codes of a pack's entries `blobs` reads; 1 (commit), 2 (tree) and 4 (tag) are passed over."""
+
+
+class _Pack:
+    """A cursor over the complete, checked pack `data` (`PackCheck`); every read beyond its end is `WireInvalid`."""
+
+    def __init__(self, data: bytes, limit: int) -> None:
+        self.data = memoryview(data)
+        self.at = 12
+        self.left = limit
+
+    def byte(self) -> int:
+        if self.at >= len(self.data):
+            raise WireInvalid("the pack ends inside an object")
+        self.at += 1
+        return self.data[self.at - 1]
+
+    def head(self) -> tuple[int, int]:
+        """The type and the unpacked size of the next entry."""
+        found = self.byte()
+        kind, size, shift = (found >> 4) & 7, found & 15, 4
+        while found & 0x80:
+            found = self.byte()
+            size |= (found & 0x7F) << shift
+            shift += 7
+        return kind, size
+
+    def offset(self) -> int:
+        """The distance of an `OFS_DELTA` entry to its base."""
+        found = self.byte()
+        value = found & 0x7F
+        while found & 0x80:
+            found = self.byte()
+            value = ((value + 1) << 7) | (found & 0x7F)
+        return value
+
+    def oid(self, length: int) -> str:
+        return bytes(self.byte() for _ in range(length)).hex()
+
+    def take(self, size: int) -> None:
+        """Count `size` unpacked bytes against the limit, before they are made."""
+        self.left -= size
+        if self.left < 0:
+            raise WireInvalid("the objects of the pack are too large")
+
+    def inflate(self, size: int) -> bytes:
+        self.take(size)
+        engine, out = zlib.decompressobj(), bytearray()
+        while not engine.eof:
+            piece = self.data[self.at : self.at + PIECE]
+            if not piece:
+                raise WireInvalid("the pack ends inside an object")
+            try:
+                out += engine.decompress(piece, size + 1 - len(out))
+            except zlib.error:
+                raise WireInvalid("an object of the pack does not unpack") from None
+            if len(out) > size:
+                break
+            self.at += len(piece) - len(engine.unconsumed_tail) - len(engine.unused_data)
+        if len(out) != size:
+            raise WireInvalid("an object of the pack has another size")
+        return bytes(out)
+
+
+def _delta(base: bytes, delta: bytes, pack: _Pack) -> bytes:
+    """The object the delta `delta` makes of `base`."""
+    at = 0
+
+    def number() -> int:
+        nonlocal at
+        value = shift = 0
+        while True:
+            found = delta[at]
+            at += 1
+            value |= (found & 0x7F) << shift
+            shift += 7
+            if not found & 0x80:
+                return value
+
+    out = bytearray()
+    try:
+        if number() != len(base):
+            raise WireInvalid("a delta of another base")
+        size = number()
+        pack.take(size)
+        while at < len(delta):
+            code = delta[at]
+            at += 1
+            if code & 0x80:
+                parts = []
+                for bit in range(7):
+                    parts.append(delta[at] if code & (1 << bit) else 0)
+                    at += 1 if code & (1 << bit) else 0
+                start = int.from_bytes(bytes(parts[:4]), "little")
+                length = int.from_bytes(bytes(parts[4:]), "little") or 0x10000
+                piece = base[start : start + length]
+            else:
+                length = code
+                piece = delta[at : at + length]
+                at += length
+            if not length or len(piece) != length or len(out) + length > size:
+                raise WireInvalid("a delta outside its objects")
+            out += piece
+    except IndexError:
+        raise WireInvalid("a delta ends early") from None
+    if len(out) != size:
+        raise WireInvalid("a delta of another size")
+    return bytes(out)
+
+
+def blobs(pack: bytes, fmt: str = gitobj.SHA1, *, limit: int) -> dict[str, bytes]:
+    """The blobs of a pack `PackCheck` accepted, by ID (module docstring); `WireInvalid` for a malformed one."""
+    reader = _Pack(pack[: -PACK_TRAILERS[fmt]], limit)
+    contents: dict[int, tuple[int, bytes]] = {}
+    places: dict[str, int] = {}
+    for _ in range(int.from_bytes(pack[8:12], "big")):
+        start = reader.at
+        kind, size = reader.head()
+        base: int | None = None
+        if kind == OFS_DELTA:
+            base = start - reader.offset()
+        elif kind == REF_DELTA:
+            base = places.get(reader.oid(PACK_TRAILERS[fmt]), -1)
+        data = reader.inflate(size)
+        if base is not None:
+            if base not in contents:
+                raise WireInvalid("a delta without its base")
+            kind, before = contents[base]
+            data = _delta(before, data, reader)
+        contents[start] = (kind, data)
+        if kind == BLOB:
+            places[gitobj.blob_sha(data, fmt)] = start
+    if reader.at != len(reader.data):
+        raise WireInvalid("data after the last object")
+    return {sha: contents[start][1] for sha, start in places.items()}

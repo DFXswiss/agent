@@ -239,6 +239,9 @@ class BlobStore:
     def __init__(self, contents: dict[str, bytes], answer: Callable[[bytes], str]) -> None:
         self.contents, self.answer = contents, answer
 
+    def holds(self, *_: Any) -> bool:
+        return True  # nothing to fetch: `request` gives every content
+
     async def request(self, method: str, path: str, body: Any = None, **_: Any) -> Any:
         if method == "POST":
             return SimpleNamespace(data={"sha": self.answer(base64.b64decode(body["content"]))})

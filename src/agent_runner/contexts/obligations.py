@@ -13,7 +13,8 @@ obligation, which facts are read and who is instructed (E-76: this device measur
   base and its rule are read once per merged head (`merged_of`, `Kept.merged`; a policy that did not load is read
   again): a repeated `read_reviews` reads only Review 1 and Review 2 again, which the hub asks for while an obligation
   waits for them. For a link whose outcome the hub covers (ADR-2032), the head and base are those the hub named
-  (`agent_runner.github.watch.covered_pull`), so its pull request is not read at GitHub; with the review records
+  (`agent_runner.github.watch.covered_pull`), and for any other merged pull request the hub keeps current those of its
+  answer (`outcomes._merged_pull`), so its pull request is not read at GitHub; with the review records
   deciding, the two words come from the hub as well, and only the rule of the base is read at GitHub, once per head.
 - **Instruction** (`instruct`): while the hub answers `instruct` with a session (`session_id`), the device hands that
   session the platform's instruction (`text`, sender line `speaker.PLATFORM_OBLIGATION`) as a notice of the platform
@@ -151,6 +152,12 @@ def wanted(env: Any, operation_id: str) -> bool:
     return owed is not None and owed.read
 
 
+def merged_known(env: Any, operation_id: str) -> bool:
+    """Whether the merged head, the base and its rule are kept already (`Kept.merged`), so they are read nowhere."""
+    merged = kept(env).merged.get(operation_id)
+    return merged is not None and merged.loaded
+
+
 def remember_core(env: Any, answer: Any) -> None:
     """The core repositories the hub's answer names (module docstring, "Core pull requests"); none named is none."""
     found = answer.get("core_repos") if isinstance(answer, dict) else None
@@ -163,7 +170,7 @@ async def read(
 ) -> None:
     """Read the facts of a merged pull request (`facts_at`) and keep them with its head and base for the report. The
     head, base and rule of the base are read once per merged head (`merged_of`, `Kept.merged`); `pulled`, the merged
-    head and base the hub named of a covered link (ADR-2032), stands in for GitHub's pull request."""
+    head and base the hub named (ADR-2032), stands in for GitHub's pull request."""
     found = kept(env)
     owed = found.owed.setdefault(operation_id, Owed())
     context = getattr(getattr(env, "sessions", None), "context", None)

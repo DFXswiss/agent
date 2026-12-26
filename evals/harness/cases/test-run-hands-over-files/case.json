@@ -1,0 +1,38 @@
+{
+  "id": "test-run-hands-over-files",
+  "title": "A test run hands over the result files it was asked for",
+  "role": "main",
+  "kind": "feature",
+  "source": {
+    "pull": 2488,
+    "commits": [
+      "ec4536f096b28bfd87783ed5bf80c573ce3d855e"
+    ],
+    "changed_for_the_case": "The original instruction is shortened: the later run that takes the files, the sealing, the time limit and the neighbouring tasks are left out. The interface is named, so that a check can call it. The virtual machine is a folder."
+  },
+  "repo": "example-org/test-runs",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "runs/run.py",
+      "docs/run-result.md"
+    ],
+    "unchanged": [],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": [
+      "human.question",
+      "human.approval",
+      "person.request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

@@ -17,11 +17,15 @@ The hub asked the log store inside `POST /v1/device/loki/query` and answered wit
 - `agent_hub.loki.pending` runs the admitted query after the request and holds its answer in the memory of the process, until the device took it, at most 60 s after the query ended.
 - The answer is handed out once.
   A later request of the same attempt is refused as one that ran already (`upstream_error`, retryable), also after a restart of the hub.
-- The check of the task's sessions before a result is relayed runs in the request that hands it out.
+- The check before a result is relayed runs in the request that hands it out.
+  It covers the operation, its session, its task, the workgroup's release and the access of the task's sessions; a result that would no longer be admitted is withheld (`rights_denied`).
+- A process holds at most 64 accepted queries; without a free place the admission is `limit_exceeded`, retryable.
+- The asks for an answer are audited as unchanged writes (windowed `request.write`).
+- A hub that stops in order ends its running queries first, and each one records its outcome.
 
 ## Runner
 
-- `loki.executors.query` asks again every 0.25 s, at most 40 s, then the attempt ends `timeout`, retryable.
+- `loki.executors.query` asks again every 0.25 s, at most 40 s with the ask under way, then the attempt ends `timeout`, retryable (`hub_unreachable` when the hub answered no further ask).
 
 ## Fixtures
 

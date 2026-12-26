@@ -314,8 +314,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too
-    assert len(SPA_ROUTES) == 136
+    # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
+    assert len(SPA_ROUTES) == 140
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
@@ -351,6 +351,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
     assert "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}" in SPA_ROUTES
+    owner = "/github/{owner}"
+    assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
@@ -479,6 +481,26 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
     ],
 )
 def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
+    _served(web, path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # the page of a GitHub owner and its sub-pages, as their routes match them and in every other spelling
+        "/github/DFXswiss",
+        "/github/dfxswiss/",
+        "/GitHub/DFXswiss",
+        "/github/DFXswiss/tests",
+        "/github/DFXswiss/endpoints/",
+        "/github/DFXswiss/Ignored",
+    ],
+)
+def test_the_page_of_a_github_owner_serves_the_page(web: HubHarness, path: str) -> None:
+    _served(web, path)
+
+
+def _served(web: HubHarness, path: str) -> None:
     response = web.anon.get(path)
     assert response.status_code == 200
     assert response.content == INDEX_HTML
@@ -490,6 +512,8 @@ def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: 
     "path",
     [
         "/github",
+        "/github/DFXswiss/tests/more",
+        "/github/DFXswiss//",
         "/github/DFXswiss/agent",
         "/github/DFXswiss/agent/pull",
         "/github/DFXswiss/agent/pull/1526/files",
@@ -505,14 +529,20 @@ def test_other_github_paths_serve_the_page_with_404(web: HubHarness, path: str) 
 
 
 DEEP_LINK_PATHS = (
+    "/github/DFXswiss",
+    "/github/DFXswiss/tests",
+    "/github/DFXswiss/endpoints",
+    "/github/DFXswiss/ignored",
+    "/GitHub/DFXswiss/",
     "/github/DFXswiss/agent/pull/1526",
     "/github/DFXswiss/agent/pull/1526/all",
     "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
     "/GitHub/DFXswiss/agent/PULL/1526/",
     "/github/DFXswiss/agent/issues/1526",
 )
-"""The pages of the deep link of a pull request (PR-DEEP-LINK): its route and its sub-page in `SPA_ROUTES`, a spelling
-the catch-all answers with 200 (`DEEP_LINK`) and another path below `/github/` the catch-all answers with 404."""
+"""The pages of a GitHub owner, and those of the deep link of a pull request (PR-DEEP-LINK): its route and its sub-page
+in `SPA_ROUTES`, a spelling the catch-all answers with 200 (`DEEP_LINK`) and another path below `/github/` the catch-all
+answers with 404."""
 
 
 @pytest.mark.timing
