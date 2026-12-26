@@ -34,10 +34,13 @@ Both ship in one hub image and one release, so there is no separate deployment a
 ## Hub
 
 - `agent_hub.pulls.read.summary` keeps its one statement and picks the repositories out of its rows: the totals need every one of them.
-- `agent_hub.pulls.read.pulls` counts the filter in a second statement, only when the first page does not hold every pull request and only up to 10,001, so no counter is stored and no migration is needed.
+- `agent_hub.pulls.read.pulls` counts the filter in a second statement, only when the first page does not hold every pull request and only up to 10,001, so no counter is stored.
   `total` goes only with `limit`: a page of 1000 rows is near the bound of 100 ms already (`docs/platform/hub-call-inventory/V37.md`), and a count beside it would add to it.
 - Page and count read the repositories first and the pull requests of each by its own range of an index, and ask per pull request whether the caller ignores it (`agent_hub.pulls.ignores.NOT_IGNORED`).
+  With `ignored` they read the caller's ignored ones, at most 500, by their keys.
   Joined freely, as before, the planner could walk the merged pull requests of every organization for a page of 10, or compare every pull request with every ignored one; no answer changes.
+- Migration `20261226162500_core_pull_ended_list`: four partial indexes of the merged and closed pull requests of `hub.core_pull`, built without blocking its writers, so a filter with few or no matches does not read every one the hub ever kept.
+  It adds no table and no column, so the backup and the storage lists stay as they are.
 - Tests: `tests/platform/hub/pulls/routes/test_pulls_limits.py`, the timing in `test_pulls_limits_timing.py`.
 
 ## Fixtures

@@ -244,6 +244,12 @@ class Filter:
     after: UUID | None = None
 
 
+IGNORED_ONLY: LiteralString = (
+    " FROM (SELECT ARRAY(SELECT i.core_pull_id FROM hub.core_pull_ignore i WHERE i.user_id = %(user)s"
+    " AND i.removed_at IS NULL) AS pulls OFFSET 0) r"
+)
+"""The source of a filter of only the caller's ignored pull requests: their IDs (`_filtered`)."""
+
 SHOWS = ("blocked", "superseded")
 SORTED = ("open", "merge_ready", "red", "conflict", "draft", "open_issues")
 SORTS = tuple(f"{name}_{way}" for name in ("name", *SORTED) for way in ("asc", "desc"))
@@ -450,22 +456,18 @@ def _release(found: Filter) -> bool | None:
 
 
 def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, LiteralString, dict[str, Any]]:
-    """The pull requests of a filter: the repositories `r` as a source, the condition of their pull requests `p` and the
-    parameters. The repositories come first (`OFFSET 0`), and the pull requests of each are read by its own range of an
-    index (`LATERAL`): joined freely, the planner may walk the pull requests of every repository of every organization
-    until it meets the wanted ones (ADR-1191: 91,000 rows for a page of 10 merged ones)."""
+    """The pull requests of a filter: a source `r`, the condition of its pull requests `p` and the parameters. The
+    source is the repositories (`OFFSET 0`), and the pull requests of each are read by its own range of an index
+    (`LATERAL`): joined freely, the planner may walk the pull requests of every repository of every organization until
+    it meets the wanted ones (ADR-1191: 91,000 rows for a page of 10 merged ones). Of the ended ones, which only grow,
+    that index finds few or no matches without the rows of the others (migration
+    `20261226162500_core_pull_ended_list`). A statement of it is never prepared (`prepare=False`): a plan for any value
+    cannot prove the condition of these partial indexes. With `ignored` the source is the caller's ignored ones, few by
+    their quota (`ignores.IGNORE_MAX`), each read by its key."""
     repos: LiteralString = "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL"
     repos += " AND r.coordinated"
-    clauses: list[LiteralString] = [
-        "p.repo_id = r.id",
-        "p.state = %(state)s",
-        IGNORED if found.ignored else NOT_IGNORED,
-    ]
-    params: dict[str, Any] = {
-        "org": org,
-        "user": user,
-        "state": found.state,
-    }
+    clauses: list[LiteralString] = ["p.state = %(state)s"]
+    params: dict[str, Any] = {"org": org, "user": user, "state": found.state}
     optional: tuple[tuple[LiteralString, str, object], ...] = (
         ("p.release = %(release)s", "release", _release(found)),
         ("p.class = %(class)s", "class", found.pull_class),
@@ -490,8 +492,13 @@ def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, Lite
         repos += " AND r.id <= (SELECT a.repo_id FROM hub.core_pull a WHERE a.id = %(after)s)"
     if found.no_task:
         clauses.append(NO_TASK)
-    where: LiteralString = " AND ".join(clauses)
-    return " FROM (" + repos + " ORDER BY r.id DESC OFFSET 0) r", where, params
+    if found.ignored:
+        source = IGNORED_ONLY
+        clauses += ["p.id = ANY(r.pulls)", "p.repo_id IN (" + repos + ")"]
+    else:
+        source = " FROM (" + repos + " ORDER BY r.id DESC OFFSET 0) r"
+        clauses += ["p.repo_id = r.id", NOT_IGNORED]
+    return source, " AND ".join(clauses), params
 
 
 def _total(connection: Any, org: UUID, user: UUID, found: Filter) -> int:
@@ -501,7 +508,7 @@ def _total(connection: Any, org: UUID, user: UUID, found: Filter) -> int:
     source, where, params = _filtered(org, user, replace(found, after=None))
     pulls_of: LiteralString = " CROSS JOIN LATERAL (SELECT 1 FROM hub.core_pull p WHERE " + where + " OFFSET 0) p"
     query: LiteralString = "SELECT count(*) FROM (SELECT 1" + source + pulls_of + " LIMIT %(most)s) c"
-    row = connection.execute(query, {**params, "most": TOTAL_MAX + 1}).fetchone()
+    row = connection.execute(query, {**params, "most": TOTAL_MAX + 1}, prepare=False).fetchone()
     return int(row[0])
 
 
@@ -530,14 +537,16 @@ def pulls(
         + source
         + " CROSS JOIN LATERAL (SELECT p.* FROM hub.core_pull p WHERE "
         + where
-        + " ORDER BY p.number DESC LIMIT %(limit)s) p"
-        + " ORDER BY r.id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p"
+        # by the source's own order where it has one, so the read ends with the repository that fills the page
+        + (" ORDER BY p.repo_id DESC" if found.ignored else " ORDER BY r.id DESC")
+        + ", p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
         + SHOWN_JOIN
         + TASK_JOIN
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     connection.execute(NO_JIT)
-    rows = connection.execute(query, params).fetchall()
+    rows = connection.execute(query, params, prepare=False).fetchall()
     page = rows[:limit]
     items = [
         {**_pull(row, counts), "ignored": found.ignored} for row, counts in zip(page, _ci_counts(page), strict=True)
