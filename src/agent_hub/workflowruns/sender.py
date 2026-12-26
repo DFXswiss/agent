@@ -66,22 +66,28 @@ class Sender:
         """Why the hub cannot write for `org` now, from memory only (`prflow.dispatch.Dispatcher.held`)."""
         return Dispatcher(self._coordination, self._source).held(org)
 
-    def send(self, order: Order) -> tuple[str, str | None]:
-        """The write of `order` (module docstring): the state the request ends in and its reason."""
+    def _client(self, order: Order, operation: str) -> Any:
+        """The scoped client of the write, or the reason (a text) nothing is sent."""
         if catalog.denied(order.workflow.file):
-            return REFUSED, "not_permitted"
+            return "not_permitted"
         tenant, repo = str(order.org).lower(), order.target.repository.name
         if not self._coordination.permits(tenant, repo):
-            return REFUSED, "not_installed"
+            return "not_installed"
         provider = self._source()
         if provider is None:
-            return REFUSED, _code(shared.refusal())
-        operation, path, body = request_of(order)
+            return _code(shared.refusal())
         try:
             # the token is minted here, before the write: a failure of it sent nothing
-            client = provider.role(ROLE).client(operation, repo, tenant=tenant)
+            return provider.role(ROLE).client(operation, repo, tenant=tenant)
         except DfxAppError as error:
-            return REFUSED, _code(error.code)
+            return _code(error.code)
+
+    def send(self, order: Order) -> tuple[str, str | None]:
+        """The write of `order` (module docstring): the state the request ends in and its reason."""
+        operation, path, body = request_of(order)
+        client = self._client(order, operation)
+        if isinstance(client, str):
+            return REFUSED, client
         try:
             status = int(client.request("POST", path, json=body).status)
         except DfxAppError as error:

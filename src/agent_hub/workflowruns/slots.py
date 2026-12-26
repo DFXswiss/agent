@@ -147,8 +147,8 @@ def take(
     found: Repository,
     branch: str,
     workflow: catalog.Workflow,
-    now: datetime,
     *,
+    now: datetime,
     enabled: bool,
     without: UUID = NOBODY,
 ) -> None:

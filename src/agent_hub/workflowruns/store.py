@@ -231,13 +231,13 @@ def judge(
         workflow, branch = run.workflow, run.branch
     entry = catalog.find(found.name, workflow)
     place = cast(str, branch)
-    aim = target.check(connection, user, org, found, entry, action, place, records=switches.records)
+    aim = target.check(connection, user, org, found, place, workflow=entry, action=action, records=switches.records)
     if head is not None and aim.number is not None and head != aim.head_sha:
         raise target.Refused("not_the_head")
     if head is not None:
         aim = target.Target(aim.repository, aim.branch, head, aim.number, aim.base)
     permitted = cast(catalog.Workflow, entry)  # `target.check` refused every other one
-    slots.take(connection, org, found, place, permitted, now, enabled=switches.mirror, without=without)
+    slots.take(connection, org, found, place, permitted, now=now, enabled=switches.mirror, without=without)
     return permitted, aim, run
 
 

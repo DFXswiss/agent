@@ -152,10 +152,10 @@ def check(
     user: UUID,
     org: UUID,
     found: Repository,
-    workflow: catalog.Workflow | None,
-    action: str,
     branch: str,
     *,
+    workflow: catalog.Workflow | None,
+    action: str,
     records: bool,
 ) -> Target:
     """The target of `action` with `workflow` on `branch` for `user` (module docstring): `Refused` with its reason, or
