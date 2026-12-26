@@ -507,6 +507,10 @@ GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
 
 POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
 
+GET /v1/device/release-update,5.2,2026-12-25T14:11:32.155Z,
+
+POST /v1/device/release-update/report,8.9,2026-12-25T14:11:38.547Z,
+
 POST /v1/device/renewal-handovers,3.1,2026-12-26T11:10:31.642Z,
 
 POST /v1/device/renewal-handovers/confirm,2.7,2026-12-26T09:30:38.085Z,
