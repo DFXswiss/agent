@@ -16,6 +16,7 @@ All changes are additive, except that one frame no runner waits for is no longer
   It is a timer of the hub process with the existing statement over the primary key of `hub.work_placement` once an hour per open stream, none per frame; no table, route or column changes.
 - In every phase of `GET /v1/device/ws`, the end that leaves with `run.close` no longer gets a `run.closed` itself; the other end gets it as before.
   An end that opened the same phase again at once took the late frame as its own and broke; no runner version waits for it, because each forgets its end before it sends `run.close`.
-- An end of a runner ignores `run.data`, `run.credit` and a `run.closed` of the reasons `source_left`, `target_left`, `flow` and `expired` until its own `run.paired`, and sends no credit once it left.
-  They belong to the transfer the device left before; an end that opened the same phase again at once took them as its own and broke, in every phase.
+- An end of a runner ignores `run.data`, `run.credit` and a `run.closed` of the reasons `source_left`, `target_left`, `flow` and `expired` until its own `run.paired`, and sends neither data nor credit once it left.
+  They belong to the transfer the device left before: the hub ends a transfer `flow` before its pairing only for data or credit sent too early, which no end of a runner sends.
+  An end that opened the same phase again at once took them as its own and broke, in every phase.
 - No runner uses the records yet: no runner announces `work.placed`, the daemon wires neither end, and the runner version does not rise.

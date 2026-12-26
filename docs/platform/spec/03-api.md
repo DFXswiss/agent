@@ -6474,6 +6474,7 @@ A transfer of the phases `workspace` and `result` ends after an hour (`run.close
 One of the phase `calls` lasts as long as its placement runs, so that the relay of a job's SSH agent is not cut: every hour the hub repeats the check of the target's end, without a hint, and ends the transfer `expired` when the placement no longer runs, its lease ran out or the switch below is off.
 A check that fails, for example because the database does not answer, ends nothing, and the hub checks again after 60 s.
 An end ignores `run.data`, `run.credit` and a `run.closed` of the reasons `source_left`, `target_left`, `flow` and `expired` until its own `run.paired`: they belong to the transfer the device left before.
+The hub ends a transfer `flow` also before its pairing, when an end sends `run.data` or `run.credit` too early; an end of the runner sends neither before its `run.paired`, nor after it left.
 The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint; switching the switch off thus ends the calls of every running placed VM, whose placement is then ended by the existing cancel path (the VM's release or stop, the session's end, `source_gone`) or its lease.
 A device acts on a record only after the peer device's signature and seal opened it.
 On (re)connect the runner first

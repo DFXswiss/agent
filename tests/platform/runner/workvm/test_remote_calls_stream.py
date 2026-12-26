@@ -20,11 +20,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import gc
 import json
 from collections import deque
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -408,6 +409,127 @@ def test_a_screencast_that_starts_again_at_once_is_read_without_a_break(tmp_path
     hub = asyncio.run(scene())
     assert [detail.get("reason") for _, detail in hub.audited] == [None, "source_left"] * 5
     assert hub.hints == 5
+
+
+def test_a_call_that_times_out_beside_an_upload_leaves_a_stream_that_opens_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call gets no answer in time while another one uploads and waits for credit (50 ms to the target): the source
+    leaves the stream and opens the next one at once. The upload's old sender stops with its end, so both calls are
+    repeated there without waiting for a limit of the stream, and each reached the VM once."""
+    monkeypatch.setattr(remote, "MARGIN", 0.2)
+    big = {"big.bin": (0o640, bytes(8 << 20))}
+
+    async def scene() -> tuple[Hub, SimVm]:
+        hub = Hub()
+        hub.target.delay = 0.05
+        vm = SimVm(tmp_path / "vm")
+        asked, going = asyncio.Event(), asyncio.Event()
+
+        async def held(argv: Any, **options: Any) -> Any:
+            if argv[3] == "version":
+                monkeypatch.setattr(remote, "MARGIN", 30.0)  # the first attempt already waits with the short one
+                asked.set()
+                await going.wait()
+            return await vm(argv, **options)
+
+        shell = hub.placed(cast(SimVm, held), tmp_path)
+        version = asyncio.ensure_future(shell(jobs.version_argv(), stdin=None, timeout=0.1, limit=64))
+        await asyncio.wait_for(asked.wait(), 10.0)
+        upload = asyncio.ensure_future(
+            shell(["sudo", "-n", jobs.HELPER, "apply", "."], stdin=tar_of(big), timeout=60.0, limit=64)
+        )
+        await until(lambda: hub.hints == 2)
+        going.set()
+        answers = await asyncio.wait_for(asyncio.gather(version, upload), 20.0)
+        assert jobs.helper_version(answers[0]) == jobs.HELPER_VERSION
+        assert answers[1].returncode == 0
+        await shell.close()
+        await asyncio.sleep(0.1)
+        return hub, vm
+
+    hub, vm = asyncio.run(scene())
+    assert [detail.get("reason") for _, detail in hub.audited] == [None, "source_left"] * 2
+    assert sorted(call[3] for call in vm.calls) == ["apply", "version"]
+    assert (vm.root / "big.bin").read_bytes() == big["big.bin"][1]
+
+
+def test_an_answer_that_travels_longer_than_the_call_may_run_keeps_the_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `pack` whose output needs longer to the source (200 ms each window) than the call's timeout and `MARGIN`: the
+    time counts from its last record, so the stream stays, and the relay beside it runs on."""
+    monkeypatch.setattr(remote, "MARGIN", 0.9)
+    output = bytes(range(256)) * (32 << 10)
+
+    async def pack(_argv: Any, *, out: Path, **_options: Any) -> jobs.ShellResult:
+        out.write_bytes(output)
+        return jobs.ShellResult(0, b"", False)
+
+    async def scene() -> None:
+        hub = Hub()
+        hub.source.delay = 0.2
+        shell = hub.placed(cast(SimVm, pack), tmp_path, spawn=Program(ECHO))
+        relay = await shell.spawn(AGENT)
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        argv = ["sudo", "-n", jobs.HELPER, "pack", "."]
+        answer = await shell(argv, stdin=None, timeout=0.1, limit=len(output))
+        assert loop.time() - began > 0.1 + remote.MARGIN
+        assert (answer.returncode, answer.stdout == output, answer.truncated) == (0, True, False)
+        assert await asyncio.wait_for(drive(relay, b"on"), 10.0) == (b"ontotal 2", 3)
+        assert hub.hints == 1
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["stream-goes-on", "stream-ends"])
+def test_a_call_cancelled_within_a_record_breaks_no_stream(tmp_path: Path, broken: bool) -> None:
+    """An upload is cancelled after the first fragment of a record, while the second waits for credit: the record is
+    still sent whole, so the relay runs on and the next call is answered on the same stream. When the stream ends
+    instead, the rest of the record waits for nothing, its failure is no unhandled error, and the next call opens the
+    stream again."""
+
+    async def scene() -> None:
+        unhandled: list[dict[str, Any]] = []
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unhandled.append(context))
+        hub = Hub()
+        hub.target.delay = 0.05
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path, spawn=Program(ECHO))
+        relay = await shell.spawn(AGENT)
+        end = hub.source.channel.ends[(PLACEMENT, hub_stream.CALLS, "source")]
+        uploads: list[asyncio.Future[Any]] = []
+        cut = asyncio.Event()
+
+        async def watched(text: str) -> None:
+            frame = json.loads(text)
+            if frame["type"] == "run.data" and frame["more"] and end.credit == 0:
+                cut.set()
+                uploads[0].cancel()
+            await hub.source._send(text)
+
+        hub.source.channel.attach(watched)
+        argv = ["sudo", "-n", jobs.HELPER, "apply", "."]
+        uploads.append(asyncio.ensure_future(shell(argv, stdin=bytes(8 << 20), timeout=60.0, limit=64)))
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(uploads[0], 10.0)
+        assert cut.is_set()
+        if broken:
+            await hub.source.socket_ended()
+        version = await asyncio.wait_for(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64), 5.0)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        assert hub.hints == (2 if broken else 1)
+        if broken:
+            assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
+        else:
+            assert await asyncio.wait_for(drive(relay, b"on"), 10.0) == (b"ontotal 2", 3)
+        await shell.close()
+        gc.collect()
+        await asyncio.sleep(0.1)
+        assert unhandled == []
+
+    asyncio.run(scene())
 
 
 def test_a_key_the_source_did_not_sign_reaches_no_vm(tmp_path: Path) -> None:

@@ -294,6 +294,43 @@ def test_a_credit_of_an_end_that_left_is_not_sent() -> None:
     assert sent == ["run.open", "run.close"] * 2 + ["run.open", "run.credit", "run.close"]
 
 
+@pytest.mark.parametrize("credit", [0, 5], ids=["waiting-for-credit", "with-credit"])
+def test_an_end_that_left_sends_no_data_behind_the_next_opening(credit: int) -> None:
+    """A sender still holds an end that left while the phase is opened again: it breaks at once, also while it waits
+    for credit, and none of its data follows the new `run.open`, where the hub would end the transfer (`flow`)."""
+    sent: list[str] = []
+
+    async def body() -> None:
+        channel = stream.Channel()
+
+        async def send(text: str) -> None:
+            frame = json.loads(text)
+            sent.append(frame["type"])
+            if frame["type"] == "run.open":
+                channel.deliver({**frame, "type": "run.paired"})
+
+        channel.attach(send)
+        async with channel.connect(PLACEMENT, "calls", "source") as old:
+            waiting = asyncio.ensure_future(old.send(b"waits"))
+            await asyncio.sleep(0.01)
+            assert not waiting.done()
+            if credit:
+                waiting.cancel()
+                channel.deliver(
+                    {"type": "run.credit", "placement": PLACEMENT, "phase": "calls", "role": "source", "n": credit}
+                )
+        async with channel.connect(PLACEMENT, "calls", "source"):
+            if not credit:
+                with pytest.raises(stream.StreamBroken, match="left"):
+                    await asyncio.wait_for(waiting, 5.0)
+            with pytest.raises(stream.StreamBroken, match="left"):
+                await asyncio.wait_for(old.send(b"late"), 5.0)
+
+    run(body())
+    assert "run.data" not in sent
+    assert [kind for kind in sent if kind != "run.credit"] == ["run.open", "run.close"] * 2
+
+
 @pytest.mark.parametrize("reason", ["busy", "not_found", "role_taken", "unpaired"])
 def test_an_end_that_is_not_paired_takes_the_refusal_of_its_opening(reason: str) -> None:
     end = stream.End(stream.Channel(), PLACEMENT, "calls", "source")

@@ -26,7 +26,10 @@ waits, so a slow receiver slows only its own sender, and neither the hub nor the
 **An end that opens a phase again.** An end may leave and open the same phase again at once, while frames of the
 transfer it left are still on their way to this device, under the same key. The hub's frames arrive in order, so
 everything of the earlier transfer comes before the new end's own `run.paired`: until then an end ignores `run.data`,
-`run.credit` and a `run.closed` whose reason only a paired transfer has (`PAIRED_REASONS`).
+`run.credit` and a `run.closed` with a reason that ends a paired transfer (`PAIRED_REASONS`). The hub ends a transfer
+`flow` also before its pairing, when an end sends data or credit too early. No end of this module does: a record goes
+out only after the pairing, and an end that left sends nothing but its `run.close` (`Channel.connect`), so what a caller
+still sends on it breaks at once and never follows the `run.open` of the next end.
 """
 
 from __future__ import annotations
@@ -59,8 +62,8 @@ PAIR_SECONDS = 60.0
 """How long an end waits for its pairing (the hub's own bound is the same, `agent_hub.runplace.stream.PAIR_SECONDS`)."""
 
 PAIRED_REASONS = frozenset({"source_left", "target_left", "flow", "expired"})
-"""The reasons of a `run.closed` that ends a paired transfer (`agent_hub.runplace.stream`): one that comes before the
-end's own `run.paired` belongs to the transfer before it (module docstring)."""
+"""The reasons of a `run.closed` that ends a paired transfer (`agent_hub.runplace.stream`): one that reaches an end of
+this module before its own `run.paired` belongs to the transfer before it (module docstring, also for `flow`)."""
 
 
 class StreamBroken(Exception):
@@ -244,6 +247,7 @@ class Channel:
             yield end
         finally:
             self.ends.pop(key, None)
+            end.fail("left")  # a sender that still holds the end stops now, also one that waits for credit
             # the hub hears that the end left - also after a break of this device's own (`stalled`, a record of
             # another form), so it frees the role and the socket's place at once; not after the hub's own `run.closed`
             # or once the socket is gone (the hub closes every end of a socket that ends)

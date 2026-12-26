@@ -158,7 +158,8 @@ TIMEOUT_MAX = 3600.0
 LIMIT_MAX = 8 * 1024 * 1024 * 1024
 """The most output bytes a call may ask for (a `pack` of `workvm_sync` names `SYNC_LIMIT`)."""
 MARGIN = 30.0
-"""What the source waits beyond a call's own timeout for its `call.close` before it counts the stream as broken."""
+"""What the source waits beyond a call's own timeout for the next record of its answer before it counts the stream as
+broken: from the end of the call's input, then from each record, since a long output may travel longer than it ran."""
 IDLE_SECONDS = 30.0
 """How long the source keeps the stream open after the last open call answered: the calls of one tool call (an exec and
 its waits, a sync's apply) share one stream, and a session that calls nothing holds no place of a device socket."""
@@ -404,6 +405,8 @@ class _Pending:
     """The number of the answer record this attempt expects next (module docstring, "Numbered records")."""
     outs: int = 0
     """How many call.out records this attempt received (its `call.close` names their count)."""
+    heard: float = 0.0
+    """When the last record of the answer came, at first when the input was sent (the loop's clock; `MARGIN`)."""
 
 
 class _Reading(asyncio.ReadTransport):
@@ -649,6 +652,8 @@ class RemoteShell:
         self._closing: asyncio.Future[None] | None = None
         self._lock = asyncio.Lock()
         self._send = asyncio.Lock()
+        self._sending: asyncio.Future[None] | None = None
+        """The record on its way, held so that it is sent whole also when its call was cancelled (`_put`)."""
 
     async def __call__(
         self,
@@ -687,7 +692,7 @@ class RemoteShell:
                 link = pending.link = await self._connected()
                 await self._put(link, call, 0, record(OPEN, header))
                 await self._input(link, call, stdin)
-                return await asyncio.wait_for(asyncio.shield(pending.done), timeout + MARGIN)
+                return await self._answer_of(pending, pending.done, timeout + MARGIN)
             except (LinkBroken, TimeoutError):
                 if link is not None:
                     # only the stream this attempt was sent on; an opener that failed opened none, so the current
@@ -702,6 +707,17 @@ class RemoteShell:
                 if found is not None and found.done is not None and found.done.done() and not found.done.cancelled():
                     found.done.exception()  # retrieved: a failure that ended this attempt is no unhandled error
                 self._arm()
+
+    async def _answer_of(self, pending: _Pending, done: asyncio.Future[ShellResult], seconds: float) -> ShellResult:
+        """The call's answer; `TimeoutError` once no record of it came for `seconds` (`MARGIN`)."""
+        loop = asyncio.get_running_loop()
+        pending.heard = loop.time()
+        while not done.done():
+            left = pending.heard + seconds - loop.time()
+            if left <= 0:
+                raise TimeoutError
+            await asyncio.wait([done], timeout=left)
+        return done.result()
 
     async def spawn(self, argv: Sequence[str]) -> RemoteProcess:
         """Start a long-lived process of the VM (`PROCESSES`), the counterpart of `browser_live.spawn_process` on one
@@ -809,12 +825,23 @@ class RemoteShell:
         await self._drop()
 
     async def _put(self, link: Link, call: str, number: int, plain: bytes) -> None:
+        """Send one record. A call cancelled before its turn sends nothing; once begun the record is sent whole, also
+        when its call is cancelled meanwhile, because half a record would break the stream for every other call. The
+        next record waits for it; it ends at the latest when the stream does (`link.send` then raises)."""
         sealed = self.seal.seal("source", call, number, plain)
-        async with self._send:
-            try:
-                await link.send(sealed)
-            except Exception as error:
-                raise LinkBroken(type(error).__name__) from None
+        await self._send.acquire()
+        sending = self._sending = asyncio.ensure_future(link.send(sealed))
+        sending.add_done_callback(self._sent)
+        try:
+            await asyncio.shield(sending)
+        except Exception as error:
+            raise LinkBroken(type(error).__name__) from None
+
+    def _sent(self, sending: asyncio.Future[None]) -> None:
+        self._sending = None
+        self._send.release()
+        if not sending.cancelled():
+            sending.exception()  # retrieved: a cancelled call no longer hears it, the stream's reader ends the stream
 
     async def _input(self, link: Link, call: str, stdin: bytes | Path | None) -> None:
         """The call's input as call.data records 1, 2, ...; the last one closes it with their count."""
@@ -853,6 +880,7 @@ class RemoteShell:
                 if number != pending.next:
                     raise LinkBroken("record_order")  # a record dropped, repeated or out of order
                 pending.next += 1
+                pending.heard = asyncio.get_running_loop().time()
                 self._answer(pending, kind, header, body, number)
                 if pending.done.done():
                     self._finished.add(call)
