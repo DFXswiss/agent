@@ -1084,7 +1084,7 @@ class GitHubClient:
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.count("core", self._endpoint("GET", self.api_url + path), "counted")
                 exhausted = self._note_limit(response.headers)  # first: the request counts in the window it names
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))

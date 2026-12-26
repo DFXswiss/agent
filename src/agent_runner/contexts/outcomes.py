@@ -25,9 +25,9 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    `served_until`) is taken from there with no read (`_served`); a close (a pull request may be reopened) and every pull
    request without it - an older hub, the switch off, a link the hub does not cover or whose reader's row is not
    current, a `served_until` that passed - is asked of the hub by its name first (`_hub_outcome`, ADR-2032 S11:
-   `agent_runner.github.hubpull.outcome`, one hub call): for a pull request of a core repository whose reader keeps it
-   current - one another device watches, or one whose task closed - the hub answers open, merged or closed with
-   GitHub's time, and nothing is read at GitHub. For every other answer it is read as above;
+   `agent_runner.github.hubpull.outcome`, one hub call, only for a repository the hub lists as a core one): for a pull
+   request whose reader keeps it current - one another device watches, or one whose task closed - the hub answers open,
+   merged or closed with GitHub's time, and nothing is read at GitHub. For every other answer it is read as above;
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -211,8 +211,11 @@ async def _merged_pull(env: ContextEnv, pull: Pull) -> tuple[str, str] | None:
 
 async def _hub_outcome(env: ContextEnv, pull: Pull) -> hubpull.Outcome | None:
     """The outcome of the pull request the hub keeps current, asked by its name (module docstring, step 2), None when
-    it must be read at GitHub. The hub alone decides whether its state stands in for GitHub's (E-76); it answers only
-    a session of the core organization placed on this device."""
+    it must be read at GitHub. Only a pull request of a repository the hub lists as a core one is named to it
+    (`watch.lists_core`): every other repository and number stays on this device. The hub alone decides whether its
+    state stands in for GitHub's (E-76); it answers only a session of the core organization placed on this device."""
+    if not _watch().lists_core(env.sessions.context, pull.repo):
+        return None
     return await hubpull.outcome(env.sessions.context, pull.session_id, pull.operation_id, pull.repo, pull.number)
 
 

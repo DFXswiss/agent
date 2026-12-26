@@ -5,6 +5,7 @@ commits the daemon knows, the fetch of blobs with its fallback, and the pack rea
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import subprocess
 import zlib
@@ -18,7 +19,7 @@ import pytest
 from agent_doubles.github import gitpack
 from agent_doubles.github.objects import SHA256, ObjectStore
 from agent_runner.github import client as github_client
-from agent_runner.github import gitobj, gitwire, hubpull, merge_base, objects, pulls
+from agent_runner.github import gitobj, gitwire, hubpull, merge_base, objects, pulls, push
 from agent_runner.github.client import GitHubClient, RateGate
 from agent_runner.operations.extensions import OperationContext
 
@@ -63,6 +64,10 @@ def test_a_second_merge_base_over_the_same_commits_costs_no_counted_request(
 ) -> None:
     github = start_github(world=world())
     advance(github, "main", {"docs/new.md": "new\n", APP: "x = 3\n"})
+    repository: Any = github.double.world.repo("octo-org", "hello")
+    # GitHub computes `mergeable` after the first read, and the answer that then has it is another one (a counted 200):
+    # the pull request here is one GitHub has computed already, so every later read of it is an uncounted 304
+    repository.read_mergeability(repository.pulls[1])
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -382,3 +387,37 @@ def test_the_deltas_of_the_real_git_are_read(tmp_path: Path) -> None:
         packed = git("pack-objects", "--stdout", "-q", option, data="".join(f"{sha}\n" for sha in shas).encode())
         assert len(packed) < len(contents[0])  # deltas, not whole contents
         assert gitwire.blobs(packed, limit=1 << 24) == dict(zip(shas, contents, strict=True))
+
+
+# -- the workflow files of a pushed commit ---------------------------------------------------------------------------
+
+
+def listing(*entries: tuple[str, str], truncated: object = False) -> bytes:
+    tree = [{"path": path, "sha": sha, "type": "blob", "mode": "100644"} for path, sha in entries]
+    return json.dumps({"sha": A, "tree": tree, "truncated": truncated}).encode()
+
+
+def test_the_workflow_files_of_a_kept_listing_need_no_request() -> None:
+    """Row R-078 (`push._workflow_files`): the commit `github.commit` made is listed already."""
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json=[{"name": "ci.yml", "sha": B}])
+
+    async def main() -> None:
+        async with client(handle) as github:
+            tree = f"/repos/o/r/git/trees/{A}"
+            below = [(f".github/workflows/{name}", sha) for name, sha in (("ci.yml", B), ("sub", A), ("sub/x", B))]
+            kept = listing(("README.md", B), *below)
+            await github.keep(tree, merge_base.LISTING_QUERY, kept)
+            assert await push._workflow_files(github, "o/r", A) == frozenset({("ci.yml", B), ("sub", A)})
+            assert asked == []
+            for other in (listing(truncated=True), b"no json", b"[]", b'{"truncated":false}'):
+                await github.keep(tree, merge_base.LISTING_QUERY, other)
+                assert await push._workflow_files(github, "o/r", A) == frozenset({("ci.yml", B)})
+            assert await push._workflow_files(github, "o/r", B) == frozenset({("ci.yml", B)})  # never listed
+            assert await push._workflow_files(github, "o/r", "main") == frozenset({("ci.yml", B)})
+            assert len(asked) == 3  # the directory of a full SHA is kept after its first read
+
+    asyncio.run(main())

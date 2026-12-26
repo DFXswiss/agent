@@ -29,7 +29,7 @@ from agent_runner.operations import records
 from agent_runner.sessions import records as session_records
 
 from .conftest import REPO, TOKEN, GitHub
-from .run10_kit import R10, run10
+from .run10_kit import R10, no_fetch, run10
 from .test_client import Sleeps, answering, make, mock_client
 from .test_merge_base import advance, root_of, world
 
@@ -127,7 +127,7 @@ def test_the_response_cache_keeps_the_newest_within_its_bytes() -> None:
     assert cache.get(("t", "a")) is small  # now the newest
     cache.put(("t", "c"), quota.Cached(200, b"y" * 50, (("etag", "e"),), "e"))  # 55 bytes: b goes
     assert set(cache.entries) == {("t", "a"), ("t", "c")}
-    cache.put(("t", "a"), quota.Cached(200, b"z" * 8, (), "e2"))  # replaced, not added
+    cache.put(("t", "a"), quota.Cached(200, b"z" * 10, (), "e2"))  # replaced, not added
     assert cache.size == 65
     cache.put(("t", "huge"), quota.Cached(200, b"h" * 101, (), "e"))  # larger than the cache: never kept
     assert cache.get(("t", "huge")) is None
@@ -140,7 +140,7 @@ def test_the_response_cache_keeps_the_newest_within_its_bytes() -> None:
     cache.put(("t", "o2"), quota.Cached(200, b"o" * 41, (), None))  # larger than its bound: the old one went
     assert (cache.get(("t", "o2")), cache.objects_size) == (None, 20)
     cache.put(("t", "o3"), quota.Cached(200, b"o" * 10, (), "e"))  # an answer has one place
-    assert (cache.objects_size, cache.size) == (0, 76)
+    assert (cache.objects_size, cache.size) == (0, 75)
     cache.clear()
     assert (cache.size, cache.objects_size, cache.get(("t", "a"))) == (0, 0, None)
 
@@ -558,11 +558,6 @@ def test_more_contents_than_any_merge_reads_are_size_exceeded(
         assert op.error_code == "size_exceeded"
 
     run10(store_dsn, github, tmp_path, body)
-
-
-async def no_fetch(*args: Any) -> int:
-    """A Git fetch that brings no blob (stands in for `objects.fetch`): GitHub refused it."""
-    return 0
 
 
 async def empty_archive(*args: Any, task_id: Any = None) -> Path:

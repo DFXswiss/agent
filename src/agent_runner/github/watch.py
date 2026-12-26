@@ -1980,6 +1980,12 @@ def covered_outcome(
     return ("open", None)
 
 
+def lists_core(context: Any, repo: str) -> bool:
+    """Whether the newest assignment listed `repo` as a core repository (`core_repos`): only a pull request of one is
+    named to the hub in the clear (`agent_runner.contexts.outcomes`)."""
+    return repo.lower() in (memory(context).core_repos or frozenset())
+
+
 def covered_pull(context: Any, link: tuple[str, int, str]) -> tuple[str, str] | None:
     """The merged head and base the hub named of a covered merged link (step 12), for the review facts of the merge
     (`agent_runner.contexts.obligations.read`); None for any other link."""

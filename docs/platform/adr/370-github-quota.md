@@ -312,8 +312,9 @@ Decided:
 4. **A commit is resolved once** (`objects.commit_sha`): a full SHA that GitHub named as a commit of the repository in an earlier answer needs no `GET /commits/{ref}`.
    The daemon remembers up to 100 000 of them by repository.
    A name gives no access: the operation has read the repository with its own identity before and reads the content with it afterwards.
-5. **In memory only.**
+5. **The workflow files of a pushed commit come from its kept listing** (`push._workflow_files`): the check whether an App's push needs `workflows: write` (ADR-681 section 2) read that directory once per push, 174 counted requests in that hour.
+6. **In memory only.**
    The kept objects live in the daemon, across operations and sessions, and end with it.
    A runner device keeps nothing of an ended VM ([E-96](../KONZEPT.md#e-96)), which is why the archives on its disk left with #2797; a store on disk belongs to the central executor.
 
-Rows R-079, R-080, R-081 and R-104 of the [request inventory](../github-request-inventory/runner-operations.md) changed (note 23 there).
+Rows R-078, R-079, R-080, R-081 and R-104 of the [request inventory](../github-request-inventory/runner-operations.md) changed (note 23 there).

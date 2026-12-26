@@ -346,6 +346,7 @@ Notes:
     The contents are checked against their SHA and kept as GitHub's REST answers; `GET /git/blobs/{sha}` is sent only for a blob the fetch did not bring.
     R-080: a merge reads a tarball only while more than `BLOB_READS_CHEAP` contents are missing after that fetch, or more than `MAX_BLOB_READS` before it.
     R-079, R-081 and the commit read of R-119's `ref` form: a full SHA that an earlier answer named as a commit of the repository (`objects.commits_named`) is resolved without a request.
+    R-078: the workflow files of the pushed commit come from its kept listing when there is one (`push._workflow_files`), as after every `github.commit` of the same daemon, instead of one counted read of the directory per push.
     R-085, R-101 and R-103 keep their reads; their kept answers are compressed and no longer drive out the answers with an `ETag`.
 
 ## 3. Timers and constants

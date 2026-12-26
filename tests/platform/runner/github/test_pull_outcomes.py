@@ -751,6 +751,7 @@ def test_a_pull_request_the_hub_keeps_costs_no_request_to_github(
         op_id = await opened(r, sid)
         env = contexts(r, hub, tmp_path)
         before = len(github.paths())
+        watch.memory(env.sessions.context).core_repos = frozenset({REPO.lower()})
         assert await outcomes.round(env) == (0 if state == "open" else 1)
         assert len(github.paths()) == before
         assert calls == [f"/v1/device/core-pulls/{REPO}/1?session={sid}&operation={op_id}"]
@@ -763,13 +764,14 @@ def test_a_pull_request_the_hub_keeps_costs_no_request_to_github(
     run10(store_dsn, github, tmp_path, body)
 
 
-@pytest.mark.parametrize("reason", ["stale", "not_core", "written"])
+@pytest.mark.parametrize("reason", ["stale", "not_core", "written", None])
 def test_a_pull_request_the_hub_does_not_keep_current_is_read_as_before(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str | None
 ) -> None:
+    """Also a repository the hub lists as no core one (None): it is not even named to the hub."""
     github = start_github(world=world())
     merge(github)
-    calls = names(monkeypatch, {"kept": False, "reason": reason})
+    calls = names(monkeypatch, {"kept": False, "reason": reason or "not_core"})
     hub = Hub()
 
     async def body(r: R10) -> None:
@@ -777,9 +779,11 @@ def test_a_pull_request_the_hub_does_not_keep_current_is_read_as_before(
         await session_state(r, sid, "idle")
         await opened(r, sid)
         env = contexts(r, hub, tmp_path)
+        listed = {REPO.lower()} if reason else {"octo-org/other"}
+        watch.memory(env.sessions.context).core_repos = frozenset(listed)
         before = reads(github)
         assert await outcomes.round(env) == 1
-        assert (reads(github), len(calls)) == (before + 1, 1)
+        assert (reads(github), len(calls)) == (before + 1, 1 if reason else 0)
         assert hub.sent[0]["items"][0]["outcome"] == "merged"
 
     run10(store_dsn, github, tmp_path, body)
@@ -792,7 +796,7 @@ def test_the_merged_head_and_base_come_from_the_hub(monkeypatch: pytest.MonkeyPa
     known: set[str] = set()
     monkeypatch.setattr(obligations, "merged_known", lambda _env, op: op in known)
     covered: list[tuple[str, str] | None] = [("b" * 40, "develop"), None, None, None]
-    fake = SimpleNamespace(covered_pull=lambda _context, _key: covered.pop(0))
+    fake = SimpleNamespace(covered_pull=lambda _context, _key: covered.pop(0), lists_core=lambda _context, _repo: True)
     monkeypatch.setattr(outcomes, "_watch", lambda: fake)
     ended = {**KEPT, "state": "merged", "ended_at": "2026-12-23T10:00:00.000Z"}
     calls = names(monkeypatch, {"kept": True, "facts": ended})
@@ -810,7 +814,7 @@ def test_the_merged_head_and_base_come_from_the_hub(monkeypatch: pytest.MonkeyPa
     assert merged() is None
     known.add("op")
     calls = names(monkeypatch, {"kept": True, "facts": ended})
-    monkeypatch.setattr(outcomes, "_watch", lambda: SimpleNamespace(covered_pull=lambda _context, _key: None))
+    covered.append(None)
     assert (merged(), calls) == (None, [])
 
 

@@ -32,13 +32,15 @@ pre-check runs once more with the identity that writes the repository, else it i
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any, cast
 from urllib.parse import quote
 
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, fork, identity, merge_prep, ops
+from agent_runner.github import access, app, fork, identity, merge_base, merge_prep, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -151,7 +153,13 @@ async def _beyond_default(github: GitHubClient, repo: str, default: str | None, 
 async def _workflow_files(github: GitHubClient, repo: str, ref: str) -> frozenset[tuple[str, str]] | None:
     """Name and object ID of every entry of `.github/workflows` at `ref` (`GET /repos/{r}/contents/{path}`; a directory
     in it is one entry, whose ID changes with its files); empty when there is none (`404`), None when GitHub cannot
-    list them all. A transient failure or a refused token is passed on."""
+    list them all. A transient failure or a refused token is passed on. A commit whose recursive listing the client
+    keeps - `github.commit` keeps the one of every commit it makes (#2452) - is answered from it without a request."""
+    if ops.SHA_RE.fullmatch(ref) is not None:
+        kept = await github.kept(f"/repos/{repo}/git/trees/{ref}", merge_base.LISTING_QUERY)
+        found_here = None if kept is None else await bulkio.run(_listed_workflows, kept)
+        if found_here is not None:
+            return found_here
     path = f"/repos/{repo}/contents/{app.WORKFLOWS.rstrip('/')}"
     try:
         answer = await github.request("GET", path, params={"ref": ref})
@@ -163,6 +171,21 @@ async def _workflow_files(github: GitHubClient, repo: str, ref: str) -> frozense
     if not isinstance(found, list) or len(found) >= MAX_DIRECTORY_FILES:
         return None
     return frozenset((str(member(item, "name")), str(member(item, "sha"))) for item in found)
+
+
+def _listed_workflows(raw: bytes) -> frozenset[tuple[str, str]] | None:
+    """The entries of `.github/workflows` in the recursive listing `raw`, as `_workflow_files` names them; None for a
+    listing GitHub cut or one in another form: the directory is read then. In the `bulkio` pool: a whole repository."""
+    try:
+        listing = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    items = member(listing, "tree")
+    if member(listing, "truncated") is not False or not isinstance(items, list):
+        return None
+    found = [(str(member(item, "path")), str(member(item, "sha"))) for item in items]
+    below = [(path.removeprefix(app.WORKFLOWS), sha) for path, sha in found if path.startswith(app.WORKFLOWS)]
+    return frozenset((name, sha) for name, sha in below if "/" not in name)
 
 
 async def app_widens(github: GitHubClient, repo: str, base: str | None, target: str) -> bool:
