@@ -461,9 +461,9 @@ web e2e volume/github and pulls,2026-12-19T07:36:36Z,484.632,4,pass,2027-01-24T0
 
 web e2e volume/home and overview,2026-12-26T16:14:00Z,426.527,4,pass,
 
-web e2e volume/organization,2026-12-25T12:47:33Z,748.357,4,pass,
+web e2e volume/organization,2026-12-26T17:40:38Z,752.030,4,pass,
 
-web e2e volume/sessions and messages,2026-12-26T13:34:38Z,156.681,4,pass,
+web e2e volume/sessions and messages,2026-12-26T17:34:22Z,172.008,4,pass,
 
 web e2e volume/task page,2026-12-26T13:18:57Z,367.506,4,pass,
 
@@ -477,7 +477,7 @@ web e2e/automation and boards,2026-12-25T13:07:40Z,261.784,4,pass,
 
 web e2e/basics,2026-12-25T13:49:42Z,478.661,2,pass,
 
-web e2e/invites and admission,2026-12-26T16:09:45Z,49.280,4,pass,
+web e2e/invites and admission,2026-12-26T17:32:59Z,70.953,4,pass,
 
 web e2e/pages of visitors,2026-12-25T11:43:21Z,224.914,2,pass,
 
