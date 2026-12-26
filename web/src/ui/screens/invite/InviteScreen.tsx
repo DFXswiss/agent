@@ -26,7 +26,6 @@ import { codeToSecrets, lookupInvite, register } from '../../../core/account/reg
 import { parseInviteFragment } from '../../../core/agents/link';
 import { lookupPairing } from '../../../core/agents/lookup';
 import { HubError } from '../../../core/net/signedFetch';
-import { Info, InfoField } from '../../calm/Info';
 import { TimeSentence } from '../../calm/TimeSentence';
 import { useStore } from '../../hooks/useStore';
 import { parseTime } from '../../../core/encoding/time';
@@ -264,29 +263,26 @@ export function InviteScreen() {
             <ProposedName name={invite.displayName} />
           ) : (
             <>
-              <InfoField
-                info={
-                  <Info topic={t('invite.name.label')} testId="invite.display-name.info">
-                    {t('invite.name.hint')}
-                  </Info>
-                }
-              >
-                <label htmlFor="invite-display-name">{t('invite.name.label')}</label>
-                <input
-                  id="invite-display-name"
-                  className="mt-2 min-h-11 w-full rounded border border-gray-400 px-4"
-                  autoComplete="name"
-                  maxLength={200}
-                  value={name}
-                  aria-invalid={nameInvalid}
-                  onChange={(event) => {
-                    setName(event.target.value);
-                    setNameInvalid(false);
-                  }}
-                  disabled={step.step === 'create_passkey'}
-                  data-testid="invite.display-name"
-                />
-              </InfoField>
+              <label htmlFor="invite-display-name">{t('invite.name.label')}</label>
+              <input
+                id="invite-display-name"
+                className="min-h-11 rounded border border-gray-400 px-4"
+                autoComplete="name"
+                maxLength={200}
+                value={name}
+                aria-invalid={nameInvalid}
+                aria-describedby="invite-display-name-hint"
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameInvalid(false);
+                }}
+                disabled={step.step === 'create_passkey'}
+                data-testid="invite.display-name"
+              />
+              {/* who sees the name is a consent: it stays in the open (C15) */}
+              <p id="invite-display-name-hint" className="text-sm text-gray-700" data-testid="invite.display-name.hint">
+                {t('invite.name.hint')}
+              </p>
               {nameInvalid && (
                 <p role="alert" className="text-red-800" data-testid="invite.display-name.invalid">
                   {t('invite.name.invalid')}

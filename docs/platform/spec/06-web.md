@@ -597,7 +597,7 @@ States and steps (`04-crypto.md` §5.1–§5.3):
     the name is the account's, "Use another name in this organization" opens the field (asked for only when no org of the account has a name); side paths "Use another account", "Create a new account instead" (KOR-36)
   - Calls: login ceremony §3.4 if locked, in the same action; then `accept` with the registered identity (`04-crypto.md` §5.2a); `invite_registered` → error state
 - State: `create_passkey`
-  - UI: gesture 1 explained ("Your device will ask you to create a passkey")
+  - UI: gesture 1: the button "Create passkey" says "Waiting for your device…" while the browser asks for the passkey
   - Calls: `POST /v1/passkeys/register/begin` (ES256 only), `navigator.credentials.create()`, `POST /v1/passkeys/register/finish` (incl. the self-wrap of the user's new `CK_1`)
 - State: `unlock_passkey`
   - UI: gesture 2 explained ("Confirm once more to sign in")
@@ -4966,8 +4966,8 @@ The core is
   A choice by name: "Personal" (sealed under the user's `CK`), each organization of `GET /v1/me` with
   a verified log ("Organization <name>", its `OK`) and each workgroup of it the user reads ("Workgroup <name>", its
   `WK`).
-  A sentence says what the collection is: personal (only the user opens it; its items serve only the user's
-  tasks in the private organization), shared (every reader opens it; the policy decides the sessions) or read-only.
+  A visible sentence says who can use or open the items: personal (only the user's own tasks can use them), shared (everyone who reads the collection can open them) or read-only (only its writers can change it).
+  Behind the i symbol beside the heading (C15) stands the rest: that a personal collection is sealed under the user's own key and works only in workgroups of the private organization where only the user writes, and that the policy of a shared item decides which sessions may use it.
 - **Items.**
   `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
   the browser (ADR-101 section S1e).
@@ -6509,6 +6509,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Dialogs.**
   Every dialog is the one sheet of `ui/responsive/Sheet.tsx`, as the prototype's dialog: up to 560 px wide it rises from the lower edge, as wide as the screen, at most 85 % of its height, rounded above and without a line below; wider it is the centred card, at most 560 px wide, radius 12 and a 1 px line without a shadow.
   Its title stands in a head with a line below it, with an inset of 24 px (16 px below `md`).
+  An i symbol that explains the whole dialog stands beside the title (`info`, C15).
   Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
   A dialog that only shows something is the same sheet with `dismiss`: its body, then the one button that closes it.
   Its first field takes the focus when it opens (its first control when it has no field).

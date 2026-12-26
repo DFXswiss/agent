@@ -404,6 +404,8 @@ describe('VaultSection', () => {
     const vm = screen.getByTestId('vault.vm');
     expect(within(vm).queryByTestId('vault.vm.end')).toBeNull();
     expect(vm).toHaveTextContent('The item reaches the work and test VMs of this task.');
+    // that a new release replaces the current one is said only while there is one
+    expect(vm).not.toHaveTextContent('A new release replaces the current one.');
     fireEvent.click(within(vm).getByTestId('vault.vm.info'));
     expect(screen.getByTestId('vault.vm.info.text')).toHaveTextContent('as a masked variable, a file or an SSH agent');
     fireEvent.click(screen.getByTestId('vault.vm.info.close'));
@@ -456,6 +458,7 @@ describe('VaultSection', () => {
     await waitFor(() => expect(copied).toEqual([SESSION]));
     choose(ITEM, 'vm');
     expect(within(screen.getByTestId('vault.vm')).getByTestId('vault.vm.confirm')).toBeChecked();
+    expect(screen.getByTestId('vault.vm')).toHaveTextContent('A new release replaces the current one.');
     fireEvent.click(screen.getByTestId('vault.vm.end'));
     await waitFor(() => expect(hub.rows.get(ITEM)!.vm).toBeNull());
     await ready();

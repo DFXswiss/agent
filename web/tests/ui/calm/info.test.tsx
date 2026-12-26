@@ -25,7 +25,6 @@ import '../../../src/core/i18n/lazy/repos';
 import '../../../src/core/i18n/lazy/subscriptions';
 import '../../../src/core/i18n/lazy/subusage';
 import '../../../src/core/i18n/lazy/support';
-import '../../../src/core/i18n/lazy/telegram-bot';
 import '../../../src/core/i18n/lazy/value';
 import '../../../src/core/i18n/lazy/vault-view';
 import '../../../src/core/i18n/lazy/wg-settings';
@@ -105,7 +104,6 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/settings/sections/vault/VaultVm.tsx', 'vault.confirm.info', 'vault-view.confirm.session.info'],
   ['src/ui/settings/sections/github/ConnectFlow.tsx', 'github.token.info', 'github.token.intro'],
   ['src/ui/settings/sections/mailboxes/MailboxCard.tsx', 'mbcard.provider.info', 'mailbox.provider.again'],
-  ['src/ui/settings/sections/telegram/TelegramView.tsx', 'telegram.accounts.info', 'telegram-bot.accounts.about'],
   ['src/ui/settings/sections/org-skills/index.tsx', 'skills.info', 'orgskills.source.info'],
   ['src/ui/settings/sections/billing/index.tsx', 'billing.market.info', 'billing.market.about'],
   ['src/ui/shell/CreateOrgDialog.tsx', 'org-switcher.create.platform-note', 'orgs.create.platform-note'],
@@ -122,8 +120,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
     'identities.company.private.about',
   ],
   ['src/ui/screens/members/AccessParts.tsx', 'members.accounts.info', 'members.accounts.restricted.note'],
-  ['src/ui/screens/invite/InviteScreen.tsx', 'invite.display-name.info', 'invite.name.hint'],
-  ['src/ui/screens/invite/org/OrgInvite.tsx', 'invite.display-name.info', 'invite.name.hint'],
+  ['src/ui/settings/sections/credentials/ProgramLogin.tsx', 'openai-login.info', 'credentials.program-login.stored'],
 ];
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */

@@ -1,5 +1,6 @@
 {
-  "source.info": "Jede Session der Organisation erhält die Namen und Beschreibungen der Skills aus diesem GitHub-Repository, beim Start auf einen Commit festgelegt, und liest einen Skill, wenn ihre Arbeit ihn braucht. Die Beschreibung sollte deshalb sagen, wann er gilt. Lässt sich die Quelle nicht lesen, hält die Session an und die Admins erhalten eine Nachricht. Ohne Quelle erhält keine Session Skills.",
+  "readers": "Jede Session, die eine Quelle nutzt, erhält die Namen und Beschreibungen ihrer Skills und kann sie lesen.",
+  "source.info": "Eine Session liest einen Skill, wenn ihre Arbeit ihn braucht; die Beschreibung sollte deshalb sagen, wann er gilt. Die Quelle wird beim Start der Session auf einen Commit festgelegt. Lässt sich die Quelle nicht lesen, hält die Session an und die Admins erhalten eine Nachricht. Ohne Quelle erhält keine Session Skills.",
   "loading": "Organisation wird geladen…",
   "org": "Organisation",
   "none": "Keine Quelle",

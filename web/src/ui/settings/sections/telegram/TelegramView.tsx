@@ -29,7 +29,6 @@ import {
 } from '../../../../core/credentials/telegram';
 import { catalogs, formatClock, type Locale, translate } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
-import { Info, InfoRow } from '../../../calm/Info';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
@@ -296,15 +295,11 @@ function Accounts({
   };
   return (
     <div className="flex flex-col gap-2" data-testid="telegram.accounts">
-      <InfoRow
-        info={
-          <Info topic={t('telegram-bot.accounts.title')} testId="telegram.accounts.info">
-            {t('telegram-bot.accounts.about')}
-          </Info>
-        }
-      >
-        <p className="font-medium">{t('telegram-bot.accounts.title')}</p>
-      </InfoRow>
+      <p className="font-medium">{t('telegram-bot.accounts.title')}</p>
+      {/* what linking an account gives away is a consent: it stays in the open (C15) */}
+      <p className="text-sm text-gray-700" data-testid="telegram.accounts.about">
+        {t('telegram-bot.accounts.about')}
+      </p>
       {record.accounts.length === 0 ? (
         <p data-testid="telegram.accounts.empty">{t('telegram-bot.accounts.empty')}</p>
       ) : (

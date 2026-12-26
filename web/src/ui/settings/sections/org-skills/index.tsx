@@ -115,6 +115,10 @@ export function OrgSkills({ org }: { readonly org: string }) {
           ];
         })}
       </dl>
+      {/* who reads what the source holds is a consent: it stays in the open (C15) */}
+      <p className="text-sm text-gray-700" data-testid="skills.readers">
+        {t('orgskills.readers')}
+      </p>
       {admin ? (
         <form className="flex flex-col gap-2" onSubmit={submit} data-testid="skills.form">
           <label className="flex flex-col gap-1">

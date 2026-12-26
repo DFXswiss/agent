@@ -641,7 +641,10 @@ describe('org switcher', () => {
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
     expect(await screen.findByTestId('org-switcher.create.display-name')).toHaveValue('Ada');
     fireEvent.change(screen.getByTestId('org-switcher.create.display-name'), { target: { value: 'Ada L.' } });
-    fireEvent.click(screen.getByTestId('org-switcher.create.platform-note'));
+    // the (i) explains the whole dialog: it stands beside its heading, outside the dialog's name
+    const head = within(screen.getByTestId('org-switcher.create.head'));
+    expect(screen.getByTestId('org-switcher.create')).toHaveAccessibleName('Create organization');
+    fireEvent.click(head.getByTestId('org-switcher.create.platform-note'));
     expect(screen.getByTestId('org-switcher.create.platform-note.text')).toHaveTextContent('uses your own devices');
     fireEvent.click(screen.getByTestId('org-switcher.create.platform-note.close'));
     expect(screen.getByTestId('org-switcher.create.confirm')).toBeDisabled();

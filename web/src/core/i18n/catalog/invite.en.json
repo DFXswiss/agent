@@ -8,7 +8,7 @@
   "intro.platform": "This invitation creates your account and your private organization.",
   "intro.expires": "The invitation is valid until {time}.",
   "name.label": "Your display name",
-  "name.hint": "Shown to the people you work with. 1 to 80 characters.",
+  "name.hint": "Shown to the people you work with.",
   "name.invalid": "Enter a display name of 1 to 80 characters.",
   "create-passkey": "Create passkey",
   "create.working": "Waiting for your device…",

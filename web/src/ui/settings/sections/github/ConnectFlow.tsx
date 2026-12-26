@@ -283,6 +283,10 @@ export function ConnectFlow({
           >
             <h3 className="font-semibold">{t('github.token.title')}</h3>
           </InfoRow>
+          {/* who holds the token the person enters is a consent: it stays in the open (C15) */}
+          <p className="text-sm text-gray-700" data-testid="github.token.stored">
+            {t('github.token.stored')}
+          </p>
           <p className="text-sm text-gray-700" data-testid="github.token.recommend">
             {t('github.token.recommend')}
           </p>

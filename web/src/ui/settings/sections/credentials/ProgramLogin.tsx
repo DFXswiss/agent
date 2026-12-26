@@ -56,7 +56,7 @@ export function ProgramLoginRequest({
         <div className="flex flex-col gap-2" data-testid={`${TEST_ID}.authorize`}>
           <InfoRow
             info={
-              <Info topic={t('credentials.program-login.title')} testId={`${TEST_ID}.info`}>
+              <Info topic={t('credentials.program-login.title')} testId="openai-login.info">
                 {t('credentials.program-login.stored')}
               </Info>
             }

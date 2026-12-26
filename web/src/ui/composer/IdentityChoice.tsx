@@ -9,7 +9,7 @@
 // offered, so a writer can keep or clear it). In a private organization only the owner's own accounts are offered and
 // the (i) beside the label says that GitHub actions always use the task owner's released own account. With a company
 // account chosen the same (i) says what that means: the company account commits and opens the pull request, the person who gave the instruction is
-// named as co-author (when that person has an own GitHub account).
+// named as co-author (when that person has an own GitHub account). That naming also stands in the open below the choice.
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
 import { Info, InfoRow } from '../calm/Info';
@@ -103,6 +103,12 @@ export function IdentityChoice({
           </option>
         ))}
       </select>
+      {/* whose name the choice shows at GitHub is a consent: it stays in the open (C15) */}
+      {company && (
+        <p className="text-xs text-gray-600" data-testid={`${testId}.co-author`}>
+          {t('identities.task.co-author')}
+        </p>
+      )}
     </div>
   );
 }

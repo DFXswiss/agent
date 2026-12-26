@@ -750,7 +750,10 @@ describe('which account writes (ADR-113)', () => {
     const select = await screen.findByTestId('composer.identity');
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3));
     expect(screen.queryByTestId('composer.identity.info')).toBeNull();
+    expect(screen.queryByTestId('composer.identity.co-author')).toBeNull();
     fireEvent.change(select, { target: { value: COMPANY } });
+    // whose name the choice shows at GitHub is said in the open, the rest behind the (i)
+    expect(screen.getByTestId('composer.identity.co-author')).toHaveTextContent('is named as co-author');
     fireEvent.click(screen.getByTestId('composer.identity.info'));
     expect(screen.getByTestId('composer.identity.info.text')).toHaveTextContent('co-author');
   });

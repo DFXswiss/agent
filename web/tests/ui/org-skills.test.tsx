@@ -132,7 +132,8 @@ describe('the section', () => {
     const link = await screen.findByTestId('skills.audit-link');
     expect(link).toHaveAttribute('href', `/o/${t.org}/audit?action=session.skills`);
     expect(screen.getByTestId('skills.audit')).toHaveTextContent('the audit of the organization');
-    // what the skills do is behind the (i) beside the organization
+    // who reads the skills is said in the open, how they work is behind the (i) beside the organization
+    expect(screen.getByTestId('skills.readers')).toHaveTextContent('Every session that uses a source');
     fireEvent.click(screen.getByTestId('skills.info'));
     expect(screen.getByTestId('skills.info.text')).toHaveTextContent('Without a source no session gets skills.');
     fireEvent.click(screen.getByTestId('skills.info.close'));

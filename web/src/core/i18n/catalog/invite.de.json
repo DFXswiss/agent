@@ -8,7 +8,7 @@
   "intro.platform": "Mit dieser Einladung entstehen Ihr Konto und Ihre private Organisation.",
   "intro.expires": "Die Einladung ist gültig bis {time}.",
   "name.label": "Ihr Anzeigename",
-  "name.hint": "Sichtbar für die Personen, mit denen Sie arbeiten. 1 bis 80 Zeichen.",
+  "name.hint": "Sichtbar für die Personen, mit denen Sie arbeiten.",
   "name.invalid": "Geben Sie einen Anzeigenamen mit 1 bis 80 Zeichen ein.",
   "create-passkey": "Passkey erstellen",
   "create.working": "Warte auf Ihr Gerät…",
