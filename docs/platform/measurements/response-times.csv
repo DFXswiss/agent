@@ -229,7 +229,7 @@ GET /o/{org}/w/{wg}/pulls/obligations,0.5,2026-12-26T09:30:36.544Z,
 
 GET /o/{org}/w/{wg}/pulls/people,0.6,2026-12-26T09:30:36.543Z,
 
-GET /o/{org}/w/{wg}/pulls/release-keys,0,0,
+GET /o/{org}/w/{wg}/pulls/release-keys,1.9,2026-12-26T18:09:48.160Z,
 
 GET /o/{org}/w/{wg}/settings,0.5,2026-12-26T09:30:36.552Z,
 
@@ -517,7 +517,7 @@ GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
 
 POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
 
-GET /v1/device/release-update,5.2,2026-12-25T14:11:32.155Z,
+GET /v1/device/release-update,10.4,2026-12-26T20:00:08.588Z,
 
 POST /v1/device/release-update/report,8.9,2026-12-25T14:11:38.547Z,
 
@@ -663,7 +663,7 @@ POST /v1/me/agents,7.1,2026-12-26T11:10:36.873Z,
 
 DELETE /v1/me/agents/{agent_id},3.0,2026-12-26T10:58:58.353Z,
 
-GET /v1/me/approval-passkeys,1.7,2026-12-26T10:58:34.630Z,
+GET /v1/me/approval-passkeys,4.4,2026-12-26T18:08:35.482Z,
 
 POST /v1/me/approval-passkeys/register/begin,8.7,2026-12-26T10:19:45.045Z,
 
@@ -1197,7 +1197,7 @@ GET /v1/subscriptions/{id}/limits,2.2,2026-12-26T11:03:00.889Z,
 
 GET /v1/support/releases,2.4,2026-12-26T09:30:15.964Z,
 
-POST /v1/tasks,50.3,2026-12-26T14:06:05.561Z,
+POST /v1/tasks,55.7,2026-12-26T20:01:05.918Z,
 
 POST /v1/tasks/rank,5.8,2026-12-26T09:30:30.663Z,
 
@@ -1419,9 +1419,9 @@ PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge,9.1,2026-12-26T10:21:0
 
 GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions,9.3,2026-12-26T10:21:08.654Z,
 
-GET /v1/workgroups/{wg}/release-approvals,4.7,2026-12-26T11:09:48.679Z,
+GET /v1/workgroups/{wg}/release-approvals,10.7,2026-12-26T18:10:01.276Z,
 
-POST /v1/workgroups/{wg}/release-approvals,9.6,2026-12-26T11:09:49.619Z,
+POST /v1/workgroups/{wg}/release-approvals,24.6,2026-12-26T18:10:12.239Z,
 
 GET /v1/workgroups/{wg}/release-overview,2.8,2026-12-26T11:11:13.075Z,
 

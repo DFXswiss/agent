@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-26T16:51:30Z,140.181,2,pass,
+hub/agents,2026-12-26T17:06:38Z,285.871,4,pass,
 
 hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
@@ -29,7 +29,7 @@ hub/attention,2026-12-26T18:24:39Z,91.945,4,fail,2027-01-09T00:00:00Z
 
 hub/audit,2026-12-26T17:29:46Z,231.523,4,pass,
 
-hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
+hub/auth,2026-12-26T18:39:12Z,280.284,4,pass,
 
 hub/autofix,2026-12-26T17:39:46Z,204.916,4,fail,2027-01-10T00:00:00Z
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
-hub/deploy and release,2026-12-26T12:32:54Z,1349.460,4,fail,2027-01-24T00:00:00Z
+hub/deploy and release,2026-12-26T20:08:01Z,1730.604,8,fail,2027-01-24T00:00:00Z
 
 hub/devices,2026-12-26T17:12:56Z,418.435,2,fail,2027-01-09T00:00:00Z
 
@@ -391,9 +391,9 @@ tool/community and mail,2026-12-24T14:13:59Z,364.138,4,pass,
 
 tool/devices,2026-12-25T12:18:26Z,185.452,4,pass,
 
-tool/github,2026-12-26T14:02:52Z,205.841,2,pass,
+tool/github,2026-12-26T16:59:32Z,196.121,4,pass,
 
-tool/identity and keys,2026-12-26T18:54:38Z,99.420,2,pass,
+tool/identity and keys,2026-12-26T20:01:57Z,105.353,8,pass,
 
 tool/pull requests,2026-12-26T09:30:01Z,145.096,4,pass,
 
@@ -461,7 +461,7 @@ web e2e volume/costs and subscriptions,2026-12-25T10:40:06Z,744.825,2,pass,
 
 web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass,2027-01-24T00:00:00Z
 
-web e2e volume/github and pulls,2026-12-19T07:36:36Z,484.632,4,pass,2027-01-24T00:00:00Z
+web e2e volume/github and pulls,2026-12-26T18:47:46Z,605.441,4,fail,2027-01-24T00:00:00Z
 
 web e2e volume/home and overview,2026-12-26T16:14:00Z,426.527,4,pass,
 
@@ -487,7 +487,7 @@ web e2e/pages of visitors,2026-12-25T11:43:21Z,224.914,2,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-26T17:53:42Z,210.032,2,pass,
+web e2e/release and devices,2026-12-26T20:04:23Z,255.910,8,fail,2027-01-09T00:00:00Z
 
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027-01-24T00:00:00Z
 
@@ -509,7 +509,7 @@ web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
 web ui/organization and members,2026-12-26T20:45:43Z,37.243,4,pass,
 
-web ui/pulls and release,2026-12-26T16:02:23Z,16.824,4,pass,
+web ui/pulls and release,2026-12-26T20:03:48Z,21.551,8,pass,
 
 web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
 
