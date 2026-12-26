@@ -243,6 +243,12 @@ def test_the_totals_and_pages_answer_within_100_ms_at_volume(
         assert get(f"{RESOLUTIONS} ten", f"/v1/orgs/{org}/resolutions")["total"] == store.STORED_RESOLUTIONS
         offered = get(f"{TOPIC_TYPES} ten", f"/v1/orgs/{org}/topics/{TOPIC}/types")["topic"]
         assert (len(offered["types"]), offered["offered"]) == (10, TOPIC_TYPES_MAX)
+    _report_and_judge(clock, figures)
+
+
+def _report_and_judge(clock: Clock, figures: timing.Timings) -> None:
+    """The figures of every request and of the longest statement of each call to the log and the job summary; then none
+    of them may lie over the bound."""
     statements = [kept for kept in figures.snapshot().statements if kept.owner in OWNERS]
     assert {kept.owner for kept in statements} == OWNERS
     lines = [
