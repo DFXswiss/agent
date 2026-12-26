@@ -5,7 +5,8 @@
 // number; its session ID is never shown, only handed out by "Copy ID" (`NameWithId`, ADR-796). The writers of the
 // workgroup book a Mac for one of its agents (at least the minimum period, at most a week), give the booked Mac to
 // another agent at any time (the primary action of the shared `ActionGroup`), and end the booking once the hub allows it
-// - the destructive action of that group, set apart in red and confirmed in a dialog (`ActionDialog`). The agent tool's
+// - the destructive action of that group, set apart in red and confirmed in a dialog (`ActionDialog`); a booking that
+// still waits for its box is cancelled the same way (the hub voids it, nothing is charged). The agent tool's
 // `wg mac-booking` reads and changes the same booking.
 import { useEffect, useId, useState } from 'react';
 import { formatUsd } from '../../../core/billing/billing';
@@ -125,6 +126,8 @@ function Section({ wg, writer }: SectionProps) {
   const message = (code: string) => (code.startsWith('mac.') ? t(`wg-settings.${code}`) : error(code).title);
 
   const booking = view?.booking ?? null;
+  // a booking that waits for its box is cancelled, not ended: the hub voids it and charges nothing (`canEnd` says when)
+  const cancel = booking?.state === 'pending';
   const current = booking?.holders.find((item) => item.unassignedAt === null) ?? null;
   const held = current === null ? undefined : view?.agents.find((item) => item.sessionId === current.sessionId);
   const takers = view?.agents.filter((item) => item.takesMac) ?? [];
@@ -302,7 +305,7 @@ function Section({ wg, writer }: SectionProps) {
                 destructive={[
                   {
                     id: 'end',
-                    label: t('wg-settings.mac.end'),
+                    label: cancel ? t('wg-settings.mac.cancel') : t('wg-settings.mac.end'),
                     disabled: busy || !view.canEnd,
                     testId: 'wg-settings.mac.end',
                     onSelect: () => setEnding(true),
@@ -311,19 +314,21 @@ function Section({ wg, writer }: SectionProps) {
               />
               {!view.canEnd && (
                 <p className="text-sm text-gray-700" data-testid="wg-settings.mac.end.hint">
-                  {timeIn(
-                    booking.minimumUntil,
-                    'wg-settings.mac.end.hint.time',
-                    (at) => t('wg-settings.mac.end.hint', { time: at }),
-                    true,
-                  )}
+                  {cancel
+                    ? t('wg-settings.mac.cancel.hint')
+                    : timeIn(
+                        booking.minimumUntil,
+                        'wg-settings.mac.end.hint.time',
+                        (at) => t('wg-settings.mac.end.hint', { time: at }),
+                        true,
+                      )}
                 </p>
               )}
               {ending && (
                 <ActionDialog
-                  title={t('wg-settings.mac.end.title')}
+                  title={cancel ? t('wg-settings.mac.cancel.title') : t('wg-settings.mac.end.title')}
                   testId="wg-settings.mac.end.dialog"
-                  confirmLabel={t('wg-settings.mac.end')}
+                  confirmLabel={cancel ? t('wg-settings.mac.cancel') : t('wg-settings.mac.end')}
                   danger
                   run={async () => {
                     await endMacBooking(app.tasks, wg, booking.bookingId);
@@ -333,12 +338,14 @@ function Section({ wg, writer }: SectionProps) {
                   onClose={() => setEnding(false)}
                 >
                   <p data-testid="wg-settings.mac.end.text">
-                    {timeIn(
-                      booking.endsAt,
-                      'wg-settings.mac.end.text.time',
-                      (at) => t('wg-settings.mac.end.confirm', { time: at }),
-                      true,
-                    )}
+                    {cancel
+                      ? t('wg-settings.mac.cancel.confirm')
+                      : timeIn(
+                          booking.endsAt,
+                          'wg-settings.mac.end.text.time',
+                          (at) => t('wg-settings.mac.end.confirm', { time: at }),
+                          true,
+                        )}
                   </p>
                 </ActionDialog>
               )}
