@@ -69,13 +69,15 @@ that the judgement after it (about 25 to 60 ms at production volume, V23) stays 
 WORKER_WAIT_MS = 50
 """The longest one statement of the worker waits for the lock at first: the hub's usual bound of a lock wait
 (`agent_hub.autofix.store.LOCK_WAIT_MS`)."""
-QUEUE_AFTER_S = 1.0
+QUEUE_AFTER_S = 0.25
 """How long a ticket is open on the worker before it waits its turn for the lock without that bound (module docstring):
-longer than any single writer holds the lock, so only a queue that never ends brings a ticket there."""
+soon enough that a start is not granted much later than one that waited in its request, and late enough that the wait
+behind a single writer of the longest measured kind (about 300 ms) still stays within 100 ms."""
 POLL_AFTER = "poll_after_ms"
 """The added field of the answers `waiting` and `unplaced` of a request whose judgement was left to the worker."""
-POLL_AFTER_MS = 250
-"""How soon the runner asks again: the worker has judged the ticket by then unless the lock is held that long."""
+POLL_AFTER_MS = 100
+"""How soon the runner asks again: the worker has judged the ticket by then unless the lock is held that long. It is
+most of what a start left to the worker is granted later than one judged in its request, so it is short."""
 GRACE = timedelta(seconds=10)
 """How long after `starts.BACKSTOP` a waiting ticket is still left to the worker before `left` ends it unjudged."""
 GIVE_UP_S = 10.0
@@ -141,7 +143,7 @@ def left(
         )
         need, disk_need = starts._run_sizes(req.cpus, starts.run_classes(req.cpus, req.declared))
     elif placed:
-        work.served(now)
+        runplace.served(now)  # the hub's time of serving is one for both placements
         need, disk_need = work.sizes(req.cpus)
     else:
         own = starts._need(req, vm_class)
@@ -151,16 +153,32 @@ def left(
                 return ended
             raise HubError("request_invalid")
         need, disk_need = own, disk.need_mib(req.cpus, vm_class)
+    row = db.execute(TICKET_SQL, key).fetchone()
+    if row is not None:
+        return _left_open(db, device, req, now, row=row, need=need, disk_need=disk_need, placed=placed)
+    if req.action == "refuse" and not placed:  # a refusal opens no ticket (a placed start takes it as a poll)
+        return _waits(req, None) if db.execute(EXISTS_SQL, key).fetchone() else {"state": "closed"}
+    first = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
+    db.execute(NEW_SQL, (*key, req.cpus, need, disk_need, now, lease, now, req.operation_id, first))
+    return _waits(req, None)
+
+
+def _left_open(
+    db: room.Connection,
+    device: UUID,
+    req: starts.Request,
+    now: datetime,
+    *,
+    row: tuple[Any, ...],
+    need: int,
+    disk_need: int,
+    placed: bool,
+) -> dict[str, Any]:
+    """`left` for a ticket that is there: `row` is its row of `TICKET_SQL`, held by this transaction."""
+    seq, cpus, memory, operation, closed, created, reason, live_placement = row
+    lease = now + starts.LEASE
     # only a refusal of the device's own grant ends one; a placed start is refused by its target alone
     refusal = req.action == "refuse" and req.kind != "run" and not placed
-    row = db.execute(TICKET_SQL, key).fetchone()
-    if row is None:
-        if req.action == "refuse" and not placed:  # a refusal opens no ticket (a placed start takes it as a poll)
-            return _waits(req, None) if db.execute(EXISTS_SQL, key).fetchone() else {"state": "closed"}
-        first = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
-        db.execute(NEW_SQL, (*key, req.cpus, need, disk_need, now, lease, now, req.operation_id, first))
-        return _waits(req, None)
-    seq, cpus, memory, operation, closed, created, reason, live_placement = row
     if req.kind == "run" and (cpus != req.cpus or operation != req.operation_id):
         raise HubError("id_conflict")
     if cpus != req.cpus or (req.kind == "ci" and memory != need):
@@ -190,7 +208,7 @@ def _waits(req: starts.Request, reason: str | None) -> dict[str, Any]:
 
 
 def judge(
-    db: room.Connection, device: UUID, req: starts.Request, now: datetime, context: HubContext, effects: Effects
+    db: room.Connection, device: UUID, req: starts.Request, now: datetime, *, context: HubContext, effects: Effects
 ) -> None:
     """Judge the ticket of `req` as its request would have, with the placement lock held by the caller's transaction,
     which holds no row yet. The final answer `impossible` is taken back to its reason (module docstring)."""
@@ -290,7 +308,7 @@ def _judged(entry: Entry) -> bool:
                 occupancy.lock(db)
             elif not occupancy.lock_within(db, WORKER_WAIT_MS):
                 return False
-            judge(db, entry.device, entry.req, context.clock(), context, effects)
+            judge(db, entry.device, entry.req, context.clock(), context=context, effects=effects)
     except HubError as refused:
         if refused.code != "unavailable":
             return True  # its next poll is refused the same way and tells the runner

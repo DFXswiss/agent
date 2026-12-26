@@ -297,9 +297,7 @@ def test_a_ticket_closed_meanwhile_is_left_to_its_next_poll(scene: Moves) -> Non
     assert found.post().json() == {"state": "closed"}
 
 
-def test_a_size_only_a_placement_had_is_settled_without_the_lock(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_size_only_a_placement_had_is_settled_without_the_lock(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
     """`starts._unoffered_placed`: a ticket the hub placed while `work_vm_anywhere` was on, in a size its caller's class
     does not offer, ends `impossible` once it comes back on the path of the caller's own grants."""
     found = start(scene, "placed")
@@ -433,10 +431,10 @@ def test_a_judgement_that_fails_never_stops_the_next(
     second = Start(scene, "placed", first.session, 2)
     original = later.judge
 
-    def judge(db: Any, device: Any, req: starts.Request, *rest: Any) -> None:
+    def judge(db: Any, device: Any, req: starts.Request, now: Any, **rest: Any) -> None:
         if req.ticket == f"{1:016x}":
             raise RuntimeError("broken")
-        original(db, device, req, *rest)
+        original(db, device, req, now, **rest)
 
     monkeypatch.setattr(later, "judge", judge)
     with caplog.at_level(logging.ERROR, "agent_hub.capacity"):
@@ -454,7 +452,8 @@ def test_a_refusal_overtaken_by_a_judgement_voids_no_newer_grant(scene: Moves) -
     context = scene.desk.hub.app.state.hub
     with scene.desk.hub.pool.connection() as db, db.transaction():
         occupancy.lock(db)
-        later.judge(db, uuid.UUID(scene.short.id), found.request("refuse"), scene.now(), context, Effects())
+        device = uuid.UUID(scene.short.id)
+        later.judge(db, device, found.request("refuse"), scene.now(), context=context, effects=Effects())
     assert found.post().json() == {"state": "grant"}
 
 

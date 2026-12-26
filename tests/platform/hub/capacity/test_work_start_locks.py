@@ -125,25 +125,28 @@ def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) ->
     scene.desk.offline(scene.room)
     assert _post(scene, request(granted)).json() == {"state": "grant"}
     assert waits(_post(scene, request(waiting, 2)).json()) == ("waiting", "busy")
-    with ThreadPoolExecutor(max_workers=1) as worker, scene.desk.hub.pool.connection() as writer:
-        with writer.transaction():
-            writer.execute("SET LOCAL lock_timeout = '5s'")
-            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            for session, ticket, state in ((granted, 1, "grant"), (waiting, 2, "waiting")):
-                answer = worker.submit(_post, scene, request(session, ticket)).result(timeout=3)
-                assert answer.status_code == 200, answer.text
-                assert answer.json() == {"state": state}
-            closed = worker.submit(_post, scene, request(granted, 3, action="close")).result(timeout=3)
-            assert closed.json() == {"state": "closed"}
-            scene.desk.hub.clock.advance(3)  # the waiting ticket is due: it is judged under the placement lock
-            due = worker.submit(_post, scene, request(waiting, 2)).result(timeout=3)
-            assert due.json() == LEFT
-            _wait_for_audit_waiter(scene)
-            try:
-                locked = taskstate.lock_task(writer, waiting_task)
-            except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
-                pytest.fail(f"the judged poll held its task row while it waited: {exc!r}")
-            assert locked is not None
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        writer.execute("SET LOCAL lock_timeout = '5s'")
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        for session, ticket, state in ((granted, 1, "grant"), (waiting, 2, "waiting")):
+            answer = worker.submit(_post, scene, request(session, ticket)).result(timeout=3)
+            assert answer.status_code == 200, answer.text
+            assert answer.json() == {"state": state}
+        closed = worker.submit(_post, scene, request(granted, 3, action="close")).result(timeout=3)
+        assert closed.json() == {"state": "closed"}
+        scene.desk.hub.clock.advance(3)  # the waiting ticket is due: it is judged under the placement lock
+        due = worker.submit(_post, scene, request(waiting, 2)).result(timeout=3)
+        assert due.json() == LEFT
+        _wait_for_audit_waiter(scene)
+        try:
+            locked = taskstate.lock_task(writer, waiting_task)
+        except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
+            pytest.fail(f"the judged poll held its task row while it waited: {exc!r}")
+        assert locked is not None
     later.wait()
     judged = scene.desk.rows("SELECT target, reason, retry_at FROM hub.work_start WHERE session_id = %s", waiting)
     # the device's one grant is still the first session's
@@ -316,15 +319,18 @@ def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves
     assert waits(_post(scene, request(session, 2)).json()) == ("waiting", "busy")
     scene.desk.hub.clock.advance(3)  # due
     values = {"device": scene.short.id, "now": scene.now()}
-    with ThreadPoolExecutor(max_workers=1) as worker, scene.desk.hub.pool.connection() as writer:
-        with writer.transaction():
-            writer.execute("SET LOCAL lock_timeout = '5s'")
-            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            polled = worker.submit(_post, scene, request(session, 2)).result(timeout=3)
-            assert polled.json() == LEFT
-            _wait_for_audit_waiter(scene)
-            judged = f"UPDATE hub.work_start SET {change} WHERE session_id = %(session)s"
-            writer.execute(judged, {**values, "session": session})
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        writer.execute("SET LOCAL lock_timeout = '5s'")
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        polled = worker.submit(_post, scene, request(session, 2)).result(timeout=3)
+        assert polled.json() == LEFT
+        _wait_for_audit_waiter(scene)
+        judged = f"UPDATE hub.work_start SET {change} WHERE session_id = %(session)s"
+        writer.execute(judged, {**values, "session": session})
     later.wait()
     assert _post(scene, request(session, 2)).json() == {"state": answer}
 

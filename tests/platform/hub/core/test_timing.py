@@ -1532,7 +1532,7 @@ def test_the_work_of_each_signal_worker_has_its_owner(
 
             monkeypatch.setattr(work_starts, "_judged", judged)
             asked = starts.Request(session_id=uuid.uuid4(), ticket="0" * 16, cpus=1, kind="work", action="poll")
-            work_starts.queue(cast(Any, context), ids["device_id"], asked)
+            work_starts.queue(cast(Any, context), uuid.uuid4(), asked)
             work_starts.wait()
         else:
             monkeypatch.setitem(push_sender._context, "hub", context)
