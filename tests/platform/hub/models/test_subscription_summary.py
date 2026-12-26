@@ -217,6 +217,7 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     writer = keys.bill.meter.scene.writer
     start = keys.hub.clock()
     query = _scene(keys)
+    filled(keys.hub)  # the course is complete (`history_page.prepared`)
     _operator(keys, writer.id)
     response = _summary(writer, **query)
     assert response.status_code == 200, response.text

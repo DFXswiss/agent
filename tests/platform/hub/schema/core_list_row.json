@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["branch", "text"],
+    ["list", "text"],
+    ["entry", "text"],
+    ["state", "text"],
+    ["at", "timestamp with time zone"],
+    ["duration", "double precision"],
+    ["cores", "integer"],
+    ["result", "text"],
+    ["ignored_until", "timestamp with time zone"],
+    ["ignored_unreadable", "boolean"],
+    ["gone_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "branch", "list", "entry"],
+  "closed": [
+    ["state", ["run", "never", "unreadable"]],
+    ["result", ["pass", "fail"]]
+  ],
+  "indexes": [
+    "(repo_id, branch, list) WHERE (gone_at IS NULL)"
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "branch",
+    "result"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "one row of a list of test runs or response times (ADR-2784, migration 20261226090000_core_lists)"
+    ],
+    "plaintext_allowed": [
+      "a core repository, one of two fixed branch names and pass or fail"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261226090000_core_lists)"
+    ]
+  }
+}
