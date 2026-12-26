@@ -143,7 +143,7 @@ hub/models: private admin access,2026-12-24T19:40:08Z,213.038,1,pass,
 
 hub/models: program limits and quotas,2026-12-25T05:22:44Z,247.515,4,fail,2027-01-24T00:00:00Z
 
-hub/models: replay and refusals,2026-12-25T07:30:42Z,80.942,4,pass,
+hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
 hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,2027-01-24T00:00:00Z
 
