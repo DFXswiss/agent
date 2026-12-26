@@ -129,9 +129,9 @@ describe('the overview of the costs', () => {
     const link = within(computed).getByTestId('costs.rates.link');
     expect(link).toHaveTextContent('Market prices with their sources (Billing)');
     expect(link).toHaveAttribute('href', `/o/${ORG}/billing#billing-market`);
-    // what the figure leaves out stands on the page, below the figure
+    // what the figures leave out stands on the page, below them
     expect(within(computed).queryByTestId('costs.egress-through')).toBeNull();
-    expect(within(screen.getByTestId('costs.computed')).getByTestId('costs.egress-through')).toHaveTextContent(
+    expect(within(screen.getByTestId('costs.headline')).getByTestId('costs.egress-through')).toHaveTextContent(
       'Network egress after 12/11/2026, 18:00 is not in the figures yet.',
     );
   });

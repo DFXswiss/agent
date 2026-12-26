@@ -5152,7 +5152,7 @@ task by its number and, where the caller reads it, its title.
   Where the span reaches back before `recorded_since` (its `from` lies before it; a span that begins exactly at
   `recorded_since` has nothing spread) the i symbol of the figures (`costs.figures.info`) says "Before <time> the course is spread evenly over each
   session's lifetime"; `recorded_since` and `egress_through` may be null (no sentence then, and without the first no symbol).
-  Up to when the network egress is in the figures stands visibly below the computed costs (`costs.egress-through`).
+  Up to when the network egress is in the figures stands visibly below the figures (`costs.egress-through`).
   Every time of the page is
   in the answer's `time_zone`: the times of the lines and of the rates (the spread sentence, the egress line) as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`, "12/08/2026,
   05:30"); the time labels of the course chart (tooltip and data table) with the chart's own `Intl.DateTimeFormat` of
