@@ -17,6 +17,7 @@ from agent_runner.crypto.wrap import unwrap_key
 from .conftest import Tool
 from .hubfake import HubFake, User
 from .seeding import assign_device, reader
+from .teams import assign, decertify, grant_platform_access
 
 
 def test_catch_up_wraps_what_the_logs_confirm(tool: Tool, hub: HubFake, account: User) -> None:
@@ -105,6 +106,28 @@ def test_a_promoted_member_gets_every_epoch_of_the_organizations_key(
     assert tool.run("org", "catch-up", "--org", org)[1] == {"ok": True, "org_id": org, "offered": 3, "wrapped": 2}
     assert sizes == [1, 1]
     assert delivered() == keys
+
+
+def test_catch_up_hands_on_no_key_of_a_decertified_device(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """The organization's key is handed on only from a wrap whose maker counts today, as in the web client
+    (`readOrgKeys` with the excluded devices of the verified platform log)."""
+    _other, bob, org, wg = reader(tool, hub, tmp_path)
+    grant_platform_access(hub, org)
+    device, _seq = assign(tool, hub, wg)
+    code, promoted = tool.run("member", "role", "--org", org, "--user", bob.id, "--role", "admin")
+    assert code == 0, promoted
+    slot = WrapSlot("cred", org, 1, account.id)
+    wrap = make_wrap(hub.platform_devices[device], slot, account.identity.kem_public(), secrets.token_bytes(32))
+    hub.wraps.append({**wrap, "wrapped_by": device, "created_at": "2026-12-26T12:00:00.000Z"})
+    missing = [{"scope": "cred", "scope_id": org, "epoch": 1, "recipient_id": bob.id}]
+    hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")] = lambda body, request: (200, {"missing": missing})
+    assert tool.run("org", "catch-up", "--org", org)[1]["wrapped"] == 1
+    decertify(hub, device)
+    assert tool.run("org", "catch-up", "--org", org)[1]["wrapped"] == 0
+    # the platform log alone decides: the organization's own log still assigns the device
+    assert (device, wg) in hub.orgs[org].log.state.assignments
 
 
 def test_catch_up_skips_orgs_whose_log_fails(tool: Tool, hub: HubFake, account: User) -> None:

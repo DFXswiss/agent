@@ -87,7 +87,7 @@ def _org_cred_wraps(
 ) -> list[dict[str, object]]:
     """The organization's `cred` slots of the epochs the actor opens, for the admins of its verified log and their
     agents (ADR-1892); a slot of a device is dropped, whatever the hub offers (KM-35 as amended on 2026-12-21)."""
-    keys = account.org_cred_keys(log.state.org)
+    keys = account.org_cred_keys(log.state.org, skip)
     states = [log.state]
     return [
         make_wrap(account.signer, slot, _kem(states, slot.recipient), keys[slot.epoch])
