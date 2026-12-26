@@ -183,8 +183,11 @@ def test_the_first_page_names_the_total_when_asked(bench: Bench, monkeypatch: py
     assert "total" not in read(limit="2", total="true", before=first["targets"][-1]["id"])
     monkeypatch.setattr(targets, "TOTAL_MAX", 1)
     assert read(limit="1", total="true")["total"] == 2  # more than the bound, not how many
-    refused = scene.reader.browser.get(path, params={"total": "yes"}, extensions=NOT_CONTRACT)
-    assert (refused.status_code, refused.json()["detail"]["pointers"]) == (400, ["/total"])
+    for value in ("yes", ""):
+        refused = scene.reader.browser.get(path, params={"total": value}, extensions=NOT_CONTRACT)
+        assert (refused.status_code, refused.json()["detail"]["pointers"]) == (400, ["/total"]), value
+    empty = scene.reader.browser.get(path, params={"limit": ""}, extensions=NOT_CONTRACT)
+    assert (empty.status_code, empty.json()["error"]) == (400, "request_invalid")
 
 
 def test_a_session_agent_neither_creates_targets_nor_signs() -> None:

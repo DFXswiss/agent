@@ -40,9 +40,12 @@ class Asked:
 
 def _cursor(text: str) -> bytes:
     try:
-        return b64u_decode(text)
+        found = b64u_decode(text)
     except CryptoError:
-        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+        found = b""
+    if not found:  # an empty cursor would read the first page again
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    return found
 
 
 def asked(part: str | None, before: str | None, limit: str | None) -> Asked | None:
