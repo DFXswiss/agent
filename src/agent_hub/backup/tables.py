@@ -339,6 +339,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    # its lists of test runs and response times, the file before its rows (ADR-2784)
+    TableRule("core_list", ORG_ROWS),
+    TableRule("core_list_row", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
@@ -508,6 +511,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
     # the reviews of a release a person started, after their records (20261226105959_release_review_run)
     TableRule("release_review_run", "wg_id = ANY(%(wgs)s)"),
+    # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update)
+    TableRule("release_update", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),

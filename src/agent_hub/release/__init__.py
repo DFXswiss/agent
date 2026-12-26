@@ -14,4 +14,5 @@ request `staging` -> `main` is the single merge order.
   `agent_hub.scheduler.canary`.
 - `review_page`, `review_runs`: the release review and the security review a person starts on the page of the release
   pull request, of every core repository (`GET /v1/orgs/{org}/release-reviews`, `release_review` of `POST /v1/tasks`).
+- `update`: the update of one closed device by its own update service (section 14).
 """

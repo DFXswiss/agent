@@ -778,6 +778,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a review of a release a person started (20261226105959_release_review_run): it gets its result or its end once,
         # never deleted
         "release_review_run": (Kept(WG, ("task_id",)),),
+        # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update): ordered once,
+        # ended once, never deleted
+        "release_update": (Kept(WG, ("release_id", "device_id")),),
         # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
         # the entry's next target once its target is closed or merged, never deleted
         "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
@@ -805,6 +808,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
+        # written
+        "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
+        "core_list_row": (Kept(ORG, ("repo_id", "branch", "list", "entry")),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
