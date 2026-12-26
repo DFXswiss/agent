@@ -16,10 +16,15 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox import pull
 from agent_runner.inbox.pull import FETCHES, FetchFailed
 from agent_runner.operations import results
+from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session
+from agent_runner.reconcile import wraps as reconcile_wraps
+from agent_runner.reconcile.engine import Run
+from agent_runner.sync.runtime import runtime
 
 from ..reconcile.rig import Env, OrgSpec, Rig, World, pid, prompt, seal
 from .test_begin import KINDS, SETTINGS, begun, history
-from .test_pull import Recorder, cursors, ready, rejections
+from .test_pull import WRAPS, Recorder, cursors, generations, ready, rejections
 
 FOREIGN = 40_000
 TASK = pid("task/ahead")
@@ -214,6 +219,99 @@ def test_a_fetch_by_ref_passes_what_the_pull_handed_over(rig: Rig) -> None:
             handled = len(recorder.seen)
             assert await inbox.fetch(wg, ("task.worklog",), ref=wanted, ahead=True) == 2
             assert [e.scope_seq for e in recorder.seen[handled:]] == [3, head + 2]
+
+    asyncio.run(body())
+
+
+def test_a_begin_that_ended_since_the_caller_looked_loads_no_history(rig: Rig) -> None:
+    """The caller read the cursor before the scope had one (0) and asks after its begin: below the position it gets the
+    named event alone, above it only what lies above the cursor."""
+
+    async def body() -> None:
+        world, spec, head = history(3)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            inbox, recorder = await begun(env)
+            handled = len(recorder.seen)
+            assert await inbox.fetch(wg, ("prompt",), after=0, upto=5, ahead=True) == 1
+            assert [e.scope_seq for e in recorder.seen[handled:]] == [5]
+            world.add_event(wg, head + 1, prompt(spec, label="new"))
+            assert await inbox.fetch(wg, ("prompt",), after=0, upto=head + 1, ahead=True) == 1
+            assert [e.scope_seq for e in recorder.seen[handled:]] == [5, head + 1]
+            async with session(env.pool) as conn:
+                assert await pull.place_of(conn, wg) == (head, head)
+                assert await pull.place_of(conn, pid("a/wg/one")) == (0, None)
+
+    asyncio.run(body())
+
+
+def test_a_setting_written_while_the_fetch_runs_is_not_overtaken(rig: Rig) -> None:
+    """A setting and the awaited result behind it are written right before the hub reads the result: the setting is
+    handed over first. A result that is not there yet costs one request."""
+
+    async def body() -> None:
+        world, spec, head = history(3)
+        wg = spec.default_wg
+        wanted = uuid7()
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS | {"task.worklog"})
+            inbox = await ready(env, recorder)
+            await inbox.pull_all()
+            asked = len(pulls(env))
+            assert await inbox.fetch(wg, ("task.worklog",), ref=wanted, ahead=True) == 0
+            assert len(pulls(env)) - asked == 1
+            route = env.hub.route
+
+            def written(method: str, target: str, body: Any) -> Any:
+                if "kinds=task.worklog" in target and world.events[wg][-1][0] == head:
+                    world.add_event(wg, head + 1, seal(spec, "alice", "settings.workgroup", label="s3", body=SETTINGS))
+                    result = seal(spec, "alice", "task.worklog", label="result", task=TASK, ref=wanted)
+                    world.add_event(wg, head + 2, result)
+                return route(method, target, body)
+
+            env.hub.route = written  # type: ignore[method-assign]
+            handled = len(recorder.seen)
+            assert await inbox.fetch(wg, ("task.worklog",), ref=wanted, ahead=True) == 1
+            assert [e.scope_seq for e in recorder.seen[handled:]] == [head + 1, head + 2]
+
+    asyncio.run(body())
+
+
+def test_a_slot_is_kept_only_with_the_refresh_of_its_own_pull(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pull refreshed the wraps; after a hint a fetch beside it refreshes them again and leaves a slot's wrap for
+    later. When the pull meets that slot, it is kept at most with the pull's own, older refresh, so it is asked for
+    again."""
+
+    async def body() -> None:
+        world, spec, _head = history(3)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            inbox, _recorder = await begun(env)
+            first, second, left = ((pull.WG, wg, epoch) for epoch in (7, 8, 9))
+            original = reconcile_wraps.sync_wraps
+            sync = runtime(env.context)
+            assert sync is not None
+            runs = [Run(context=env.context, sync=sync, book=book_for(env.context)) for _ in range(3)]
+
+            async def unsure(run: Any, **kwargs: Any) -> int:
+                stored = await original(run, **kwargs)
+                if run is runs[1]:
+                    run.wraps_unsure.add(left)
+                return stored
+
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", unsure)
+            pulling, fetching = pull._Refresh(), pull._Refresh()
+            async with session(env.pool) as conn:
+                assert await inbox._ask_key(runs[0], conn, first, pulling) is None
+                pull.wraps_hinted(env.context)
+                assert await inbox._ask_key(runs[1], conn, second, fetching) is None
+                assert await inbox._ask_key(runs[1], conn, left, fetching) is None
+                assert left not in inbox.missing
+                assert await inbox._ask_key(runs[0], conn, left, pulling) is None
+                assert generations(inbox) == {first: 0, second: 1, left: 0}
+                asked = len(env.hub.targets(WRAPS))
+                assert await inbox._ask_key(runs[2], conn, left, pull._Refresh()) is None
+                assert len(env.hub.targets(WRAPS)) - asked == 1
 
     asyncio.run(body())
 

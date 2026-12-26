@@ -967,7 +967,6 @@ def test_a_refresh_that_raised_in_a_begin_keeps_no_slot(rig: Rig, monkeypatch: p
             await inbox.pull_all()
             assert calls == ["down"]  # in the begin of the workgroup; the org scope's slot came after it
             assert f"runner.inbox begin_failed scope={wg}" in env.log()
-            assert inbox.asked is None
             assert inbox.missing == {}
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
             world.wraps.append(wrap_for("alice", "wg", wg, 2))
@@ -980,9 +979,9 @@ def test_a_refresh_that_raised_in_a_begin_keeps_no_slot(rig: Rig, monkeypatch: p
 
 
 def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 2 of #2462 at 5f98960: an earlier pull's refresh returned (`asked` is set), a later pull's refresh raises
-    in a scope's begin; a slot met after it in that pull is not kept with the state of the earlier refresh (`asked` is
-    cleared when a refresh starts), and the next pull asks again."""
+    """Review 2 of #2462 at 5f98960: an earlier pull's refresh returned, a later pull's refresh raises
+    in a scope's begin; a slot met after it in that pull is not kept with the state of the earlier refresh (each pull
+    keeps its own, `_Refresh`), and the next pull asks again."""
 
     async def body() -> None:
         world, spec = one_org()
@@ -1007,8 +1006,6 @@ def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, m
 
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", unsure)
             await inbox.pull_all()
-            earlier = inbox.asked
-            assert earlier is not None  # the refresh returned
             assert inbox.missing == {}  # its only slot was left for later
             profile = seal(spec, "alice", "org.profile", scope="org", label="o2", epoch=2, body={"name": "n"})
             world.add_event(spec.org, 1, profile)
@@ -1016,7 +1013,6 @@ def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, m
             await inbox.pull_all()
             assert f"runner.inbox begin_failed scope={wg}" in env.log()
             assert inbox.missing == {}, "a slot was kept with the state of an earlier refresh"
-            assert inbox.asked is None
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
             world.wraps.append(wrap_for("alice", "org", spec.org, 2))
             before = asked(env)
@@ -1246,16 +1242,15 @@ def test_the_missing_slots_are_bounded_and_signals_need_an_inbox(rig: Rig, monke
             inbox = Inbox(env.context, [])
             book = book_for(env.context)
             monkeypatch.setattr(pull, "MAX_SEEN", 1)
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=False)  # no refresh in this pull: nothing known
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)  # the refresh did not return (`asked` None)
+            inbox._note(book, ("wg", "a", 1), found=False, began=None)  # no refresh of this pull returned
             assert inbox.missing == {}
-            inbox.asked = (0, pull.heads(book))
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)  # the same slot again: no clearing
+            began = (0, pull.heads(book))
+            inbox._note(book, ("wg", "a", 1), found=False, began=began)
+            inbox._note(book, ("wg", "a", 1), found=False, began=began)  # the same slot again: no clearing
             assert inbox.missing == {("wg", "a", 1): (0, (None, None, None))}  # no org, no logs verified
-            inbox._note(book, ("wg", "b", 1), found=False, refreshed=True)
+            inbox._note(book, ("wg", "b", 1), found=False, began=began)
             assert generations(inbox) == {("wg", "b", 1): 0}
-            inbox._note(book, ("wg", "b", 1), found=True, refreshed=False)
+            inbox._note(book, ("wg", "b", 1), found=True, began=None)
             assert inbox.missing == {}
             assert pull.judged(book, ("org", "o", 1), (7, {"o": 3})) == ("o", 3, 7)
             pull.wraps_hinted(object())  # a daemon without an inbox: nothing waits
