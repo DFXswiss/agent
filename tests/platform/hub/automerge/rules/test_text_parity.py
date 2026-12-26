@@ -217,15 +217,17 @@ def test_the_page_line_stands_before_the_summary_and_counts_for_no_limit_only_wh
     def codes(body: str, **on: bool) -> set[str]:
         return {item[0] for item in plain(found(TITLE, body, rule, markdown_only=False, release=False, **on))}
 
-    assert codes(GOOD) == codes(GOOD, page_line=True) == set()
-    assert codes(f"{PAGE}\n\n{GOOD}", page_line=True) == set()
-    assert codes(f"{PAGE}\r\n{GOOD}", page_line=True) == set()
-    longer = GOOD.replace("EN:\n", "EN:\nOne.\nTwo.\nThree.\nFour.\n", 1)
+    # both summary blocks, which this repository's rule requires (ADR-702, amendment of 2026-12-26)
+    whole = GOOD.replace("\n\n## Production", "\n\n**DE:** Der Hub lehnt solche Texte ab.\n\n## Production", 1)
+    assert codes(whole) == codes(whole, page_line=True) == set()
+    assert codes(f"{PAGE}\n\n{whole}", page_line=True) == set()
+    assert codes(f"{PAGE}\r\n{whole}", page_line=True) == set()
+    longer = whole.replace("EN:\n", "EN:\nOne.\nTwo.\nThree.\nFour.\n", 1)
     assert codes(f"{PAGE}\n\n{longer}", page_line=True) == {"summary_too_long"}
-    assert "summary_labels" in codes(f"See {PAGE}\n\n{GOOD}", page_line=True)
+    assert "summary_labels" in codes(f"See {PAGE}\n\n{whole}", page_line=True)
     # the switch off: the line is the summary's first line, so the labels come too late, as before
-    assert "summary_labels" in codes(f"{PAGE}\n\n{GOOD}")
-    assert "summary_labels" in codes(f"{PAGE}\n\n{GOOD}", page_line=False)
+    assert "summary_labels" in codes(f"{PAGE}\n\n{whole}")
+    assert "summary_labels" in codes(f"{PAGE}\n\n{whole}", page_line=False)
     assert text_rules.unlinked(f"{PAGE}\nrest") == "rest"
     assert text_rules.unlinked(f"rest\n{PAGE}") == f"rest\n{PAGE}"
     assert text_rules.unlinked("") == ""

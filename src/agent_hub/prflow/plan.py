@@ -226,6 +226,9 @@ class Assessment:
     Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
     pull request that left draft back to it; only a Ready of the hub that raced with a new head is taken back while it
     lasts (`agent_hub.prflow.ready._reviewed`)."""
+    summary_both: bool = True
+    """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
+    pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
 
 
 @dataclass(frozen=True)
@@ -348,6 +351,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (assessment.waits is not None, str(assessment.waits)),
         # the hub neither readies nor merges the pull request of no admin by itself; a release says its own reason
         (step.kind != "release" and assessment.explanation == NOT_ADMIN, NOT_ADMIN),
+        (view.draft and not assessment.summary_both, "summary_missing"),
         (view.draft, "ready_allowed" if assessment.ready_allowed else "ready_refused"),
         (step.kind == "release", "release_needs_person"),
     )

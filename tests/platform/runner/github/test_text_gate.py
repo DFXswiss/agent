@@ -35,12 +35,14 @@ from .comment_texts import (
     neutral,
 )
 from .test_executors import precheck_request
-from .test_pull_text_lines import PROSE_1184, TEMPLATE
+from .test_pull_text_lines import GERMAN, PROSE_1184, TEMPLATE
 
 REPO = "octo-org/hello"
 ROOT = Path(__file__).resolve().parents[4]
 AGENT_RULES = (ROOT / "CONTRIBUTING.md").read_text("utf-8")
 NOT_FOUND = httpx.Response(404, json={"message": "Not Found"})
+ONE_EACH = "EN:\n" + ONE_SENTENCE + "\n\n" + GERMAN
+"""A summary of one sentence per language."""
 REPORT = "<!-- DFX-LOCAL-CI:v1 -->\n```json\n{}\n```\n<!-- /DFX-LOCAL-CI:v1 -->"
 
 
@@ -182,7 +184,7 @@ def test_a_long_note_is_refused_with_the_rule_of_the_repository(store_dsn: str) 
         failed = await refusal(env, "github.update_pull_request", comment(LONG_NOTE))
         message = str(failed.error()["message"])
         assert message.startswith("comment_rules=summary_labels,summary_too_long")
-        assert "The labels are wrong" in message
+        assert "The summary has no English block with its label EN:" in message
         assert "6 English sentences or lines are visible" in message
         assert "CONTRIBUTING.md of octo-org/hello at develop allows 4" in message
         # the rule requires the sections: the changed files say whether the pull request is Markdown-only
@@ -237,8 +239,8 @@ def test_texts_that_keep_the_rules_pass(store_dsn: str, monkeypatch: pytest.Monk
         github.seen.clear()
         await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
         await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
-        await passes(env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS))
-        parser = "EN:\nThe parser reads the `A38-REVIEW:v1` block.\n\n" + SECTIONS
+        await passes(env, "github.create_pull_request", pull(ONE_EACH + SECTIONS))
+        parser = "**EN:** The parser reads the `A38-REVIEW:v1` block.\n\n" + GERMAN + SECTIONS
         await passes(env, "github.create_pull_request", pull(parser))
         compare = f"/repos/{REPO}/compare/main...feature"
         assert github.seen == [
@@ -357,10 +359,15 @@ def test_a_pull_request_text_may_show_production_impact_and_depends_on(store_dsn
 
     async def body(env: Env) -> None:
         await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
-        await passes(env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS))
-        other = await refusal(
-            env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS + "\n## Notes\nN.\n")
-        )
+        await passes(env, "github.create_pull_request", pull(ONE_EACH + SECTIONS))
+        # the German block is required (ADR-702, amendment of 2026-12-26), for a new text and for a changed one
+        for op_type, params in (
+            ("github.create_pull_request", pull("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS)),
+            ("github.update_pull_request", comment("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS)),
+        ):
+            english = await refusal(env, op_type, params)
+            assert str(english.message).startswith("comment_rules=summary_missing: The summary has no German block")
+        other = await refusal(env, "github.create_pull_request", pull(ONE_EACH + SECTIONS + "\n## Notes\nN.\n"))
         assert (other.code, other.pointers) == ("params_invalid", ["/params/body"])
         assert str(other.message).startswith("comment_rules=section_unknown: The heading Notes is visible")
         # the text of an existing pull request is judged the same way
@@ -503,9 +510,7 @@ def test_create_of_a_markdown_only_pull_request_needs_the_docs_only_impact(store
         failed = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
         assert str(failed.message).startswith("comment_rules=docs_only_impact: This pull request changes only")
         # the compare of a fork's head, as the repository check routes it
-        request = precheck_request(
-            env, "github.create_pull_request", {"repo": REPO, **pull("EN:\nOne.\n\n" + DOCS_ONLY)}
-        )
+        request = precheck_request(env, "github.create_pull_request", {"repo": REPO, **pull(ONE_EACH + DOCS_ONLY)})
         github.seen.clear()
 
         async def routed(checked: Any) -> Any:

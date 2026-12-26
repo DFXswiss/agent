@@ -1,4 +1,4 @@
-"""Parity of the backbone's call `text.keeps` (`agent_hub.automerge.rules.text_read`, ADR-1316 P5 piece 4) with the
+"""Parity of the backbone's call `text.wording` (`agent_hub.automerge.rules.text_read`, ADR-1316 P5 piece 4) with the
 device's original (`agent_runner.github.automerge.text_keeps` over `agent_runner.github.pull_text`): the device reads a
 double of GitHub, the hub reads the same answers through a double of the backbone's `read.GitHubRead`, and both must
 give the same fact `wording` - for every `CONTRIBUTING.md`, pull request and file list of `test_text_parity.py`, the
@@ -64,7 +64,7 @@ class Read:
         except GitHubError as error:
             raise self._error(error) from None
 
-    async def file(self, repo: str, path: str, ref: str) -> str | None:  # `keeps` reads no file
+    async def file(self, repo: str, path: str, ref: str) -> str | None:  # `wording` reads no file
         raise AssertionError(path)
 
 
@@ -87,7 +87,7 @@ def world(contributing: Any, files: Any, *, path: str = "CONTRIBUTING.md", listi
 
 def agree(fake: Fake, pull: dict[str, Any]) -> bool:
     expected = asyncio.run(device.text_keeps(fake, "o/r", 1, pull))  # type: ignore[arg-type]
-    found = asyncio.run(text.keeps(Read(fake), "o/r", 1, pull))
+    found, _both = asyncio.run(text.wording(Read(fake), "o/r", 1, pull))
     assert found == expected, (pull, fake.answers, fake.lists)
     return found
 
@@ -181,14 +181,33 @@ def test_a_held_read_is_raised(held: str) -> None:
     pull = {"title": TITLE, "body": GOOD, "changed_files": 1}
     assert asyncio.run(device.text_keeps(fake, "o/r", 1, pull)) is False  # type: ignore[arg-type]
     with pytest.raises(GitHubAppError) as raised:
-        asyncio.run(text.keeps(Read(fake), "o/r", 1, pull))
+        asyncio.run(text.wording(Read(fake), "o/r", 1, pull))
     assert raised.value.code == "rate_limited"
 
 
 def test_a_file_list_that_fails_otherwise_holds_the_wording() -> None:
     """Only a list cut at the page cap (an answer out of form without a status) is no list; any other failure of the
-    read fails it, and `keeps` is false, as on the device."""
+    read fails it, and the fact is false, as on the device; it says nothing of the summary blocks."""
     fake = world(contents(CONTRIBUTING_TEXTS[2] or ""), GitHubError("invalid_response", status=500))
     with pytest.raises(GitHubAppError):
         asyncio.run(text_read.files(Read(fake), "o/r", 1, 1))
-    assert agree(fake, {"title": TITLE, "body": GOOD, "changed_files": 1}) is False
+    pull = {"title": TITLE, "body": GOOD, "changed_files": 1}
+    assert agree(fake, pull) is False
+    assert asyncio.run(text.wording(Read(fake), "o/r", 1, pull)) == (False, True)
+
+
+@pytest.mark.parametrize("label", ["DE:\n", "**DE:** "])
+def test_a_missing_german_block_is_its_own_fact_and_leaves_the_wording(label: str) -> None:
+    """ADR-702, amendment of 2026-12-26: `GOOD` has only `EN:`, which holds Ready (`summary_both`), never the merge
+    (`wording`); a text that breaks another rule as well fails both facts, and one with both blocks keeps both."""
+    fake = world(contents(CONTRIBUTING_TEXTS[2] or ""), [entry("a.py")])
+
+    def facts(body: str) -> tuple[bool, bool]:
+        return asyncio.run(text.wording(Read(fake), "o/r", 1, {"title": TITLE, "body": body, "changed_files": 1}))
+
+    assert facts(GOOD) == (True, False)
+    assert facts("EN:\nOnly a summary.") == (False, False)
+    both = GOOD.replace(
+        "\n\n## Production impact", f"\n\n{label}Der Hub lehnt solche Texte ab.\n\n## Production impact", 1
+    )
+    assert facts(both) == (True, True)

@@ -4,11 +4,9 @@ The rule of this text is CONTRIBUTING.md, section "Pull request text"; the platf
 A pull request whose changed files all end with .md replaces both sections with the single line "Production impact: none - docs only".
 -->
 
-EN:
-<!--
-At most four English sentences: what changes and why.
-A DE: line with at most four German sentences may follow.
--->
+**EN:** <!-- at most four plain English sentences: what changes and why -->
+
+**DE:** <!-- the same in natural German with correct umlauts, at most four sentences -->
 
 ## Production impact
 

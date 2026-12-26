@@ -44,7 +44,8 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
   the draft events of the account the session acts as - `actor` - hold nothing, so a session takes its own pull
   request out of draft again; a timeline that did not read: `facts_unavailable`), a label `waits-for:<login>`
   `waits_for`, an earlier pull request of the line `Merge order` that is still open `earlier_open` (both
-  `agent_hub.automerge.holds`, whoever asks), Review 1 not clean `review1_missing`,
+  `agent_hub.automerge.holds`, whoever asks), a text without the English or German summary block its repository requires
+  `summary_missing` (ADR-702, amendment of 2026-12-26; no merge asks it), Review 1 not clean `review1_missing`,
   Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
   with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
 - the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
@@ -110,6 +111,7 @@ FIELD = "ready_target"
 MODE = "hub"
 """The mode of a `ready` intent the hub's own writer carries out (`agent_hub.prflow.ready`)."""
 KIND: Final[Literal["ready"]] = "ready"
+SUMMARY_MISSING = "summary_missing"
 REASONS = (
     "not_own",
     "not_coordinated",
@@ -119,6 +121,7 @@ REASONS = (
     "draft_hold",
     "waits_for",
     "earlier_open",
+    SUMMARY_MISSING,
     "review_unreadable",
     "review1_missing",
     "review2_defects",
@@ -285,7 +288,8 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     reads it (`ready_hold` exactly `none` for the account `own` the session acts as, whose draft events hold nothing:
     a person's `convert_to_draft` newer than a person's Ready is `draft_hold`, and only a person's Ready ends it, never
     a review comment; a timeline that did not read, or kept facts that do not name it yet, `facts_unavailable`),
-    nothing the pull request waits for (`Assessment.waits`: `waits_for`, `earlier_open`), a Review 2 model the
+    nothing the pull request waits for (`Assessment.waits`: `waits_for`, `earlier_open`), every summary block the
+    repository requires in the text (`Assessment.summary_both`, else `summary_missing`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
     Review 2 of the head -, never a merge condition. Where Review 2 follows the merge (`Assessment.review2_after`),
     Review 1 is enough."""
@@ -296,6 +300,8 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
         return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
     if assessment.waits is not None:
         return assessment.waits  # the label `waits-for:<login>` or an earlier pull request that is still open
+    if not assessment.summary_both:
+        return SUMMARY_MISSING
     if assessment.review2_model_read is not True:
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":
