@@ -12,9 +12,10 @@ parameters and its bounds, queries the log store with its own login and answers:
 - `{outcome: "failed", code, message, retryable}`: the operation fails with that code, sentence and retry flag (the
   hub's refusals and the log store's, in plain words);
 - `{outcome: "pending"}`: the hub admitted the query and runs it after the request (ADR-1191): the executor asks again
-  with the same body every `ASK_SECONDS` until the answer is there, at most `WAIT_SECONDS` (`timeout`, retryable). While
-  it waits, an ask the hub does not answer is asked again. Only a hub that reads `loki.pending` of this runner's
-  announcement answers it;
+  with the same body every `ASK_SECONDS` until the answer is there. It ends `WAIT_SECONDS` after the admission's answer
+  at the latest, also inside a wait or an ask the hub has not answered yet (`timeout`, retryable; `hub_unreachable`,
+  retryable, when the hub answered no further ask). While it waits, an ask the hub does not answer is asked again.
+  Only a hub that reads `loki.pending` of this runner's announcement answers it;
 - anything else is `upstream_error` (`BROKEN`).
 
 A hub that cannot be reached, or answers `429` or `5xx`, is `hub_unreachable`, retryable. Any other refusal of the hub
@@ -26,7 +27,6 @@ this device; the hub writes the audit `loki.read`.
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
@@ -77,6 +77,30 @@ async def _ask(sync: Any, body: Mapping[str, Any]) -> Mapping[str, Any]:
         raise OperationFailed("upstream_error", message=REFUSED.format(code=refused.code)) from None
 
 
+async def _asked_again(sync: Any, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The answer of an admitted query (module docstring)."""
+    unreached: OperationFailed | None = None
+    answered = False
+    try:
+        async with asyncio.timeout(WAIT_SECONDS):
+            while True:
+                await asyncio.sleep(ASK_SECONDS)
+                try:
+                    answer = await _ask(sync, body)
+                except OperationFailed as unanswered:
+                    if not unanswered.retryable:
+                        raise
+                    unreached = unanswered
+                    continue
+                if answer.get("outcome") != "pending":
+                    return answer
+                answered = True
+    except TimeoutError:
+        if unreached is not None and not answered:
+            raise unreached from None
+        raise OperationFailed("timeout", retryable=True, message=SLOW) from None
+
+
 async def query(ctx: OperationContext) -> dict[str, Any]:
     try:
         await access.check(ctx.context, ctx.session)
@@ -92,16 +116,8 @@ async def query(ctx: OperationContext) -> dict[str, Any]:
         "params": dict(ctx.params),
     }
     answer = await _ask(sync, body)
-    until = time.monotonic() + WAIT_SECONDS
-    while answer.get("outcome") == "pending":
-        if time.monotonic() >= until:
-            raise OperationFailed("timeout", retryable=True, message=SLOW)
-        await asyncio.sleep(ASK_SECONDS)
-        try:
-            answer = await _ask(sync, body)
-        except OperationFailed as unanswered:
-            if not unanswered.retryable:
-                raise
+    if answer.get("outcome") == "pending":
+        answer = await _asked_again(sync, body)
     return outcome(answer)
 
 
