@@ -229,6 +229,7 @@ def test_the_total_ends_at_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch
         ("", {"limit": "x"}),
         ("", {"limit": "1" * 4301}),
         ("", {"after": ""}),
+        ("", {"after": "0" * 4301}),
         ("", {"total": "false"}),
         ("", {"total": "true"}),  # a count goes only with a short page
     ],

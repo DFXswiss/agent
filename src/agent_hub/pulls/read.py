@@ -114,6 +114,13 @@ order of the list to the end of the page (ADR-1191: 3,021 instead of 971 pages o
 then reading their rows needs no setting but reads a second index for each row (1,621 instead of 1,015 pages for the
 closed ones)."""
 ANY_ORDER: LiteralString = "SET LOCAL enable_bitmapscan TO DEFAULT"
+READ_AHEAD: LiteralString = (
+    "SELECT set_config('effective_io_concurrency', '64', true), set_config('enable_seqscan', 'off', true)"
+)
+"""Run before the page and the count of `pulls` of the caller's ignored pull requests in place of `IN_ORDER`, for the
+rest of the route's transaction: their up to `ignores.IGNORE_MAX` rows lie scattered over the table, and a bitmap scan
+asks the disk for the next 64 of them at once instead of waiting for each (ADR-1191, V37 has the times). Without the
+second setting the planner may read the whole table for them while it has no statistics."""
 
 COUNT_COLUMNS: LiteralString = (
     "count(*) FILTER (WHERE p.counted) AS open,"
@@ -257,13 +264,13 @@ class Filter:
 
 
 IGNORED_ONLY: LiteralString = (
-    " FROM (SELECT i.core_pull_id AS id FROM hub.core_pull_ignore i WHERE i.user_id = %(user)s"
-    " AND i.removed_at IS NULL OFFSET 0) r"
+    " FROM (SELECT ARRAY(SELECT i.core_pull_id FROM hub.core_pull_ignore i WHERE i.user_id = %(user)s"
+    " AND i.removed_at IS NULL) AS ids OFFSET 0) r"
 )
-"""The source of a filter of only the caller's ignored pull requests: their IDs (`_filtered`)."""
-IGNORED_PULL: LiteralString = "(SELECT p.* FROM hub.core_pull p WHERE p.id = r.id OFFSET 0) p"
-"""One of them, always looked up by its ID: without statistics the planner may read the whole table for an array of the
-IDs (ADR-1191: 6,832 pages for 500), or every open pull request once per ID when the state is asked for beside it."""
+"""The source of a filter of only the caller's ignored pull requests: their IDs as one array (`_filtered`)."""
+IGNORED_PULL: LiteralString = "(SELECT p.* FROM hub.core_pull p WHERE p.id = ANY(r.ids) OFFSET 0) p"
+"""Their rows, found by the IDs alone and read ahead (`READ_AHEAD`): with the state asked for beside the IDs the planner
+may read every open pull request instead (ADR-1191)."""
 
 SHOWS = ("blocked", "superseded")
 SORTED = ("open", "merge_ready", "red", "conflict", "draft", "open_issues")
@@ -478,8 +485,8 @@ def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, Lite
     column, so a filter with few or no matches reads no row of the others (migrations
     `20261226162500_core_pull_ended_list` and `20261226185500_core_pull_open_list`). A statement of it is never
     prepared (`prepare=False`): a plan for any value cannot prove the condition of these partial indexes. With
-    `ignored` the source is the caller's ignored ones, few by their quota (`ignores.IGNORE_MAX`), each read by its
-    key."""
+    `ignored` the source is the IDs of the caller's ignored ones, few by their quota (`ignores.IGNORE_MAX`), and only
+    their rows are read."""
     repos: LiteralString = "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL"
     repos += " AND r.coordinated"
     clauses: list[LiteralString] = ["p.state = %(state)s"]
@@ -564,9 +571,10 @@ def pulls(
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     connection.execute(NO_JIT)
-    connection.execute(IN_ORDER)
+    connection.execute(READ_AHEAD if found.ignored else IN_ORDER)
     rows = connection.execute(query, params, prepare=False).fetchall()
-    connection.execute(ANY_ORDER)
+    if not found.ignored:
+        connection.execute(ANY_ORDER)
     page = rows[:limit]
     items = [
         {**_pull(row, counts), "ignored": found.ignored} for row, counts in zip(page, _ci_counts(page), strict=True)
