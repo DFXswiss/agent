@@ -655,6 +655,35 @@ def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psyco
     assert facts.FactsAssessor().assess(owner, gone) is None
 
 
+@pytest.mark.parametrize(
+    ("by", "ready_at", "held_at", "draft", "expected"),
+    [
+        ("hub", "2026-12-18T10:00:05Z", "2026-12-18T10:00:00Z", False, True),
+        ("hub", "2026-12-18T10:00:05Z", "2026-12-18T10:00:00Z", True, True),
+        ("hub", "2026-12-18T10:00:00Z", "2026-12-18T10:00:00Z", False, True),  # one second: it is out of draft
+        ("hub", "2026-12-18T10:00:00Z", "2026-12-18T10:00:00Z", True, False),
+        ("hub", "2026-12-18T09:59:59Z", "2026-12-18T10:00:00Z", False, False),  # a newer hold of a person holds
+        ("hub", "2026-12-18T10:00:05Z", None, False, True),  # facts without the hold's time
+        ("hub", "2026-12-18T10:00:05Z", None, True, False),
+        ("hub", "no time", "2026-12-18T10:00:00Z", False, False),
+        ("other", "2026-12-18T10:00:05Z", "2026-12-18T10:00:00Z", False, False),
+        ("person", "2026-12-18T10:00:05Z", "2026-12-18T10:00:00Z", False, False),
+        (None, "", None, False, False),
+    ],
+)
+def test_the_hub_s_own_ready_counts_only_when_it_is_newer_than_the_hold(
+    by: str | None, ready_at: str, held_at: str | None, *, draft: bool, expected: bool
+) -> None:
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+
+    ready = None if by is None else {"by": by, "at": ready_at}
+    kept = {hubfacts.READY_HOLD: {"state": "held", "holder": 5, "else": "none", "ready": ready}}
+    found = replace(CLASSED, draft=draft, draft_hold="held", draft_held_at=held_at)
+    held = facts.assessment_of(found, NOW, kept)
+    assert (held.holds, held.hub_ready) == (("draft_hold:held",), expected)
+    assert facts.assessment_of(replace(found, draft_hold="none"), NOW, kept).hub_ready is False
+
+
 def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
     """WP-29b (Review 1 of #1939, ADR-1905): the assessment carries the Ready rule's hold from the kept facts as built
     (read for a request by `draft_hold.hold_for`); kept facts that do not name it (built before it) read as unknown,

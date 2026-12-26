@@ -447,7 +447,8 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
     _pull(owner, _repo(owner, OTHER), 8)
     jobs.sweep(_context(hub_pool, clock, live_on))
     rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent").fetchall()
-    assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "live")}
+    # what the pass without a writer recorded for 7 stands for no write: with the writer there it is planned `live`
+    assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (7, "live"), (8, "live")}
 
 
 class Resting(Available):
@@ -1045,6 +1046,49 @@ def test_no_write_is_lost_while_the_registered_writer_is_not_ready(
     _facts(owner, repo, 7, NEXT, fork=False)
     _live(hub_pool, repo, later + timedelta(minutes=2), Fixed(**HELD), waits=True)
     assert [(kind, head) for kind, head, _ in _intents(owner)][2:] == [("ci_cancel", HEAD)]
+
+
+def test_what_the_shadow_recorded_never_stands_for_a_live_write(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The activation: the head has its shadow records - a hold, its status, a hundred more statuses - and every write
+    of the live job is planned anew, once; the shadow records stay as they are."""
+    repo = _ready_pull(owner)
+    with hub_pool.connection() as connection:
+        jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed(**HELD))
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, 7, %s, 'status', lpad(to_hex(n), 64, '0'), 'shadow',"
+        " jsonb_build_object('description', 'held:draft_hold:held'), %s FROM generate_series(1, 100) AS n",
+        (ORG, repo, HEAD, FIXED),
+    )
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    before = store.read_done(owner, pull, FIXED)
+    assert (before.status_writes, before.last_transition) == (101, "draft_hold")
+    live_now = store.read_done(owner, pull, FIXED, live=True)
+    assert (live_now.status, live_now.status_writes) == (None, 0)
+    assert (live_now.last_transition, live_now.transitions) == (None, 1)
+    for minutes in (1, 2):
+        _live(hub_pool, repo, FIXED + timedelta(minutes=minutes), Fixed(**HELD))
+    assert sorted(kind for kind, mode in _modes(owner) if mode == "live") == ["draft_hold", "status"]
+    writer = Kept()
+    at = FIXED + timedelta(minutes=2)
+    assert live.run_pass(hub_pool, at, live.OrgWriters({ORG: writer}), Fixed(**HELD)) == {"done": 2}
+
+
+def test_the_shadow_ready_still_counts_while_the_hub_writes(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    with hub_pool.connection() as connection:
+        jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed())
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert store.read_done(owner, pull, FIXED, live=True).last_transition == "ready"
+    _live(hub_pool, repo, FIXED + timedelta(minutes=1), Fixed())
+    assert [kind for kind, _ in _modes(owner)].count("ready") == 1
 
 
 def test_a_status_that_never_reached_github_is_planned_again(

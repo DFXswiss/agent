@@ -5,7 +5,7 @@ is available (`WRITER`), one pass takes the recorded intents that are a GitHub w
 `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`, `ci_approve`), recorded in the mode `live` within
 `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`: first every kind but the status, then the statuses
 (`ORDER`), each oldest first, in pages of `LIVE_LIMIT` after the last one it read. It reads the next page while the page
-was full and fewer than `LIVE_LIMIT` intents got an outcome, at most `PAGES` pages, so intents deferred for want of data
+was full, at most `PAGES` pages, and ends once `LIVE_LIMIT` intents got an outcome, so intents deferred for want of data
 (step 1) never starve newer ones. An intent recorded in the mode
 `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is on and the pull request's own
 organization has a registered writer (`jobs.sweep`, `OrgWriters.registered`), so a head planned before keeps its shadow
@@ -36,7 +36,12 @@ writes for another organization than its own.
 say which writes count. The job therefore sends at most `PACE_BURST` requests at once and one more every
 `PACE_SECONDS` (`Pace`): at most 20 + 3600 / 10 = 380 in any hour of a hub process, plus what the last write sends
 beyond its first request, which the next ones wait for. A write that finds no room keeps no record and waits. A
-`status` is sent only while its text is the newest planned one of its head (`NEWEST`), an older one is `stale`.
+`status` is sent only while its text is the newest planned one of its head (`NEWEST`, in whatever mode), an older one is
+`stale`. After a rate limit or a failure before anything was sent the pass ends, and nothing is sent for `HOLD`.
+
+**Time.** Each intent is judged and recorded at its own time (`run_pass`, `clock`), never at the start of a slow pass.
+One that is within `MARGIN` of the end of `LIVE_WINDOW` is left alone: the planner may count it as lost
+(`plan.Done.lost`) and plan its next attempt.
 
 Each intent is carried out at most once:
 
@@ -49,7 +54,8 @@ Each intent is carried out at most once:
    exactly a head the pull request left or a closed pull request, is `stale` the other way round, once the pull request
    is open at that head again. A `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun` or `ci_approve` is decided on the
    assessment of the head, so the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): a
-   draft hold needs a person's hold as the Ready rule reads it (`_sent_back`), a dispatch or recovery a clean Review 1
+   draft hold needs a person's hold as the Ready rule reads it, newer than the hub's own Ready (`_sent_back`), a
+   dispatch or recovery a clean Review 1
    and missing light checks (the second start after a time limit, a recovery with the detail `reason` =
    `plan.TIME_LIMIT`, needs light checks that only their time limit ended instead, `_time_limited`), a re-run failed
    light checks, the approval of a fork's held runs `fork_approval_allowed`. An assessment of exactly the head that
@@ -65,6 +71,11 @@ Each intent is carried out at most once:
 3. In a second transaction it records the outcome: `done`, `refused:<code>` (`WriteRefused`) or `failed` (any other
    error, logged with the key).
 
+A write that provably never left the hub (`WriteRefused.unsent`: the rate guard held it, its token could not be had or
+no connection was made) is recorded `refused:unsent_<code>`. The rows are append-only (E-66), so its claim stays; it is
+released by the planner, for which that write is lost and which plans the next attempt under a new key
+(`plan.standing_key`). A timeout of the write itself is never such a failure, nor a write of which one request was sent.
+
 An intent with a claim is never run again, whether or not its outcome was recorded: a hub that stopped after the call,
 or a second transaction that failed, leaves the claim, which counts as carried out at its time (`store.read_done`).
 So a write happens at most once, never twice; the next head is planned and recorded anew.
@@ -73,7 +84,7 @@ So a write happens at most once, never twice; the next head is planned and recor
 GitHub does not answer - and one whose provider waits out a rate limit (`FullWriter.paused`) lose no write: this job
 leaves the intents of its organization without a record (`waits`), and the shadow job records no new write of it but a
 cancellation, so the planner plans it again in every pass until the writer is ready (`jobs.decide`). Only the write
-GitHub answered with its rate limit is spent, since its claim stands: at most once goes before a retry. An organization
+GitHub itself answered with its rate limit is spent: at most once goes before a retry. An organization
 without a registered writer is refused as before (`ORG_REFUSED`).
 
 **No write reads GitHub** (KONZEPT E-93), before, during or after the call. GitHub's `403` to an approval, which it also
@@ -119,7 +130,7 @@ from agent_hub.jobs import Job
 from . import runs, store
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CONTEXT, RECORDS, TIME_LIMIT, WRITES, Assessment, IntentKind
+from .plan import CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -133,7 +144,7 @@ LOCK = 1661_0005
 """The advisory lock class of a key being claimed (`pg_try_advisory_xact_lock(LOCK, hashtext(key))`)."""
 CLAIMED = "claimed"
 """The row a write gets before its GitHub call (module docstring, step 1)."""
-KINDS: frozenset[IntentKind] = WRITES - {"ready"}
+KINDS: frozenset[IntentKind] = CARRIED
 """The writes this job carries out; the hub's Ready has its own job (module docstring, `prflow.ready`)."""
 RUN_KINDS = frozenset({"ci_cancel", "ci_rerun", "ci_approve"})
 """The writes that name workflow runs (`runs`)."""
@@ -144,6 +155,11 @@ ORDER: tuple[tuple[str, ...], ...] = (tuple(sorted(KINDS - {"status"})), ("statu
 PACE_BURST = 20
 PACE_SECONDS = 10.0
 """The requests the job may send at once, and the time after which it may send one more (module docstring, "Pace")."""
+HOLD = timedelta(seconds=60)
+"""How long the job sends nothing after a rate limit or a failure before anything was sent; GitHub asks to wait at least
+a minute after a secondary limit, and the provider's guard holds longer when GitHub names a time."""
+MARGIN = timedelta(seconds=60)
+"""How long before the end of `LIVE_WINDOW` an intent is no longer claimed (module docstring, "Time")."""
 HELD = "held:"
 """The start of the count of an intent left for the next pass because the hub cannot name what it would write."""
 NO_LIGHT = "no_light_workflows"
@@ -180,7 +196,7 @@ def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
 
 
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
-    "draft_hold": lambda assessment: bool(assessment.holds),
+    "draft_hold": lambda assessment: bool(assessment.holds) and not assessment.hub_ready,
     "ci_dispatch": _light_missing,
     "ci_recover": _light_missing,
     "ci_rerun": lambda assessment: assessment.light == "failed",
@@ -206,15 +222,19 @@ checks marked while the review records decide (`plan.RECORDS`), which only `prfl
 cannot claim it first with its own writer (Review 2 of #2441)."""
 NEWEST = (
     "SELECT i.key FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s"
-    " AND i.org_id = %s AND i.kind = 'status' AND i.mode = 'live' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
+    " AND i.org_id = %s AND i.kind = 'status' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
 )
-"""The newest status planned for the head, by the index `core_pull_intent_pull`: any older one is outdated."""
-ACTOR = (
-    "SELECT i.detail ->> 'actor' FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s"
-    " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
+"""The newest status planned for the head, by the index `core_pull_intent_pull`: any older one is outdated, also when
+the newer one is a `shadow` record of a time the switch was off."""
+STARTED = (
+    "SELECT c.ran_at, d.ran_at FROM hub.core_pull_intent i"
+    " JOIN hub.core_pull_intent_run c ON c.org_id = i.org_id AND c.key = i.key AND c.outcome = 'claimed'"
+    " JOIN hub.core_pull_intent_run d ON d.org_id = i.org_id AND d.key = i.key AND d.outcome = 'done'"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s AND i.org_id = %s"
+    " AND i.kind IN ('ci_dispatch', 'ci_recover')"
 )
-"""The account the session of the hub's newest Ready of the pull request acts as (`readying.record`), whose own drafts
-hold nothing (ADR-1905 section 1); null for auto-merge's Ready. By the index `core_pull_intent_pull`."""
+"""The claim and the outcome of every start of the light checks of the head the hub carried out itself (`runs.started`),
+by the indexes `core_pull_intent_pull` and `core_pull_intent_run_key`."""
 NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
@@ -232,11 +252,15 @@ _RUN = (
 
 
 class WriteRefused(Exception):
-    """The writer or GitHub refused the write; `code` names why (lower case, at most 40 characters)."""
+    """The writer or GitHub refused the write; `code` names why (lower case, at most 40 characters). `unsent`: nothing
+    of the write left the hub, for a reason that passes by itself (module docstring); `limited`: a rate limit holds the
+    next requests as well."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, unsent: bool = False, limited: bool = False) -> None:
         super().__init__(code)
         self.code = code
+        self.unsent = unsent
+        self.limited = limited
 
 
 @dataclass(frozen=True)
@@ -392,14 +416,25 @@ class GitHubWriter:
         return answer
 
     def _each(self, posts: Iterable[tuple[str, Mapping[str, Any] | None]]) -> None:
-        """Every post of `posts`, also after a refusal; the first refusal other than `_ENDED` after the last one."""
-        refused: WriteRefused | None = None
+        """Every post of `posts`, also after a refusal of one, whoever refused it; only a rate limit ends them. Then the
+        first refusal other than `_ENDED`, `unsent` only when no post was sent."""
+        refusals: list[WriteRefused] = []
+        sent = False
         for path, body in posts:
-            status, _ = self._call("POST", path, body)
-            if status >= 400 and status != _ENDED and refused is None:
-                refused = WriteRefused(f"github_{status}")
-        if refused is not None:
-            raise refused
+            try:
+                status, _ = self._call("POST", path, body)
+            except WriteRefused as refused:
+                refusals.append(refused)
+                sent = sent or not refused.unsent
+                if refused.limited:
+                    break
+                continue
+            sent = True
+            if status >= 400 and status != _ENDED:
+                refusals.append(WriteRefused(f"github_{status}"))
+        if refusals:
+            limited = any(refused.limited for refused in refusals)
+            raise WriteRefused(refusals[0].code, unsent=not sent, limited=limited)
 
     def write(self, write: Write) -> str | None:
         handlers: dict[str, Callable[[Write], str | None]] = {
@@ -474,12 +509,17 @@ class Pace:
         self._step = timedelta(seconds=seconds)
         self._most = self._left = burst * self._step  # the room as the time that earned it, so nothing is rounded
         self._at: datetime | None = None
+        self._until: datetime | None = None
+
+    def hold(self, until: datetime) -> None:
+        """No room before `until` (`HOLD`)."""
+        self._until = until
 
     def room(self, now: datetime) -> bool:
         if self._at is not None and now > self._at:
             self._left = min(self._most, self._left + (now - self._at))
         self._at = now if self._at is None else max(self._at, now)
-        return self._left >= self._step
+        return self._left >= self._step and (self._until is None or now >= self._until)
 
     def spend(self, requests: int) -> None:
         self._left -= requests * self._step
@@ -496,22 +536,18 @@ def requests_of(write: Write) -> int:
     return max(1, len(write.workflows)) if write.kind in LIGHT_KINDS else 1
 
 
-def _sent_back(connection: Any, pull: store.Pull, assessment: Assessment) -> bool | None:
+def _sent_back(assessment: Assessment) -> bool | None:
     """A held pull request that left draft goes back to it: a person's hold stands as the Ready rule reads it
-    (`readying.refusal_of`: only a person's Ready ends it) although a bot or app - the hub's own App among them - took
-    the pull request out of draft. A pull request a person made ready is never sent back, nor one the hub made ready
-    for the session of the account that set the draft (`ACTOR`). None while the facts do not say who made it ready."""
+    (`readying.refusal_of`: only a person's Ready ends it) although a bot or app took the pull request out of draft. One
+    a person made ready is never sent back, nor one the hub made ready after the hold (`RECHECK`,
+    `Assessment.hub_ready`). None while the facts do not say who made it ready."""
     fact = assessment.ready_hold
     state = hold_for(fact)
     if state == "none":
         return False
     ready = fact.get("ready") if isinstance(fact, Mapping) else None
     by = ready.get("by") if isinstance(ready, Mapping) else None
-    if state != "held" or by not in {"hub", "other"}:
-        return None
-    found = connection.execute(ACTOR, (pull.repo_id, pull.view.number)).fetchone() if by == "hub" else None
-    actor = int(found[0]) if found is not None and str(found[0]).isdigit() else None
-    return hold_for(fact, actor) == "held"
+    return True if state == "held" and by in {"hub", "other"} else None
 
 
 def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: Assessor) -> bool | None:
@@ -535,7 +571,7 @@ def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: As
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return None
     allowed = check(assessment)
-    return _sent_back(connection, pull, assessment) if allowed and kind == "draft_hold" else allowed
+    return _sent_back(assessment) if allowed and kind == "draft_hold" else allowed
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
@@ -548,16 +584,28 @@ def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...
     return (trusted or listed) if write.kind in RUN_KINDS else (listed or trusted)
 
 
+def _cancelling(
+    connection: Any, write: Write, repo_id: UUID, now: datetime, found: mirror_runs.PullRuns
+) -> Write | str:
+    """The write with the runs a cancellation names: of the dispatched ones only those the hub's own records prove it
+    started (`runs.started`); `DEFERRED` while a start is so recent that the mirror may not know its run yet."""
+    begun = connection.execute(STARTED, (repo_id, write.number, write.head_sha, write.org)).fetchall()
+    if not runs.closed(begun, now):
+        return DEFERRED
+    going = runs.cancelled(found, write.number, write.workflows, runs.started(found, begun))
+    return replace(write, runs=going.ids, unproven=going.refused)
+
+
 def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
-    """The write with the runs the kept data names for it (`runs`); `DEFERRED` while the mirror does not answer or
-    holds no run of a head whose runs a re-run or an approval names."""
+    """The write with the runs the kept data names for it (`runs`); `DEFERRED` while the mirror does not answer, holds
+    no run of a head whose runs a re-run or an approval names, or an approval has nothing to decide yet
+    (`runs.awaited`): an approval that names no run is `done` only when the runs of the head were released already."""
     found = mirror_runs.pull_runs(connection, write.repo, write.number, write.head_sha, now, enabled=mirror)
     if found is None:
         return DEFERRED
     if write.kind == "ci_cancel":
-        going = runs.cancelled(found, write.number, write.workflows)
-        return replace(write, runs=going.ids, unproven=going.refused)
-    if not found.runs:
+        return _cancelling(connection, write, repo_id, now, found)
+    if not found.runs or (write.kind == "ci_approve" and runs.awaited(found, now)):
         return DEFERRED
     if write.kind == "ci_rerun":
         return replace(write, runs=runs.rerun(found, write.number, write.workflows).ids)
@@ -660,16 +708,18 @@ def _claim(
     return outcome, write
 
 
-def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> str:
-    """Step 2 of the module docstring, outside every transaction: the outcome of the write."""
+def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> tuple[str, bool]:
+    """Step 2 of the module docstring, outside every transaction: the outcome of the write, and whether the job sends
+    nothing for a while (`HOLD`): a rate limit, or a failure before anything was sent."""
     try:
         writer.write(write)
     except WriteRefused as refused:
-        return f"refused:{refused.code}"
+        name = f"{store.UNSENT if refused.unsent else 'refused:'}{refused.code}"
+        return name[: len("refused:") + 40], refused.limited or refused.unsent
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.live key=%s org=%s failed", row[5], row[0])
-        return "failed"
-    return "done"
+        return "failed", False
+    return "done", False
 
 
 def _one(
@@ -681,9 +731,10 @@ def _one(
     *,
     mirror: bool = False,
     pace: Pace | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> str:
     """Steps 1 to 3 of the module docstring for one pending intent, whose requests `pace` counts; the name it is counted
-    by."""
+    by. `clock` gives the time of its outcome (None: `now`)."""
     if isinstance(writer, OrgWriters) and writer.waits(cast(UUID, row[0])):
         return DEFERRED  # registered but not ready, or held by a rate limit: the write waits without a record
     try:
@@ -692,43 +743,55 @@ def _one(
         if write is not None:
             if pace is not None:
                 pace.spend(requests_of(write))
-            outcome = _carried_out(row, write, writer)
+            outcome, rest = _carried_out(row, write, writer)
+            ended = now if clock is None else clock()
+            if rest and pace is not None:
+                pace.hold(ended + HOLD)
             with transaction(pool) as connection:
-                connection.execute(_RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, now))
+                connection.execute(_RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, ended))
     except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
         LOG.exception("prflow.live key=%s failed", row[5])
         outcome = "error"
     return "locked" if outcome is None else outcome
 
 
-def _kinds_pass(
-    pool: Any,
-    now: datetime,
-    writer: OrgWriters,
-    kinds: tuple[str, ...],
-    assessor: Assessor,
-    *,
-    counted: dict[str, int],
-    mirror: bool,
-    pace: Pace,
-) -> bool:
+def _handled(counted: Mapping[str, int]) -> int:
+    """How many intents of the pass got an outcome."""
+    left = (DEFERRED, PACED, "locked")
+    return sum(count for name, count in counted.items() if name not in left and not name.startswith(HELD))
+
+
+@dataclass(frozen=True)
+class _Pass:
+    """What one pass carries its intents out with (`run_pass`)."""
+
+    pool: Any
+    writer: OrgWriters
+    assessor: Assessor
+    clock: Callable[[], datetime]
+    mirror: bool
+    pace: Pace
+
+
+def _kinds_pass(run: _Pass, kinds: tuple[str, ...], counted: dict[str, int]) -> bool:
     """The pending intents of `kinds` in their pages (module docstring), counted into `counted`; False once the pace has
-    no room or `LIVE_LIMIT` intents of these kinds got an outcome, which ends the pass."""
-    start = now - LIVE_WINDOW
+    no room or `LIVE_LIMIT` intents of the pass got an outcome, which ends the pass."""
+    start = run.clock() - LIVE_WINDOW + MARGIN
     after: tuple[Any, Any] = (start, UUID(int=0))
-    handled = 0
     for _ in range(PAGES):
-        with transaction(pool) as connection:
+        with transaction(run.pool) as connection:
             rows = connection.execute(_PENDING, (start, after[0], after[1], list(kinds), LIVE_LIMIT)).fetchall()
         for index, row in enumerate(rows):
-            if not pace.room(now):
+            if _handled(counted) >= LIVE_LIMIT:
+                return False
+            now = run.clock()
+            if not run.pace.room(now):
                 counted[PACED] = len(rows) - index
                 return False
-            name = _one(pool, row, now, writer, assessor, mirror=mirror, pace=pace)
+            if now - row[7] >= LIVE_WINDOW - MARGIN:
+                continue  # its window ended while the pass ran
+            name = _one(run.pool, row, now, run.writer, run.assessor, mirror=run.mirror, pace=run.pace, clock=run.clock)
             counted[name] = counted.get(name, 0) + 1
-            handled += name not in (DEFERRED, "locked") and not name.startswith(HELD)
-        if handled >= LIVE_LIMIT:
-            return False
         if len(rows) < LIVE_LIMIT:
             break
         after = (rows[-1][7], rows[-1][8])
@@ -743,19 +806,22 @@ def run_pass(
     *,
     mirror: bool = False,
     pace: Pace | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> dict[str, int]:
     """One pass of the live job (module docstring); the count of each outcome (`locked` for an intent another process
     holds, `deferred` and `held:<code>` for one left for the next pass, `paced` for the rest of a page the pace had no
-    room for, `error` for one whose transaction failed). `pace` None is a fresh one. Only an `OrgWriters`
+    room for, `error` for one whose transaction failed). `clock` gives each intent its own time; None: `now` for all.
+    `pace` None is a fresh one. Only an `OrgWriters`
     carries writes out, so every write goes through its own organization's writer; any other writer passes nothing.
     `mirror`: the mirror's switches are on (`ghmirror.ci.enabled_in`); off, a write that names runs is deferred."""
     if not isinstance(writer, OrgWriters) or not writer.available():
         return {}
     deciding = FactsAssessor() if assessor is None else assessor
-    counted: dict[str, int] = {}
     room = Pace() if pace is None else pace
+    run = _Pass(pool, writer, deciding, (lambda: now) if clock is None else clock, mirror, room)
+    counted: dict[str, int] = {}
     for kinds in ORDER:
-        if not _kinds_pass(pool, now, writer, kinds, deciding, counted=counted, mirror=mirror, pace=room):
+        if not _kinds_pass(run, kinds, counted):
             break
     if counted:
         LOG.info("prflow.live %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
@@ -771,7 +837,8 @@ def sweep(context: Any) -> dict[str, int]:
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(HUB_PR_LIVE)):
         return {}
     mirror = mirror_ci.enabled_in(switches)
-    return run_pass(context.pool, context.clock(), WRITER[0], ASSESSOR[0], mirror=mirror, pace=PACE[0])
+    clock = context.clock
+    return run_pass(context.pool, clock(), WRITER[0], ASSESSOR[0], mirror=mirror, pace=PACE[0], clock=clock)
 
 
 JOBS = (Job("prflow.live", LIVE_INTERVAL_SECONDS, sweep),)

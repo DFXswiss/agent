@@ -207,6 +207,47 @@ def test_a_rate_limit_is_githubs_status_and_another_failure_its_code() -> None:
         writer(refused).write(write("status"))
 
 
+@pytest.mark.parametrize(
+    ("error", "code", "unsent", "limited"),
+    [
+        (DfxAppError("throttled", unsent=True), "throttled", True, True),
+        (DfxAppError("timeout", unsent=True), "timeout", True, False),
+        (DfxAppError("rate_limited", status=403, unsent=True), "github_403", True, True),  # the mint of the token
+        (DfxAppError("not_granted", status=422, unsent=True), "not_granted", False, False),  # it stays
+        (DfxAppError("timeout"), "timeout", False, False),  # perhaps sent
+        (DfxAppError("rate_limited", status=403), "github_403", False, True),
+    ],
+)
+@pytest.mark.parametrize("kind", ["status", "draft_hold"])
+def test_only_a_failure_before_anything_was_sent_that_passes_is_unsent(
+    kind: str, error: DfxAppError, code: str, *, unsent: bool, limited: bool
+) -> None:
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        raise error
+
+    client = SimpleNamespace(request=failing, graphql=failing)
+    lifecycle = kind == "draft_hold"
+    call = ready_writer._call(client) if lifecycle else full_writer._call(client, full_writer._requests(write(kind)))
+    with pytest.raises(live.WriteRefused, match=f"^{code}$") as raised:
+        live.GitHubWriter(call, {}).write(write(kind))
+    assert (raised.value.unsent, raised.value.limited) == (unsent, limited)
+
+
+def test_a_client_that_could_not_be_had_sent_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = Provider()
+
+    def role(_role: str) -> Any:
+        def client(*_args: Any, **_kwargs: Any) -> Client:
+            raise DfxAppError("timeout")  # the verification or the mint, never the write
+
+        return SimpleNamespace(client=client)
+
+    monkeypatch.setattr(provider, "role", role)
+    with pytest.raises(live.WriteRefused, match=r"^timeout$") as raised:
+        writer(provider).write(write("ci_cancel"))
+    assert raised.value.unsent
+
+
 def test_it_is_available_only_while_the_provider_is_ready_and_the_scope_known() -> None:
     assert writer(Provider()).available()
     assert not writer(Provider(ready=False)).available()

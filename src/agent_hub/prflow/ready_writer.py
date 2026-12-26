@@ -63,6 +63,28 @@ def _code(code: str) -> str:
     return re.sub(r"[^a-z0-9_]", "_", code.lower())[:40] or "unknown"
 
 
+TRANSIENT = frozenset(
+    {
+        *("throttled", RATE_LIMITED, "timeout", "unreachable", "unavailable"),
+        *("invalid_answer", "binding_unavailable", "unverified"),
+    }
+)
+"""The provider's failures that pass by themselves; a refusal (a repository not selected, a missing permission) does
+not."""
+
+
+def refusal(error: DfxAppError, *, unsent: bool = False) -> live.WriteRefused:
+    """The provider's failure as a refusal of the write: GitHub's rate limit as its status, as every other answer of
+    GitHub, any other failure as its code. `limited`: a rate limit holds the next writes as well. `unsent`: nothing of
+    the request left the hub (`DfxAppError.unsent`; the argument for a failure before the client existed) and the
+    failure passes by itself, so the write may be planned again (`live._carried_out`)."""
+    nothing = (unsent or error.unsent) and error.code in TRANSIENT
+    limited = error.code in ("throttled", RATE_LIMITED)
+    answered = error.code == RATE_LIMITED and error.status is not None and not unsent
+    code = f"github_{error.status}" if answered else _code(error.code)
+    return live.WriteRefused(code, unsent=nothing, limited=limited)
+
+
 class ReadyWriter:
     """The writer of one organization (module docstring): `org` the provider's tenant in lower case, `source` answers
     the process's provider and `scope` the installation's scope."""
@@ -102,13 +124,12 @@ class ReadyWriter:
         try:
             return provider.role(ROLE).client(operation, write.repo, tenant=self._org)
         except DfxAppError as error:
-            raise live.WriteRefused(_code(error.code)) from None
+            raise refusal(error, unsent=True) from None
 
 
 def _call(client: Any) -> live.Call:
     """The one call `live.GitHubWriter` makes for a Ready or a draft, through the provider's scoped client: only the
-    GraphQL request of the mutation (`not_lifecycle` for any other); GitHub's rate limit is its status, as every other
-    answer of GitHub, and any other failure of the provider its code."""
+    GraphQL request of the mutation (`not_lifecycle` for any other); a failure of the provider is its `refusal`."""
 
     def call(method: str, path: str, body: Mapping[str, Any] | None) -> tuple[int, Any]:
         if method != "POST" or path != "/graphql" or body is None:
@@ -116,9 +137,7 @@ def _call(client: Any) -> live.Call:
         try:
             answer = client.graphql(str(body.get("query")), body.get("variables"))
         except DfxAppError as error:
-            if error.code == RATE_LIMITED and error.status is not None:
-                return int(error.status), None
-            raise live.WriteRefused(_code(error.code)) from None
+            raise refusal(error) from None
         return int(answer.status), answer.data
 
     return call

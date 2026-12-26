@@ -200,6 +200,64 @@ def test_a_cancellation_takes_only_runs_that_still_go() -> None:
     assert runs.cancelled(found, 7, ["pr-check.yml"]).ids == (1, 2, 3, 4, 5)
 
 
+LIGHT = ".github/workflows/pr-check.yml"
+BEGUN = (MADE, MADE + timedelta(seconds=2))
+
+
+def dispatched(ident: int, seconds: int = 1, **changes: Any) -> Run:
+    """A light run of the own branch somebody started by hand or the hub started itself."""
+    made = {"created_at": MADE + timedelta(seconds=seconds), "event": "workflow_dispatch", "workflow_file": LIGHT}
+    return unlinked(ident, **{"status": "queued", "conclusion": None, **made, **changes})
+
+
+@pytest.mark.parametrize(
+    ("found", "starts", "expected"),
+    [
+        ([dispatched(1)], [], runs.Selection((), "run_starter")),  # no record of the hub: a person may have started it
+        ([dispatched(1)], [BEGUN], runs.Selection((1,))),
+        ([dispatched(1), dispatched(2)], [BEGUN], runs.Selection((), "run_starter")),  # one of two: neither is proven
+        ([dispatched(1), dispatched(2, 600)], [BEGUN], runs.Selection((1,), "run_starter")),
+        ([dispatched(1, -6)], [BEGUN], runs.Selection((), "run_starter")),
+        ([dispatched(1, 63)], [BEGUN], runs.Selection((), "run_starter")),
+        ([dispatched(1, created_at=None)], [BEGUN], runs.Selection((), "run_starter")),
+        ([dispatched(1, event=None)], [BEGUN], runs.Selection((), "run_unread")),
+        ([dispatched(1, event="pull_request")], [], runs.Selection((1,))),
+    ],
+)
+def test_a_dispatched_run_is_cancelled_only_when_the_hub_s_records_prove_it_started_it(
+    found: list[Run], starts: list[tuple[datetime, datetime]], expected: runs.Selection
+) -> None:
+    kept = pull(*found)
+    assert runs.cancelled(kept, 7, ["pr-check.yml"], runs.started(kept, starts)) == expected
+
+
+def test_a_start_proves_one_run_of_each_workflow() -> None:
+    other = dispatched(2, workflow_file=".github/workflows/static.yml")
+    assert runs.started(pull(dispatched(1), other), [BEGUN]) == {1, 2}
+    assert runs.closed([], MADE)
+    assert not runs.closed([BEGUN], BEGUN[1] + timedelta(seconds=120))
+    assert runs.closed([BEGUN], BEGUN[1] + timedelta(seconds=121))
+
+
+def test_an_approval_waits_for_runs_and_ends_once_they_were_released() -> None:
+    later = MADE + timedelta(minutes=5)
+    released = run(1, conclusion="success")
+    assert runs.awaited(pull(), later)
+    assert runs.awaited(pull(run(1, event="push", conclusion="success")), later)  # another run, none to approve yet
+    assert runs.awaited(pull(released, changed_at=MADE + timedelta(minutes=1)), later)  # released in an earlier cycle
+    assert not runs.awaited(pull(released), later)
+    assert not runs.awaited(pull(run(1)), later)
+    assert runs.awaited(pull(run(1)), MADE + timedelta(seconds=59))  # GitHub may still make the head's other runs
+
+
+def test_a_held_run_a_newer_going_run_of_its_workflow_replaced_is_not_approved() -> None:
+    newer = run(2, status="in_progress", conclusion=None)
+    assert runs.approved(pull(run(1), newer), TARGET, SINCE) == runs.Selection()
+    other = newer._replace(workflow_file=".github/workflows/other.yml")
+    assert runs.approved(pull(run(1), other), TARGET, SINCE).ids == (1,)
+    assert runs.approved(pull(run(3), newer), TARGET, SINCE).ids == (3,)
+
+
 def test_a_rerun_takes_only_red_first_attempts_of_light_workflows() -> None:
     light = {"workflow_file": ".github/workflows/pr-check.yml"}
     found = pull(

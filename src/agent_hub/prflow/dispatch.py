@@ -212,7 +212,7 @@ class Dispatcher:
             except DfxAppError as error:
                 if error.code == RATE_LIMITED and error.status is not None:
                     return int(error.status), None
-                raise live.WriteRefused(_code(error.code)) from None
+                raise live.WriteRefused(_code(error.code), limited=error.code == "throttled") from None
             return int(answer.status), answer.data
 
         return call

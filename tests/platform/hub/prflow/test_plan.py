@@ -218,6 +218,61 @@ def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
     assert kinds(view(fork=True), verdict) == ["status"]
 
 
+def _key(kind: planner.IntentKind) -> str:
+    """The key of the first attempt of a live write."""
+    found = planner.standing_key(view(), HEAD, kind, "", Done(live=True))
+    assert found is not None
+    return found
+
+
+def test_a_live_write_has_a_key_no_shadow_record_stands_for() -> None:
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    shadow = Done(keys=frozenset(intent.key for intent in plan(fork, verdict, FULL, Done(), now=NOW, budget=9).intents))
+    assert kinds(fork, verdict, done=shadow) == []
+    assert "ci_approve" in kinds(fork, verdict, done=replace(shadow, live=True))
+    assert "ci_approve" not in kinds(fork, verdict, done=Done(live=True, keys=frozenset({_key("ci_approve")})))
+    # a marked start and the planner's own `ready` keep their keys: each has a path of its own
+    missing = assessment(light="missing", review2="missing")
+    marked = [plan(view(), missing, FULL, Done(records=True, live=live), now=NOW, budget=9) for live in (False, True)]
+    starts = [[intent.key for intent in found.intents if intent.kind == "ci_dispatch"] for found in marked]
+    assert starts[0] == starts[1] != []
+
+
+def test_a_lost_live_write_gets_its_next_attempt_and_the_attempts_end() -> None:
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    lost: set[str] = set()
+    for _ in range(planner.TRIES):
+        done = Done(live=True, keys=frozenset(lost), lost=frozenset(lost))
+        [again] = [i.key for i in plan(fork, verdict, FULL, done, now=NOW, budget=9).intents if i.kind == "ci_approve"]
+        assert again not in lost
+        # planned and not lost yet: it is waited for
+        assert "ci_approve" not in kinds(fork, verdict, done=replace(done, keys=frozenset({*lost, again})))
+        lost.add(again)
+    done = Done(live=True, keys=frozenset(lost), lost=frozenset(lost))
+    assert "ci_approve" not in kinds(fork, verdict, done=done)
+
+
+def test_a_lost_rerun_is_planned_again_and_then_fixed_and_one_that_was_sent_never_again() -> None:
+    verdict = assessment(light="failed", review2="missing")
+    lost: set[str] = set()
+    for _ in range(planner.RERUN_TRIES):
+        found = Done(live=True, status="light_failed", status_writes=1, keys=frozenset(lost), lost=frozenset(lost))
+        [again] = plan(view(), verdict, FULL, found, now=NOW, budget=9).intents
+        assert (again.kind, again.key in lost) == ("ci_rerun", False)
+        sent = replace(found, keys=frozenset({*lost, again.key}), rerun_at=NOW - timedelta(seconds=60))
+        assert kinds(view(), verdict, done=sent) == []
+        lost.add(again.key)
+    given_up = Done(live=True, status="light_failed", status_writes=1, keys=frozenset(lost), lost=frozenset(lost))
+    assert kinds(view(), verdict, done=given_up) == ["fix_checks"]
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_no_hold_is_planned_over_the_hub_s_own_newer_ready(*, live: bool) -> None:
+    held = assessment(holds=("draft_hold:held",))
+    assert "draft_hold" in kinds(view(draft=False), held, done=Done(live=live))
+    assert "draft_hold" not in kinds(view(draft=False), replace(held, hub_ready=True), done=Done(live=live))
+
+
 def test_a_red_run_that_may_not_be_rerun_is_fixed_at_once() -> None:
     verdict = assessment(light="failed", review2="missing", light_rerunnable=False)
     assert kinds(view(), verdict) == ["fix_checks", "status"]

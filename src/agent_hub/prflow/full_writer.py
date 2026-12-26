@@ -24,7 +24,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.coordinator import light
-from agent_hub.coordinator.writes import RATE_LIMITED
 from agent_hub.dfx_app.provider import DfxAppError
 
 from . import live, ready_writer
@@ -61,8 +60,8 @@ def _requests(write: live.Write) -> frozenset[str]:
 
 
 def _call(client: Any, allowed: frozenset[str]) -> live.Call:
-    """The one call `live.GitHubWriter` makes for a REST write: only a `POST` of `allowed`; GitHub's rate limit is its
-    status, as every other answer of GitHub, and any other failure of the provider its code."""
+    """The one call `live.GitHubWriter` makes for a REST write: only a `POST` of `allowed`; a failure of the provider is
+    its `ready_writer.refusal`."""
 
     def call(method: str, path: str, body: Mapping[str, Any] | None) -> tuple[int, Any]:
         if method != "POST" or path not in allowed:
@@ -70,9 +69,7 @@ def _call(client: Any, allowed: frozenset[str]) -> live.Call:
         try:
             answer = client.request(method, path, json=body)
         except DfxAppError as error:
-            if error.code == RATE_LIMITED and error.status is not None:
-                return int(error.status), None
-            raise live.WriteRefused(ready_writer._code(error.code)) from None
+            raise ready_writer.refusal(error) from None
         return int(answer.status), answer.data
 
     return call

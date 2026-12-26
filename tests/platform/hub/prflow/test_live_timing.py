@@ -10,7 +10,7 @@ call and never an average: the pending read (its plan uses the index `core_pull_
 `live._RAN`, a claim and an outcome (`live._RUN`), the pending read of `prflow.dispatch` (`dispatch._PENDING`, on the
 partial index `core_pull_intent_start`) and its read of the trusted light workflows (`dispatch._TRUSTED`),
 the pending read of `prflow.live` again beside those marked starts, which it walks past,
-the newest status of a head (`live.NEWEST`), the account of the hub's newest Ready (`live.ACTOR`),
+the newest status of a head (`live.NEWEST`), the hub's own starts of a head (`live.STARTED`),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
@@ -134,6 +134,20 @@ def _trusted(writer: psycopg.Connection[Any], repo: UUID) -> object:
     return found
 
 
+def _own_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The hub's own starts of a head, each with its claim and its outcome, among every other intent of the head."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('s' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, now, RUN),
+    )
+    middle = PULLS // 2
+    params = (repo, middle, f"{middle:040x}", ORG)
+    assert len(writer.execute(live.STARTED, params).fetchall()) == 1
+    _each_call("own starts", lambda: writer.execute(live.STARTED, params).fetchall())
+
+
 def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     """The facts the assessor reads, and what a write names from kept data: the node ID and the base's chain of pushes,
     with that chain's own write."""
@@ -146,7 +160,6 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     newest = (repo, middle, f"{middle:040x}", ORG)
     assert writer.execute(live.NEWEST, newest).fetchone() is not None
     _each_call("newest status", lambda: writer.execute(live.NEWEST, newest).fetchone())
-    _each_call("account of the newest Ready", lambda: writer.execute(live.ACTOR, (repo, middle)).fetchone())
     _each_call("node ID", lambda: writer.execute(live.NODE, (repo, middle)).fetchone())
     assert writer.execute(live.LINEAR, (repo, BRANCH)).fetchone() is not None
     _each_call("base history", lambda: writer.execute(live.LINEAR, (repo, BRANCH)).fetchone())
@@ -158,6 +171,15 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
         writer.execute(pulls_handoff.LINEAR, chain)
 
     _each_call("chain of pushes", pushed)
+
+    pull = store.read_pull(writer, repo, middle)
+    assert pull is not None
+    # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
+    links = writer.execute(
+        "SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s AND number = %s", (repo, middle)
+    ).fetchone()
+    assert links == (LINKS,)
+    _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
 
 
 @pytest.mark.timing
@@ -208,6 +230,7 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     done = store.read_done(writer, pull, now)
     assert len(done.keys) >= OLD // PULLS
     _each_call("read_done", lambda: store.read_done(writer, pull, now))
+    _each_call("read_done while live", lambda: store.read_done(writer, pull, now, live=True))
 
     _named(writer, repo, now)
 
@@ -227,15 +250,9 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall())
     assert "core_pull_intent_start" in plan
     _each_call("dispatch pending read", lambda: writer.execute(dispatch._PENDING, starts).fetchall())
+    _own_starts(writer, owner, repo, now)
     # the trusted light workflows of the head of the pull request 1, by the primary key of `hub.core_pull_facts`
     _each_call("dispatch trusted light workflows", lambda: _trusted(writer, repo))
     # the pending read of `prflow.live` again, now that it walks past the marked starts it leaves to `prflow.dispatch`
     for label, read in (("pending read beside the marked starts", params), ("pending page beside them", page)):
         _each_call(label, partial(_pending, writer, read))
-
-    # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
-    links = writer.execute(
-        "SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s AND number = %s", (repo, middle)
-    ).fetchone()
-    assert links == (LINKS,)
-    _each_call("workgroup", lambda: handoff.workgroup(writer, pull))

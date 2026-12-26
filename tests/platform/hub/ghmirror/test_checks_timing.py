@@ -386,7 +386,7 @@ def _pull_runs(writer: psycopg.Connection[Any]) -> None:
     full_name, repository_id, number, login, sha = row
     reads: dict[str, tuple[Any, tuple[str, ...]]] = {
         runs.REPOSITORY: ((full_name, login), ("gh_repo_full_name",)),
-        runs.PULL: ((sha, repository_id, number, login), ()),
+        runs.PULL: ((sha, repository_id, number, login), ("gh_pull_event_once", "gh_pull_head_sha")),
         runs.RUNS: ((1, f"{WORST:040x}", OWNER, ci.MAX_ROWS + 1), ("gh_workflow_run_head",)),
     }
     assert set(runs.STATEMENTS) == set(reads)

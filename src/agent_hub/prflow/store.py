@@ -68,7 +68,7 @@ from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 
 from .events import LEFT_LIMIT, View
-from .plan import RECORDS, TIME_LIMIT, Done, Intent, hub_starts
+from .plan import CARRIED, RECORDS, TIME_LIMIT, Done, Intent, hub_starts
 
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
@@ -81,6 +81,8 @@ SHADOW = "shadow"
 """The mode of an intent that stays a record (ADR-1661 step 2)."""
 LIVE = "live"
 """The mode of an intent `prflow.live` carries out (ADR-1661 step 5)."""
+UNSENT = "refused:unsent_"
+"""The start of the outcome of a claimed write that provably never left the hub (`live._carried_out`)."""
 LIVE_WINDOW = timedelta(hours=1)
 """How long after its record `prflow.live` still carries out a `live` intent (`live.LIVE_WINDOW`); one that has not
 run by then never runs."""
@@ -141,17 +143,18 @@ _DONE = (
     " CASE WHEN i.mode = 'shadow' THEN i.recorded_at"
     "   ELSE COALESCE(r.ran_at, CASE WHEN i.recorded_at <= %(expired)s::timestamptz THEN i.recorded_at END) END,"
     " i.mode = 'shadow' OR COALESCE(r.good,"
-    "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz)"
+    "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz), i.mode"
     " FROM hub.core_pull_intent i"
-    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_or(x.outcome = 'claimed') AS good"
+    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at,"
+    "   bool_or(x.outcome = 'claimed') AND NOT bool_or(x.outcome LIKE 'refused:unsent%%') AS good"
     "   FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
     " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = ANY(%(heads)s) AND i.org_id = %(org)s"
     " ORDER BY i.recorded_at DESC, i.id DESC LIMIT %(limit)s"
 )
 """What the hub recorded for the heads: per intent its time of record, the time it counts as carried out (module
 docstring) and whether it holds as a transition - a `shadow` one always, a `live` one once it was claimed (whatever
-its outcome), or while it has not run and can still run; a `stale` one never holds. A status that does not hold is not
-what its head carries."""
+its outcome but `UNSENT`, which says that nothing left the hub), or while it has not run and can still run; a `stale`
+one never holds. A status that does not hold is not what its head carries. Last its mode."""
 _RECORD = (
     "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
@@ -259,7 +262,10 @@ def read_done(
     only with the mark `plan.RECORDS`, off only without it, so the start before the switch and after it never stand for
     each other (`plan.hub_starts`). `leads` (switch `hub_leads_pulls`) is passed on (`plan.Done.leads`); the second
     start of a run that only its time limit ended is no recovery and has its own time (`plan.Done.restarted_at`).
-    `live`: the pass records for the hub's writer (`plan.Done.live`)."""
+    `live`: the pass records for the hub's writer (`plan.Done.live`): a `shadow` record of a write `prflow.live` carries
+    out (`plan.CARRIED`) was never written, so it stands for nothing - its key is another one (`plan.standing_key`) -
+    and the lost writes are named (`plan.Done.lost`); the shadow `ready`, whose Ready has its own path, counts as
+    before, and `transitions` counts every row, so an attempt's number is never used twice."""
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
@@ -275,7 +281,8 @@ def read_done(
     # its newest statuses and transitions
     rows = connection.execute(_DONE, params).fetchall()[::-1]
     keys = frozenset(str(row[0]) for row in rows)
-    own = [row for row in rows if row[2] == view.head_sha]
+    every = [row for row in rows if row[2] == view.head_sha]
+    own = [row for row in every if not (live and row[7] == SHADOW and row[1] in CARRIED)]
     cycle = str(view.cycle)
     ci = [
         row
@@ -286,7 +293,7 @@ def read_done(
     ]
     restarts = [row for row in ci if row[1] == "ci_recover" and row[3].get("reason") == TIME_LIMIT]
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
-    reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
+    reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None and (row[6] or not live))
     transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
     holding = [row for row in transitions if row[6]]
     statuses = [row for row in own if row[1] == "status"]
@@ -299,7 +306,7 @@ def read_done(
         recovered=any(row[1] == "ci_recover" and row[5] is not None and row not in restarts for row in ci),
         light_seen=pull.light_seen,
         rerun_at=reruns[-1] if reruns else None,
-        transitions=len(transitions),
+        transitions=sum(1 for row in every if row[1] in ("ready", "draft_hold")),
         last_transition=None if last is None else "ready" if last[1] == "ready" else "draft_hold",
         transition_shown=last is not None and _shown(connection, pull, last),
         status=None if status is None else str(status),
@@ -307,6 +314,7 @@ def read_done(
         records=records,
         leads=leads,
         live=live,
+        lost=frozenset(str(row[0]) for row in rows if not row[6]) if live else frozenset(),
         restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
     )
 

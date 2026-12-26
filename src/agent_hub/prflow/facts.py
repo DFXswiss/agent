@@ -21,6 +21,8 @@ The mapping:
 - `light_timed_out`: a failed light state that only the time limit of its jobs ended (`time_limited`).
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
+- `hub_ready`: the newest Ready of the pull request is the hub's own and newer than that hold (`hub_ready`), so no
+  `draft_hold` is planned or written for it; Ready and the merge read the hold as before.
 - `waits`: the label `waits-for:<login>` or an earlier pull request of the line `Merge order` that is still open
   (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
   from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
@@ -58,6 +60,7 @@ from uuid import UUID
 
 from agent_hub.automerge import conditions, holds, hubfacts, review_columns, selfmerge, visual_carry
 from agent_hub.automerge.rules import checks, policy
+from agent_hub.automerge.rules.guard_copy import _utc
 
 from .plan import Assessment, LightState, ReviewState
 from .store import Pull
@@ -155,6 +158,21 @@ def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> b
     return facts.review1 == "clean" and facts.review2 == "clean" and not kept.get(visual_carry.KEY)
 
 
+def hub_ready(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
+    """The newest Ready of the kept timeline (`hubfacts.READY_HOLD`) is the hub's own and newer than the person's hold:
+    than its time where the facts keep it (`draft_held_at`; in the same second while the pull request is no draft), else
+    while the pull request is no draft, since a draft event after that Ready would have made it one. False for facts
+    that do not name both."""
+    fact = kept.get(hubfacts.READY_HOLD)
+    ready = fact.get("ready") if isinstance(fact, Mapping) else None
+    if not isinstance(ready, Mapping) or ready.get("by") != "hub":
+        return False
+    if facts.draft_held_at is None:
+        return facts.draft is False
+    at, held = _utc(str(ready.get("at"))), _utc(str(facts.draft_held_at))
+    return at is not None and held is not None and (at > held or (at == held and facts.draft is False))
+
+
 def assessment_of(
     facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None, *, review2_after: bool = False
 ) -> Assessment:
@@ -176,6 +194,7 @@ def assessment_of(
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
         holds=held,
+        hub_ready=bool(held) and hub_ready(facts, kept or {}),
         waits=conditions.waits(facts),
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
