@@ -61,10 +61,10 @@ CONFIRM_POLL_S = 3.0
 CONFIRM_WAIT_MAX_S = 300.0
 """How long `AgentClient.call` waits for the person's decision at most: the time a confirmation stays open."""
 ORCHESTRATION_REASONS = frozenset(
-    {"claim_held", "claim_not_held", "led_by_other", "lead_not_held", "lead_name_missing"}
+    {"claim_held", "claim_not_held", "led_by_other", "lead_not_held", "lead_name_missing", "no_orchestrator"}
 )
-"""The hub's refusals among the orchestrators of a user, shown with who holds the claim or the lead and until when
-(`agent_platform.missionclaim`)."""
+"""The hub's refusals among the orchestrators of a user, shown with who holds the claim or the lead and until when, and
+of a step that needs the hosted one while there is none (`agent_platform.missionclaim`)."""
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
 

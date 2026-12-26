@@ -390,6 +390,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name this session: `--as <name>` (or AGENT_PLATFORM_LEAD), so your user's other orchestrators see who holds "
         "it."
     ),
+    ("hub_refused", "no_orchestrator"): (
+        "Your user has no hosted orchestrator, so there are no passes to pause or resume. Your user starts one on the "
+        "page Orchestrator."
+    ),
     ("invalid_argument", "lead_name_invalid"): (
         "The name of `--as` or AGENT_PLATFORM_LEAD is a lower-case word of at most 32 letters, digits and dashes, and "
         "never `hosted`, the hosted orchestrator's."

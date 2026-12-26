@@ -89,21 +89,25 @@ def test_the_passes_stay_below_100_ms(
         answer = crew.main.send("POST", PASSES, {"action": action})
         assert answer[0] == 200, answer
 
+    def opened() -> None:
+        """A pass is open."""
+        steer("resume")
+        hosted.sweep()
+
     hosted.sweep()
     assert len(hosted.row().event_tasks) == events.EVENTS_MAX  # the largest open pass
     bench.routes = {
-        f"GET {PASSES}": lambda: hosted.seen(),
+        f"GET {PASSES}": hosted.seen,
         f"POST {PASSES} pause": lambda: steer("pause"),
         f"POST {PASSES} resume": lambda: steer("resume"),
-        "GET /v1/device/notices with the largest pass": lambda: hosted.listed(),
+        "GET /v1/device/notices with the largest pass": hosted.listed,
     }
     bench.resets = {name: lambda: crew.hub.clock.advance(1) for name in bench.routes}
-    bench.resets[f"POST {PASSES} pause"] = lambda: (steer("resume"), hosted.sweep())
+    bench.resets[f"POST {PASSES} pause"] = opened
     bench.resets[f"POST {PASSES} resume"] = lambda: steer("pause")
     measured: dict[str, list[float]] = {}
     for name in bench.routes:
-        steer("resume")
-        hosted.sweep()
+        opened()
         measured[name] = bench.measure(name, calls=100, warm=10)
     steer("pause")
     steer("resume")  # no pass is open: the next step orders one

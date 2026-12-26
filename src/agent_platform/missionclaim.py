@@ -11,8 +11,8 @@ tasks (`agent_hub.orchestration`), so none does the work of another or acts agai
   a lead cannot be taken (`lead_name_missing`).
 - **Handing over.** `--to <name>` names a session of this computer's agent, with `--to-agent <agent_id>` one of another
   computer (`agents list`), and `--to hosted` the hosted orchestrator.
-- **The passes.** The platform starts the passes of the hosted orchestrator by itself; `mission passes` shows their state,
-  the last and the next one and why they stand still, and pauses or resumes them.
+- **The passes.** The platform starts the passes of the hosted orchestrator by itself; `mission passes` shows their
+  state, the last and the next one and why they stand still, and pauses or resumes them.
 - **`--force`** ends, sets or hands over a lead another orchestrator holds: only on the user's word; the hub audits it.
 """
 

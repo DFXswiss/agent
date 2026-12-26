@@ -31,7 +31,8 @@ _after: list[UUID] = [FIRST]
 
 def sweep(context: Any) -> int:
     """One look at the users whose pass may be due (module docstring); the number of devices told."""
-    now, told, users = context.clock(), 0, []
+    now, told = context.clock(), 0
+    users: list[UUID] = []
     after: UUID | None = _after[0]
     while after is not None and len(users) < SWEEP_LIMIT:
         with transaction(context.pool) as connection:

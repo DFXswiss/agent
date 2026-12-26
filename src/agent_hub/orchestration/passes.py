@@ -205,7 +205,7 @@ def _due(facts: Facts, now: datetime) -> datetime:
     return due if earliest is None else max(due, earliest)
 
 
-def _blocked(facts: Facts, due: datetime) -> Standing | None:
+def _blocked(facts: Facts, due: datetime) -> Standing | None:  # noqa: PLR0911 - one line of the table each
     """The states in which no pass is ordered or handed over, None when the session can take one."""
     if facts.phase == "closed":
         return Standing(STOPPED, "task_closed")
@@ -297,7 +297,7 @@ def _order(connection: Connection, user: UUID, facts: Facts, now: datetime) -> b
     key, cause, until = UUID(uuid7()), EVENT if own else SCHEDULE, now + CLAIM
     store.take_claim(connection, user, HOSTED, until, now)
     if facts.claim is None:
-        detail = {"holder": HOSTED.name, "holder_agent": None, "until": format_time(until)}
+        detail: dict[str, Any] = {"holder": HOSTED.name, "holder_agent": None, "until": format_time(until)}
         audit(connection, user, now, "take", action=CLAIM_AUDIT, **detail)
     led = [event.task for event in named if event.led]
     connection.execute(

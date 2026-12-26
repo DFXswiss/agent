@@ -11,9 +11,9 @@ prompt and no `triggered_by`. Once the session is live, the existing listing han
 
 An open pass of the orchestrator (`agent_hub.orchestration.passes`) waits for a live session in the same way.
 
-For an owner with an undelivered notice, an open orchestrator message or an open pass (`waiting`) whose hosted orchestrator (the one
-`GET /v1/me/orchestrator` names, `agent_hub.agents.hosted.THE_ONE_ORDER`) has a newest main session that ended
-(`stopped` or `failed`), `place` creates a new main session, except:
+For an owner with an undelivered notice, an open orchestrator message or an open pass (`waiting`) whose hosted
+orchestrator (the one `GET /v1/me/orchestrator` names, `agent_hub.agents.hosted.THE_ONE_ORDER`) has a newest main
+session that ended (`stopped` or `failed`), `place` creates a new main session, except:
 
 - for a closed orchestrator task (a person closed it; its next prompt reopens it);
 - after a session a person stopped (audit `session.control` `stop`, `agent_hub.sessions.failover.held`);

@@ -145,6 +145,6 @@ def outcome(  # noqa: PLR0917 - one report of a device
         " WHERE user_id = %s",
         (now, session, user),
     )
-    detail = {"pass_id": str(key), "cause": row.cause, "session_id": str(session)}
+    detail: dict[str, Any] = {"pass_id": str(key), "cause": row.cause, "session_id": str(session)}
     passes.audit(connection, user, now, "delivered", ("device", device), **detail)
     return {"state": "delivered"}
