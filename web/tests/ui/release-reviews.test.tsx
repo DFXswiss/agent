@@ -1,0 +1,291 @@
+// "Release-Review" and "Security-Review" on the page of a release pull request in jsdom (`ui/release/ReleaseReviews.tsx`):
+// every state in words with its links, the button only where the hub offers a start, a double click, a refusal, a lost
+// answer, the refresh, several organizations and a failed read. Every call is one of the hub's routes - never GitHub.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { OPERATION_PARAMS } from '../../src/core/records/sealed';
+import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
+import { ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
+import { PullDeepLinkScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
+import {
+  AT,
+  eventsRoute,
+  findingsAnswer,
+  HEAD,
+  NO_EVENTS,
+  NUMBER,
+  OLD,
+  otherRecord,
+  putVerified,
+  R1,
+  REPO,
+  SESSION,
+  TASK,
+} from '../core/records/fixtures';
+import { answer, OUTDATED } from '../core/release/reviews-hub';
+import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+import { mount } from './chat-world';
+
+const PULL = { repo: REPO, number: NUMBER };
+const OTHER_ORG = '0190f000-0000-7000-8000-0000000000f2';
+const REPORT = 'https://github.com/example-org/reports/blob/main/report.md';
+const route = (org: string) => `GET /v1/orgs/${org}/release-reviews`;
+
+const profile = (t: TaskWorld, orgs: readonly string[]) =>
+  act(() =>
+    t.store.update('me', (me) => ({
+      ...me,
+      profile: { orgs: orgs.map((org_id) => ({ org_id, role: 'member', private: false, default_wg: t.wg })) },
+    })),
+  );
+
+/** The section with the hub's answer `given.now`, which a test replaces between two reads. */
+async function section(
+  build: (t: TaskWorld) => Answer,
+  { orgs, locale }: { orgs?: (t: TaskWorld) => string[]; locale?: 'en' | 'de' } = {},
+) {
+  const t = await taskWorld();
+  profile(t, orgs?.(t) ?? [t.org]);
+  const given: { now: () => unknown } = { now: () => build(t) };
+  t.client.on(route(t.org), () => given.now());
+  t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+  t.client.on('POST /v1/tasks', (body) => {
+    const { task_id } = body as { task_id: string };
+    return { task: taskRow(t, { task_id }), session: sessionRow(t, { task_id }), events: [] };
+  });
+  mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} /> }], '/', locale);
+  return { t, given, posts: () => t.client.of('POST /v1/tasks') };
+}
+
+const rows = () => screen.findAllByTestId('release.reviews.row');
+const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
+const settled = (t: TaskWorld, reads: number) => waitFor(() => expect(t.client.of(route(t.org))).toHaveLength(reads));
+
+describe('the reviews of a release', () => {
+  it('shows each state in words, with its findings, time, head and task', async () => {
+    const task = (t: TaskWorld) => ({ id: TASK, wg_id: t.wg });
+    const cases: [Partial<ReleaseReview>, string, string, string | null, boolean][] = [
+      [{}, 'Not started', 'Nicht gestartet', null, true],
+      [{ state: 'running', at: AT, can_start: false }, 'Running', 'Läuft', null, false],
+      [{ state: 'passed', findings: 0, at: AT, can_start: false }, 'Passed', 'Bestanden', null, false],
+      [{ state: 'failed', findings: 3, at: AT }, 'Not passed', 'Nicht bestanden', '3', true],
+      [{ state: 'unfinished', at: AT }, 'Not finished', 'Nicht abgeschlossen', null, true],
+      [{ ...OUTDATED, findings: 0 }, 'Outdated', 'Veraltet', '0', true],
+    ];
+    for (const [changes, english, german, findings, button] of cases) {
+      for (const [locale, words] of [
+        ['en', english],
+        ['de', german],
+      ] as const) {
+        await section((t) => answer(t.wg, {}, { ...changes, task: changes.at === undefined ? null : task(t) }), {
+          locale,
+        });
+        const [row, security] = await rows();
+        expect(row).toHaveAttribute('data-state', changes.state ?? 'not_started');
+        expect(row).toHaveTextContent('Release-Review');
+        expect(security).toHaveTextContent('Security-Review');
+        const inRow = within(row!);
+        expect(inRow.getByTestId('release.reviews.state')).toHaveTextContent(words);
+        expect(inRow.queryByTestId('release.reviews.findings')?.getAttribute('data-count') ?? null).toBe(findings);
+        expect(inRow.queryAllByTestId('release.reviews.at')).toHaveLength(changes.at === undefined ? 0 : 1);
+        expect(inRow.queryAllByTestId('release.reviews.task')).toHaveLength(changes.at === undefined ? 0 : 1);
+        expect(inRow.queryAllByTestId('release.reviews.start')).toHaveLength(button ? 1 : 0);
+        expect(inRow.queryAllByTestId('release.reviews.head')).toHaveLength(changes.state === 'outdated' ? 1 : 0);
+        expect(screen.getByTestId('release.reviews.gate')).toBeVisible();
+        cleanup();
+      }
+    }
+  });
+
+  it('links the older head and the task', async () => {
+    const { t } = await section((w) => answer(w.wg, {}, { ...OUTDATED, task: { id: TASK, wg_id: w.wg } }));
+    const link = await screen.findByTestId('release.reviews.head');
+    expect(link).toHaveTextContent(OLD.slice(0, 12));
+    expect(link).toHaveAttribute('href', `https://github.com/dfxswiss/agent/commit/${OLD}`);
+    expect(screen.getByTestId('release.reviews.task')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+  });
+
+  it('shows the states without a button to a person without a grant', async () => {
+    const without = { can_start: false };
+    await section((t) => answer(t.wg, { start_in: [] }, without, { ...without, state: 'failed', findings: 2 }));
+    expect(await rows()).toHaveLength(2);
+    expect(screen.queryByTestId('release.reviews.start')).toBeNull();
+  });
+
+  it('says that the commit of main is not known, and offers no start then', async () => {
+    await section((t) => answer(t.wg, { base_sha: null }));
+    expect(await screen.findByTestId('release.reviews.no_base')).toHaveTextContent('does not know the state of main');
+    expect(screen.queryByTestId('release.reviews.start')).toBeNull();
+  });
+
+  it('starts one task on a double click and shows the running review', async () => {
+    const { t, given, posts } = await section((w) => answer(w.wg));
+    const [, security] = await rows();
+    const button = within(security!).getByTestId('release.reviews.start');
+    expect(button).toHaveTextContent('Start Security-Review');
+    given.now = () => answer(t.wg, {}, {}, { state: 'running', can_start: false, at: AT });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent('Starting…');
+    await waitFor(() => expect(security).toHaveAttribute('data-state', 'running'));
+    await waitFor(() => expect(within(security!).queryByTestId('release.reviews.start')).toBeNull());
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.body).toMatchObject({ release_review: { type: 'security_review', head_sha: HEAD } });
+    expect(t.client.calls.every((call) => call.target.startsWith('/v1/'))).toBe(true);
+  });
+
+  it('shows the running review, no error, when another person was faster', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    t.client.on('POST /v1/tasks', () => {
+      given.now = () => answer(t.wg, {}, { state: 'running', can_start: false });
+      throw new HubError('conflict', 409, { reason: 'exists' });
+    });
+    const [row] = await rows();
+    fireEvent.click(within(row!).getByTestId('release.reviews.start'));
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
+    expect(screen.queryByTestId('release.reviews.failed')).toBeNull();
+  });
+
+  it('says why a start was refused, with the states the hub knows now', async () => {
+    const refusals: [HubError, string, Partial<Answer>][] = [
+      [new HubError('conflict', 409, { reason: 'stale_head' }), 'The release has a new head.', { head_sha: OLD }],
+      [new HubError('forbidden', 403, { reason: 'no_grant' }), 'You have no release grant', { start_in: [] }],
+      [new HubError('conflict', 409, { reason: 'not_open' }), 'no longer open', { open: false }],
+    ];
+    for (const [error, words, changes] of refusals) {
+      const { t, given } = await section((w) => answer(w.wg));
+      t.client.on('POST /v1/tasks', () => {
+        given.now = () => answer(t.wg, changes);
+        throw error;
+      });
+      const [row] = await rows();
+      fireEvent.click(within(row!).getByTestId('release.reviews.start'));
+      expect(await screen.findByTestId('release.reviews.failed')).toHaveTextContent(words);
+      expect(t.client.of(route(t.org))).toHaveLength(2);
+      expect(within(row!).queryAllByTestId('release.reviews.start')).toHaveLength(changes.head_sha ? 1 : 0);
+      expect(screen.queryAllByTestId('release.reviews.gate')).toHaveLength(changes.open === false ? 0 : 1);
+      cleanup();
+    }
+  });
+
+  it('sends the same task again after a lost answer, and says the catalog text of an unknown reason', async () => {
+    const { t, posts } = await section((w) => answer(w.wg));
+    const errors = [new HubError('unavailable', 0), new HubError('conflict', 409, { reason: 'something_new' })];
+    t.client.on('POST /v1/tasks', () => {
+      throw errors.shift()!;
+    });
+    const [row] = await rows();
+    const button = () => within(row!).getByTestId('release.reviews.start');
+    fireEvent.click(button());
+    const failure = await screen.findByTestId('release.reviews.failed');
+    expect(failure).toHaveAttribute('data-code', 'unavailable');
+    expect(button()).toHaveTextContent('Try again');
+    fireEvent.click(button());
+    await waitFor(() =>
+      expect(screen.getByTestId('release.reviews.failed')).toHaveAttribute('data-reason', 'something_new'),
+    );
+    expect(screen.getByTestId('release.reviews.failed').textContent).not.toContain('something_new');
+    expect(JSON.stringify(posts()[1]!.body)).toBe(JSON.stringify(posts()[0]!.body));
+  });
+
+  it('reads again while visible, drops the old answer after a failed read and recovers', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    await rows();
+    given.now = () => {
+      throw new HubError('unavailable', 503);
+    };
+    again();
+    expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
+    expect(screen.queryByTestId('release.reviews.row')).toBeNull();
+    given.now = () => answer(t.wg, {}, { state: 'running', can_start: false });
+    again();
+    const [row] = await rows();
+    expect(row).toHaveAttribute('data-state', 'running');
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+  });
+
+  it('keeps the newest answer when an older one arrives late', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    const [row] = await rows();
+    let late: (value: unknown) => void = () => undefined;
+    given.now = () => new Promise((resolve) => (late = resolve));
+    again();
+    await settled(t, 2);
+    given.now = () => answer(t.wg, {}, { state: 'passed', findings: 0 });
+    again();
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'passed'));
+    await act(async () => late(answer(t.wg)));
+    expect(row).toHaveAttribute('data-state', 'passed');
+  });
+
+  it('shows nothing for a closed pull request, without an organization, and where no organization keeps it', async () => {
+    const closed = await section((t) => answer(t.wg, { open: false }));
+    await settled(closed.t, 1);
+    expect(screen.queryByTestId('release.reviews')).toBeNull();
+    const none = await section((t) => answer(t.wg), { orgs: () => [] });
+    expect(none.t.client.calls).toEqual([]);
+    const { t } = await section((w) => answer(w.wg), { orgs: () => [OTHER_ORG] });
+    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(1));
+    // an organization that keeps no such release is not asked again
+    again();
+    await act(async () => undefined);
+    expect(t.client.of(route(OTHER_ORG))).toHaveLength(1);
+    expect(screen.queryByTestId('release.reviews')).toBeNull();
+  });
+
+  it('tells several organizations apart by their name, in their order', async () => {
+    const { t } = await section((w) => answer(w.wg), { orgs: (w) => [OTHER_ORG, w.org] });
+    const shown = await screen.findByTestId('release.reviews.org');
+    expect(within(shown).queryByRole('heading')).toBeNull();
+    t.client.on(route(OTHER_ORG), () => answer(t.wg));
+    cleanup();
+    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} /> }], '/');
+    await waitFor(() => expect(screen.getAllByTestId('release.reviews.org')).toHaveLength(2));
+    const orgs = screen.getAllByTestId('release.reviews.org');
+    expect(orgs.map((item) => item.getAttribute('data-org'))).toEqual([OTHER_ORG, t.org]);
+    for (const item of orgs) expect(within(item).getByRole('heading')).not.toBeEmptyDOMElement();
+    expect(screen.getAllByTestId('release.reviews.gate')).toHaveLength(1);
+  });
+
+  it('links the report once its record opens, and not after a read that failed', async () => {
+    const result = (t: TaskWorld) =>
+      ({ state: 'failed', findings: 2, at: AT, record_id: R1, task: { id: TASK, wg_id: t.wg } }) as const;
+    const { t, given } = await section((w) => answer(w.wg));
+    await rows();
+    const read = `GET /v1/orgs/${t.org}/records/${R1}/findings`;
+    given.now = () => answer(t.wg, {}, {}, result(t));
+    again();
+    await waitFor(() => expect(t.client.of(read)).toHaveLength(1));
+    expect(screen.queryByTestId('release.reviews.report')).toBeNull();
+
+    const facts = { type: 'security_review', outcome: 'fail', findings: 2 };
+    t.client.on(read, () => findingsAnswer(otherRecord(R1, 'release', { release: { ...facts, base: 'main' } }), []));
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    putVerified(
+      t,
+      OPERATION_PARAMS,
+      { session: SESSION, task: TASK },
+      {
+        type: 'github.comment',
+        params: { ...PULL, body: `Not passed.\nReport: ${REPORT}`, release_record: { ...facts, head_sha: HEAD } },
+      },
+    );
+    cleanup();
+    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} /> }], '/');
+    const link = await screen.findByTestId('release.reviews.report');
+    expect(link).toHaveAttribute('href', REPORT);
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('stands on the page of the pull request, also when no task links it', async () => {
+    const t = await taskWorld();
+    profile(t, [t.org]);
+    t.client.on(route(t.org), () => answer(t.wg));
+    const path = '/github/:owner/:repo/pull/:number';
+    mount(t, [{ path, element: <PullDeepLinkScreen /> }], `/github/${REPO}/pull/${NUMBER}`);
+    expect(await rows()).toHaveLength(2);
+    expect(screen.queryByTestId('deeplink.hit')).toBeNull();
+  });
+});

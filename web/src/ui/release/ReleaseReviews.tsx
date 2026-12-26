@@ -1,0 +1,338 @@
+// The two reviews of a release on the page of its open pull request `staging` -> `main` (docs/a38.md, "Stage 3"): the
+// rows "Release-Review" and "Security-Review", each with the hub's state for exactly the present head
+// (`core/release/reviews.ts`) and, for a person with a live release grant, the button that starts it
+// (`core/release/reviewStart.ts`).
+//
+// - It asks every organization of the person, whatever workgroup links the pull request and whether the hub merges by
+//   itself; an organization that keeps no such release answers `404`, shows nothing and is not asked again until the
+//   page is opened anew. Several that keep it are told apart by their name.
+// - It reads on mount, every `EVERY_MS` while the page is visible, on every reconnect and after a start. A failed read
+//   drops the older answer: the section says so and offers nothing until the next one.
+// - A row shows the state in words, the number of blocking findings, the time, the older head of an outdated result, and
+//   the links to the task and the report. A finding itself is never shown.
+// - A start that failed says its reason beside the button, which tries again; `exists` is no failure (another person was
+//   faster), the read after it shows the running review.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { meOrgs } from '../../core/account/session';
+import { formatNumber } from '../../core/i18n';
+import type { PullRef } from '../../core/pulls/address';
+import {
+  loadReport,
+  loadReviews,
+  type ReleaseReview,
+  type ReleaseReviews as Answer,
+  type ReviewState,
+} from '../../core/release/reviews';
+import { type ReviewFailed, type ReviewTarget, startReview, startTarget } from '../../core/release/reviewStart';
+import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { OverviewList } from '../calm/Overview';
+import type { RingKind } from '../calm/ring';
+import { StateLabel } from '../calm/StateLabel';
+import { TimeLabel } from '../calm/TimeLabel';
+import { useFreshReload } from '../hooks/useFreshReload';
+import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
+import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
+import { useDirectory } from '../screens/tasks/hooks';
+import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/pulls';
+import '../../core/i18n/lazy/release';
+
+/** How often the page reads the states again while it is visible: the pace of the release overview beside it. */
+const EVERY_MS = 30_000;
+const BUTTON = `${KIT_BUTTON} disabled:opacity-50`;
+const LINK = 'text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+const RING: Readonly<Record<ReviewState, RingKind>> = {
+  not_started: 'idle',
+  running: 'work',
+  passed: 'ok',
+  failed: 'bad',
+  unfinished: 'cancel',
+  outdated: 'wait',
+};
+/** The hub's refusals of a start with a sentence of their own; every other failure says its catalog text. */
+const REASONS: readonly string[] = ['no_grant', 'stale_head', 'not_open'];
+
+/** The newest read of one organization; `answer` null after a failed one. */
+interface Read {
+  readonly org: string;
+  readonly answer: Answer | null;
+}
+
+/** What this page did about one review: its start runs, or failed for a reason. */
+type Action =
+  { readonly kind: 'starting' } | { readonly kind: 'failed'; readonly code: string; readonly reason: string | null };
+
+/** The reads of the organizations `orgs` (their IDs in one text) that keep the pull request, and the read itself. */
+function useReviews(pull: PullRef, orgs: string) {
+  const { app } = useAppEnv();
+  const [reads, setReads] = useState<readonly Read[]>([]);
+  // the organizations that answered `404` (module comment)
+  const absent = useRef(new Set<string>());
+  // the newest read alone counts: an older answer that arrives late never replaces a newer one
+  const newest = useRef(0);
+  const reload = useCallback(async () => {
+    newest.current += 1;
+    const mine = newest.current;
+    const found: Read[] = [];
+    await Promise.all(
+      orgs.split(' ').map(async (org) => {
+        if (org === '' || absent.current.has(org)) return;
+        try {
+          const answer = await loadReviews(app.tasks, org, pull);
+          if (answer === null) absent.current.add(org);
+          else found.push({ org, answer });
+        } catch {
+          found.push({ org, answer: null });
+        }
+      }),
+    );
+    // in the order of the organizations, whichever answered first
+    if (mine === newest.current) setReads(found.sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org)));
+  }, [app, pull, orgs]);
+  useEffect(() => {
+    void reload();
+    return () => {
+      newest.current += 1;
+    };
+  }, [reload]);
+  useFreshReload(app.store, () => void reload(), EVERY_MS);
+  return { reads, reload };
+}
+
+/** The section of the reviews (module comment); nothing for a pull request that is no open release. */
+export function ReleaseReviews({ pull }: { readonly pull: PullRef }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const profile = useStore((state) => state.me.profile, app.store);
+  // the organizations as one text, so a new profile object with the same organizations reads nothing anew
+  const orgs = meOrgs(profile)
+    .map((item) => item.org_id)
+    .join(' ');
+  const { reads, reload } = useReviews(pull, orgs);
+  const [actions, setActions] = useState<Readonly<Record<string, Action | undefined>>>({});
+  const start = async (org: string, answer: Answer, review: ReleaseReview, target: ReviewTarget) => {
+    const key = `${org} ${review.type}`;
+    const set = (action?: Action) => setActions((old) => ({ ...old, [key]: action }));
+    set({ kind: 'starting' });
+    let failed: Action | undefined;
+    try {
+      await startReview(app.tasks, { org, answer, review, target });
+    } catch (caught) {
+      const { code, reason } = caught as ReviewFailed;
+      failed = { kind: 'failed', code, reason };
+    }
+    // also after a refusal: it says that the hub knows more than the page shows
+    await reload();
+    set(failed);
+  };
+  const unread = reads.some((read) => read.answer === null);
+  // a closed pull request has no reviews to start or to wait for; only a start it refused is still said
+  const shown = reads.flatMap(({ org, answer }) => {
+    if (answer === null) return [];
+    const rows = answer.reviews.map((review): Row => {
+      const target = startTarget(answer, review);
+      return {
+        org,
+        pull,
+        repo: answer.repo,
+        review,
+        action: actions[`${org} ${review.type}`],
+        onStart: target === null ? null : () => void start(org, answer, review, target),
+      };
+    });
+    return answer.open || rows.some((row) => row.action?.kind === 'failed') ? [{ org, answer, rows }] : [];
+  });
+  if (!unread && shown.length === 0) return null;
+  return (
+    <section className={CARD_SECTION} aria-label={t('release.reviews.title')} data-testid="release.reviews">
+      <h2 className={CARD_TITLE}>{t('release.reviews.title')}</h2>
+      {shown.map(({ org, rows }) => (
+        <div key={org} className="flex min-w-0 flex-col gap-2" data-testid="release.reviews.org" data-org={org}>
+          {shown.length > 1 && <OrgName org={org} />}
+          <OverviewList
+            items={rows}
+            getKey={rowKey}
+            Row={ReviewRow}
+            label={t('release.reviews.title')}
+            testId="release.reviews.list"
+          />
+        </div>
+      ))}
+      {unread && (
+        <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.reviews.unread">
+          {t('release.reviews.unread')}
+        </p>
+      )}
+      {shown.some(({ answer }) => answer.open && answer.base_sha === null) && (
+        <p className="m-0 text-sm text-gray-700" data-testid="release.reviews.no_base">
+          {t('release.reviews.no_base')}
+        </p>
+      )}
+      {shown.some(({ answer }) => answer.open) && (
+        <p className="m-0 text-sm text-gray-700" data-testid="release.reviews.gate">
+          {t('release.reviews.gate')}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function OrgName({ org }: { readonly org: string }) {
+  const { t } = useI18n();
+  const { orgName } = useDirectory(org, true);
+  return (
+    <h3 className="m-0 text-sm font-medium text-gray-800 [overflow-wrap:anywhere]">
+      {orgName ?? t('pulls.deeplink.org.unnamed')}
+    </h3>
+  );
+}
+
+interface Row {
+  readonly org: string;
+  readonly pull: PullRef;
+  /** The repository as the hub spells it. */
+  readonly repo: string;
+  readonly review: ReleaseReview;
+  readonly action: Action | undefined;
+  /** Null where the hub offers no start. */
+  readonly onStart: (() => void) | null;
+}
+
+const rowKey = (row: Row): string => row.review.type;
+
+function ReviewRow({ item }: RowProps<Row>) {
+  const { t, locale } = useI18n();
+  const { org, pull, repo, review, action, onStart } = item;
+  const { type, state, findings, at, head_sha: head, task } = review;
+  const name = t(`release.reviews.type.${type}`);
+  const starting = action?.kind === 'starting';
+  // a review that runs answers a failed start: another one, or this one whose answer was lost, is there
+  const failed = action?.kind === 'failed' && state !== 'running' ? action : null;
+  const label = starting ? 'starting' : failed === null ? 'start' : 'retry';
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-2 py-1 text-sm text-gray-800"
+      data-testid="release.reviews.row"
+      data-type={type}
+      data-state={state}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="font-medium text-gray-900">{name}</span>
+            <StateLabel
+              label={t(`release.reviews.state.${state}`)}
+              ring={RING[state]}
+              code={state}
+              testId="release.reviews.state"
+            />
+            {(state === 'failed' || state === 'outdated') && findings !== null && (
+              <span data-testid="release.reviews.findings" data-count={findings}>
+                {t('release.reviews.findings', { count: formatNumber(findings, locale) })}
+              </span>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            {at !== null && <TimeLabel at={Date.parse(at)} testId="release.reviews.at" />}
+            {state === 'outdated' && head !== null && (
+              <span>
+                {t('release.reviews.head')}{' '}
+                <a
+                  className={`${LINK} font-mono text-xs`}
+                  href={`https://github.com/${repo}/commit/${head}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={head}
+                  data-testid="release.reviews.head"
+                >
+                  {head.slice(0, 12)}
+                </a>
+              </span>
+            )}
+            {task !== null && (
+              <Link
+                className={LINK}
+                to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task.id)}`}
+                data-testid="release.reviews.task"
+              >
+                {t('release.reviews.task')}
+              </Link>
+            )}
+            <ReportLink org={org} pull={pull} review={review} />
+          </div>
+        </div>
+        {(onStart !== null || starting) && (
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={starting}
+            onClick={onStart ?? undefined}
+            data-testid="release.reviews.start"
+            data-step={label}
+          >
+            {t(`release.reviews.${label}`, { name })}
+          </button>
+        )}
+      </div>
+      {failed !== null && <Failure code={failed.code} reason={failed.reason} />}
+    </div>
+  );
+}
+
+/** Why the start failed, in words. */
+function Failure({ code, reason }: { readonly code: string; readonly reason: string | null }) {
+  const { t, error } = useI18n();
+  return (
+    <div
+      role="alert"
+      className="flex min-w-0 flex-col gap-1 text-red-800 [overflow-wrap:anywhere]"
+      data-testid="release.reviews.failed"
+      data-code={code}
+      data-reason={reason ?? ''}
+    >
+      <p className="m-0">{t('release.reviews.failed')}</p>
+      <p className="m-0">
+        {reason !== null && REASONS.includes(reason) ? t(`release.reviews.reason.${reason}`) : error(code).title}
+      </p>
+    </div>
+  );
+}
+
+/** The link to the report of the recorded result; nothing while it is not known or cannot be opened here. */
+function ReportLink({
+  org,
+  pull,
+  review,
+}: {
+  readonly org: string;
+  readonly pull: PullRef;
+  readonly review: ReleaseReview;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { type, record_id: record } = review;
+  const [task, wg] = [review.task?.id, review.task?.wg_id];
+  const [found, setFound] = useState<{ readonly record: string; readonly url: string | null } | null>(null);
+  // read once per record: a record and its text never change
+  useEffect(() => {
+    if (record === null || task === undefined || wg === undefined) return undefined;
+    let live = true;
+    loadReport(app.tasks, org, pull, { type, record_id: record, task: { id: task, wg_id: wg } }).then(
+      (url) => live && setFound({ record, url }),
+      // the row stands without the link: its state and its task say the same
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, pull, type, record, task, wg]);
+  if (found === null || found.record !== record || found.url === null) return null;
+  return (
+    <a className={LINK} href={found.url} target="_blank" rel="noopener noreferrer" data-testid="release.reviews.report">
+      {t('release.reviews.report')}
+    </a>
+  );
+}

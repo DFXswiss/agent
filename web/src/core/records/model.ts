@@ -295,7 +295,8 @@ const CODE_MAX = 128;
 
 export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 export const isSha = (value: unknown): value is string => typeof value === 'string' && SHA.test(value);
-const isTime = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+export const isTime = (value: unknown): value is string =>
+  typeof value === 'string' && !Number.isNaN(Date.parse(value));
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const isId = (value: unknown): value is string | null => value === null || isUuid(value);

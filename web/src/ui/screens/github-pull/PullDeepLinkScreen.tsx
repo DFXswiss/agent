@@ -12,6 +12,8 @@
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
 // - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup that
 //   links it (`release/ReleaseSection.tsx`, ADR-1821), to a person with a live release grant there only.
+// - For an open release pull request an organization of the user keeps, linked or not, the states of its release review
+//   and security review with their start (`release/ReleaseReviews.tsx`).
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
@@ -55,6 +57,7 @@ import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
+import { ReleaseReviews } from '../../release/ReleaseReviews';
 import { ReleaseSections } from '../../release/ReleaseSection';
 import { PullRecords } from '../../records/PullRecords';
 import type { RowProps } from '../../lists/WindowedList';
@@ -292,6 +295,7 @@ function Found({
       <MergeSections pull={pull} hits={hits} />
       <CiStartSections pull={pull} hits={hits} />
       <ReleaseSections pull={pull} hits={hits} />
+      <ReleaseReviews pull={pull} />
       {tasks.map(({ org, responsible }) => (
         <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
           <OrgName org={org} />

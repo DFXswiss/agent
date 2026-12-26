@@ -1,0 +1,34 @@
+Do the release review of the release pull request dfxswiss/agent#2292 (`staging` -> `main`).
+
+- Repository: dfxswiss/agent
+- Pull request: #2292
+- Base commit (`main`): cccccccccccccccccccccccccccccccccccccccc
+- Head commit (`staging`): aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+## Work
+- Follow stage 3, item 3 ("Release review") of docs/a38.md at the head commit.
+- Do one review run over the diff between the base commit and the head commit.
+- Let review subagents do it (profile `review`), each with a fresh context. None of them wrote any of the changes.
+- Conformity: check CONTRIBUTING.md and REVIEW.md. Check one line per feature switch and environment. Check that staging equals production.
+- Logic: check correctness, the migrations on the live database and the locks they take, the interplay of the pull requests, older runners against the new hub, the way back to the previous release, and the rule that every call and every database statement stays within 100 ms.
+- For each feature switch this release turns on in production, judge the feature code that production then starts to run, also when that code is older than the diff.
+- Check every reported finding yourself against the code before you count it.
+- The outcome is `pass` only when no merge blocker is open. `findings` is the number of merge blockers.
+
+## Rules
+- Judge exactly the head commit named above. When the pull request gets a newer head, finish this run for the named head all the same.
+- Change nothing in the reviewed repository. Do not merge, do not set the pull request to Ready and start no heavy test suite.
+- Ask nobody. Decide open points yourself and name them in the report.
+- Never report a pass that the work does not carry.
+- Never put a detail of a vulnerability in a public place. The pull request and its comments are public.
+
+## Result
+- Record the result exactly once, from the main session of this task: `github.comment` on dfxswiss/agent#2292 with the parameter `release_record`.
+- Its shape is `params_github_comment` in contracts/ops/objects.json.
+- Set `head_sha` to `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, `type` to `release_review`, `outcome` to `pass` or `fail`, and `findings` to the number of blocking findings. A pass has 0.
+- The platform stores the record and posts nothing on GitHub.
+- The body follows the comment rules of the repository. It names no detail of a vulnerability.
+- When a report is filed on GitHub, the body holds one line of its own: `Report: <https URL>`.
+- When the platform refuses the record, say so in your last answer with its reason. Never post the result another way.
+- Then end the task with `task.complete`.
+- A run that cannot finish records nothing. Say in your last answer why it could not finish.

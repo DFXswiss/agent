@@ -19,7 +19,7 @@
 //   `HEAD_RECORDS`, also when they lie beyond the first page); it has no state and no stored decision. Without the row
 //   the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
-//   position (`{record, findings}`).
+//   position (`{record, findings}`); `readRecord` takes only the record of the same answer.
 //
 // The to-dos (the contracts of DFXswiss/agent#2291, `contracts/api/task-todo*.json`; the task names the organization):
 // - `readTaskTodos`: `GET /v1/tasks/{task}/todos?after=` - the to-dos of a task by position, 50 a page, `after` the
@@ -220,10 +220,24 @@ export async function readRecords(
   return { rows: plainRows(answer.records), nextCursor: cursorOf(answer.next) };
 }
 
-/** The findings of one record in their order, at most 50 (module comment). */
-export async function readFindings(context: Pick<Client, 'client'>, org: string, record: string): Promise<Finding[]> {
+/** The answer of one record with its findings (`GET …/records/{record}/findings`), its record checked. */
+async function recordAnswer(
+  context: Pick<Client, 'client'>,
+  org: string,
+  record: string,
+): Promise<{ readonly record: PullRecord; readonly findings?: unknown }> {
   const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/records/${enc(record)}/findings`);
   if (!isRecord(answer) || !isPullRecord(answer.record) || answer.record.id !== record) return invalid();
+  return { record: answer.record, findings: answer.findings };
+}
+
+/** One record by its ID, for example the result of a release review (`core/release/reviews.ts`). */
+export const readRecord = async (context: Pick<Client, 'client'>, org: string, record: string): Promise<PullRecord> =>
+  (await recordAnswer(context, org, record)).record;
+
+/** The findings of one record in their order, at most 50 (module comment). */
+export async function readFindings(context: Pick<Client, 'client'>, org: string, record: string): Promise<Finding[]> {
+  const answer = await recordAnswer(context, org, record);
   if (!Array.isArray(answer.findings) || answer.findings.length > MAX_FINDINGS) return invalid();
   if (!answer.findings.every(isFinding) || answer.findings.some((finding) => finding.record_id !== record))
     return invalid();

@@ -2,6 +2,7 @@
 // virtual authenticator: a person with a live release grant sets up an approval key, registers the deploy target
 // agent-core/agent-hub in the workgroup's settings, and a simulated receiving device proposes the release of the pull
 // request staging -> main through the hub's device API. On the pull request's page:
+// - the release review and the security review are offered, and a start of one shows it as running;
 // - a key that is registered but not in the trusted allowlist is refused (`key_not_allowlisted`), nothing is ordered;
 // - an unsafe trusted configuration is refused (`trust_unavailable`) and the page keeps the signed approval;
 // - an approval of a head that was replaced meanwhile is refused (`stale_head`) and orders nothing;
@@ -171,6 +172,25 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   await expect(flow).toHaveAttribute('data-view', 'ready', { timeout: 60_000 });
   await expect(page.getByTestId('release.approve.line')).toHaveCount(13);
   await expect(count).toHaveAttribute('data-count', '0');
+
+  // the two reviews of the release beside it (`ui/release/ReleaseReviews.tsx`): both offered to the person with the
+  // grant on a phone, a tablet and a desktop; one start is one running task, and the other review stays as it is
+  const review = (type: string) => page.locator(`[data-testid="release.reviews.row"][data-type="${type}"]`);
+  const size = page.viewportSize()!;
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const type of ['release_review', 'security_review']) {
+      await expect(review(type)).toHaveAttribute('data-state', 'not_started');
+      await expect(review(type).getByTestId('release.reviews.start')).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize(size);
+  await review('release_review').getByTestId('release.reviews.start').click();
+  await expect(review('release_review')).toHaveAttribute('data-state', 'running');
+  await expect(review('release_review').getByTestId('release.reviews.start')).toHaveCount(0);
+  await expect(review('release_review').getByTestId('release.reviews.task')).toBeVisible();
+  await expect(review('security_review')).toHaveAttribute('data-state', 'not_started');
 
   const resend = page.getByTestId('release.approve.resend');
   const pullPage = `/github/DFXswiss/agent/pull/${PULL}`;
