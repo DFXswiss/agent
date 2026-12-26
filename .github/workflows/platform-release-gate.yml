@@ -825,8 +825,8 @@ jobs:
                   print(f"release gate: superseded; run {newer.args[0]} judges")
                   summarize(f"Superseded: the newer run {newer.args[0]} of the release gate judges; this run posted nothing more.")
                   return
-              # the required run ends green (owner's choice "c" of 2026-12-16): the merge into main is held by the status
-              # `release gate`, never by this run's check
+              # the required run ends green (owner's choice "c" of 2026-12-16): the merge into main is held by the
+              # status `release gate`, never by this run's check
               print("release gate: judged; the status release gate holds the merge")
 
 

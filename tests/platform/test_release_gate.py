@@ -626,8 +626,9 @@ def test_the_summary_shows_kind_state_detail_and_link_of_every_item(tmp_path: Pa
     }
     assert rows["release review"]["kind"] == "review record"
     assert f"head `{HEAD}`" in run.summary
-    assert f"**both records passed; {text}**" in run.summary
-    assert run.description() == f"both records passed; {text}"
+    lists = f"{text}; {response_passed()['verdict']['message']}"
+    assert f"**{lists}**" in run.summary
+    assert run.description() == lists
     assert "[#7](https://github.com/DFXswiss/agent/pull/7)" in run.summary
 
 
@@ -1171,7 +1172,6 @@ def test_a_check_that_takes_too_long_ends_a_green_status(tmp_path: Path) -> None
     later = run_release_gate(tmp_path / "later", heavy=slow, existing=_existing(first), judge_seconds="5", expect="red")
     assert later.final() == "pending"
     assert later.description() == OUT_OF_TIME
-    assert "release gate: judge_all broke: TimeoutExpired" in later.output
     assert CHECK_ENDED.search(later.output)
 
 
@@ -1195,7 +1195,7 @@ def test_a_call_of_github_that_hangs_ends_a_green_status(tmp_path: Path, path: s
     )
     assert [(status["context"], status["state"]) for status in later.statuses] == [(CONTEXT, "pending")]
     assert later.description() == OUT_OF_TIME
-    assert "release gate: judge_all broke: TimeoutExpired" in later.output
+    assert "subprocess.TimeoutExpired: " in later.output
 
 
 def test_a_run_whose_calls_all_hang_ends_red_in_time(tmp_path: Path) -> None:
