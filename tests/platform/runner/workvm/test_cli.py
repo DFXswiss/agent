@@ -538,6 +538,51 @@ def test_an_installation_no_person_started_ends_no_running_vm(
     assert not any(path in fake.files for path in kept)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        (3, [], "wvm00", "wvm00"),  # a slot goes: the VMs of the slots that stay would end as well
+        (3, [], "wvm02", "wvm02"),
+        (3, [], None, None),
+        (3, [604], "wvm00", None),  # the installation already retired that slot
+        (2, [], "wvm00", None),  # as many slots as before
+        (2, [603], "wvm00", "wvm00"),  # a slot comes back that the loaded anchor blocks
+    ],
+)
+def test_the_check_before_a_restart_names_a_vm_the_new_runner_would_end(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[int, list[int], str | None, str | None],
+) -> None:
+    """Each case: the slot accounts that exist, the UIDs the loaded anchor blocks, the account of the VM, the answer."""
+    accounts_there, blocked, running, name = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    names = [f"wvm{index:02d}" for index in range(accounts_there)]
+    fake.uids.update({account: 602 + index for index, account in enumerate(names)})
+    fake.files[firewall.ANCHOR_PATH] = (firewall.render([], None, 500, blocked), 0o644)
+    before = dict(fake.files)
+    for account in names:
+        fake.answers[_pgrep(account)] = (0, f"\n{unquota.EXIT_MARK}1\n")
+    if running is not None:
+        fake.answers[_pgrep(running)] = (0, f"42 limactl\n\n{unquota.EXIT_MARK}0\n")
+    code = workvm_cli.main(["--runner-account", "runner", "--check"])
+    out, err = capsys.readouterr()
+    if name is None:
+        assert (code, err) == (0, "")
+        assert out.startswith("runner.workvm.check result=ok slots=2 ")
+    else:
+        assert (code, out, err) == (1, "", f"runner.error code=workvm_slots_busy name={name}\n")
+    assert fake.files == before
+    assert not any(call[0] in (firewall.PKILL, firewall.PFCTL, firewall.LAUNCHCTL) for call in fake.calls)
+    monkeypatch.setattr(os, "geteuid", lambda: 501)
+    assert workvm_cli.main(["--runner-account", "runner", "--check"]) == 1
+    assert capsys.readouterr().err == "runner.error code=workvm_root_required\n"
+
+
 def test_uninstall_removes_the_retired_accounts_too(
     fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
 ) -> None:

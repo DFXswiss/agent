@@ -320,11 +320,11 @@ def report(
     found = None if asked is None else _row(connection, asked.release, device)
     if asked is None or found is None:
         raise HubError("not_found")
+    if (late := _overdue(found, now)) is not None:  # first, so a repeated `started` keeps no overdue update open
+        _expire(connection, asked, device, now, late)
+        return
     if state not in NEXT.get(found.state, ()):
         unchanged()
-        return
-    if (late := _overdue(found, now)) is not None:
-        _expire(connection, asked, device, now, late)
         return
     values = {"release": asked.release, "device": device, "now": now, "runner": runner, "exit": exit_code}
     connection.execute(_REPORTED, {**values, "state": state, "reason": reason})

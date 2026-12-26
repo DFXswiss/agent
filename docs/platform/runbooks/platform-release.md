@@ -606,7 +606,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 
 - After `service_not_ready`: read the service's log, then run the release command of this section with the commit production runs and the keys; it writes every file of the service anew.
 - After `update_timeout`: read the last lines of the release log, then `sudo launchctl print system/swiss.dfx.agent-runner`.
-  A runner that is not loaded starts with `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`; then see §4 (`switch_unfinished`).
+  The service starts a stopped runner itself, except while `<base>/.switch-pending` exists: then act as §4 says for `switch_unfinished` before `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`.
 
 ## 3. The hub's side
 
@@ -686,19 +686,26 @@ The daily backup and the organization exports
 - Line: `reason=older_than_installed` (phase `all`, exit 1)
   - Meaning: a release command started another release on the device after the update service had checked its order (§2.4)
   - Action: nothing changed; compare the two commits and release the newer one
-- Line: `reason=workvm_slots_busy` (phase `all`, exit 4)
-  - Meaning: the device has fewer work VM slots than before (a larger memory reserve), and a VM still runs in a slot that would go; an update the device started itself ends no VM (§2.4).
+- Line: `reason=workvm_slots_busy` (phase `all`, exit 1 or 4)
+  - Meaning: the settings on disk give the device another number of work VM slots than it serves now (for example a larger memory reserve without a restart), and a VM runs; an update the device started itself ends none for that (§2.4).
     The line before it names the slot, or `unknown` when the processes could not be read
-  - Action: the new runner runs, the work VM part stays as it was; wait until the VMs of those slots ended, or end them, then run the release command for this device
+  - Action: with exit 1 nothing changed: close the device, wait until its work VMs ended, then release again.
+    With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change
+- Line: `reason=workvm_check` (phase `all`, exit 1)
+  - Meaning: the check of the work VM slots before the switch failed; the line `release.host workvm_check_output` before it holds the error
+  - Action: nothing changed; correct what the error names in the daemon's settings, then release again
+- Line: `reason=update_config_untrusted` (phase `images`, exit 4)
+  - Meaning: the configuration of the update service (§2.4) is a link, writable by others, not root's or not in the form a release command writes, so nobody knows whose approval keys it names; it stays as it is
+  - Action: the runner runs; find out who changed it, then run the release command of §2.4 with the keys, which writes it anew
 - Line: `reason=update_download` (phase `images`, exit 4)
   - Meaning: `self_update.py` of the release did not come from GitHub
   - Action: the new runner runs, the update service stays as it was; check the device's way to `raw.githubusercontent.com`, then release again
 - Line: `reason=update_checksum` (phase `images`, exit 4)
   - Meaning: the downloaded `self_update.py` is not the file the release commit names, or the device's clone does not name it
   - Action: the new runner runs, the update service stays as it was; do not copy the file by hand - find out what changed the download or the clone, then release again
-- Line: `reason=workvm_source` (phase `all`, exit 4)
+- Line: `reason=workvm_source` (phase `all`, exit 1 before the switch, when nothing changed, or 4)
   - Meaning: a device that updates itself could not take the source of `workvm install` from the update service's own clone (§2.4), also not in three tries
-  - Action: the new runner runs, the work VM part stays as it was, because its installation did not start; check the device's way to GitHub and its free disk, then run the release command for this device
+  - Action: with exit 4 the new runner runs; the work VM part stays as it was, because its installation did not start; check the device's way to GitHub and its free disk, then run the release command for this device
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

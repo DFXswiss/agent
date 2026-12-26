@@ -592,6 +592,26 @@ def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
         raise RunnerError("workvm_slots_busy", busy[0])
 
 
+def check_slots(ctx: Any) -> int:
+    """Read-only, before a device that updates itself restarts its runner: the new runner counts the slots of the
+    settings on disk (a changed memory reserve counts from a restart), and with fewer slots, or with one the loaded
+    anchor blocks as retired, it finds another boundary than its own (`anchor_mismatch`) and ends every work VM until
+    `install` ran. `workvm_slots_busy` while any slot account runs one, also when that cannot be told."""
+    if not _root(ctx):
+        raise RunnerError("workvm_root_required")
+    config: Config = ctx.config(require=frozenset())
+    _require_slots(config)
+    machine = default_machine()
+    slots, _missing = _lookup(config, machine.run)
+    retired = _retired(config, machine.run, len(_slot_accounts(config)))
+    blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
+    leaving = [account for account, uid in retired if uid not in blocked]
+    if leaving or any(slot.uid in blocked for slot in slots):
+        _refuse_running(machine, [*(slot.account for slot in slots), *leaving])
+    ctx.out.fact("workvm.check", {"result": "ok", "slots": len(slots), "leaving": len(leaving)})
+    return EXIT_OK
+
+
 def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, int]]:
     """The slot accounts beyond the first `count` that exist (account, UID): left by an earlier install with more."""
     found: list[tuple[str, int]] = []
@@ -856,9 +876,10 @@ def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
 def main(argv: Sequence[str]) -> int:
     """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
     refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
-    running VM (`_refuse_running`)."""
+    running VM (`_refuse_running`). With `--check` it changes nothing (`check_slots`)."""
     parser = argparse.ArgumentParser(prog="workvm-install")
     parser.add_argument("--runner-account", required=True)
+    parser.add_argument("--check", action="store_true")
     given = parser.parse_args(argv)
     args = argparse.Namespace(
         runner_account=given.runner_account,
@@ -877,7 +898,7 @@ def main(argv: Sequence[str]) -> int:
         config=lambda require: load_config(os.environ, platform=sys.platform, require=require),
     )
     try:
-        return cmd_install(args, ctx)
+        return check_slots(ctx) if given.check else cmd_install(args, ctx)
     except RunnerError as error:
         print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)
         return EXIT_FAILURE

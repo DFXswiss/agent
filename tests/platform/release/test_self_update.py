@@ -524,6 +524,21 @@ def test_a_command_that_hangs_ends_with_every_process_it_started(
     pytest.fail("the child lives on")
 
 
+@pytest.mark.parametrize("error", [OSError("no ps"), subprocess.TimeoutExpired("ps", 1)])
+def test_a_command_that_hangs_ends_with_its_group_when_the_processes_cannot_be_listed(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    monkeypatch.setattr(su, "COMMAND_S", 1)
+
+    def no_list(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(su.subprocess, "run", no_list)
+    began = time.monotonic()
+    assert su.command(bench.place, ["/bin/sh", "-c", "sleep 60 & wait"]).returncode == su.TIMED_OUT
+    assert time.monotonic() - began < su.KILLED_S  # the output closed: the child of the group is gone too
+
+
 def test_a_clone_whose_making_or_fetch_failed_is_made_anew(bench: Bench) -> None:
     broken = bench.place.git
     bench.place.git = "/usr/bin/false"
@@ -685,6 +700,55 @@ def test_an_update_that_hangs_ends_and_the_service_takes_the_next_order(
     monkeypatch.setattr(su, "INSTALL_S", 60)
     newer = bench.commit("newer", bench.merge, bench.commit("next", bench.head))
     assert bench.run(bench.ask(newer))["state"] == "done"
+
+
+LAUNCHCTL = """#!/bin/sh
+echo "$*" >> '{log}'
+[ "$1" = print ] && exit {code}
+exit 0
+"""
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (113, None, True),
+        (0, None, False),
+        (124, None, False),  # no answer is never a stopped runner
+        (113, "a file", False),
+        (113, "unreadable", False),
+    ],
+)
+def test_an_update_that_was_ended_leaves_no_stopped_runner(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[int, str | None, bool]
+) -> None:
+    """Except while a switch is unfinished: its store may be half moved, so a person looks first."""
+    loaded, pending, started = case
+    log, program = tmp_path / "launchctl.log", tmp_path / "launchctl"
+    program.write_text(LAUNCHCTL.format(log=log, code=loaded), encoding="utf-8")
+    program.chmod(0o755)
+    bench.place.launchctl = str(program)
+    if pending == "a file":
+        (bench.runner / su.SWITCH_PENDING).touch()
+    elif pending == "unreadable":
+        lstat = Path.lstat
+
+        def broken(path: Path) -> os.stat_result:
+            if path.name == su.SWITCH_PENDING:
+                raise PermissionError
+            return lstat(path)
+
+        monkeypatch.setattr(Path, "lstat", broken)
+    monkeypatch.setattr(su, "bounded", lambda *args: None if args[3] == su.INSTALL_S else BOUNDED(*args))
+    found = bench.run(bench.ask())
+    assert (found["state"], found["reason"]) == ("failed", "update_timeout")
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    asked = [] if pending else ["print system/swiss.dfx.agent-runner"]
+    start = ["bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist"]
+    assert calls == [*asked, *(start if started else [])]
+
+
+BOUNDED = su.bounded
 
 
 def test_an_update_ends_after_the_hub_gave_it_up() -> None:

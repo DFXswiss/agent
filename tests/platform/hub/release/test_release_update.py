@@ -217,6 +217,16 @@ def test_a_report_after_the_time_limit_changes_nothing_when_the_command_did_not_
     assert ordered.update()[0] == RED
 
 
+def test_a_repeated_start_after_the_time_limit_ends_the_update(ordered: Rollout) -> None:
+    """A runner that started again says `started` once more: the overdue update does not stay the device's order."""
+    ordered.report("started")
+    ordered.hub.clock.advance(update.END_MAX.total_seconds())
+    ordered.desk.online(ordered.device)
+    assert ordered.report("started") == (200, {})
+    assert ordered.stored() == [("failed", "not_ended", None, None)]
+    assert ordered.order() == (200, {"update": None})
+
+
 @pytest.mark.parametrize("reason", ["not_started", "not_ended"])
 def test_the_audit_names_the_device_for_what_the_device_said(ordered: Rollout, reason: str) -> None:
     ordered.report("failed", reason)

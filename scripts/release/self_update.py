@@ -80,8 +80,16 @@ COMMAND_S = 180
 INSTALL_S = 2 * 60 * 60
 """The longest an update may take, well after the hub (`agent_hub.release.update.END_MAX`) and the rollout gave it up:
 it is killed then, so a step that hangs never keeps the service from every later order. `runner_update.py` begins no
-switch in the second half of that time (`SWITCH_BY_S`), so the end meets no stopped runner."""
+switch in the second half of that time (`SWITCH_BY_S`) and bounds every command of one (`STEP_S`); a runner that is
+stopped all the same is started again (`start_runner`)."""
 KILLED_S = 10
+TIMED_OUT = 124
+"""The return code of a command that hung or could not start (`command`)."""
+LAUNCHCTL = "/bin/launchctl"
+RUNNER = "swiss.dfx.agent-runner"
+RUNNER_PLIST = Path("/Library/LaunchDaemons/swiss.dfx.agent-runner.plist")
+SWITCH_PENDING = ".switch-pending"
+"""Beside `current`: a switch moved it and neither ended nor went back (`runner_update.py`)."""
 PS = ("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=")
 FRESH = timedelta(minutes=1)
 """How long ago the runner may have confirmed the order (its file's time); it does so every 15 seconds while the hub
@@ -160,6 +168,7 @@ class Place:
     repo_url: str = REPO_URL
     git: str = GIT
     ssh_keygen: str = SSH_KEYGEN
+    launchctl: str = LAUNCHCTL
     owner: int = 0
     """The account every trusted file belongs to."""
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
@@ -531,7 +540,7 @@ def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess
         done = bounded(argv, env, place.base, COMMAND_S, stdin)
     except OSError:
         done = None
-    return done or subprocess.CompletedProcess(list(argv), 124, b"", b"")
+    return done or subprocess.CompletedProcess(list(argv), TIMED_OUT, b"", b"")
 
 
 def git(place: Place, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -634,14 +643,29 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
     return order, check_commit(place, config, order, release, last.get("floor"))
 
 
-def install(place: Place, commit: str, script: bytes) -> None:
+def start_runner(place: Place, config: Config) -> None:
+    """Start the runner's LaunchDaemon when an update that was killed left it stopped. Not while a switch is unfinished
+    (`SWITCH_PENDING`, also when that cannot be read): its store may be half moved, so a person looks first."""
+    try:
+        config.current.with_name(SWITCH_PENDING).lstat()
+        return
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return
+    if command(place, [place.launchctl, "print", f"system/{RUNNER}"]).returncode not in (0, TIMED_OUT):
+        command(place, [place.launchctl, "bootstrap", "system", str(RUNNER_PLIST)])
+
+
+def install(place: Place, config: Config, commit: str, script: bytes) -> None:
     """Run the release's `runner_update.py` for exactly the approved commit, with no argument of the order, for at most
-    `INSTALL_S` (`update_timeout`)."""
+    `INSTALL_S` (`update_timeout`, `start_runner`)."""
     write_file(place.script, script, 0o600)
     env = {name: place.env[name] for name in ("PATH", "SUDO_USER") if name in place.env}
     argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit, "--exact"]
     done = bounded(argv, env, Path("/"), INSTALL_S)
     if done is None:
+        start_runner(place, config)
         raise Refused("update_timeout")
     if done.returncode != 0:
         lines = done.stdout.decode("utf-8", "replace").splitlines()
@@ -692,7 +716,7 @@ def run(place: Place) -> dict[str, Any] | None:
         in_time(place, parse_release(order.text))
         result = {**result, "ran": order.request, "request": order.request, "state": "started", "floor": order.commit}
         store_result(place, result)
-        install(place, order.commit, script)
+        install(place, config, order.commit, script)
         result = {**result, "state": "done", "exit": 0, "runner": running(config)}
     except Refused as refused:
         if refused.reason == "already_run" and last.get("request") == last["ran"]:

@@ -138,7 +138,7 @@ import time
 import urllib.request
 import zlib
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
@@ -326,8 +326,15 @@ HEALTH_POLL_S = 5
 device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
 SWITCH_BY_S = 60 * 60
 """How long after its start a run with `--exact` may still begin a switch. The update service ends such a run after two
-hours (`self_update.py` `INSTALL_S`); a switch with its way back takes at most half an hour (`MAX_DRAIN_S`, then the way
-back's health check), so that end never meets a stopped runner."""
+hours (`self_update.py` `INSTALL_S`), and every command of a switch ends within `STEP_S`, so a switch with its way back
+ends before that."""
+STEP_S = 60
+"""The longest one command of a switch or its way back may take in a run with `--exact` (`timed`), except the drain,
+which waits `DRAIN_WAIT_S` longer: one that hangs fails like any other, and the switch starts the old runner again. As
+much as `MARGIN_S` plans for the clone, the link and the start together."""
+KILLED_S = 5
+TIMED_OUT = 124
+"""The return code of a command that did not end in time (`_probe`)."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
 RUN_DIR = "/"
 """The working directory of every command a step runs (`_run`, `_probe`), as root or as the runner account: never the
@@ -380,8 +387,9 @@ def _probe(argv: Sequence[str], timeout: float) -> Done:
         except subprocess.TimeoutExpired:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            return Done(124, "", "timeout")
+            with contextlib.suppress(subprocess.TimeoutExpired):  # a child in a session of its own may hold the output
+                process.communicate(timeout=KILLED_S)
+            return Done(TIMED_OUT, "", "timeout")
     return Done(process.returncode, stdout, stderr)
 
 
@@ -1361,7 +1369,9 @@ def switch_pending(device: Device) -> bool:
 
 def drain(device: Device, release: Path) -> str:
     """Drain the operations of the running daemon with its own release: `drained` or `busy`."""
-    document = device.document(release, ["operations", "drain", "--wait", str(device.conf.drain_wait_s)])
+    wait = device.conf.drain_wait_s
+    limit = wait + STEP_S if device.exact else None
+    document = device.document(release, ["operations", "drain", "--wait", str(wait)], timeout=limit)
     found = next(iter(facts(document, "operations.drain")), {})
     state = str(found.get("state", "unknown"))
     if state not in ("drained", "busy"):
@@ -1411,11 +1421,12 @@ def service_state(device: Device) -> list[str]:
 
 def state_loaded(device: Device, state: Done) -> bool:
     """The answer of `service_state` says the daemon may still run: loaded in launchd, or a unit whose `ActiveState`
-    is one of `ACTIVE`. A `systemctl show` that failed says nothing, so it never counts as a stopped daemon."""
+    is one of `ACTIVE`. A `systemctl show` that failed and a `launchctl print` that did not end in time say nothing, so
+    neither ever counts as a stopped daemon."""
     if device.systemd:
         words = state.stdout.split()
         return state.returncode != 0 or any(f"ActiveState={value}" in words for value in ACTIVE)
-    return state.returncode == 0
+    return state.returncode in (0, TIMED_OUT)
 
 
 def state_running(device: Device, state: Done) -> bool:
@@ -1432,9 +1443,12 @@ def stop(device: Device) -> None:
         device.system.run(["systemctl", "stop", UNIT_NAME])
     else:
         device.system.run(["launchctl", "bootout", f"system/{LABEL}"])
+    until = device.system.clock() + STOP_S
     for _ in range(STOP_S):  # the daemon ends within 10 s of SIGTERM (05-runner.md section 1.1)
         if not loaded(device):
             return
+        if device.system.clock() >= until:  # the answers themselves take long
+            break
         device.system.sleep(1)
     # the stop was sent: the service manager may still end the daemon later, so the state is not known (exit 3)
     raise Red("daemon_did_not_stop", EXIT_BROKEN)
@@ -1573,11 +1587,14 @@ def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
 def checked(device: Device, sha: str) -> bool:
     """What a switch reads before anything changes: on the hub host the login image (`login_image`, red when every
     login would fail after the switch), then whether the release migrates the store (`Plan.store`, read before the
-    switch record exists: `plan` refuses it), and whether this run may still begin one (`switch_too_late`,
-    `SWITCH_BY_S`). Last it notes the release for the update service (`update_floor`)."""
+    switch record exists: `plan` refuses it), on a device that updates itself whether the new runner would end a work
+    VM (`workvm_check`), and whether this run may still begin a switch (`switch_too_late`, `SWITCH_BY_S`). Last it notes
+    the release for the update service (`update_floor`)."""
     if device.systemd:
         login_image(device, sha)
     migrates = plan(device, sha).store
+    if device.exact and device.workvms:
+        workvm_check(device, sha)
     if device.exact and device.system.clock() > device.began + SWITCH_BY_S:
         raise Red("switch_too_late")
     update_floor(device, sha)
@@ -1591,9 +1608,20 @@ def link_release(device: Device, sha: str) -> None:
     switch_link(device, sha)
 
 
+@contextlib.contextmanager
+def timed(device: Device) -> Iterator[None]:
+    """In a run with `--exact`, which the update service ends at its own limit: every command ends within `STEP_S`."""
+    system = device.system
+    if device.exact:
+        device.system = replace(system, run=lambda argv: system.probe(argv, STEP_S))
+    try:
+        yield
+    finally:
+        device.system = system
+
+
 def switch(device: Device, sha: str) -> None:
     started = device.system.clock()
-    pending = device.base / SWITCH_PENDING
     if switch_pending(device):
         raise Red("switch_unfinished", EXIT_BROKEN)
     previous = active(device)
@@ -1613,6 +1641,14 @@ def switch(device: Device, sha: str) -> None:
         device.say("switch", started, commit=sha[:12], state="current")
         return
     migrates = checked(device, sha)
+    with timed(device):
+        exchange(device, sha, previous, started, migrates=migrates)
+
+
+def exchange(device: Device, sha: str, previous: str, started: float, *, migrates: bool) -> None:
+    """The switch from `previous` to `sha` once every check passed: drain, stop, store clone, link, start and health
+    check, or the way back."""
+    pending = device.base / SWITCH_PENDING
     old = device.release(previous)
     before = "never"
     clone = device.store.with_name(STORE_CLONE)
@@ -1878,15 +1914,28 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
 
 def workvm_install(device: Device, sha: str) -> None:
     """`workvm install` of `sha` as root with the daemon's settings. The release command runs it from the release's
-    directory. A device that updates itself never runs a file of the runner account as root: it takes the source from
-    the update service's own clone, which holds the commit the service proved, into a directory of root's, and runs it
-    with the Python of this script and nothing of the release's environment (`agent_runner.workvm.cli` `main`)."""
-    assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
-    env, account = ["/usr/bin/env", "-i"], ["--runner-account", device.user]
+    directory, a device that updates itself from root's own source (`own_workvm`)."""
     if not device.exact:
+        assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
         argv = [str(device.release(sha) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
-        device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
+        argv = ["/usr/bin/env", "-i", *assignments, *argv, "--runner-account", device.user]
+        device.must(argv, "workvm_install", EXIT_IMAGES)
         return
+    own_workvm(device, sha, [], "workvm_install", EXIT_IMAGES)
+
+
+def workvm_check(device: Device, sha: str) -> None:
+    """Before the switch: `workvm_slots_busy` while the new runner would end a running work VM, because the settings on
+    disk give the device other slots than its boundary serves (`agent_runner.workvm.cli` `check_slots`)."""
+    own_workvm(device, sha, ["--check"], "workvm_check", EXIT_RED)
+
+
+def own_workvm(device: Device, sha: str, words: Sequence[str], reason: str, code: int) -> None:
+    """The work VM installation of `sha` on a device that updates itself, which never runs a file of the runner account
+    as root: it takes the source from the update service's own clone, which holds the commit the service proved, into a
+    directory of root's, and runs it with the Python of this script and nothing of the release's environment
+    (`agent_runner.workvm.cli` `main`). Red `reason` with `code`, or `workvm_slots_busy` and `workvm_source`."""
+    assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
     base = device.system.update_base
     try:
         for left in base.glob(".source.*"):  # a run that was killed or could not remove it
@@ -1896,17 +1945,17 @@ def workvm_install(device: Device, sha: str) -> None:
         source = Path(folder.name) / "src"
         source.mkdir()
     except OSError:
-        raise Red("workvm_source", EXIT_IMAGES) from None
+        raise Red("workvm_source", code) from None
     with folder:
         tree = ["--work-tree", str(source), "read-tree", "-u", "--reset", f"{sha}:src"]
         if own_git(device, *tree, env=[f"GIT_INDEX_FILE={folder.name}/index"]).returncode != 0:
-            raise Red("workvm_source", EXIT_IMAGES)
-        argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source)]
-        done = device.system.run([*env, *assignments, *argv, *account])
+            raise Red("workvm_source", code)
+        argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source), "--runner-account", device.user, *words]
+        done = device.system.run(["/usr/bin/env", "-i", *assignments, *argv])
         if done.returncode != 0:
-            device.system.out(f"release.host workvm_install_output {plan_cause(done)}")
+            device.system.out(f"release.host {reason}_output {plan_cause(done)}")
             busy = any(line.startswith(WORKVM_SLOTS_BUSY) for line in done.stderr.splitlines())
-            raise Red("workvm_slots_busy" if busy else "workvm_install", EXIT_IMAGES)
+            raise Red("workvm_slots_busy" if busy else reason, code)
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
@@ -1926,19 +1975,48 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
         return True
 
 
+def read_trusted(path: Path) -> bytes:
+    """A file of the update service by the service's own rule (`self_update.py` `read_trusted`): a plain file of root,
+    never through a link, that nobody else can write; else an `OSError`."""
+    handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(handle, "rb") as opened:
+        found = os.fstat(opened.fileno())
+        if not stat.S_ISREG(found.st_mode) or found.st_uid != os.geteuid() or found.st_mode & 0o022:
+            raise OSError("not a trusted file")
+        return opened.read(MAX_SCRIPT)
+
+
+def kept_config(path: Path) -> bytes:
+    """The configuration a device has, by the rules of the service that reads it (`read_trusted`, `self_update.py`
+    `load_config`), in the form a release command writes. Anything else is an `OSError` or a `ValueError`: nobody knows
+    whose approval keys it names."""
+    content = read_trusted(path)
+    document = json.loads(content)
+    if not isinstance(document, dict) or set(document) != {"approvers", "device_id", "order", "current"}:
+        raise ValueError("config")
+    keys, words = document["approvers"], [document[name] for name in ("device_id", "order", "current")]
+    if not isinstance(keys, list) or not keys or not all(isinstance(word, str) for word in (*keys, *words)):
+        raise ValueError("config")
+    if not all(APPROVER.fullmatch(key) for key in keys) or not DEVICE_ID.fullmatch(words[0]):
+        raise ValueError("config")
+    if not all(word.startswith("/") for word in words[1:]):
+        raise ValueError("config")
+    return content
+
+
 def update_config(device: Device) -> bytes | None:
     """The trusted configuration of the update service (`self_update.py`): a new one when the release command names the
     approval keys, with the device's ID and where the runner keeps its order and its active release; else the one the
     device has, None without one. A run the update service started names no keys, so a release never changes whom the
-    device trusts."""
-    target = device.system.update_base / "config.json"
+    device trusts. One the service itself would not trust is never written again as root's (`update_config_untrusted`):
+    only a release command that names the keys replaces it."""
     if not device.conf.approvers:
         try:
-            return target.read_bytes()
+            return kept_config(device.system.update_base / "config.json")
         except FileNotFoundError:
             return None
-        except OSError:
-            raise Red("update_config_unreadable", EXIT_IMAGES) from None
+        except (OSError, ValueError):
+            raise Red("update_config_untrusted", EXIT_IMAGES) from None
     home = Path(device.env["AGENT_RUNNER_HOME"])
     try:
         found = json.loads((home / "device.json").read_text(encoding="utf-8"))["device_id"]
@@ -1980,9 +2058,10 @@ def update_plist(device: Device) -> bytes:
 
 
 def same(path: Path, content: bytes) -> bool:
-    """Whether the file holds exactly `content`; a missing or unreadable one does not."""
+    """Whether the file holds exactly `content` and only root can change it (`read_trusted`); a missing or unreadable
+    one does not."""
     try:
-        return path.read_bytes() == content
+        return read_trusted(path) == content
     except OSError:
         return False
 
@@ -1990,8 +2069,11 @@ def same(path: Path, content: bytes) -> bool:
 def update_damaged(device: Device) -> bool:
     """Whether the service says that it cannot trust or read its own files (`UPDATE_NOT_READY`): the next release
     command writes all of them anew. A run the service started itself says nothing of it: the service then works, and
-    takes the mark away when it ends."""
-    return not device.exact and (device.system.update_base / UPDATE_NOT_READY).exists()
+    takes the mark away when it ends. A mark that cannot be read counts (never `Path.exists`, `present`)."""
+    try:
+        return not device.exact and present(device.system.update_base / UPDATE_NOT_READY, "update_install")
+    except Red:
+        return True
 
 
 def update_wanted(device: Device, sha: str) -> bool:
@@ -2040,7 +2122,7 @@ def update_floor(device: Device, sha: str) -> None:
     service gets it with the service. A device that updates itself first compares the note once more: a release command
     may have started a newer release after the service's checks and before this run took the lock."""
     base = device.system.update_base
-    if device.systemd or not (base / "config.json").exists():
+    if device.systemd or not present(base / "config.json", "update_floor"):
         return
     try:
         noted = (base / UPDATE_FLOOR).read_text(encoding="ascii") if device.exact else sha

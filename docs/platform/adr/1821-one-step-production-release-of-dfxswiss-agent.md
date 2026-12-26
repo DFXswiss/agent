@@ -479,7 +479,8 @@ There is no feature switch.
   Only files root fetched itself.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
   Every update installs that part, because only the runner account's plan could say that nothing changed.
-  It ends no running VM: when the device has fewer slots than before and a VM still runs in one that would go, the part stays as it was and the rollout stops with `workvm_slots_busy`.
+  A changed number of slots ends no running VM: before its switch the update asks whether the settings on disk give the new runner other slots than the device's boundary serves, and refuses with `workvm_slots_busy` while a VM runs.
+  The part itself refuses the same way when a VM still runs in a slot that would go.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before.
 - **The result.**
@@ -494,12 +495,14 @@ There is no feature switch.
   A report after one of these limits ends the update by the limit, also when the command did not ask since.
   A run that was cut off ends as `interrupted` and is never resumed.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
-  An update that did not reach its switch within an hour begins none (`switch_too_late`), so that end meets no stopped runner: a switch with its way back takes about half an hour at most.
+  An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
+  Should the end still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
   A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`, and one whose service cannot read or trust its own files `service_not_ready`.
   Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
+  A release command that names no keys keeps the list only from a configuration the service itself would trust (`update_config_untrusted`).
 - **Speed.**
   Both routes read or write rows by their key, wait for no lock of the audit log and answer within 100 ms.
 - **Limits, stated plainly:**
