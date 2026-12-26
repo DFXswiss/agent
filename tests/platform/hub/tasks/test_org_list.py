@@ -301,7 +301,7 @@ def test_every_filter_keeps_the_tasks_of_the_workgroup_s_list_and_of_the_counter
         {"mine": "1", "overview": "waiting"},
         {"status": "todo", "urgency": "urgent", "assignee": "none"},
     ]
-    sizes = set()
+    sizes: set[int] = set()
     for params in asked:
         one = reader.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"order": "activity", **params})
         counted = reader.browser.get(f"/v1/orgs/{desk.org}/tasks/counts", params=params or None)

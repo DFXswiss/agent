@@ -195,7 +195,8 @@ def list_mine(
     params: list[Any] = [user, org, list(wgs), now]
     after = "" if before is None else " AND (since, target_id) > (%s, %s)"
     rows = connection.execute(
-        f"SELECT counted.total, page.* FROM (SELECT count(*) AS total FROM ({DEPLOY_MINE} LIMIT %s) mine) counted"
+        "SELECT counted.total, page.target_id, page.request, page.wg_id, page.since, page.not_after FROM"
+        f" (SELECT count(*) AS total FROM ({DEPLOY_MINE} LIMIT %s) mine) counted"
         f" LEFT JOIN LATERAL ({DEPLOY_MINE}{after} ORDER BY since, target_id LIMIT %s) page ON true"
         " ORDER BY page.since, page.target_id",
         (*params, MINE_TOTAL_MAX + 1, *params, *(before or ()), limit + 1),

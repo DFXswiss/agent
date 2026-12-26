@@ -5,7 +5,8 @@ Volume (synthetic): 20,000 other organizations with one workgroup each and 100,0
 the targets have an open proposal with ten asked people each (100,000 attention records, each person an active member
 with an unrevoked access, so the job ends none of them), the other 90,000 an expired one (200,000 entries in all);
 100,000 task attention records of other organizations; and in the scene's organization 20,000 task attention records
-and 12,000 deploy records of the measured reader, more than the list's `total` counts (`attention.MINE_TOTAL_MAX`).
+and 12,000 deploy records of the measured reader, more than the list's `total` counts (`attention.MINE_TOTAL_MAX`),
+over 400 workgroups the reader reads beside the scene's own.
 
 Measured around the hub app's whole ASGI stack (`Timer` of `tests/platform/hub/auth/test_approval_passkeys_timing.py`,
 ADR-1191 section 2), `CALLS` calls each after the warm ones: `GET /v1/orgs/{org}/deploy-attention` (the first page, a
@@ -48,6 +49,7 @@ ASKED = 10
 TASKS = 100_000
 OWN_TASKS = 20_000
 OWN_DEPLOYS = 12_000
+OWN_WORKGROUPS = 400
 LAST = 5
 VOLUME = """
 CREATE TEMP TABLE seed_org AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS wg, k
@@ -88,8 +90,13 @@ SELECT gen_random_uuid(), %(org)s, %(wg)s, CASE WHEN i %% 10 = 0 THEN %(reader)s
   (ARRAY['needs_decision','blocked','working','done'])[1 + i %% 4], 'question',
   %(now)s - make_interval(mins => i %% 5000), 1, 0, 0, %(now)s
 FROM generate_series(1, %(own_tasks)s) AS i;
+INSERT INTO hub.wg (id, org_id, is_default, created_seq)
+SELECT own, %(org)s, false, 1 FROM unnest(%(own_wgs)s::uuid[]) own;
+INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
+SELECT own, %(reader)s, 'read', 1 FROM unnest(%(own_wgs)s::uuid[]) own;
 INSERT INTO hub.deploy_attention (target_id, user_id, org_id, wg_id, request, not_after, since)
-SELECT own.target, %(reader)s, %(org)s, %(wg)s, md5(i::text) || md5((i + 1)::text),
+SELECT own.target, %(reader)s, %(org)s, (%(own_wgs)s::uuid[])[1 + i %% cardinality(%(own_wgs)s::uuid[])],
+  md5(i::text) || md5((i + 1)::text),
   %(now)s + interval '20 hours', %(now)s - make_interval(secs => i::integer)
 FROM unnest(%(own_targets)s::uuid[]) WITH ORDINALITY AS own(target, i);
 ANALYZE hub.wg, hub.org_member, hub.wg_access, hub.deploy_target, hub.deploy_entry, hub.deploy_attention,
@@ -199,6 +206,7 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
         "asked": ASKED,
         "tasks": TASKS,
         "own_tasks": OWN_TASKS,
+        "own_wgs": [uuid7() for _ in range(OWN_WORKGROUPS)],
         "own_targets": [uuid7() for _ in range(OWN_DEPLOYS)],
         "org": scene.org,
         "wg": bench.wg,
