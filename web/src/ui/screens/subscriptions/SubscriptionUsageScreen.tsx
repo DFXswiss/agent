@@ -27,10 +27,10 @@ import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
-import { UnitNote, UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
+import { UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
 import {
   PeriodSwitch,
-  UsageExplain,
+  UsageInfo,
   type UsageItem,
   usageAttributes,
   usageItems,
@@ -137,6 +137,7 @@ function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   return (
     <FullListPage<PersonOverallItem>
       title={t('subusage.people.title')}
+      info={<UsageInfo topic={t('subusage.people.title')} range={range} people />}
       back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
       listId="subscriptions.usage.persons"
       items={items}
@@ -148,13 +149,7 @@ function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
       localSearch
       sorts={sorts}
       ready={answer !== null}
-      intro={
-        <>
-          <PeriodSwitch state={state} invalid={usage.invalid} />
-          <UnitNote range={range} />
-          <UsageExplain range={range} />
-        </>
-      }
+      intro={<PeriodSwitch state={state} invalid={usage.invalid} />}
       empty={
         answer === null ? (
           <UsageStatus usage={usage} />
@@ -221,6 +216,7 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
   return (
     <FullListPage<UsageItem>
       title={t('subusage.all.title')}
+      info={<UsageInfo topic={t('subusage.all.title')} range={state.period === 'range'} />}
       back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
       listId="subscriptions.usage"
       items={items}
@@ -234,12 +230,7 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
       filters={filters}
       matches={matchesUsage}
       ready={list !== null}
-      intro={
-        <>
-          <PeriodSwitch state={state} invalid={usage.invalid} />
-          <UsageExplain range={state.period === 'range'} />
-        </>
-      }
+      intro={<PeriodSwitch state={state} invalid={usage.invalid} />}
       empty={
         list === null ? (
           <UsageStatus usage={usage} />
@@ -293,9 +284,11 @@ function UsageDetail({
     ],
     [t, locale],
   );
+  const title = found === null ? t('subusage.detail.title') : names.title(found);
   return (
     <FullListPage<PersonItem>
-      title={found === null ? t('subusage.detail.title') : names.title(found)}
+      title={title}
+      info={<UsageInfo topic={title} range={state.period === 'range'} />}
       back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
       listId="subscriptions.usage.people"
       items={items}
@@ -313,7 +306,6 @@ function UsageDetail({
           {found !== null && (
             <UsageFacts usage={found} name={names.title(found)} shared={names.shared(found)} now={now} />
           )}
-          <UsageExplain range={state.period === 'range'} />
         </>
       }
       empty={

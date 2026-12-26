@@ -24,6 +24,7 @@ import {
   runnerHoursParts,
   type RunnerHours,
 } from '../../../core/monitoring/runner-hours';
+import { Info } from '../../calm/Info';
 import { ReadState } from '../../calm/ReadState';
 import { Chart } from '../../charts/Chart';
 import { useI18n } from '../../i18n';
@@ -73,6 +74,11 @@ function HoursBars({
       <Chart
         id={`monitoring-hours-${split}`}
         title={title}
+        info={
+          <Info topic={title} testId={`monitoring.hours.${split}.info`}>
+            {t('monitoring.hours.intro')}
+          </Info>
+        }
         data={data}
         labels={runnerHoursParts(hours, split).map((part) =>
           part.count !== null
@@ -83,7 +89,7 @@ function HoursBars({
         )}
         totals={{ label: t('monitoring.hours.total'), values: totals }}
         format={coreHours}
-        // every label of the value axis names its unit (core hours, as the intro says), so it reads without the table
+        // every label of the value axis names its unit (core hours, as the (i) says), so it reads without the table
         formatAxis={(value) => t('monitoring.runners.core-hours', { value: formatCompact(value / HOUR, locale) })}
         // the time of an hour's start without seconds, the date in front when it is not today (ADR-796)
         formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
@@ -105,7 +111,6 @@ export function RunnerHoursChart({ org }: { readonly org: string }) {
   const pending = hours !== null && hours.completeFrom !== first ? hours.completeFrom : null;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="monitoring.hours" data-range={range.id}>
-      <p className="text-sm text-gray-700">{t('monitoring.hours.intro')}</p>
       <RangeRow testId="monitoring.hours.range" rangeKey={HOURS_RANGE_KEY} />
       <ReadState read={read} {...HOURS_READ} testId="monitoring.hours" />
       {hours !== null && (

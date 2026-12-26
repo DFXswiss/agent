@@ -71,6 +71,7 @@ Asked which way to go, the owner decided on
    subscription of the workspace that anybody of its workspace organizations (or the caller) used in its span is listed
    with `workspace: true`, its `total` and its people; the page shows the total and names the people, and no longer
    says "you see your own use only" for it.
+   Amended 2026-12-26: that sentence reads "Another person's subscription: your own use only." now, and a subscription of the workspace says "A subscription of your workspace: the use of every member."; both stay visible.
    An own subscription is `own` as before; `workspace` is false for it.
 6. **The bar chart "Token use per hour"** (SUB-HOURS): per hour the tokens of everybody's use of every subscription
    the page lists, in one series per category and provider - the lines of the course "net free" (`FreeChart`): "DFX

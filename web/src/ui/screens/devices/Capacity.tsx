@@ -86,9 +86,9 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const figures = memoryFigures(hub.capacity);
   // an empty queue says nothing: the line names it only while VMs wait
   const queued = figures.queued !== null && figures.queued.vms > 0 ? figures.queued : null;
-  // the installed RAM the runner reports (`memory_total_mib`), with the words that the bar counts the RAM above the
-  // reserve the system keeps, so its smaller total is not read as a second figure (ADR-760); the client computes no
-  // reserve (E-58)
+  // the installed RAM the runner reports (`memory_total_mib`); that the bar counts the RAM above the reserve the system
+  // keeps, so its smaller total is not read as a second figure (ADR-760), stands behind the (i) of the card's values;
+  // the client computes no reserve (E-58)
   const installed = (hub.capacity as unknown as Record<string, unknown>).memory_total_mib;
   const physical = count(installed) ? installed : null;
   return (

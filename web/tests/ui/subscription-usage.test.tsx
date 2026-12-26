@@ -34,6 +34,7 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import { T0 } from '../core/log/world';
 import { addresses, sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
+import { infoTexts } from './explained';
 import { names } from './org-world';
 
 const NOW = T0 + 10 * 60_000;
@@ -273,10 +274,14 @@ describe('who used how much: the landing page', () => {
       'Consumed mostyou',
     ]);
     expect(screen.getByTestId('subusage.period.five_hour')).toBeChecked();
-    // the unit in one sentence
-    expect(screen.getByTestId('subusage.unit')).toHaveTextContent(
-      "Consumption in % of one subscription's quota: 100% is one subscription's full window",
-    );
+    // what the figures mean stands behind the (i) of the list, not on the page
+    expect(screen.queryByText(/100% is one subscription's full window/)).toBeNull();
+    expect(infoTexts('subusage.figures.info')).toEqual([
+      expect.stringContaining("Consumption in % of one subscription's quota: 100% is one subscription's full window"),
+      expect.stringContaining('Most of it usually is "cache read"'),
+      expect.stringContaining('cannot be estimated'),
+      expect.stringContaining('agent-platform subscriptions usage'),
+    ]);
     // the hub's order: who consumed most first
     expect(users('subusage.list')).toEqual([t.me.id, ADA]);
     expect(screen.getByRole('list', { name: 'The people who consumed most' })).toBe(
@@ -403,7 +408,7 @@ describe('who used how much: the landing page', () => {
     open(t, '/subscriptions/usage?period=range&from=2026-11-20&to=2026-11-21');
     await waitFor(() => expect(persons()).toHaveLength(2));
     expect(figure('consumed')).toHaveTextContent('Tokens in total16K');
-    expect(screen.getByTestId('subusage.unit')).toHaveTextContent('people are ordered by tokens');
+    expect(infoTexts('subusage.figures.info')[0]).toContain('People are ordered by tokens');
     const me = persons()[0]!;
     expect(within(me).getByRole('meter', { name: 'Share of you of all tokens' })).toHaveAttribute(
       'aria-valuetext',
@@ -415,7 +420,7 @@ describe('who used how much: the landing page', () => {
     cleanup();
     open(t, '/subscriptions/usage/people?period=range&from=2026-11-20&to=2026-11-21');
     await waitFor(() => expect(persons()).toHaveLength(2));
-    expect(screen.getByTestId('subusage.unit')).toHaveTextContent('people are ordered by tokens');
+    expect(infoTexts('subusage.figures.info')[0]).toContain('People are ordered by tokens');
   });
 
   it('switches to the week and to a chosen span in its address, and refuses an invalid span', async () => {
@@ -433,20 +438,9 @@ describe('who used how much: the landing page', () => {
     fireEvent.click(screen.getByTestId('subusage.period.week'));
     await waitFor(() => expect(t.client.of(USAGE).at(-1)!.target).toContain('period=week'));
     expect(address(router)).toBe('/subscriptions/usage?period=week');
-    // the explanation is closed until asked for
-    expect(screen.queryByTestId('subusage.estimate-note')).toBeNull();
-    fireEvent.click(screen.getByTestId('subusage.explain.toggle'));
-    expect(address(router)).toBe('/subscriptions/usage?period=week&explain=1');
-    expect(screen.getByTestId('subusage.estimate-note')).toHaveTextContent('an estimate');
-    expect(screen.getByTestId('subusage.explain.total')).toHaveTextContent('Most of it usually is "cache read"');
-    expect(screen.getByTestId('subusage.explain.unmeasured')).toHaveTextContent('cannot be estimated');
-    expect(screen.getByTestId('subusage.explain.tool')).toHaveTextContent('agent-platform subscriptions usage');
     fireEvent.click(screen.getByTestId('subusage.period.range'));
     await waitFor(() => expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range&since='));
-    expect(router.state.location.search).toBe(
-      `?period=range&explain=1&from=${dayOf(NOW - 6 * 86_400_000)}&to=${dayOf(NOW)}`,
-    );
-    expect(screen.getByTestId('subusage.estimate-note')).toHaveTextContent('measures no quota for a chosen period');
+    expect(router.state.location.search).toBe(`?period=range&from=${dayOf(NOW - 6 * 86_400_000)}&to=${dayOf(NOW)}`);
     expect(screen.getByTestId('subusage.period.range')).toBeChecked();
     const calls = t.client.of(USAGE).length;
     fireEvent.change(screen.getByTestId('subusage.from'), { target: { value: '2025-01-01' } });
@@ -462,7 +456,26 @@ describe('who used how much: the landing page', () => {
     expect(router.state.location.search).toContain('from=2026-11-20&to=2026-11-21');
     // back to the default period: the address names neither a period nor a span
     fireEvent.click(screen.getByTestId('subusage.period.five_hour'));
-    expect(address(router)).toBe('/subscriptions/usage?explain=1');
+    expect(address(router)).toBe('/subscriptions/usage');
+  });
+
+  it.each([
+    ['the overview', '/subscriptions/usage'],
+    ['the people', '/subscriptions/usage/people'],
+    ['the subscriptions', '/subscriptions/usage/all'],
+    ['one subscription', `/subscriptions/usage/${SUB}`],
+  ])('keeps the explanation of %s in the address', async (_, path) => {
+    const t = await world();
+    const people = [overall(t.me.id, null, null, 12_000, [[SUB, 12_000, 0.75, null]], { tokenShare: 0.75 })];
+    onUsage(t, () => answer('week', [entry(t, { measured: null })], people));
+    const { router } = open(t, `${path}?period=week&explain=1`);
+    expect(await screen.findByTestId('subusage.figures.info.text')).toHaveTextContent('Most of it usually is');
+    fireEvent.click(screen.getByTestId('subusage.figures.info.close'));
+    expect(screen.queryByTestId('subusage.figures.info.text')).toBeNull();
+    expect(address(router)).toBe(`${path}?period=week`);
+    fireEvent.click(screen.getByTestId('subusage.figures.info'));
+    expect(screen.getByTestId('subusage.figures.info.text')).toBeVisible();
+    expect(address(router)).toBe(`${path}?period=week&explain=1`);
   });
 
   it('says when nobody used anything, reports a failure, reloads and refreshes', async () => {
@@ -515,6 +528,7 @@ describe('who used how much: the landing page', () => {
     onUsage(t, () => answer('five_hour', []));
     const { router } = open(t);
     expect(await screen.findByTestId('subusage.dfx')).toHaveTextContent('No organization chosen.');
+    expect(infoTexts('subusage.dfx.info')).toHaveLength(1);
     expect(screen.queryByTestId('subusage.dfx.link')).toBeNull();
     act(() => setActiveOrg(t.store, t.org));
     // the table per person is on the page of the organization only: not read, not shown here
@@ -553,7 +567,7 @@ describe('who used how much: the landing page', () => {
     open(t, '/subscriptions/usage', 'de');
     await waitFor(() => expect(persons()).toHaveLength(1));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Wer hat wie viel genutzt');
-    expect(screen.getByTestId('subusage.unit')).toHaveTextContent('Verbrauch in % eines Abo-Kontingents');
+    expect(infoTexts('subusage.figures.info')[0]).toContain('Verbrauch in % eines Abo-Kontingents');
     expect(within(persons()[0]!).getByRole('meter')).toHaveAttribute('aria-valuetext', '23,5\u00a0%');
     expect(within(persons()[0]!).getByTestId('subusage.people.name')).toHaveTextContent(/^du$/);
     // the text is compared with its spaces normalized: the no-break space of the locale is a space here
@@ -645,9 +659,13 @@ describe('who used how much: the full list', () => {
     expect(address(router)).toBe('/subscriptions/usage/all?use=unused&period=week');
     await waitFor(() => expect(allKeys()).toEqual([sub(1)]));
     expect(screen.getByTestId('subusage.all.back')).toHaveAttribute('href', '/subscriptions/usage?period=week');
-    // the explanations are here as well, closed
-    expect(screen.getByTestId('subusage.explain')).toHaveAttribute('data-open', 'false');
+    // the explanations are here as well, behind the (i) of the heading: per subscription the share is an estimate, and
+    // for a chosen span no quota is measured
+    expect(screen.getByTestId('subusage.figures.info')).toHaveAccessibleName('About “Usage of all subscriptions”');
+    expect(infoTexts('subusage.figures.info')[0]).toContain('an estimate');
     fireEvent.click(screen.getByTestId('subusage.period.range'));
+    expect(screen.getByTestId('subusage.range.unmeasured')).toHaveTextContent('measures no quota for a chosen period');
+    expect(infoTexts('subusage.figures.info')).toHaveLength(3);
     fireEvent.change(screen.getByTestId('subusage.from'), { target: { value: '2025-01-01' } });
     expect(await screen.findByTestId('subusage.range-invalid')).toBeVisible();
     // an invalid span: neither a list nor a count of one
@@ -873,7 +891,7 @@ describe('who used how much: one subscription', () => {
     expect(screen.getByTestId('subusage.detail.back')).toHaveAttribute('href', '/subscriptions/usage?period=week');
     const facts = screen.getByTestId('subusage.subscription');
     expect(facts).toHaveAttribute('data-own', 'no');
-    expect(within(facts).getByTestId('subusage.foreign')).toHaveTextContent('you see your own use only');
+    expect(within(facts).getByTestId('subusage.foreign')).toHaveTextContent(/your own use only\.$/);
     expect(within(facts).getByTestId('subusage.measured')).toHaveTextContent(/^No measurement of this window$/);
     expect(within(facts).queryByTestId('subusage.total')).toBeNull();
     expect(within(people()[0]!).getByTestId('subusage.estimated')).toHaveTextContent(/^–$/);
@@ -967,7 +985,7 @@ describe('who used how much: one subscription', () => {
     const facts = screen.getByTestId('subusage.subscription');
     expect(within(facts).queryByTestId('subusage.foreign')).toBeNull();
     expect(within(facts).getByTestId('subusage.workspace')).toHaveTextContent(
-      'A subscription of your workspace: you see the use of every member of your organizations who used it.',
+      'A subscription of your workspace: the use of every member.',
     );
     expect(within(facts).getByTestId('subusage.total')).toHaveTextContent('Total5K tokens');
     expect(people().map((item) => within(item).getByTestId('subusage.person.name').textContent)).toEqual([
@@ -1014,8 +1032,7 @@ describe('who used how much: one subscription', () => {
     const calls = t.client.of(USAGE).length;
     fireEvent.change(screen.getByTestId('subusage.to'), { target: { value: '2026-11-22' } });
     await waitFor(() => expect(t.client.of(USAGE).length).toBeGreaterThan(calls));
-    fireEvent.click(screen.getByTestId('subusage.explain.toggle'));
-    expect(screen.getByTestId('subusage.estimate-note')).toHaveTextContent('measures no quota');
+    expect(screen.getByTestId('subusage.range.unmeasured')).toHaveTextContent('measures no quota');
   });
 
   it('says when the period holds nothing of the subscription, loads, fails and waits for the subscriptions', async () => {

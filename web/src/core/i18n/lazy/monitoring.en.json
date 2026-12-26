@@ -77,7 +77,7 @@
   "tree.top": "Back to the top",
   "chart.table.cut": "Showing the newest {shown} of {total} points.",
   "capacity.title": "Net free over time",
-  "capacity.intro": "How much of the devices' computing power and memory went unused, in percent: per device the free share of its CPU times the free share of its memory; in total the average of the devices that sent measurements in the step, each weighted by its CPU cores. A gap means: no measurement.",
+  "capacity.intro": "How much of the devices' computing power and memory went unused, in percent. Per device: the free share of its CPU times the free share of its memory. In total: the average of the devices with measurements, each weighted by its CPU cores. A gap means: no measurement.",
   "capacity.headroom": "This is measured headroom, not schedulable capacity: how many more VMs can start also depends on their sizes and on what is already reserved.",
   "capacity.total": "All devices (weighted by cores)",
   "capacity.device": "Device {number}",

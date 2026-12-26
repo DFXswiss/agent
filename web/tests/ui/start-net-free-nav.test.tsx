@@ -33,6 +33,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { infoTexts } from './explained';
 
 const SUMMARY = {
   needs_decision: 2,
@@ -309,51 +310,45 @@ describe('the numbers and the other organizations of the situations', () => {
 });
 
 describe('what each situation means', () => {
-  it('stands beside each situation on the sub-page of the situations, outside its switch, in German too', async () => {
+  it('stands behind the (i) of "More situations", one line per situation, in German too', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation`);
     const panel = await screen.findByTestId('overview.more.panel');
     const items = within(panel).getAllByRole('listitem');
-    // one per situation, the text of the tiles of before (`attention.overview.hint.<tile>`), beside its number, those
-    // that need a person first
+    // one per situation (`attention.overview.hint.<tile>` after its name), those that need a person first; the lines
+    // themselves hold the number and the name alone
     const all = [...SUMMARY_TILES, ...MORE_TILES];
     const en = createI18n('en').t;
-    expect(items.map((item) => item.lastElementChild!.textContent)).toEqual(
-      all.map((tile) => en(`attention.overview.hint.${tile}`)),
+    expect(items).toHaveLength(all.length);
+    expect(infoTexts('overview.more.info')).toEqual(
+      all.map((tile) => `${en(`attention.overview.${tile}`)}: ${en(`attention.overview.hint.${tile}`)}`),
     );
-    const result = tileSwitch('result');
-    expect(items[all.indexOf('result')]).toContainElement(result);
-    expect(result).not.toHaveTextContent(en('attention.overview.hint.result'));
+    expect(items[all.indexOf('result')]).toContainElement(tileSwitch('result'));
+    expect(panel).not.toHaveTextContent(en('attention.overview.hint.result'));
     cleanup();
     mount(t, `/o/${t.org}/situation`, 'de');
-    const de = await screen.findByTestId('overview.more.panel');
-    expect(within(de).getAllByRole('listitem').at(-1)!.lastElementChild).toHaveTextContent(
-      /^Seit Mitternacht – nicht bei den offenen$/,
-    );
+    await screen.findByTestId('overview.more.panel');
+    expect(infoTexts('overview.more.info').at(-1)).toBe('Heute fertig: Seit Mitternacht – nicht bei den offenen');
   });
 
-  it('stands below the heading of the sub-page of a situation, in German too', async () => {
+  it('stands behind the (i) beside the heading of the sub-page of a situation, in German too', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation?show=decision`);
-    const hint = await screen.findByTestId('home.situation.hint');
-    expect(hint).toHaveTextContent(/^A connection, credit, a computer or model quota$/);
-    expect(screen.getByTestId('home.situation.intro')).toContainElement(hint);
+    const info = await screen.findByTestId('home.situation.info');
+    expect(infoTexts('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
     const title = screen.getByTestId('home.situation.title');
-    expect(title.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(title.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     cleanup();
     mount(t, `/o/${t.org}/situation?show=done`, 'de');
-    expect(await screen.findByTestId('home.situation.hint')).toHaveTextContent(
-      /^Seit Mitternacht – nicht bei den offenen$/,
-    );
+    await screen.findByTestId('home.situation.info');
+    expect(infoTexts('home.situation.info')).toEqual(['Seit Mitternacht – nicht bei den offenen']);
   });
 
   it('stands there while the switch is off as well: the situations have one page', async () => {
     const t = await world(false);
     mount(t, `/o/${t.org}/situation?show=decision`);
     await screen.findByTestId('home.situation.back');
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(
-      /^A connection, credit, a computer or model quota$/,
-    );
+    expect(infoTexts('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
   });
 });
 
@@ -557,7 +552,7 @@ describe('the numbers of a situation on its sub-page', () => {
       return served(body, target);
     });
     mount(t, `/o/${t.org}/situation?show=answer`);
-    await screen.findByTestId('home.situation.hint');
+    await screen.findByTestId('home.situation.info');
     // unknown counters: no number
     expect(screen.queryByTestId('home.situation.scope')).toBeNull();
     await act(async () => release());

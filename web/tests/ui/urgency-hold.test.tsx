@@ -436,14 +436,14 @@ describe('the card of a held task', () => {
       '/a',
     );
     expect(screen.getByTestId('attention.urgency')).toHaveTextContent(
-      "The task continues by itself once the organization's free subscription quota is back at the threshold of its " +
-        'urgency and the pause has lasted at least 15 minutes. A higher urgency on the task lifts the pause at once ' +
-        'when the quota reaches its threshold, and “Urgent” always does.',
+      'Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 ' +
+        'minutes. A higher urgency on the task lifts the pause at once if the quota is enough for it, and “Urgent” ' +
+        'always does.',
     );
     expect(DE.t('attention.urgency.hint')).toBe(
-      'Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer ' +
-        'Dringlichkeit erreicht und die Pause mindestens 15 Minuten gedauert hat. Eine höhere Dringlichkeit in der ' +
-        'Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer.',
+      'Geht von selbst weiter, sobald das freie Abo-Kontingent für die Dringlichkeit reicht, frühestens nach 15 ' +
+        'Minuten Pause. Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent für ' +
+        'sie reicht, „Dringend“ immer.',
     );
   });
 });

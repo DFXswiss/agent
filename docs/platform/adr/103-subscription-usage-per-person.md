@@ -128,6 +128,7 @@ The provider measures the quota per subscription only; nobody measures it per pe
   ([ADR-642](642-every-view-in-one-place.md), rule [E-61](../KONZEPT.md#e-61)): the usage through DFX access per person
   is shown on the page "Credit and usage" of the organization (`/o/:org/billing`) only; the sub-page keeps the sentence
   what it is and the link there.
+  Amended 2026-12-26: that sentence stands behind the i symbol of its heading (`subusage.dfx.info`), the link stays visible.
   Amended by [ADR-796](796-calm-pages.md) (2026-12-08, presentation only; 06-web.md §4.0 describes it): the page no
   longer shows one table per subscription with every session open.
   `/subscriptions/usage` opens with the figures the
@@ -278,6 +279,7 @@ detail".
   people.
   The view per subscription (`/subscriptions/usage/all` and the page of one subscription) stays, reached only
   through a secondary link ("Show by subscription"), as do the unused subscriptions.
+  Amended 2026-12-26: the sentence that explains the unit stands behind the i symbol of the list of the people (`subusage.figures.info`).
 - **Agent tool**: `subscriptions usage` passes `people` (named and marked like the people of an entry) and
   `people_total` on, with `unit`, the sentence of the unit.
 

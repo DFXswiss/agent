@@ -1,10 +1,10 @@
 // The AI value overview of an organization (ADR-1164 section 7, 06-web.md section 9.3a, route `/o/:org/costs/value`,
 // right org:member, feature `ai_value`), a calm landing page (ADR-796): the period switch and the view switch
-// "Subscription value" / "API value" in the address; the line that both are comparison values and nothing is charged;
-// the headline figures of the chosen view with the comparison of both prices per million tokens and the factor; the
+// "Subscription value" / "API value" in the address; that both are comparison values and nothing is charged behind
+// the (i) of the heading; the headline figures of the chosen view with the comparison of both prices per million tokens and the factor; the
 // people and the tasks with the highest value in the chosen view, the first `OVERVIEW_ROWS` of the hub's lists each,
 // with "Show all {n}" to their full lists; then, closed until asked for (C6), the models (the first five, the rest on
-// `/o/:org/costs/value/models`) and the course per bucket; last one line with the way to the subscription assumptions
+// `/o/:org/costs/value/models`) and the course per bucket; last the way to the subscription assumptions
 // (their one place is `/o/:org/costs/value/assumptions`). While the hub has the cost monitoring on, a link below the
 // headline leads to its overview, where the API value's token costs are its computed token costs. Every figure and
 // order is the hub's answer for the period and view of the address (`useValue.ts`); the view only chooses which of the
@@ -12,7 +12,7 @@
 import '../../../../core/i18n/lazy/value';
 import { Link, useParams } from 'react-router-dom';
 import { Disclosure } from '../../../calm/Disclosure';
-import { Info, InfoRow } from '../../../calm/Info';
+import { InfoRow } from '../../../calm/Info';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import { costsPath, LINK, MODELS_SHOWN, PeriodBar, ReadState, usePersonName } from '../parts';
@@ -22,16 +22,17 @@ import {
   ModelRow,
   modelAttributes,
   modelKey,
-  NotCharged,
   PersonRow,
   personAttributes,
   personKey,
   QUIET,
+  SpreadNote,
   TaskRow,
   taskAttributes,
   taskKey,
   ValueCourse,
   ValueHeadline,
+  ValueInfo,
   ViewSwitch,
 } from './parts';
 import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
@@ -60,19 +61,19 @@ export function ValueScreen() {
     // (06-web.md section 12.3c C2); nothing it shows changes
     <main className={PHONE_MAIN} data-testid="value.page">
       <div className="flex min-w-0 flex-col gap-3 md:gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <header className="flex min-w-0 flex-col gap-1">
+        <header className="min-w-0">
           <InfoRow
             info={
-              <Info topic={t('value.title')} testId="value.info">
+              <ValueInfo topic={t('value.title')}>
                 {t('value.intro')}
-              </Info>
+                <SpreadNote answer={answer} />
+              </ValueInfo>
             }
           >
             <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.title">
               {t('value.title')}
             </h1>
           </InfoRow>
-          <NotCharged />
         </header>
         {/* the course of this page is closed until asked for: Hour or Day stands beside the period */}
         <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} withBucket />
@@ -169,15 +170,9 @@ export function ValueScreen() {
             <ValueCourse answer={answer} view={view} />
           </Disclosure>
           {/* the subscription assumptions have their one place on the assumptions page: here only the way there */}
-          <p
-            className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-700"
-            data-testid="value.assumptions.way"
-          >
-            <span>{t('value.assumptions.line')}</span>
-            <Link className={LINK} to={`${base}/assumptions${search}`} data-testid="value.assumptions.link">
-              {t('value.assumptions.link')}
-            </Link>
-          </p>
+          <Link className={LINK} to={`${base}/assumptions${search}`} data-testid="value.assumptions.link">
+            {t('value.assumptions.link')}
+          </Link>
         </>
       )}
     </main>

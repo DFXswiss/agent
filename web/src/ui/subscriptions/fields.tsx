@@ -7,6 +7,7 @@ import { meOrgs } from '../../core/account/session';
 import { type Account, isMailbox, type Mailbox, parallelAvailable } from '../../core/credentials/subscriptions';
 import { CONSENTS, type Consent, isAccount } from '../../core/requests/bodies';
 import { useStore } from '../hooks/useStore';
+import { Info } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { AdminPrivateNote, OrgName } from './UseEditor';
@@ -84,9 +85,16 @@ export function MailboxFields({
     </>
   );
   return (
-    <fieldset className="flex flex-col gap-1" data-testid={`${id}`}>
-      <legend>{t('subscription-login.own-mailbox')}</legend>
-      <p className="text-sm text-gray-700">{t('subscription-login.own-mailbox.intro')}</p>
+    <fieldset className="flex flex-col gap-1" aria-labelledby={`${id}-legend`} data-testid={`${id}`}>
+      <legend className="flex items-center gap-x-1">
+        <span id={`${id}-legend`}>{t('subscription-login.own-mailbox')}</span>
+        <Info topic={t('subscription-login.own-mailbox')} testId={`${id}.info`}>
+          {t('subscription-login.own-mailbox.intro')}
+        </Info>
+      </legend>
+      <p className="text-sm text-gray-700" data-testid={`${id}.access`}>
+        {t('subscription-login.own-mailbox.access')}
+      </p>
       {field('host', t('credentials.mailbox.imap_host'))}
       {field('port', t('credentials.mailbox.imap_port'))}
       {field('user', t('credentials.mailbox.imap_user'))}
