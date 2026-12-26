@@ -9,8 +9,9 @@ that judges a target, for the request (`store.create`) and again right before th
   (`fork_head`; `head_unknown` while the mirror does not hold which repository the head lies in). It needs an admin of
   the organization, or write rights in a workgroup of a task the pull request is linked to, as `pr ci-start` and the
   merge requests need them.
-- A light check needs the clean Review 1 of the current head on a pull request (`review1_missing`), from the source the
-  switch `records_decide` names, as `agent_hub.cistart` judges it.
+- On a pull request every workflow needs the clean Review 1 of the current head (`review1_missing`), from the source the
+  switch `records_decide` names, as `agent_hub.cistart` judges it: GitHub runs the workflow file of the branch, which
+  the branch may have changed, so none runs with the repository's secrets before a review of that head read it.
 
 A condition on who leads a pull request belongs into `_pull`, beside its rights: every way to a pull request passes it.
 Everything is read from the hub's own tables; a fact it does not hold refuses.
@@ -121,9 +122,7 @@ def _writes(connection: Connection, user: UUID, org: UUID, found: Repository, nu
     return any(rights.can(connection, user, rights.WG_WRITE, wg_id=row[0]) for row in rows)
 
 
-def _pull(
-    connection: Connection, user: UUID, org: UUID, found: Repository, branch: str, *, light: bool, records: bool
-) -> Target:
+def _pull(connection: Connection, user: UUID, org: UUID, found: Repository, branch: str, *, records: bool) -> Target:
     values = {
         "repo": found.id,
         "github": found.github_id,
@@ -142,7 +141,7 @@ def _pull(
         raise HubError("forbidden", detail={"reason": "wg_write"})
     if head_repository is None:
         raise Refused("head_unknown")
-    if light and not reviewed:
+    if not reviewed:
         raise Refused("review1_missing")
     return Target(found, branch, str(head), int(number), str(base))
 
@@ -165,4 +164,4 @@ def check(
         raise Refused("not_permitted")
     if place != catalog.PULL:
         return _lead(connection, user, org, found, branch)
-    return _pull(connection, user, org, found, branch, light=not workflow.heavy, records=records)
+    return _pull(connection, user, org, found, branch, records=records)

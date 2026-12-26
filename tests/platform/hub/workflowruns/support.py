@@ -14,9 +14,9 @@ from uuid import UUID
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.workflowruns import jobs, store
 from agent_hub.workflowruns.sender import Sender
-from tests.platform.hub.cistart.support import review_row
+from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
+from tests.platform.hub.merging.support import HEAD, pull, repo_id
 
 AGENT, APP = "dfxswiss/agent", "dfxswiss/app"
 GITHUB = {AGENT: 4711, APP: 4712}
@@ -90,10 +90,27 @@ class Estate:
                 head_repository or GITHUB[name],
                 LEAD,
             )
-        if reviewed and name == AGENT:
-            review_row(self.checkpoints, number)
-            set_pull(self.checkpoints, number, review1_result="no_defect", review1_head_sha=HEAD, review1_count=1)
+        if reviewed:
+            self.review(number, name=name)
         return task
+
+    def review(self, number: int, *, name: str = APP) -> None:
+        """A clean Review 1 record of pull request `number` of `name` at `HEAD`, as the hub keeps it."""
+        repo = repo_id(self.checkpoints, name=name)
+        record = self.desk.rows(RECORD_ROW, HEAD, 0, repo, number)[0][0]
+        self.desk.execute(REVIEW_ROW, None, record, HEAD, "no_defect", 0, repo, number)
+        self.facts(number, HEAD, "no_defect", name=name)
+
+    def facts(self, number: int, head: str, result: str, *, name: str = APP) -> None:
+        """The Review 1 the row of the pull request names: of `head`, with `result`."""
+        self.desk.execute(
+            "UPDATE hub.core_pull SET review1_head_sha = %s, review1_result = %s, review1_count = 1"
+            " WHERE repo_id = %s AND number = %s",
+            head,
+            result,
+            repo_id(self.checkpoints, name=name),
+            number,
+        )
 
     def run(
         self,

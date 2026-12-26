@@ -98,6 +98,19 @@ def test_a_target_that_changed_since_the_request_is_not_sent(estate: Estate) -> 
     assert len(provider.calls) == 1
 
 
+def test_a_start_whose_review_1_is_gone_is_not_sent(estate: Estate) -> None:
+    """A new head of the pull request, or a defect found meanwhile, holds the start right before the call."""
+    provider = Provider()
+    estate.pull(7)
+    for head, result in (("e" * 40, "no_defect"), (HEAD, "defects")):
+        estate.facts(7, HEAD, "no_defect")
+        assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+        estate.facts(7, head, result)
+        assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+        assert estate.stored()[-1] == ("refused", "review1_missing")
+    assert provider.calls == []
+
+
 def test_a_branch_that_moved_since_the_request_is_started_at_its_new_head(estate: Estate) -> None:
     made = estate.start(estate.scene.admin)[1]["id"]
     estate.desk.execute("UPDATE hub.core_branch SET head_sha = %s", "e" * 40)

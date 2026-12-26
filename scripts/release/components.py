@@ -137,6 +137,7 @@ WORKVM_HOST_MODULES = (
     "agent_runner.vm.capacity",
     "agent_runner.workvm.accounts",
     "agent_runner.workvm.firewall",
+    "agent_runner.workvm.unquota",
     "agent_runner.workvm.volume",
 )
 """The work VM installation of a device (`agent-runner workvm install`, run by the release as root): the command's

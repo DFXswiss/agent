@@ -7,9 +7,9 @@ changed only by a pull request, and the hard deny, an assertion of its own that 
   the branch of a pull request: what a pull request touches runs in a test VM (CONTRIBUTING.md, "Tests and measurements
   of a pull request").
 - `ARTEFACT`: the workflows a session may start for its own pull request (`contracts/workflow-dispatch.json`,
-  `$defs/allowed` without `$defs/light`), on the branch of any open pull request.
-- `LIGHT`: the light checks (`agent_hub.coordinator.light.LIGHT`) on the branch of an open pull request whose head has a
-  clean Review 1. A run of them that a push to develop, staging or main started may be re-run, not started.
+  `$defs/allowed` without `$defs/light`), on the branch of an open pull request whose head has a clean Review 1.
+- `LIGHT`: the light checks (`agent_hub.coordinator.light.LIGHT`), on the same branches under the same condition. A run
+  of them that a push to develop, staging or main started may be re-run, not started.
 
 A re-run follows the same list, because the deny reads a file name only: `agent-core-dev.yaml` deploys and carries none
 of its words, so a run of a workflow that is no entry is never re-run. The inputs of a start are the hub's (`inputs`),

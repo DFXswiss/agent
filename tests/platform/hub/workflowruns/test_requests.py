@@ -22,7 +22,6 @@ from tests.platform.hub.merging.support import (
     pull,
     repo_id,
     session_client,
-    set_pull,
 )
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -97,9 +96,10 @@ def test_a_writer_of_a_task_of_the_pull_request_starts_on_its_branch(estate: Est
 
 
 def test_an_admin_of_the_organization_needs_no_workgroup_of_the_pull_request(estate: Estate) -> None:
-    estate.pull(7)
+    estate.pull(7, reviewed=False)
     for table in ("core_pull", "gh_pull"):  # the link stays at 7, so no task is linked to 8
         estate.desk.execute(f"UPDATE hub.{table} SET number = 8")
+    estate.review(8)
     assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 403
     assert estate.start(estate.scene.admin, "visual-update.yml", "feature", repo=APP)[0] == 200
 
@@ -214,16 +214,37 @@ def test_the_branch_must_be_kept_or_the_head_of_one_own_open_pull_request(estate
     assert visual() == refusal("no_open_pull")
 
 
-def test_a_light_check_needs_the_clean_review_1_of_the_head(estate: Estate) -> None:
+ON_A_PULL = [(AGENT, "platform-static.yml"), (APP, "visual-update.yml")]
+"""A light check and an artefact workflow, each of a repository that has it."""
+
+
+@pytest.mark.parametrize(("name", "workflow"), ON_A_PULL)
+def test_every_workflow_on_a_pull_request_needs_the_clean_review_1_of_the_head(
+    estate: Estate, name: str, workflow: str
+) -> None:
+    """GitHub runs the branch's own workflow file, so nothing runs before a review of exactly this head."""
     writer = estate.scene.writer
-    estate.pull(7, name=AGENT)
-    set_pull(estate.checkpoints, 7, review1_head_sha="e" * 40)
-    assert estate.start(writer, "platform-static.yml", "feature") == refusal("review1_missing")
-    set_pull(estate.checkpoints, 7, review1_head_sha=HEAD, review1_result="defects")
-    assert estate.start(writer, "platform-static.yml", "feature") == refusal("review1_missing")
-    set_pull(estate.checkpoints, 7, review1_result="no_defect")
-    status, body = estate.start(writer, "platform-static.yml", "feature")
+    estate.pull(7, name=name, reviewed=False)
+    assert estate.start(writer, workflow, "feature", repo=name) == refusal("review1_missing")
+    estate.review(7, name=name)
+    estate.facts(7, "e" * 40, "no_defect", name=name)  # a review of an older head
+    assert estate.start(writer, workflow, "feature", repo=name) == refusal("review1_missing")
+    estate.facts(7, HEAD, "defects", name=name)
+    assert estate.start(writer, workflow, "feature", repo=name) == refusal("review1_missing")
+    estate.facts(7, HEAD, "no_defect", name=name)
+    status, body = estate.start(writer, workflow, "feature", repo=name)
     assert (status, body["number"]) == (200, 7), body
+
+
+@pytest.mark.parametrize(("name", "workflow"), ON_A_PULL)
+def test_a_rerun_on_a_pull_request_needs_the_clean_review_1_of_the_head(
+    estate: Estate, name: str, workflow: str
+) -> None:
+    estate.pull(7, name=name, reviewed=False)
+    run = estate.run(name=name, file=workflow, branch="feature", head=HEAD)
+    assert estate.rerun(estate.scene.admin, run, repo=name) == refusal("review1_missing")
+    estate.review(7, name=name)
+    assert estate.rerun(estate.scene.admin, run, repo=name)[0] == 200
 
 
 # --- a re-run ---
