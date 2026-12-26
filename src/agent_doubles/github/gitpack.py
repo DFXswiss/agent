@@ -5,8 +5,8 @@
 ``want`` SHAs and refuses a request without ``done`` (the double does not negotiate) or with another command.
 `requested_format(body)` is the ``object-format`` capability the request names (``sha1`` when it names none, as git
 assumes). `pack(objects, wants)` is a pack (version 2) of every object reachable from the wanted commits - commits,
-trees and blobs, each stored whole (zlib, no deltas), and of the wanted blobs themselves - with the trailer of the store's object format (the SHA-1 or
-SHA-256 of everything before it). `answer(pack_bytes)` frames it as GitHub does:
+trees and blobs, each stored whole (zlib, no deltas), and of the wanted blobs themselves - with the trailer of the
+store's object format (the SHA-1 or SHA-256 of everything before it). `answer(pack_bytes)` frames it as GitHub does:
 ``packfile``, side band 1 in pieces of at most `BAND_MAX` bytes, a flush packet. `error(text)` is an ``ERR`` line,
 GitHub's answer to a ``want`` it does not serve (``not our ref``).
 """

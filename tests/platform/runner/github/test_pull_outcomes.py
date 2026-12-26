@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agent_runner.contexts import outcomes
+from agent_runner.contexts import obligations, outcomes
 from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
@@ -790,7 +790,7 @@ def test_the_merged_head_and_base_come_from_the_hub(monkeypatch: pytest.MonkeyPa
     kept yet; a pull request the hub names as anything but merged gives none."""
     env: Any = SimpleNamespace(sessions=SimpleNamespace(context=None))
     known: set[str] = set()
-    monkeypatch.setattr(outcomes.obligations, "merged_known", lambda _env, op: op in known)
+    monkeypatch.setattr(obligations, "merged_known", lambda _env, op: op in known)
     covered: list[tuple[str, str] | None] = [("b" * 40, "develop"), None, None, None]
     fake = SimpleNamespace(covered_pull=lambda _context, _key: covered.pop(0))
     monkeypatch.setattr(outcomes, "_watch", lambda: fake)
@@ -816,9 +816,9 @@ def test_the_merged_head_and_base_come_from_the_hub(monkeypatch: pytest.MonkeyPa
 
 def test_the_merged_head_is_known_once_its_rule_loaded() -> None:
     env: Any = SimpleNamespace()
-    assert outcomes.obligations.merged_known(env, "op") is False
-    kept = outcomes.obligations.kept(env)
-    kept.merged["op"] = outcomes.obligations.Merged("a" * 40, "main", None, loaded=False)
-    assert outcomes.obligations.merged_known(env, "op") is False
-    kept.merged["op"] = outcomes.obligations.Merged("a" * 40, "main", None)
-    assert outcomes.obligations.merged_known(env, "op") is True
+    assert obligations.merged_known(env, "op") is False
+    kept = obligations.kept(env)
+    kept.merged["op"] = obligations.Merged("a" * 40, "main", None, loaded=False)
+    assert obligations.merged_known(env, "op") is False
+    kept.merged["op"] = obligations.Merged("a" * 40, "main", None)
+    assert obligations.merged_known(env, "op") is True

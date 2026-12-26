@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto import prnotice
-from agent_runner.github import merge_base, ops, pullbatch, pulls, stand_in, text_rules, watch
+from agent_runner.github import merge_base, ops, pull_text, pullbatch, pulls, stand_in, text_rules, watch
 from agent_runner.github.client import GitHubError
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubTransportError
@@ -739,11 +739,11 @@ async def test_a_text_judged_before_needs_no_count_and_a_new_one_reads_it(monkey
     async def tell(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    monkeypatch.setattr(watch.merge_base, "_tip", tip)
+    monkeypatch.setattr(merge_base, "_tip", tip)
     monkeypatch.setattr(watch, "_rule_of", rule_of)
     monkeypatch.setattr(pulls, "read_counted", read_counted)
-    monkeypatch.setattr(watch.pull_text, "facts_of", facts_of)
-    monkeypatch.setattr(watch.pull_text, "written", lambda _facts: False)
+    monkeypatch.setattr(pull_text, "facts_of", facts_of)
+    monkeypatch.setattr(pull_text, "written", lambda _facts: False)
     monkeypatch.setattr(watch, "_text_tell", tell)
 
     async def read(pull: dict[str, Any]) -> str | None:

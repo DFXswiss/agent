@@ -1476,6 +1476,7 @@ def test_the_listing_of_a_repository_of_this_size_is_kept(
         assert len(kept.raw) < kept.body_bytes // 4  # as the cache keeps it
         assert len(timed) == 2
         built = " ".join(f"{seconds:.3f}" for seconds in timed)
-        print(f"kept listing: entries={entries} bytes={kept.body_bytes} kept={len(kept.raw)} build_s={built} parse_s={parsed:.3f}")
+        sizes = f"bytes={kept.body_bytes} kept={len(kept.raw)}"
+        print(f"kept listing: entries={entries} {sizes} build_s={built} parse_s={parsed:.3f}")
 
     run10(store_dsn, github, tmp_path, body)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import random
 import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import archives, merge_base, ops, quota, snapshot
+from agent_runner.github import archives, merge_base, objects, ops, quota, snapshot
 from agent_runner.github.client import GitHubError, GitHubSettings, RateGate, resource_of
 from agent_runner.metrics import sampler, textfile
 from agent_runner.operations import pipeline as pipeline_module

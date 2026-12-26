@@ -1627,11 +1627,12 @@ class _Handler(DoubleHandler):
         self._send(call.entry, 200, (data, "application/x-gzip"), [("content-disposition", disposition)], raw=True)
 
     def _r_upload_pack(self, call: Call) -> None:
-        """Git's smart HTTP fetch, protocol version 2 (HOT-58, `gitpack`): HTTP Basic with the token as password;
-        a private repository needs a token that reaches it (``401`` without a usable credential, ``404`` when the
-        token does not reach it). Every commit reachable from a ref or a pull request head of the repository is
-        served, and every blob of it by its SHA (as to a partial clone); another ``want`` is an ``ERR not our ref`` line, and a request whose ``object-format`` (``sha1`` when
-        it names none) is not the repository's is an ``ERR mismatched object format`` line, as git answers."""
+        """Git's smart HTTP fetch, protocol version 2 (HOT-58, `gitpack`): HTTP Basic with the token as password; a
+        private repository needs a token that reaches it (``401`` without a usable credential, ``404`` when
+        the token does not reach it). Every commit reachable from a ref or a pull request head of the
+        repository is served, and every blob of it by its SHA (as to a partial clone); another ``want`` is an
+        ``ERR not our ref`` line, and a request whose ``object-format`` (``sha1`` when it names none) is not
+        the repository's is an ``ERR mismatched object format`` line, as git answers."""
         double = self.double
         if call.headers.get("git-protocol") != "version=2":
             double.fail("git-upload-pack without Git-Protocol: version=2")

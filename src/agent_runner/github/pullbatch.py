@@ -264,8 +264,8 @@ class Batch:
         one query at a time (module docstring); a number whose query failed is not in `found`: REST."""
         async with self.locks.setdefault((client.cache_key, repo.lower()), asyncio.Lock()):
             numbers = self._named(client, repo) - found.numbers
-            found.numbers |= numbers
             await self._ask(client, repo, sorted(numbers), found)  # sends nothing for no number
+            found.numbers |= numbers  # only now: a reader that finds its number here takes the answer at once
 
     async def _ask(self, client: GitHubClient, repo: str, numbers: list[int], found: Facts) -> bool:
         """Ask the query for `numbers` of `repo` and keep what it answered in `found`; False when a query failed."""

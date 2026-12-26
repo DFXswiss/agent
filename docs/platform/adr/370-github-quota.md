@@ -288,3 +288,32 @@ Three things were missing:
   eleven minutes in `received` of that night fit the commit's pre-check waiting for a slot of the queue above (its
   workspace export ran inside `heavy.slot(..., "commit_export")` with the guest connection already open); which error
   ended it only the runner's `precheck_failed` line of that time names - the answer did not.
+
+## Addendum (2026-12-26: every Git object is asked for once)
+
+On 2026-12-26 the installation's 7850 requests of one hour were used up at 19:40 UTC, and 4886 reads were held until 20:00.
+`github.merge_base` took 1352 counted requests for 106 operations (12.8 each), 744 of them `GET /git/blobs/{sha}`, and `github.bundle` 233 for `GET /commits/{ref}`.
+
+Two causes, both in how section 2 was built:
+
+- **One bound for two kinds of answers.**
+  The recursive listing of a repository of 38 768 entries is 9.97 MB as GitHub sends it, and every commit and every merge keeps new ones (#2452).
+  About 25 of them fill 256 MiB, so they drove out blobs, comparisons and the answers with an `ETag`, and all of these were counted again.
+- **One counted request per missing content.**
+  Up to 20 missing contents were read one by one.
+
+Decided:
+
+1. **Two bounds** (`quota.ResponseCache`): the objects named by their SHA have 256 MiB of their own (`OBJECT_BYTES`), the answers with an `ETag` keep theirs (`CACHE_BYTES`), and neither drives out the other.
+2. **Objects are kept compressed** (`quota.pack`) and without GitHub's headers: the listing above takes 1.55 MB instead of 9.97 MB, so the same bound holds about six times as many.
+3. **Missing contents come with one Git fetch** (`objects.fetch`): `git-upload-pack`, protocol version 2, one `want` per blob, as `github.bundle` fetches its pack.
+   GitHub does not count Git traffic against the REST quota.
+   Each content is checked against its SHA; what the fetch does not bring is read as before, from an archive or over REST.
+4. **A commit is resolved once** (`objects.commit_sha`): a full SHA that GitHub named as a commit of the repository in an earlier answer needs no `GET /commits/{ref}`.
+   The daemon remembers up to 100 000 of them by repository.
+   A name gives no access: the operation has read the repository with its own identity before and reads the content with it afterwards.
+5. **In memory only.**
+   The kept objects live in the daemon, across operations and sessions, and end with it.
+   A runner device keeps nothing of an ended VM ([E-96](../KONZEPT.md#e-96)), which is why the archives on its disk left with #2797; a store on disk belongs to the central executor.
+
+Rows R-079, R-080, R-081 and R-104 of the [request inventory](../github-request-inventory/runner-operations.md) changed (note 23 there).
