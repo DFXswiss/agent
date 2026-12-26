@@ -3,13 +3,13 @@ doubles/github and mail,2026-12-24T22:34:10Z,45.028,2,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-25T05:36:00Z,90.561,4,pass,
+guest/basics,2026-12-26T13:10:42Z,82.826,4,fail,2027-01-05T00:00:00Z
 
 guest/gateway and capture,2026-12-24T20:45:06Z,54.417,1,pass,
 
 guest/hooks and tools,2026-12-24T20:45:47Z,130.083,1,pass,
 
-guest/sessions,2026-12-25T04:30:38Z,35.529,4,pass,
+guest/sessions,2026-12-26T12:34:17Z,35.370,2,pass,
 
 hostchrome/actions,2026-12-24T20:48:23Z,204.291,1,pass,
 
@@ -287,7 +287,7 @@ repository/images and migrations,2026-12-24T18:07:33Z,70.354,4,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
-runner/basics,2026-12-25T00:16:57Z,64.377,1,pass,
+runner/basics,2026-12-26T13:07:26Z,53.435,4,pass,
 
 runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
@@ -301,7 +301,7 @@ runner/crypto,2026-12-25T14:43:11Z,32.517,2,pass,
 
 runner/doctor and enroll,2026-12-24T21:08:34Z,72.935,1,pass,
 
-runner/github,2026-12-24T23:58:50Z,112.217,4,pass,
+runner/github,2026-12-26T13:49:10Z,99.928,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
@@ -315,7 +315,7 @@ runner/github: pull requests and reviews,2026-12-25T12:08:24Z,119.408,4,pass,
 
 runner/github: quota and budgets,2026-12-25T02:53:29Z,179.874,4,pass,
 
-runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
+runner/github: watch,2026-12-26T12:32:07Z,63.673,2,pass,
 
 runner/guest link and inbox,2026-12-25T05:37:16Z,112.335,4,pass,
 
@@ -327,9 +327,9 @@ runner/logs and mail,2026-12-24T13:34:30Z,87.100,4,pass,
 
 runner/mac,2026-12-25T12:10:54Z,60.706,4,pass,
 
-runner/model,2026-12-24T21:11:46Z,191.826,1,pass,
+runner/model,2026-12-26T13:46:39Z,145.736,4,pass,
 
-runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
+runner/modes and profiles,2026-12-26T12:27:40Z,55.887,2,pass,
 
 runner/operations,2026-12-25T14:22:47Z,71.385,2,pass,
 
@@ -407,7 +407,7 @@ web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
 web core/account and organization,2026-12-24T15:57:07Z,13.587,4,pass,
 
-web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,
+web core/agents and chat,2026-12-26T13:50:13Z,4.068,4,pass,
 
 web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
 
@@ -493,7 +493,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-25T11:37:18Z,88.757,1,pass,
+web ui/basics,2026-12-26T12:38:58Z,79.160,2,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 
