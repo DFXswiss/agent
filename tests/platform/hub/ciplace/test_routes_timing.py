@@ -63,6 +63,7 @@ from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 BASE = "/v1/device/ci-placements"
@@ -134,7 +135,7 @@ def _seeded(desk: Desk, fleet: Fleet, migrated_db: HubDatabase) -> tuple[list[st
     extra = Moves(desk, fleet).device(ROOMY)
     roomy = {desk.scene.other_device.id: desk.scene.other_device, extra.id: extra}
     values = {"now": hub.clock(), "caller": desk.scene.device.id, "wg": desk.wg}
-    with hub.pool.connection() as connection, connection.transaction():
+    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(
             "UPDATE hub.device SET features = array_append(array_remove(features, %s), %s)", (store.FEATURE,) * 2
         )

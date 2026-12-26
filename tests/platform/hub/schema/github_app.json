@@ -8,7 +8,8 @@
     ["installation_id", "bigint"],
     ["account_id", "bigint"],
     ["head_read_installation_id", "bigint"],
-    ["head_read_account_id", "bigint"]
+    ["head_read_account_id", "bigint"],
+    ["further_installations", "jsonb"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -16,7 +17,9 @@
       "the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)",
       "and the installation the organization chose for it (ADR-1759 section 1, 20261219114809_github_app_installation)",
       "the second installation of the same App for the central build head read (migration",
-      "20261221090532_github_app_head_read_installation, #1890): numbers of GitHub, no personal data"
+      "20261221090532_github_app_head_read_installation, #1890): numbers of GitHub, no personal data",
+      "the further installations of the same App on other GitHub accounts (ADR-2842, migration",
+      "20261226102800_github_app_further_installations): a list of the same two numbers, no personal data"
     ]
   }
 }
