@@ -157,6 +157,32 @@ def test_a_scripted_answer_waits_for_an_operation(bench: Bench, make_case: Make)
     assert platform.gaps == ["the files of a head another session pushed"]
 
 
+def test_a_check_sees_when_the_answer_of_a_subagent_was_read(bench: Bench, make_case: Make) -> None:
+    child = "019a0000-0000-7000-8000-0000000000c1"
+    started = {"session_id": child, "state": "working"}
+    scripted = [
+        {"type": "subagent.request", "answer": {"status": "succeeded", "result": started}},
+        {
+            "type": "get_subagent_result",
+            "params": {"session_id": child},
+            "answer": {"status": "succeeded", "result": {"final_text": "Done."}},
+        },
+    ]
+    platform = bench.platform(make_case(role="orchestrator", operations=scripted))
+    piece = {"purpose": "Look", "prompt": "Look at it."}
+    request(platform, "subagent.request", **piece)
+    for _ in range(2):
+        assert call(platform, "get_subagent_result", session_id=child)["final_text"] == "Done."
+    with pytest.raises(ToolError):
+        call(platform, "get_subagent_result", session_id="019a0000-0000-7000-8000-0000000000c2")
+    request(platform, "subagent.request", **piece)
+    call(platform, "get_subagent_result", session_id=child)
+    read, asked = "get_subagent_result", "subagent.request"
+    assert [item["type"] for item in platform.records()] == [asked, read, read, asked, read]
+    assert platform.records()[1] == {"type": read, "params": {"session_id": child}, "status": "succeeded"}
+    assert len(call(platform, "list_operations")["operations"]) == 2, "a read is no operation of the platform"
+
+
 def test_the_unknown_files_of_a_pull_request_are_a_gap(bench: Bench, make_case: Make) -> None:
     prompt = f"Look at pull request #7 of {REPO} (branch `fix`, base `develop`)."
     platform = bench.platform(make_case(prompt=prompt))

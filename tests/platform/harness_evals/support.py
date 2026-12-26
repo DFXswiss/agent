@@ -238,9 +238,12 @@ def literal(value: Any) -> Any:
 
 def replay(case: Case) -> Scenario:
     """A model that does with the real tools what the reference of a case did: its operations in their order, its files
-    before the first commit that takes them, and its last answer. The IDs of commits are the ones of the trial, the
-    answer of a subagent is read after each turn it got, and a merge names the files it changed beyond the conflicts."""
+    before the first commit that takes them, and its last answer. The IDs of commits are the ones of the trial, a merge
+    names the files it changed beyond the conflicts, and the answer of a subagent is read after each turn it got, but
+    only once every subagent of the same profile that the reference starts in a row has started."""
     steps: list[dict[str, Any]] = []
+    children: list[str] = []
+    together: tuple[str, Any] | None = None
     result = case.reference / "workspace"
     files = files_below(result)
 
@@ -255,8 +258,24 @@ def replay(case: Case) -> Scenario:
             step("Write", path | {"content": literal((result / name).read_text(encoding="utf-8"))})
         files.clear()
 
+    def newest() -> dict[str, Any]:
+        """What a step takes from the answer before it: the ID of the subagent that got the last turn."""
+        return {"capture": {children[-1]: {"regex": NEWEST_CHILD, "source": "messages"}}} if children else {}
+
+    def read() -> None:
+        more = newest()
+        for child in children:
+            step("mcp__platform__get_subagent_result", {"session_id": f"${{{child}}}"}, **more)
+            more = {}
+        children.clear()
+
     for item in case.reference_operations:
-        kind, params, more = item["type"], literal(item["params"]), {}
+        kind, params = item["type"], literal(item["params"])
+        turn = (kind, params.get("profile")) if kind in ("subagent.request", "subagent.instruct") else None
+        if turn != together:
+            read()
+        together = turn
+        more = newest()
         if kind == "github.commit" and not params.get("allow_empty"):
             beyond = [name for name in files if not MARKER_RE.search(_start(case, name))]
             if beyond and params.get("merge"):
@@ -266,9 +285,9 @@ def replay(case: Case) -> Scenario:
             params["commit_sha"] = "${made}"
             more = {"capture": {"made": {"regex": NEWEST_COMMIT, "source": "messages"}}}
         steps.append(operation(f"{len(steps)} {kind}", kind, params, **more))
-        if kind in ("subagent.request", "subagent.instruct"):
-            capture = {"child": {"regex": NEWEST_CHILD, "source": "messages"}}
-            step("mcp__platform__get_subagent_result", {"session_id": "${child}"}, capture=capture)
+        if turn is not None:
+            children.append(f"child{len(steps)}")
+    read()
     write()
     steps.append(says("end", literal((case.reference / "final.md").read_text(encoding="utf-8").strip())))
     return script(*steps)

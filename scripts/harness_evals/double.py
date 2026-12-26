@@ -100,6 +100,8 @@ class Platform:
         self.unread: dict[str, str] = {}
         """Subagents whose newest turn the session did not read, each with its instruction."""
         self.children: list[str] = []
+        self.reads: list[tuple[int, dict[str, Any]]] = []
+        """The answers of subagents the session read, each with the number of operations requested before it."""
         self.todos: list[dict[str, Any]] = []
         self.verdicts: dict[tuple[int, str], dict[str, Any]] = {}
         self.keys: dict[str, Operation] = {}
@@ -259,6 +261,8 @@ class Platform:
             raise ToolError(str(script["error"]["code"]), str(script["error"]["message"]))
         with self._lock:
             instruction = self.unread.pop(child, None) or uuid7()
+            read = {"type": call.tool, "params": {"session_id": child}, "status": "succeeded"}
+            self.reads.append((len(self.operations), read))
         return subagent_answer(child, instruction, script["result"])
 
     # -- the work VM --------------------------------------------------------------------------------------------------
@@ -645,7 +649,13 @@ class Platform:
         return None
 
     def records(self) -> list[dict[str, Any]]:
-        return [item.record() for item in self.operations]
+        """The operations in their order, and between them the answers of subagents the session read, so a check sees
+        what it started only after it had waited for a result."""
+        with self._lock:
+            found = [item.record() for item in self.operations]
+            for at, read in reversed(self.reads):
+                found.insert(at, read)
+        return found
 
 
 PLAIN: dict[str, Callable[[Platform, Mapping[str, Any]], dict[str, Any]]] = {

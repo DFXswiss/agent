@@ -34,6 +34,7 @@ Rules for a case:
 
 `check.py` is called as `python3 -I check.py <workspace> <trial.json>`.
 `<workspace>` is the session's workspace after its last turn, `<trial.json>` holds `operations` (each `{type, params, status}`), `final` (the last answer), `turns` (each `{prompt_from, final}`) and `pushed` (each `{branch, files}`).
+An answer of a subagent the session read stands between them as an entry of the type `get_subagent_result` with its `session_id`, at the place where it was read.
 It prints one line per failed expectation.
 Exit code 0 is pass; exit code 1 with at least one printed line is fail; everything else, also exit code 1 without a line, is a broken check and never a fail of the session.
 It is run in its place, because it reads the shared helper `graders/checklib.py`.
