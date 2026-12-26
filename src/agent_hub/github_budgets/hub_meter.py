@@ -5,13 +5,16 @@ use GitHub credentials as well and report nothing there. Each of them guards its
 `agent_hub.pulls.github_app`, ADR-1137 section 3), and a held request of theirs is a wait for a GitHub quota like any
 other - a throttled pull reader makes auto-merge wait `read_throttled` (`agent_hub.automerge.reads`). The job
 `github_budgets.hub_meter` writes every `FLUSH_SECONDS` into the same tables and the same defect signal as a report
-(`store.record_hub`) three facts of the hub's clients, each from the one place that holds it:
+(`store.record_hub`) four facts of the hub's clients, each from the one place that holds it:
 
 - the counted requests: from the one counter of the hub's GitHub requests, ADR-2032 S0's
   `agent_hub.github_calls.CALLS` (`counted_by_budget`: outcome `counted` by identity, resource and exit), as the change
   since the last pass (`Meter.drain`); this meter counts no request itself (one counter per fact, owner's rule of
   2026-12-22). The exit gives the lane (`LANE_OF_EXIT`), and a request with the App's JWT, which S0 names under the
   resource `app`, counts for the App's own bucket under `core`, the resource GitHub names for it;
+- the same requests by caller, endpoint and outcome (`counted` and `not_modified`), from the same counter
+  (`told_by_caller`) as the change since the last pass, for the breakdown of the capacity view
+  (`hub.github_call_hour`, ADR-1914 addendum);
 - GitHub's word (`reading`): an answer's rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`),
   limit, remaining and reset of one answer together (within a window the answer with the most used keeps it; of two
   live windows, which GitHub keeps overlapping, the one with the most used; once the kept window ended a later reset
@@ -58,6 +61,8 @@ LANE_OF_EXIT = {github_calls.MERGE_WRITER: WRITE}
 """The lane of an exit of S0 (module docstring); every other exit is `READ`."""
 _RESOURCE_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz_")
 Counted = dict[tuple[str, str, str], int]
+Told = dict[tuple[str, str, str, str, str], int]
+"""The requests of S0 by `(identity, resource, kind, endpoint, outcome)` (`github_calls.Calls.told_by_caller`)."""
 
 
 @dataclass
@@ -78,7 +83,8 @@ class Taken:
     """One identity and resource as `drain` hands it to the store: the newest word (None before GitHub named one), the
     counted requests per lane since the last pass (from S0's counter) and the held requests and the longest hold per
     lane; `read` whether an answer of GitHub came since (a hold alone names no new word, so it changes no limit,
-    `store._add`)."""
+    `store._add`); `calls` the requests since the last pass as `(kind, endpoint, outcome, count)`, the form of a
+    report's breakdown (`store.Item.calls`)."""
 
     identity: str
     resource: str
@@ -89,6 +95,7 @@ class Taken:
     held: Mapping[str, int]
     longest: Mapping[str, int]
     read: bool = False
+    calls: tuple[tuple[str, str, str, int], ...] = ()
 
 
 def _numbered(kind: str, value: object) -> str | None:
@@ -132,6 +139,19 @@ def counted_lanes(now: Counted, before: Counted) -> dict[tuple[str, str], dict[s
     return found
 
 
+def told_calls(now: Told, before: Told) -> dict[tuple[str, str], tuple[tuple[str, str, str, int], ...]]:
+    """The requests of S0 since `before` by `(identity, resource)`, each `(kind, endpoint, outcome, count)`; S0's
+    resource `app` is the App's own bucket under `core`, as in `counted_lanes`."""
+    found: dict[tuple[str, str], dict[tuple[str, str, str], int]] = {}
+    for (identity, resource, kind, endpoint, outcome), count in now.items():
+        added = count - before.get((identity, resource, kind, endpoint, outcome), 0)
+        if added > 0:
+            calls = found.setdefault((identity, CORE if resource == github_calls.APP else resource), {})
+            label = (kind, endpoint, outcome)
+            calls[label] = calls.get(label, 0) + added
+    return {key: tuple((*label, count) for label, count in sorted(calls.items())) for key, calls in found.items()}
+
+
 class Meter:
     """The meter of the hub process (module docstring); safe for the hub's threads and its event loop."""
 
@@ -147,6 +167,10 @@ class Meter:
         counts from its start."""
         self._before: Counted = dict(self._written)
         """`_written` before the last `drain`, put back by `restore` when that pass did not write."""
+        self._told: Told = self._calls.told_by_caller()
+        """S0's requests by caller and endpoint as of the last pass that wrote, like `_written`."""
+        self._told_before: Told = dict(self._told)
+        """`_told` before the last `drain`, like `_before`."""
 
     def reading(
         self,
@@ -222,10 +246,13 @@ class Meter:
         counter, the newest word and the holds; the newest word stays for the next pass, the holds start again at
         zero."""
         now = self._calls.counted_by_budget()
+        told = self._calls.told_by_caller()
         with self._lock:
             counted = counted_lanes(now, self._written)
+            calls = told_calls(told, self._told)
             self._before, self._written = self._written, now
-            for key in counted:
+            self._told_before, self._told = self._told, told
+            for key in counted.keys() | calls.keys():
                 self._budgets.setdefault(key, _Budget())
                 self._known.add(key)
             taken = [
@@ -239,9 +266,10 @@ class Meter:
                     dict(budget.held),
                     dict(budget.longest),
                     budget.read,
+                    calls.get((identity, resource), ()),
                 )
                 for (identity, resource), budget in sorted(self._budgets.items())
-                if budget.fresh or (identity, resource) in counted
+                if budget.fresh or (identity, resource) in counted or (identity, resource) in calls
             ]
             for budget in self._budgets.values():
                 budget.held, budget.longest = {}, {}
@@ -252,7 +280,7 @@ class Meter:
         """Put back what a failed write took (`drain`), so the next pass writes it: the holds and whether GitHub
         answered, and the counted requests by going back to the counts as of the last pass that wrote."""
         with self._lock:
-            self._written = self._before
+            self._written, self._told = self._before, self._told_before
             for item in taken:
                 budget = self._budgets.setdefault((item.identity, item.resource), _Budget())
                 budget.fresh = True

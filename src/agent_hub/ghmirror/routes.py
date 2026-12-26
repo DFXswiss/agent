@@ -181,7 +181,7 @@ async def _session_read(
     return await asyncio.to_thread(run)
 
 
-@router.get(MIRROR + "/pulls/{number}", auth="device", right="device:wg", read_resource="device.github_mirror")
+@router.get(MIRROR + "/pulls/{number}", auth="device", right="device:wg", read_resource="device.github_mirror_pull")
 async def get_mirror_pull(
     context: Context,
     principal: ActiveDevice,
@@ -200,7 +200,7 @@ async def get_mirror_pull(
     MIRROR + "/issues/{number}/comments",
     auth="device",
     right="device:wg",
-    read_resource="device.github_mirror",
+    read_resource="device.github_mirror_comments",
     read_cursor=("after",),
 )
 async def get_mirror_comments(
@@ -226,7 +226,7 @@ async def get_mirror_comments(
     MIRROR + "/pulls/{number}/reviews",
     auth="device",
     right="device:wg",
-    read_resource="device.github_mirror",
+    read_resource="device.github_mirror_reviews",
     read_cursor=("after",),
 )
 async def get_mirror_reviews(

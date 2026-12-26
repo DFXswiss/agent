@@ -367,7 +367,9 @@ async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
 
 
 async def read_reviews(env: ContextEnv, pulls: Sequence[Pull]) -> None:
-    """Step 4 of the module docstring: the review facts of every merged pull request the hub's answer asked for."""
+    """Step 4 of the module docstring: the review facts of every merged pull request the hub's answer asked for; the
+    rule of each repository is read once for all of them (`obligations.new_round`)."""
+    obligations.new_round(env)
     for pull in pulls:
         if pull.outcome != "merged" or not obligations.wanted(env, pull.operation_id):
             continue

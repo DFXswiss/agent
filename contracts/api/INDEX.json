@@ -7705,7 +7705,7 @@
       "request_kind": "query",
       "request": "api/device-github-mirror-pull.request.json",
       "response": "api/device-github-mirror-pull.response.json",
-      "read_resource": "device.github_mirror",
+      "read_resource": "device.github_mirror_pull",
       "streaming": false,
       "owner": "ADR-2032"
     },
@@ -7726,7 +7726,7 @@
       "request_kind": "query",
       "request": "api/device-github-mirror-comments.request.json",
       "response": "api/device-github-mirror-comments.response.json",
-      "read_resource": "device.github_mirror",
+      "read_resource": "device.github_mirror_comments",
       "streaming": false,
       "owner": "ADR-2032"
     },
@@ -7747,7 +7747,7 @@
       "request_kind": "query",
       "request": "api/device-github-mirror-reviews.request.json",
       "response": "api/device-github-mirror-reviews.response.json",
-      "read_resource": "device.github_mirror",
+      "read_resource": "device.github_mirror_reviews",
       "streaming": false,
       "owner": "ADR-2032"
     },

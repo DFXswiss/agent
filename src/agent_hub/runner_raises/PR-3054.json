@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads and judges the title and text of a pull request at GitHub although the hub names its own judgement of them in the watch assignment"}

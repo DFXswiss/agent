@@ -26,7 +26,7 @@ anchor of the mirror (plan section 5.4):
 
 **The pull request** (`pull`): the object GitHub sent in the delivery the mirror's row names (`gh_pull.text_seq`),
 reduced to `PULL_FIELDS`, so the answer is one GitHub gave; `mergeable` is the reader's, for exactly the present head,
-null while GitHub computes it.
+null while GitHub computes it, and `ci` the reader's word for the checks of that head.
 
 **The comments** (`comments`): each comment as its newest delivery holds it (`gh_comment.text_seq`), oldest first, in
 pages of at most `PAGE` comments and about `PAGE_BYTES` of stored deliveries. Complete when the mirror holds as many
@@ -81,7 +81,7 @@ GATE = (
     " AND c.mergeable_head_sha = c.head_sha, GREATEST(c.read_at, r.reconciled_at),"
     " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id AND o.created_at > %(from)s"
     " AND o.type = ANY(%(writes)s) AND (o.state = ANY(%(open)s)"
-    " OR o.finished_at > GREATEST(c.read_at, r.reconciled_at) - make_interval(secs => %(skew)s)))"
+    " OR o.finished_at > GREATEST(c.read_at, r.reconciled_at) - make_interval(secs => %(skew)s))), c.ci"
     " FROM hub.session s CROSS JOIN hub.gh_position p"
     " LEFT JOIN hub.core_repo r ON r.org_id = %(org)s AND r.full_name = %(name)s AND r.unlisted_at IS NULL"
     " AND r.coordinated LEFT JOIN hub.core_pull c ON c.repo_id = r.id AND c.number = %(number)s"
@@ -127,7 +127,7 @@ REVIEWS = _LIST.format(seq="seq", kind="pull_review", table="gh_review", where="
 """A page of the list's stored deliveries with the list's count, its newest delivery and whether an object of it has an
 open reason, by the index of the repository and the number; one row without an object for an empty page."""
 STATEMENTS = (GATE, HELD, COMMENTS, REVIEWS)
-"""`tests/platform/hub/ghmirror/test_sessionread_timing.py` times each."""
+"""`tests/platform/hub/contexts/test_mirror_session_read_timing.py` times each."""
 PULL_FIELDS = ("number", "title", "body", "state", "draft", "html_url", "changed_files")
 
 
@@ -156,6 +156,7 @@ class Anchor:
     comments: int
     updated_at: datetime
     mergeable: bool | None
+    ci: str
 
 
 @dataclass(frozen=True)
@@ -177,20 +178,18 @@ def why(row: Sequence[Any] | None, core_org: str, now: datetime) -> str | None:
         return "session"
     org, operation, repository, reader, rebuilding, waiting, ahead, held, number = row[:9]
     as_of, written = row[17], row[18]
-    if str(org) != core_org:
-        return "scope"
-    if not operation:
-        return "access"
-    if repository is None:
-        return "scope"
-    if number is None or not held:
-        return "incomplete"
     old = as_of is None or now - as_of > timedelta(seconds=device_pull.FRESH_S)
-    if not reader or old or rebuilding or (waiting is not None and now - waiting > timedelta(seconds=LAG_SECONDS)):
-        return "not_current"
-    if written:
-        return "written"
-    return "projecting" if ahead else None
+    late = waiting is not None and now - waiting > timedelta(seconds=LAG_SECONDS)
+    ordered = (
+        ("scope", str(org) != core_org),
+        ("access", not operation),
+        ("scope", repository is None),
+        ("incomplete", number is None or not held),
+        ("not_current", not reader or old or rebuilding or late),
+        ("written", written),
+        ("projecting", ahead),
+    )
+    return next((reason for reason, applies in ordered if applies), None)
 
 
 def gate(
@@ -231,7 +230,7 @@ def gate(
     state, draft, head_sha, base, comments, updated_at, mergeable, current = row[9:17]
     known = state == "open" and current and mergeable is not None
     clean = (mergeable == "clean") if known else None
-    return Anchor(int(row[2]), state, draft, head_sha, base, comments, updated_at, clean)
+    return Anchor(int(row[2]), state, draft, head_sha, base, comments, updated_at, clean, row[19])
 
 
 def held(connection: Connection, asked: Asked, anchor: Anchor, *, text: bool = False) -> Held | str:
@@ -273,7 +272,7 @@ def pull(connection: Connection, asked: Asked, anchor: Anchor) -> dict[str, Any]
         return refused("incomplete")
     item = _object(found.body, "pull_request")
     fields = {name: item.get(name) for name in PULL_FIELDS}
-    fields.update(head=_branch(item["head"]), base=_branch(item["base"]), mergeable=anchor.mergeable)
+    fields.update(head=_branch(item["head"]), base=_branch(item["base"]), mergeable=anchor.mergeable, ci=anchor.ci)
     return {"kept": True, "as_of": format_time(found.as_of), "pull": fields}
 
 

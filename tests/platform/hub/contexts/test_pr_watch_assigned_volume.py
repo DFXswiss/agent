@@ -55,6 +55,7 @@ import pytest
 from agent_hub.autofix import pulls as autofix_pulls
 from agent_hub.autofix import store as autofix_store
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.contexts import watch_text
 from agent_hub.db.whole import whole_results
 from agent_hub.features import AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, Switches
 from agent_hub.http.timing import TimedConnection, TimedCursor
@@ -82,6 +83,7 @@ SEEDED = (
     "hub.core_repo",
     "hub.core_pull",
     "hub.core_pull_task",
+    "hub.core_pull_facts",
 )
 SEED = f"""
 INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)
@@ -138,6 +140,11 @@ SELECT md5('cp-' || p)::uuid, md5('org')::uuid, md5('repo-' || (p % 20))::uuid, 
   'develop', 'b' || p, substr(md5('h' || p) || md5('h' || p), 1, 40), now(), now(), 'waiting', true, false, false,
   now(), 'read', 'clean', substr(md5('h' || p) || md5('h' || p), 1, 40), substr(md5('b') || md5('b'), 1, 40), true
 FROM generate_series(0, 19999) p;
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT repo_id, number, org_id, head_sha, base, jsonb_build_object('wording', number % 3 <> 0, 'open', true,
+  'migration_files', (SELECT jsonb_agg(md5(number || '-' || i)) FROM generate_series(1, 120) i)), true, now(), now()
+FROM hub.core_pull;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
 SELECT md5('cpt-' || w.number)::uuid, md5('org')::uuid, w.repo_id, w.number, l.task_id, 'title', now()
 FROM hub.pr_link_watch w JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag
@@ -175,7 +182,7 @@ WHERE w.state = 'conflict' AND hashtext(w.tag) % 2 = 0
 """The volume of the module docstring; `md5(...)::uuid` names every row, so each part finds the others."""
 
 
-def _develop(columns: str) -> str:
+def _develop(columns: str, join: str = "") -> str:
     """The assignment of before: one condition over every link of the read's workgroups, with `HUB_OUTCOME` and the
     pending auto-merge outcome read as conditions (positional parameters: workgroups, device, limit)."""
     task = hub_watch.WATCHING_TASK
@@ -188,7 +195,7 @@ def _develop(columns: str) -> str:
         f" AND p.task_id = {task}), {columns} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
         f"{hub_watch.WATCHER} JOIN LATERAL ({hub_watch.NEWEST_MAIN.format(task=task)}) n ON true"
         " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-        f" LEFT JOIN hub.session ts ON ts.id = w.told_session_id{hub_watch.PULL_STATE}"
+        f" LEFT JOIN hub.session ts ON ts.id = w.told_session_id{hub_watch.PULL_STATE}{join}"
         " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
         f" AND (({hub_watch.WATCHED_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND"
         f" {hub_watch.HUB_OUTCOME})) AND w.state IS DISTINCT FROM 'merged') OR {hub_watch._PENDING})"
@@ -201,7 +208,7 @@ STATEMENTS = {
     "_ASSIGNED": (hub_watch._ASSIGNED, _develop(hub_watch.PULL_COLUMNS)),
     "_ASSIGNED_ENDS": (
         hub_watch._ASSIGNED_ENDS,
-        _develop(f"{hub_watch.PULL_COLUMNS}, {hub_watch.END_COLUMNS}"),
+        _develop(f"{hub_watch.PULL_COLUMNS}, {hub_watch.END_COLUMNS}, {watch_text.COLUMNS}", watch_text.JOIN),
     ),
 }
 """Each assignment statement with the statement of before of the same columns."""

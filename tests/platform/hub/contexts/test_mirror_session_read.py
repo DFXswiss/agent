@@ -1,0 +1,357 @@
+"""The reads of a session's GitHub operations the hub answers from its own state (ADR-2032 S9b and S9c,
+`agent_hub.ghmirror.sessionread`) on a real PostgreSQL: a pull request, its comments and its reviews as GitHub's
+deliveries hold them, only to an operation of a session of the asking device; every state in which the hub may not know
+the present fact - reader or mirror behind, a delivery not yet projected, a lost delivery, the session's own write -
+names its reason, and the device reads GitHub as before."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import Any, cast
+
+import psycopg
+import pytest
+
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import iso
+from agent_hub.crypto.encoding import format_time
+from agent_hub.ghmirror import projector, sessionread
+from agent_hub.pulls import device_pull
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import error
+from tests.platform.hub.contexts.test_core_pull_read import operation
+from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops, pull_row, repo
+from tests.platform.hub.ghmirror.support import BASE, HEAD, NEXT_HEAD, Sent, deliver, double, pull, stored
+from tests.platform.hub.ghmirror.test_reviews import review, thread
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
+
+__all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
+NAME = "Invented-Org/Mirror"
+NUMBER = 12
+KINDS = ("pull", "comments", "reviews")
+
+
+class Scene:
+    """A core repository both witnesses hold: the reader's row of pull request 12 and the deliveries of the mirror."""
+
+    def __init__(self, ops: Ops, writer: psycopg.Connection[Any]) -> None:
+        self.ops, self.writer, self.double = ops, writer, double()
+        self.client = ops.fleet.client(ops.device)
+        self.task, self.session = ops.session()
+        self.reads = operation(
+            ops, self.task, self.session, "github.get_pull_request", state="executing", finished=None
+        )
+        self.lists = operation(ops, self.task, self.session, "github.list_reviews", state="executing", finished=None)
+        self.now: datetime = ops.hub.clock()
+        self.second = int(self.now.timestamp()) - 60
+        self.repo_id = repo(ops, NAME.lower())
+        pull_row(ops, self.repo_id, NUMBER, "the reader's title")
+        self.repository(github_id=self.double.id, reader="ok", reconcile_seconds=60, reconciled_at=self.now)
+        self.reader(
+            head_sha=HEAD, updated_at=self.now, mergeable="clean", mergeable_head_sha=HEAD, mergeable_current=True
+        )
+        self.deliver(self.pull("opened"))
+
+    def _set(self, table: str, key: str, value: object, columns: dict[str, Any]) -> None:
+        named = ", ".join(f"{name} = %s" for name in columns)
+        self.ops.desk.execute(f"UPDATE hub.{table} SET {named} WHERE {key} = %s", *columns.values(), value)
+
+    def repository(self, **columns: Any) -> None:
+        self._set("core_repo", "id", self.repo_id, columns)
+
+    def reader(self, **columns: Any) -> None:
+        self._set("core_pull", "repo_id", self.repo_id, columns)
+
+    def pull(self, action: str, *, seconds: int = 0, **change: Any) -> Sent:
+        payload = gh.pull_request(self.double, pull(**change), action, self.second + seconds)
+        item = payload["pull_request"]
+        item.update(html_url=f"https://github.com/{NAME}/pull/{NUMBER}", changed_files=3)
+        return Sent("pull_request", payload)
+
+    def comment(self, comment_id: int, body: str | None = "A comment.", action: str = "created") -> Sent:
+        sent = gh.issue_comment(self.double, NUMBER, action, self.second, comment_id=comment_id, body=body, user="a")
+        return Sent("issue_comment", sent)
+
+    def deliver(self, *sent: Sent, at: datetime | None = None) -> None:
+        with self.writer.transaction():
+            deliver(self.writer, list(sent), at or self.now)
+
+    def write(self, statement: str, *values: Any) -> None:
+        with self.writer.transaction():
+            self.writer.execute(cast(Any, statement), values)
+
+    def path(self, kind: str = "pull", **change: Any) -> str:
+        values = {"number": NUMBER, "session": self.session, "name": NAME, "after": None, **change}
+        reads = values.get("operation", self.lists if kind == "reviews" else self.reads)
+        middle = f"issues/{values['number']}/comments" if kind == "comments" else f"pulls/{values['number']}"
+        query = f"session={values['session']}&operation={reads}"
+        page = "" if values["after"] is None else f"&after={values['after']}"
+        tail = "/reviews" if kind == "reviews" else ""
+        return f"/v1/device/github-mirror/{values['name']}/{middle}{tail}?{query}{page}"
+
+    def read(self, kind: str = "pull", **change: Any) -> dict[str, Any]:
+        status, body = error(self.client.get(self.path(kind, **change)))
+        assert status == 200, body
+        return cast(dict[str, Any], body)
+
+    def reason(self, kind: str = "pull", **change: Any) -> str | None:
+        body = self.read(kind, **change)
+        assert body["kept"] is ("reason" not in body)
+        return body.get("reason")
+
+
+@pytest.fixture
+def scene(ops: Ops, core_org: CoreOrg, migrated_db: HubDatabase) -> Iterator[Scene]:
+    core_org(ops.scene.org)
+    with psycopg.connect(migrated_db.dsn, autocommit=True) as writer:
+        yield Scene(ops, writer)
+
+
+def test_the_pull_request_is_the_one_github_sent(scene: Scene) -> None:
+    title, body = pull().title, pull().body
+    expected = {
+        "number": NUMBER,
+        "title": title,
+        "body": body,
+        "state": "open",
+        "draft": False,
+        "html_url": f"https://github.com/{NAME}/pull/{NUMBER}",
+        "changed_files": 3,
+        "head": {"ref": "feature", "sha": HEAD},
+        "base": {"ref": "develop", "sha": BASE},
+        "mergeable": True,
+        "ci": "none",
+    }
+    answer = scene.read()
+    assert answer == {"kept": True, "as_of": answer["as_of"], "pull": expected}
+    assert scene.read(name=NAME.upper())["pull"] == expected  # GitHub's names are case-insensitive
+    assert scene.read(operation=scene.lists)["pull"] == expected  # `github.list_reviews` reads the head
+    # the reader's merge state counts only for the present head
+    scene.reader(mergeable="conflict")
+    assert scene.read()["pull"]["mergeable"] is False
+    scene.reader(mergeable_head_sha=NEXT_HEAD)
+    assert scene.read()["pull"]["mergeable"] is None
+    # a change of the text alone
+    scene.deliver(scene.pull("edited", seconds=1, title="A new title", body=None))
+    found = scene.read()["pull"]
+    assert (found["title"], found["body"]) == ("A new title", None)
+    logged = {row[2] for row in audit_rows(scene.ops.desk, "read.device.github_mirror_pull")}
+    assert logged
+
+
+def test_a_merged_pull_request(scene: Scene) -> None:
+    scene.deliver(scene.pull("closed", seconds=2, state="merged", merged_at=scene.second + 2, closed=scene.second + 2))
+    assert scene.reason() == "not_current"  # the reader still says open
+    scene.reader(state="merged")
+    found = scene.read()["pull"]
+    assert (found["state"], found["mergeable"]) == ("closed", None)
+
+
+def test_comments_oldest_first_and_only_when_complete(scene: Scene) -> None:
+    assert scene.read("comments") == {"kept": True, "total": 0, "version": 0, "next": None, "comments": []}
+    scene.deliver(scene.comment(902, None), scene.comment(901))
+    assert scene.reason("comments") == "incomplete"  # the reader counted none
+    scene.reader(comments=2)
+    answer = scene.read("comments")
+    created = iso(scene.second)
+    assert (answer["total"], answer["next"]) == (2, None)
+    assert answer["comments"] == [
+        {"id": 901, "user": {"login": "a"}, "created_at": created, "body": "A comment."},
+        {"id": 902, "user": {"login": "a"}, "created_at": created, "body": None},
+    ]
+    scene.reader(comments=3)
+    assert scene.reason("comments") == "incomplete"  # one was written before the hook
+    scene.deliver(scene.comment(901, action="deleted"))
+    scene.reader(comments=1)
+    assert [found["id"] for found in scene.read("comments")["comments"]] == [902]
+    scene.write(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, opened_at)"
+        " SELECT gen_random_uuid(), 'comment', id, owner, repository_id, 'conflict', now() FROM hub.gh_comment"
+        " WHERE id = 902"
+    )
+    assert scene.reason("comments") == "not_current"
+
+
+def test_a_list_goes_page_by_page(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sessionread, "PAGE", 2)
+    scene.deliver(*(scene.comment(number) for number in range(901, 906)))
+    scene.reader(comments=5)
+    found, after, pages = [], 0, []
+    while True:
+        answer = scene.read("comments", after=after)
+        found.extend(entry["id"] for entry in answer["comments"])
+        pages.append((len(answer["comments"]), answer["total"], answer["version"]))
+        if answer["next"] is None:
+            break
+        after = answer["next"]
+    assert found == [901, 902, 903, 904, 905]
+    assert [page[0] for page in pages] == [2, 2, 1]
+    assert len({page[1:] for page in pages}) == 1
+    # a page holds at least one comment, however large its delivery
+    monkeypatch.setattr(sessionread, "PAGE_BYTES", 1)
+    assert [entry["id"] for entry in scene.read("comments")["comments"]] == [901]
+    assert scene.read("comments", after=905)["comments"] == []
+
+
+def test_reviews_are_complete_from_the_opening_delivery_on(scene: Scene) -> None:
+    assert scene.read("reviews")["reviews"] == []
+    scene.deliver(review(scene.double, "submitted", scene.second), thread(scene.double, "resolved", (1, None)))
+    answer = scene.read("reviews")
+    assert answer["reviews"] == [
+        {
+            "id": 301,
+            "user": {"login": "reviewer"},
+            "state": "APPROVED",
+            "commit_id": HEAD,
+            "submitted_at": iso(scene.second),
+            "body": "a review text no column holds",
+        }
+    ]
+    scene.write(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, opened_at)"
+        " SELECT gen_random_uuid(), 'pull_review', id, owner, repository_id, 'conflict', now() FROM hub.gh_review"
+    )
+    assert scene.reason("reviews") == "not_current"
+    scene.write("DELETE FROM hub.gh_pull_event WHERE action = 'opened'")
+    assert scene.reason("reviews") == "incomplete"  # opened before the hook: an earlier review may be missing
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_an_operation_of_the_device_s_own_session_reads(scene: Scene, core_org: CoreOrg, kind: str) -> None:
+    ops = scene.ops
+    assert scene.reason(kind) is None
+    assert scene.reason(kind, session=new_id()) == "session"
+    assert scene.reason(kind, operation=new_id()) == "access"
+    task, other = ops.session()
+    assert scene.reason(kind, session=other) == "access"  # the operation of another session
+    push = operation(ops, task, other, "github.push", state="executing", finished=None)
+    assert scene.reason(kind, session=other, operation=push) == "access"  # an operation that reads nothing here
+    ops.desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", other)
+    assert scene.reason(kind, session=other) == "session"
+    foreign_task, foreign = ops.session()
+    reads = operation(ops, foreign_task, foreign, "github.get_pull_request", state="executing", finished=None)
+    ops.desk.execute("UPDATE hub.session SET org_id = %s WHERE id = %s", new_id(), foreign)
+    assert scene.reason(kind, session=foreign, operation=reads) == "scope"
+    assert scene.reason(kind, name="invented-org/unknown") == "scope"
+    scene.repository(coordinated=False)
+    assert scene.reason(kind) == "scope"
+    scene.repository(coordinated=True, unlisted_at=scene.now)
+    assert scene.reason(kind) == "scope"
+    core_org(new_id())
+    assert scene.reason(kind) == "scope"  # a device of no workgroup of the core organization
+    core_org(None)
+    assert scene.reason(kind) == "scope"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_state_that_may_be_behind_is_not_answered(scene: Scene, kind: str) -> None:
+    old = scene.now - timedelta(seconds=device_pull.FRESH_S + 1)
+    assert scene.reason(kind, number=13) == "incomplete"
+    scene.repository(reconciled_at=old)
+    assert scene.reason(kind) is None  # the pull request itself was read just now
+    scene.reader(read_at=old)
+    assert scene.reason(kind) == "not_current"
+    scene.repository(reconciled_at=scene.now, read_error="unreachable")
+    assert scene.reason(kind) == "not_current"
+    scene.repository(read_error=None)
+    assert scene.reason(kind) is None
+    for change in ({"state": "closed"}, {"draft": True}, {"head_sha": NEXT_HEAD}, {"base": "main"}):
+        kept = {"state": "open", "draft": False, "head_sha": HEAD, "base": "develop"}
+        scene.reader(**change)
+        assert scene.reason(kind) == "not_current", change  # the two witnesses disagree
+        scene.reader(**kept)
+    # the reader saw a change whose delivery never came
+    scene.reader(updated_at=scene.now + timedelta(seconds=sessionread.SLACK_S + 1))
+    assert scene.reason(kind) == "not_current"
+    scene.deliver(scene.comment(903), at=scene.now + timedelta(seconds=2))
+    scene.reader(comments=1)
+    assert scene.reason(kind) is None  # it came: a comment moves GitHub's time of the pull request too
+    scene.write(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, opened_at)"
+        " SELECT gen_random_uuid(), 'pull', id, owner, repository_id, 'conflict', now() FROM hub.gh_pull"
+    )
+    assert scene.reason(kind) == "not_current"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_delivery_on_its_way_into_the_mirror(scene: Scene, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    other = replace(scene.double, name="Other", id=99)
+    with scene.writer.transaction():
+        stored(scene.writer, Sent("pull_request", gh.pull_request(other, pull(), "opened", 1000)), scene.now)
+    assert scene.reason(kind) is None  # another repository's
+    with scene.writer.transaction():
+        stored(scene.writer, scene.comment(904), scene.now)
+    assert scene.reason(kind) == "projecting"
+    with scene.writer.transaction():
+        while projector.project_one(scene.writer, scene.now) is not None:
+            pass
+    scene.reader(comments=1)
+    assert scene.reason(kind) is None
+    with scene.writer.transaction():
+        stored(scene.writer, Sent("pull_request", gh.pull_request(other, pull(), "opened", 1000)), scene.now)
+    monkeypatch.setattr(sessionread, "AHEAD", 1)
+    assert scene.reason(kind) == "projecting"  # as many wait as are looked through
+    scene.write("UPDATE hub.gh_position SET rebuild_requested_at = %s WHERE name = 'projector'", scene.now)
+    assert scene.reason(kind) == "not_current"
+
+
+def test_a_projector_that_is_behind(scene: Scene) -> None:
+    with scene.writer.transaction():
+        stored(scene.writer, scene.comment(905), scene.now - timedelta(seconds=60))
+    assert scene.reason() == "not_current"
+
+
+def test_a_repository_the_mirror_does_not_hold(scene: Scene) -> None:
+    scene.repository(github_id=98)
+    assert scene.reason() == "incomplete"
+    scene.repository(github_id=scene.double.id)
+    assert scene.reason() is None
+    scene.write(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, opened_at)"
+        " VALUES (gen_random_uuid(), 'repository', %s, %s, 'moved', now())",
+        scene.double.id,
+        scene.double.id,
+    )
+    assert scene.reason() == "incomplete"
+    scene.write("DELETE FROM hub.gh_sync_reason")
+    scene.write("DELETE FROM hub.gh_pull")
+    assert scene.reason() == "incomplete"
+
+
+def test_the_task_s_own_write_sends_the_read_to_github(scene: Scene) -> None:
+    ops = scene.ops
+    operation(ops, scene.task, scene.session, "github.comment", state="succeeded", finished=-60)
+    assert scene.reason() is None  # long before the reader's read
+    write = operation(ops, scene.task, scene.session, "github.comment", state="executing", finished=None)
+    assert scene.reason() == "written"
+    ops.desk.execute("UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", scene.now, write)
+    assert scene.reason() == "written"
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "pointers"),
+    [
+        ({"session": "x"}, 400, ["/session"]),
+        ({"session": "x", "operation": "y"}, 400, ["/session", "/operation"]),
+        ({"number": 0}, 404, None),
+        ({"number": 2147483648}, 404, None),
+        ({"name": "-/Mirror"}, 404, None),
+    ],
+)
+def test_a_malformed_question(scene: Scene, change: dict[str, Any], status: int, pointers: list[str] | None) -> None:
+    for kind in KINDS:
+        found = scene.client.get(scene.path(kind, **change))
+        assert found.status_code == status
+        if pointers is not None:
+            assert json.loads(found.text)["error"]["detail"] == {"pointers": pointers}
+    found = scene.client.get(scene.path("comments", after="01"))
+    assert found.status_code == 400
+
+
+def test_the_time_of_the_fact(scene: Scene) -> None:
+    assert scene.read()["as_of"] == format_time(datetime.fromtimestamp(scene.second, scene.now.tzinfo))

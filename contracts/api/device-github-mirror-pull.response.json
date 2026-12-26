@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-pull.response.json",
   "title": "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number} response",
-  "description": "One pull request of a core repository as the delivery the hub's mirror names holds it (ADR-2032 S9b, agent_hub.ghmirror.sessionread); as_of is GitHub's time of it, mergeable the reader's for the present head, null while GitHub computes it. kept false carries only the reason: session (the named session is not placed on this device), access (the operation is not one of this session that this read serves), scope (another organization or no listed core repository), not_current (the reader or the mirror is behind, or they disagree), projecting (a stored delivery of the repository is not in the mirror yet: ask again shortly), incomplete (the mirror does not hold everything), written (the session's task has a write the hub may not have read). The device then reads GitHub as before.",
+  "description": "One pull request of a core repository as the delivery the hub's mirror names holds it (ADR-2032 S9b, agent_hub.ghmirror.sessionread); as_of is GitHub's time of it, mergeable the reader's for the present head, null while GitHub computes it, and ci the reader's word for the checks of that head. kept false carries only the reason: session (the named session is not placed on this device), access (the operation is not one of this session that this read serves), scope (another organization or no listed core repository), not_current (the reader or the mirror is behind, or they disagree), projecting (a stored delivery of the repository is not in the mirror yet: ask again shortly), incomplete (the mirror does not hold everything), written (the session's task has a write the hub may not have read). The device then reads GitHub as before.",
   "type": "object",
   "properties": {
     "kept": {
@@ -119,6 +119,15 @@
               "type": "null"
             }
           ]
+        },
+        "ci": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "none"
+          ]
         }
       },
       "required": [
@@ -131,7 +140,8 @@
         "changed_files",
         "head",
         "base",
-        "mergeable"
+        "mergeable",
+        "ci"
       ],
       "additionalProperties": false
     }

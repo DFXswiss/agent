@@ -181,6 +181,9 @@ every watching session in every live state itself, and computes nothing of a con
    session is. A local link (step 1a) is judged and told, never reported. A failure of this step ends only this step.
    For a link with the hub's state the hub decides when the pull request is read for it (step 2, `text_due`); while it
    asks for none, the notice of a broken text is handed again from the last judgement with no read (`_hub_retell`).
+   Where the hub names its own judgement that the text keeps the rule (`text_kept`), the round reports no code under
+   the hub's mark and reads nothing (`_hub_kept`); where it names the count of the changed files of the head
+   (`changed_files`), a judgement made before GitHub counted them reads no count (`_hub_text`).
 11. **Served for the outcome round** (ADR-2032, the hub's switch `rounds_from_hub`): a `pull` that names `served_until`
    (the hub's time until which its state may be taken, named only from a current row of the hub's reader) and
    `ended_at` (GitHub's time of a merge the hub's reader keeps, null otherwise) is kept per link (`Memory.served`,

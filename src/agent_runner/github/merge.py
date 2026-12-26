@@ -1,6 +1,7 @@
 """Reviews, checks and the merge of a pull request (KOR-51, ADR-094 sections 4-6; 03-api.md section 9).
 
-- `github.list_reviews`: `GET /repos/{r}/pulls/{n}` (the head) and `GET …/pulls/{n}/reviews` (GitHub's reviews, the
+- `github.list_reviews`: the head and GitHub's reviews from the hub's mirror while it keeps them current (`mirror`,
+  ADR-2032 S9c), else `GET /repos/{r}/pulls/{n}` (the head) and `GET …/pulls/{n}/reviews` (GitHub's reviews, the
   newest `REVIEWS_SHOWN`; bodies cut to the contract's length), and the platform verdicts this device knows for the
   pull request (the newest `VERDICTS_SHOWN`; `truncated` when either list had more) within the session's reach (its
   task for reach `task`, its workgroup otherwise; `reviews.store`), and every verdict of the session's task for the pull
@@ -74,6 +75,7 @@ from agent_runner.github import (
     events,
     migration_note,
     migration_numbers,
+    mirror,
     ops,
     pull_text,
     push,
@@ -154,9 +156,12 @@ def _review(item: object) -> tuple[dict[str, Any], tuple[str | None, str, str | 
     return entry, (author, state, commit)
 
 
-async def _reviews(github: GitHubClient, repo: str, number: int) -> list[tuple[dict[str, Any], Any]]:
-    items = await github.items(f"/repos/{repo}/pulls/{number}/reviews")
+def _review_entries(items: list[Any]) -> list[tuple[dict[str, Any], Any]]:
     return [found for found in map(_review, items) if found is not None]
+
+
+async def _reviews(github: GitHubClient, repo: str, number: int) -> list[tuple[dict[str, Any], Any]]:
+    return _review_entries(await github.items(f"/repos/{repo}/pulls/{number}/reviews"))
 
 
 def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
@@ -269,8 +274,11 @@ async def _with_task_verdicts(
 
 async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
-    pull = await _pull(github, repo, number)
-    found = [entry for entry, _key in await _reviews(github, repo, number)]
+    kept = await mirror.pull(ctx, repo, number)
+    head = ops.text(kept["head"]["sha"], ops.SHA_RE) if kept else (await _pull(github, repo, number))["head_sha"]
+    listed = None if kept is None else await mirror.reviews(ctx, repo, number)
+    items = await github.items(f"/repos/{repo}/pulls/{number}/reviews") if listed is None else listed
+    found = [entry for entry, _key in _review_entries(items)]
     reach = await profile_check.reach(ctx.context.pool, ctx.session.id, ctx.session.parent_id)
     async with store_session(ctx.context.pool) as conn:
         verdicts = await store.verdicts(
@@ -279,7 +287,7 @@ async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str,
     verdicts, complete = await _with_task_verdicts(ctx, verdicts, repo, number)
     return {
         "number": number,
-        "head_sha": pull["head_sha"],
+        "head_sha": head,
         "reviews": found[-REVIEWS_SHOWN:],
         "verdicts": [verdict.as_json(_time(verdict.created_at)) for verdict in verdicts[-VERDICTS_SHOWN:]],
         "truncated": len(found) > REVIEWS_SHOWN or len(verdicts) > VERDICTS_SHOWN or not complete,

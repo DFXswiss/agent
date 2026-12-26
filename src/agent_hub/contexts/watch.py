@@ -503,11 +503,12 @@ def _in_order(link: str) -> str:
 
 def _assignment(columns: str, join: str = "") -> str:
     """The assignment's one statement with the `pull` columns `columns` and the further `join` they read (module
-    docstring, "Assignment"), with the parameters `wgs`, `device` and `max`: the page of the links the device watches (`_FOUND`) whose watch is not
-    `merged` or whose auto-merge outcome is pending, and only for the links of that page the told session, the waiting
-    notice and the reader's row of the pull request (`_PULL_STATE`). Each read of one row by its key is a `LATERAL` with
-    `LIMIT 1`, so the plan never reads a whole table for the page (every kept pull request, about 4 ms). It answers
-    exactly what one condition over every link of the workgroups answered (`test_pr_watch_assigned_volume.py`)."""
+    docstring, "Assignment"), with the parameters `wgs`, `device` and `max`: the page of the links the device watches
+    (`_FOUND`) whose watch is not `merged` or whose auto-merge outcome is pending, and only for the links of that page
+    the told session, the waiting notice and the reader's row of the pull request (`_PULL_STATE`). Each read of one row
+    by its key is a `LATERAL` with `LIMIT 1`, so the plan never reads a whole table for the page (every kept pull
+    request, about 4 ms). It answers exactly what one condition over every link of the workgroups answered
+    (`test_pr_watch_assigned_volume.py`)."""
     page = (
         "SELECT f.wg_id, f.epoch, f.tag, f.created_at, f.sealed, f.task_id, f.session_id, f.linked_by, f.main,"
         f" f.main_state, f.task_open, {_WATCH_COLUMNS} FROM found f"

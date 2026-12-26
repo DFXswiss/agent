@@ -54,10 +54,16 @@ INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at
 SELECT gen_random_uuid(), %(org)s, w.repo_id, w.number, l.task_id, 'title', now() FROM hub.pr_link_watch w
 JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag
 WHERE w.wg_id = %(wg)s AND w.repo_id IS NOT NULL;
-ANALYZE hub.pr_link_watch, hub.core_repo, hub.core_pull_task
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, jsonb_build_object('wording', true, 'migration_files',
+  (SELECT jsonb_agg(md5(p.number || '-' || i)) FROM generate_series(1, 120) i)), true, now(), now()
+FROM hub.core_pull p WHERE p.org_id = %(org)s ON CONFLICT (repo_id, number) DO NOTHING;
+ANALYZE hub.pr_link_watch, hub.core_repo, hub.core_pull_task, hub.core_pull_facts
 """
-"""Every link of the workgroup joined to a pull request of the seed that the hub's records tie to the link's task
-(`hub.core_pull_task`), every repository read by a reader that is `ok`."""
+"""Every pull request of the seed with the hub's kept facts (`hub.core_pull_facts`, about 5 kB each). Every link of the
+workgroup joined to a pull request of the seed that the hub's records tie to the link's task (`hub.core_pull_task`),
+every repository read by a reader that is `ok`."""
 ROUTES = (
     "GET /v1/device/pr-watch",
     "POST /v1/device/pr-watch (one item that names its pull request)",
