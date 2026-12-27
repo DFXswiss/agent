@@ -113,15 +113,46 @@ def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_j
     ],
 )
 def test_a_patch_has_a_place_only_where_its_old_lines_stand_once(base: str, placed: bool) -> None:
-    assert own_change.placed(code(), base) is placed
+    assert own_change.placed(code(), base, base) is placed
+    assert own_change.placed(code(), "a\nb\nd", base) is placed
+    assert own_change.placed(code(), base, "a\nb\nd") is placed
+
+
+@pytest.mark.parametrize(
+    ("new", "stays"),
+    [
+        ("top\na\nb\nd\n}\n}\nend", True),
+        ("top\nnew\na\nb\nd\n}\nmore\nend", True),
+        ("top\na\ntheirs\nd\n}\n}\na\nb\nd\nend", False),  # develop changed the place, the same lines came new below
+        ("top\n}\n}\nend\na\nb\nd", False),  # it moved
+        ("a\nb\nd\ntop\n}\n}\nend", False),
+    ],
+)
+def test_the_place_of_a_patch_stays_between_the_same_lines(new: str, stays: bool) -> None:
+    old = "top\na\nb\nd\n}\n}\nend"
+    assert own_change.placed(code(), old, new) is stays
+    assert own_change.placed(code(), new, old) is stays
 
 
 def test_every_hunk_of_a_patch_needs_its_place() -> None:
     two = code(CODE + "\n@@ -9,2 +9,3 @@\n x\n+new\n y\n\\ No newline at end of file")
-    assert own_change.placed(two, "a\nb\nd\nx\ny")
-    assert not own_change.placed(two, "a\nb\nd\nx\ny\nx\ny")
-    assert not own_change.placed(code("@@ -0,0 +1 @@\n+new"), "text")  # it names no line of the base
-    assert not own_change.placed(code(None), "a\nb\nd")
+    once, twice = "a\nb\nd\nx\ny", "a\nb\nd\nx\ny\nx\ny"
+    assert own_change.placed(two, once, once)
+    assert not own_change.placed(two, once, twice)
+    assert not own_change.placed(code("@@ -0,0 +1 @@\n+new"), "text", "text")  # it names no line of the base
+    assert not own_change.placed(code(None), once, once)
+
+
+@pytest.mark.parametrize("name", ["src/a.py", sorted(own_change.LISTS)[0]])
+def test_a_link_is_the_same_only_by_its_content(name: str) -> None:
+    """GitHub answers the text of the file a link names, so the rows and lines of a link prove nothing."""
+    link = "120000"
+    same: Entries = ((link, "1"), (link, "2"), (link, "1"), (link, "2"))
+    other: Entries = ((link, "1"), (link, "1"), (link, "1"), (link, "2"))
+    file = code(name=name)
+    assert difference([file], [file], same) == Difference((), (), ())
+    assert difference([file], [file], other) == Difference((name,), (), ())
+    assert difference([], [file], other) == Difference((name,), (), ())
 
 
 def test_a_list_is_left_to_its_rows_in_every_repository() -> None:

@@ -116,7 +116,7 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     changed += [
         file.name
         for file in found.moved
-        if not all(own_change.placed(file, content(place, file.base_name)) for place in (places[0], places[2]))
+        if not own_change.placed(file, *(content(place, file.base_name) for place in (places[0], places[2])))
     ]
     for name in found.lists:
         (kept if own_change.rows_kept(*(content(place, name) for place in places)) else changed).append(name)

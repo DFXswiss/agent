@@ -265,7 +265,7 @@ REVIEW_CARRIES: LiteralString = (
     " AND number = %s AND head_sha = %s ORDER BY run"
 )
 """The comparisons of a head with its reviewed heads (`agent_hub.pulls.review_carry`), one per run: a range of at most
-two rows of its primary key."""
+two rows of the unique key `pull_record_comparison_head`."""
 COUNT_OPEN: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos + %(n)s WHERE id = %(task)s AND open_todos + %(n)s <= %(max)s"
     " RETURNING wg_id"

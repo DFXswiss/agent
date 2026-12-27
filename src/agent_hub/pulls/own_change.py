@@ -8,15 +8,17 @@ standard library, so the script runs without an installed hub.
 
 - **Any file**: the same status, the same earlier name and the same patch - every hunk with its context, without its
   line numbers, whitespace included (`same_patch`) - and either the same content at both heads and at both merge bases
-  (`same_contents`) or, where the base branch changed the file as well, a place of every hunk nobody can mistake: its
-  lines of the base stand exactly once in the file at the old and at the new merge base (`placed`). A merge that put
-  the same lines beside another occurrence of their context has the same patch, so the patch alone does not say where
-  they stand; and where the base branch changed one of two equal places, the one left over may be the other one.
+  (`same_contents`) or, where the base branch changed the file as well, a place of every hunk nobody can mistake
+  (`placed`): its lines of the base stand exactly once in the file at the old and at the new merge base, and no other
+  line went from one side of them to the other. A merge that put the same lines beside another occurrence of their
+  context has the same patch, so the patch alone does not say where they stand; and where the base branch changed the
+  reviewed place, an equal one elsewhere may be another one, left over or new.
 - **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
   (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
   one whose content did not, so a missing patch alone never says that nothing changed.
 - **Every file**: the same mode at both heads and at both merge bases (`same_modes`), also of a list only one of the two
-  changes names (`common`); no patch names a mode.
+  changes names (`common`); no patch names a mode. What is no regular file, such as a symbolic link, is the same only by
+  its content (`regular`): the text GitHub answers for a link is that of the file it names.
 - **A list of test runs or response times** (`LISTS`, the same paths in every repository): judged row by row over the
   four contents (`rows_kept`). A row the pull request did not change is the base's; one only the pull request changed is
   its own; of one both changed the newer run stands there.
@@ -28,6 +30,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -84,25 +87,38 @@ def hunks(patch: str) -> tuple[str, ...]:
     return tuple("@@" if HUNK.match(line) else line for line in patch.split("\n"))
 
 
-def placed(file: File, base: str) -> bool:
-    """Whether each hunk of the file's patch has one place only: its unchanged and removed lines, together, stand
-    exactly once in `base`, the file's text at a merge base."""
+def placed(file: File, old_base: str, new_base: str) -> bool:
+    """Whether each hunk of the file's patch has the same place in the file's texts at the two merge bases: its
+    unchanged and removed lines, together, stand exactly once in both, between the same lines (`_stays`)."""
     parts: list[list[str]] = []
     for line in (file.patch or "").split("\n"):
         if HUNK.match(line):
             parts.append([])
         elif parts and line[:1] in (" ", "-"):
             parts[-1].append(line[1:])
-    text = base.split("\n")
-    return bool(parts) and all(part and _count(text, part) == 1 for part in parts)
+    old, new = old_base.split("\n"), new_base.split("\n")
+    return bool(parts) and all(_stays(old, new, part) for part in parts)
 
 
-def _count(text: Sequence[str], part: Sequence[str]) -> int:
-    """How often the lines `part` stand together in `text`."""
-    found = 0
-    for at in range(len(text) - len(part) + 1):
-        found += text[at] == part[0] and list(text[at : at + len(part)]) == list(part)
-    return found
+def _stays(old: list[str], new: list[str], part: list[str]) -> bool:
+    """Whether the lines `part` stand once in both texts and no line moved past them: none is there more often before
+    them and less often after them, or the other way round. Where the base branch changed the reviewed place and the
+    same lines stand elsewhere, what lies between the two places did move past them."""
+    first, second = _places(old, part), _places(new, part)
+    if len(first) != 1 or len(second) != 1:
+        return False
+    before, after = Counter(new[: second[0]]), Counter(new[second[0] + len(part) :])
+    before.subtract(old[: first[0]])
+    after.subtract(old[first[0] + len(part) :])
+    return all(count * after[line] >= 0 for line, count in before.items())
+
+
+def _places(text: list[str], part: list[str]) -> list[int]:
+    """Where the lines `part` stand together in `text`; none for no lines."""
+    if not part:
+        return []
+    starts = range(len(text) - len(part) + 1)
+    return [at for at in starts if text[at] == part[0] and text[at : at + len(part)] == part]
 
 
 def _alike(before: File, after: File) -> bool:
@@ -139,12 +155,15 @@ def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[s
         if name not in shared or not same_modes(entries[name]):
             changed.append(name)
             continue
+        found = entries[name]
         if name not in first or name not in second:
-            rows.append(name)
+            (rows if regular(found) else changed).append(name)
             continue
-        old, new, found = first[name], second[name], entries[name]
+        old, new = first[name], second[name]
         if same_contents(found) and (same_patch(old, new) or (old.patch is None and new.patch is None)):
             continue
+        elif not regular(found):
+            changed.append(name)
         elif name in LISTS:
             rows.append(name)
         elif same_patch(old, new):
@@ -158,6 +177,11 @@ def same_modes(found: Entries) -> bool:
     """Whether a file has the same mode at both heads and at both merge bases."""
     old_base, reviewed, new_base, head = (None if entry is None else entry[0] for entry in found)
     return reviewed == head and old_base == new_base
+
+
+def regular(found: Entries) -> bool:
+    """Whether a file is a regular one wherever it is there: no symbolic link (`120000`) and no submodule (`160000`)."""
+    return all(entry is None or entry[0].startswith("100") for entry in found)
 
 
 def same_contents(found: Entries) -> bool:

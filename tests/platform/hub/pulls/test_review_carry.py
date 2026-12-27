@@ -216,6 +216,9 @@ def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) ->
     app.content("src/a.py", OLD_BASE, "a\nb\nmiddle\na\nb\nend\n")
     app.content("src/a.py", MAIN, "a\nother\nmiddle\na\nb\nend\n")
     assert judge(app).reason == "own_change"
+    # the base changed the reviewed place, and the same lines came new at another one
+    app.content("src/a.py", OLD_BASE, "a\nb\nmiddle\nend\n")
+    assert judge(app).reason == "own_change"
 
 
 def test_a_list_only_the_new_head_changes_keeps_its_mode(app: App) -> None:
@@ -226,6 +229,9 @@ def test_a_list_only_the_new_head_changes_keeps_its_mode(app: App) -> None:
         app.answers[f"contents/{LIST}@{ref}"] = app.answers[f"contents/{LIST}@{OLD_BASE}"]
     assert judge(app).proof == "lists"
     app.blobs((LIST, HEAD, "9"), mode=0o100755)
+    assert judge(app).reason == "own_change"
+    # a link in the place of the list, which GitHub answers with the text of the file it names
+    app.blobs(*((LIST, ref, "9") for ref in (OLD_BASE, OTHER, MAIN)), (LIST, HEAD, "8"), mode=0o120000)
     assert judge(app).reason == "own_change"
 
 

@@ -145,14 +145,16 @@ def test_a_change_with_two_places_voids_it(clone: Clone) -> None:
         assert (code, found["reason"], found["files"]) == (1, "own_change", ["code.py"])
 
 
-def test_the_place_left_over_of_two_equal_ones_voids_it(tmp_path: Path) -> None:
-    """The reviewed head changed the first of two equal places; develop changed that one, and the merge put the
-    change at the second one: the same patch at a place nobody reviewed."""
+@pytest.mark.parametrize("left_over", [True, False], ids=["left over", "new"])
+def test_an_equal_place_elsewhere_voids_it(tmp_path: Path, left_over: bool) -> None:
+    """The reviewed head changed one place; develop changed that one as well, and the merge put the change at an equal
+    one, there before or brought by develop: the same patch at a place nobody reviewed."""
     block = "a\nb\nc\nold\nd\ne\nf\n"
     clone = Clone(tmp_path)
     clone.git("switch", "-q", "--detach", "pull~1")
-    fork = clone.commit({"two.py": block + "middle\n" + block})
-    clone.reviewed = clone.commit({"two.py": block.replace("old", "own") + "middle\n" + block})
+    rest = "middle\n" + (block if left_over else "")
+    fork = clone.commit({"two.py": block + rest})
+    clone.reviewed = clone.commit({"two.py": block.replace("old", "own") + rest})
     clone.git("switch", "-q", "--detach", fork)
     clone.git("switch", "-qC", "develop")
     theirs = block.replace("old", "theirs") + "middle\n"

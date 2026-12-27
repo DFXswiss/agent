@@ -387,8 +387,9 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
             old_base, reviewed, new_base, head = [await reads.text(name, place) for place in places]
             same = same and own_change.rows_kept(old_base, reviewed, new_base, head)
         for file in found.moved if same else ():
-            for base in (after.base, before.base):  # both patches have the same lines, so one stands for both
-                same = same and own_change.placed(file, await reads.text(file.base_name, base))
+            # both patches have the same lines, so one stands for both
+            old_base, new_base = [await reads.text(file.base_name, base) for base in (before.base, after.base)]
+            same = same and own_change.placed(file, old_base, new_base)
         if not same:
             return Judged(None, OWN_CHANGE, before.base, after.base)
         return Judged(LISTS if found.lists else PATCH, None, before.base, after.base)

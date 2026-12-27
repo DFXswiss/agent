@@ -34,10 +34,12 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
    - The change of each file against its merge base with the base branch is the same at both heads.
 2. The change of a file is the same when its patch is the same: every line, added, removed or around the change, in the same order.
    Only the line numbers may differ, and where the base branch changed the file as well, the unchanged and removed lines of each hunk have to stand exactly once in the file at the old and at the new merge base.
-   Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed one of two equal places.
+   No other line may have gone from one side of them to the other between the two merge bases.
+   Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed the reviewed place and an equal one was left over or came new elsewhere.
    A file for which GitHub gives no patch, such as an image or a renamed file, is the same when its content is the same at both heads and at both merge bases.
    GitHub answers a renamed image whose content changed like one whose content did not, so a missing patch never counts as an unchanged file.
    The mode of every file has to be the same at both heads and at both merge bases as well, because no patch names it.
+   What is no regular file, such as a symbolic link, is the same only when its content is, also under the path of a list.
 3. A conflict resolution therefore voids the review, because it changes the patch.
    So does an edit of the base branch within the three lines around a change.
 4. One kind of generated file is the exception: the two lists of test runs and response times (`agent_hub.pulls.lists`), under the same paths in every repository.
