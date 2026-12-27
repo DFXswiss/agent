@@ -16,18 +16,21 @@ from typing import Any
 
 import pytest
 
+from agent_hub.capacity import starts
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.jobs.runner import Job
 from agent_hub.workplace import jobs
+from agent_hub.workplace.store import ATTEMPT_LEASE, REASON_LOST
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_work_start import waits
-from tests.platform.hub.capacity.test_work_start_disk import child
+from tests.platform.hub.capacity.test_work_start import PATH, waits
+from tests.platform.hub.capacity.test_work_start_disk import child, sized
 from tests.platform.hub.capacity.test_work_start_placed import (
     CANCEL,
     FULL,
     ROOMY,
     STATE,
+    placed_unoffered,
     placements,
     poll,
     report,
@@ -146,6 +149,49 @@ def test_an_unstarted_work_vm_ends_only_when_its_source_fell_silent(scene: Moves
         assert _ticket(scene, session) == [(False, None)]
         assert waits(poll(scene, session)) == ("waiting", "disk")
         assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
+
+
+def test_a_late_poll_of_a_size_only_another_class_offers_is_settled_after_the_job(scene: Moves) -> None:
+    """The job runs first, then the source polls: the unstarted placement of 16 cores, a size the source's own class
+    does not offer, ended `switched_off` while the source was silent, and its ticket stayed open. The late poll gets the
+    final answer `impossible` (reason `disk`) and the ticket closes; the placement keeps the job's reason. A poll of 16
+    cores on a ticket opened with another size stays refused and changes nothing."""
+    session = placed_unoffered(scene)
+    client = scene.fleet.client(scene.short)
+    with switched_off(scene):
+        _silent(scene, session, jobs.SILENT)
+        assert jobs.switched_off(_context(scene, OFF)) == 1
+        assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
+        assert _ticket(scene, session) == [(False, None)]
+        resize = "UPDATE hub.work_start SET cpus = %s WHERE session_id = %s"
+        scene.desk.execute(resize, 12, session)
+        refused = client.post(PATH, json=sized(session, 7, 16))
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        assert _ticket(scene, session) == [(False, None)]
+        scene.desk.execute(resize, 16, session)
+        answer = client.post(PATH, json=sized(session, 7, 16)).json()
+        assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
+        assert _ticket(scene, session) == [(True, None)]
+        assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
+        assert client.post(PATH, json=sized(session, 7, 16)).json() == {"state": "closed"}
+
+
+def test_a_placement_that_ended_before_the_job_keeps_its_end_in_the_answer(scene: Moves) -> None:
+    """A closed ticket does not always answer `cancelled` with `switched_off`: a VM whose target fell silent ends `lost`
+    at the source's poll, the job finds nothing left to end, and the next poll answers the same end."""
+    session, placement = _running(scene)
+    with switched_off(scene):
+        scene.desk.hub.clock.advance(int(ATTEMPT_LEASE.total_seconds()) + 1)
+        lost = {
+            "state": "placed",
+            "placement_id": placement,
+            "device_id": scene.room.id,
+            "placement_state": "lost",
+            "reason": REASON_LOST,
+        }
+        assert poll(scene, session) == lost
+        assert jobs.switched_off(_context(scene, OFF)) == 0
+        assert poll(scene, session) == lost
 
 
 def test_a_ticket_another_transaction_holds_is_skipped_and_ended_by_a_later_pass(scene: Moves) -> None:
