@@ -3990,6 +3990,12 @@
   "contracts/api/me-invitees.response.json": {
    "/properties/invitees/maxItems": "answer"
   },
+  "contracts/api/task-ci-runs.response.json": {
+   "/properties/runs/maxItems": "page",
+   "/properties/runs/items/properties/events/maxItems": "page",
+   "/properties/runs/items/properties/events_total/maximum": "answer",
+   "/properties/total/maximum": "answer"
+  },
   "contracts/api/me-open-steps.response.json": {
    "/properties/items/maxItems": "page"
   },

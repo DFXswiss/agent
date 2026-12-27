@@ -15,7 +15,8 @@
   "primary_key": ["id"],
   "indexes": [
     "(wg_id, epoch, tag, at, id)",
-    "(task_id)"
+    "(task_id)",
+    "(wg_id, epoch, tag, task_id, at) INCLUDE (id, role)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -26,7 +27,8 @@
       "ADR-650"
     ],
     "indexes": [
-      "ADR-650, migration 0081_pr_involvement"
+      "ADR-650, migration 0081_pr_involvement",
+      "each task of a pull request once (LISTS-TOOK-PART, migration 20261227055625_pr_involvement_part)"
     ]
   }
 }

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-ci-runs.request.json",
+  "title": "GET /v1/tasks/{task}/ci-runs request",
+  "description": "query parameters (03-api.md section 4.6, LISTS-CI-RUNS)",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the next_before of the page before: the ID of its last run"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|1[0-9]|20)$",
+      "description": "the runs of the page, 1 to 20, 10 without it"
+    },
+    "events": {
+      "type": "string",
+      "pattern": "^([1-9]|1[0-9]|20)$",
+      "description": "the newest events of each run, 1 to 20, 10 without it"
+    }
+  },
+  "additionalProperties": false
+}

@@ -479,6 +479,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.support.releases',
   'read.task',
   'read.task.charges',
+  'read.task.ci_runs',
   'read.task.consumption',
   'read.task.contexts',
   'read.task.follow',

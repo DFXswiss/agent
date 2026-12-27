@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-ci-runs.response.json",
+  "title": "GET /v1/tasks/{task}/ci-runs response",
+  "description": "Body of a successful response to GET /v1/tasks/{task}/ci-runs (03-api.md section 4.6, LISTS-CI-RUNS): one page of the runs of the platform's own CI of the task, newest first, each with its newest events.",
+  "type": "object",
+  "properties": {
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "$ref": "../common.json#/$defs/uuid",
+            "description": "the ID of the run: the ref of its events"
+          },
+          "device_id": {
+            "$ref": "../common.json#/$defs/uuid",
+            "description": "the device that follows the run"
+          },
+          "first_at": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "when the hub got the first event of the run"
+          },
+          "last_at": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "when the hub got the newest event of the run"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "../common.json#/$defs/stored_event"
+            },
+            "minItems": 0,
+            "maxItems": 20,
+            "description": "the newest ci.check events of the run exactly as stored, newest first; the hub never reads them"
+          },
+          "events_total": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 201,
+            "description": "the events of the run (states of its checks, not checks); 201: more than 200"
+          },
+          "events_next_before": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/positive"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the before of GET /v1/scopes/{scope_id}/events?ref=<run> that reads the older events of the run, null when events holds all of them"
+          }
+        },
+        "required": [
+          "run",
+          "device_id",
+          "first_at",
+          "last_at",
+          "events",
+          "events_total",
+          "events_next_before"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 20
+    },
+    "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null at the end"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1001,
+      "description": "the runs of the task whatever the page, also those a later run of the same head replaced; 1001: more than 1000"
+    }
+  },
+  "required": [
+    "runs",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false
+}
