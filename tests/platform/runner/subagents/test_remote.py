@@ -713,21 +713,28 @@ def test_a_typed_prompt_is_no_part_of_a_remote_turn_and_an_error_no_retry_helps_
 
 def test_the_newest_start_mark_of_an_instruction_counts_on_the_parents_device(rig: Rig) -> None:
     """The child's agent did not take the instruction at first and took it after all: two start marks. The turn is open
-    until its own end mark, and its answer is the result."""
+    until its own end mark, and its answer is the result, also when this device had seen the first end already: the real
+    end settles by itself."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
         events = Events(found)
         parent, child, request = await placed_elsewhere(found)
         state(found, remote_children=[listed(child, parent)])
-        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        remote_ = found.controller.remote
+        await remote_.reconcile(found.ops.kit.session_env.desired)
         await events.mark(child, request)
         await events.end(child, request, ceiling=remote.NO_ANSWER)
+        await remote_.tick()  # sees the first end, which has not settled
         await events.mark(child, request)
         await settle_remote(found)
         assert found.pinged == []
-        await events.output(child, "Taken after all.", "msg_v", turn=7)
+        found.env.clock.now += remote_.settle_max_s
+        await events.output(child, "Interim.", "msg_u", turn=7)
         await events.end(child, request)
+        await remote_.tick()
+        assert found.pinged == []
+        await events.output(child, "Taken after all.", "msg_v", turn=7)
         await settle_remote(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
         answer = await found.read(parent, {"session_id": child})

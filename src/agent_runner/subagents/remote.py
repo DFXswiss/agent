@@ -829,7 +829,11 @@ class Remote:
             assert found.delivered_at is not None
             async with self.env.transaction() as conn:
                 ended = await turn_end_of(conn, child.session_id, found.operation_id)
-                if ended is None or not self._settled(key, child.wg_id):
+                if ended is None:
+                    # also after a newer start mark: the end seen before is none, and the real one settles by itself
+                    self.ends.pop(key, None)
+                    continue
+                if not self._settled(key, child.wg_id):
                     continue
                 await instructions.accepted(conn, child.session_id, found.operation_id, found.delivered_at)
                 await instructions.turn_ended(conn, child.session_id, ended)
