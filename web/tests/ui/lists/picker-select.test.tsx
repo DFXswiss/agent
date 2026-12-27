@@ -136,10 +136,10 @@ describe('PickerSelect', () => {
     expect(key('Enter')).toBe(false);
     expect(seen).toHaveBeenCalledExactlyOnceWith('v1');
     expect(field()).toHaveValue('Name 1');
-    // the chosen one again closes only
+    // the chosen one, marked as the choices open, closes only
     key('ArrowUp');
     expect(screen.getAllByTestId('pick.option')[1]).toHaveAttribute('aria-selected', 'true');
-    key('ArrowDown');
+    expect(marked()).toBe('Name 1');
     key('Enter');
     expect(shown()).toEqual([]);
     expect(seen).toHaveBeenCalledTimes(1);
