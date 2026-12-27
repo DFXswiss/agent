@@ -1469,7 +1469,7 @@ PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee,4.2,2026-12-26T09:30:44.
 
 PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge,9.1,2026-12-26T10:21:08.139Z,
 
-GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions,9.3,2026-12-26T10:21:08.654Z,
+GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions,11.2,2026-12-26T21:33:29.982Z,
 
 GET /v1/workgroups/{wg}/release-approvals,10.7,2026-12-26T18:10:01.276Z,
 

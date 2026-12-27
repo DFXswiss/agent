@@ -83,9 +83,9 @@ hub/contexts: merge obligations,2026-12-27T03:19:49Z,319.610,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
-hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
+hub/contexts: pull request watch,2026-12-27T00:58:13Z,439.562,4,pass,
 
-hub/coordinator,2026-12-27T06:51:18Z,544.833,2,pass,
+hub/coordinator,2026-12-27T07:44:24Z,316.383,4,pass,
 
 hub/core,2026-12-27T06:04:17Z,472.209,8,fail,2027-01-10T00:00:00Z
 
@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-27T08:01:10Z,64.354,4,pass,
 
-hub/merging,2026-12-27T06:28:01Z,282.659,4,pass,
+hub/merging,2026-12-26T21:40:50Z,232.598,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
