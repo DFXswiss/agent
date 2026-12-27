@@ -5,7 +5,7 @@
 // tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, matchRoutes, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -695,11 +695,29 @@ describe('the routes and navigation', () => {
     expect(routes.map((route) => route.path)).toEqual([
       '/o/:org/repos',
       '/o/:org/repos/all',
+      '/o/:org/repos/measuring',
+      '/o/:org/repos/measuring/runs/all',
       '/o/:org/repos/:owner/:name',
       '/o/:org/repos/:former',
     ]);
     expect(routes.every((route) => route.handle === undefined)).toBe(true);
     expect(nav[0]).not.toHaveProperty('hidden');
+  });
+
+  it('lead from the overview to the measuring runs of the same organization', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    mount(t, `/o/${t.org}/repos`);
+    const link = await screen.findByRole('link', { name: 'Measuring runs' });
+    expect(link).toHaveAttribute('href', `/o/${t.org}/repos/measuring`);
+  });
+
+  it('leave every address of two segments to the repository of that name', () => {
+    const paths = routes.map((each) => ({ path: each.path! }));
+    const route = (path: string) => matchRoutes(paths, `/o/org/repos/${path}`)?.at(-1)?.route.path;
+    expect(route('measuring/all')).toBe('/o/:org/repos/:owner/:name');
+    expect(route('measuring/runs/all')).toBe('/o/:org/repos/measuring/runs/all');
+    expect(route('measuring')).toBe('/o/:org/repos/measuring');
   });
 
   it('name a row without repository and alias with nothing, and show no reader state while it reads', () => {

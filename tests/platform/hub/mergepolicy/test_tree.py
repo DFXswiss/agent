@@ -230,6 +230,15 @@ def test_a_protection_rule_the_hub_does_not_know_opens_the_last_attempt() -> Non
     assert found["found"] == {"code": "attempt_failed", "values": {"reason": "rule_required_signatures"}}
 
 
+@pytest.mark.parametrize(("reason", "state"), [("task_closed", tree.OPEN), ("link_conditions", tree.MET)])
+def test_a_refused_handoff_opens_its_last_attempt_only_when_auto_merge_takes_the_pull_request_no_more(
+    reason: str, state: str
+) -> None:
+    """A link with conditions of its own stays with auto-merge, whose own entries say what is missing."""
+    refused = tree.Attempt(HEAD, "coordinator", "refused", reason, NOW)
+    assert path_of(answer(source(attempt=refused)), "last_attempt")[-1]["state"] == state
+
+
 def test_a_release_that_waits_for_its_github_approval_shows_the_wait_and_not_every_point_met() -> None:
     waits = tree.Attempt(HEAD, "release", "queued", REVIEW_PENDING, NOW)
     found = answer(source(tree.MAIN, attempt=waits))
