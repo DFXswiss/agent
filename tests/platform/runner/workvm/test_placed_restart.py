@@ -1000,10 +1000,12 @@ def test_a_result_whose_record_cannot_be_removed_goes_with_it_after_the_next_res
     assert any("record_left" in line for line in logs) == (fails != "stalled")
 
 
-def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
-    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("other", ["old result", "lost record"])
+def test_the_record_of_another_run_never_holds_the_lease_of_a_run_that_goes_on(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, other: str
 ) -> None:
-    """Red before: the run was taken up only once the record of the old result was removed, however long that took."""
+    """Red before: the run was taken up only once the record of an old result, or one nobody can go on with, was
+    removed, however long that took."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
     old, remove = "0193002d-0000-7000-8000-0000000000f1", runkeep._remove
@@ -1023,13 +1025,15 @@ def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
         ((task, placement),) = await keep.placed()
         begun = await keep.get(runkeep.PLACED, task, placement)
         assert begun is not None
-        assert await keep.put(runkeep.PLACED, task, old, begun)
-        async with first.runs.store.db.connection() as conn:
-            await conn.execute(
-                "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
-                " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s, %s)",
-                (old, OP, SESSION, DEVICE_A, bytes(48), "A" * 86, START - timedelta(days=2), START - timedelta(days=1)),
-            )
+        assert await keep.put(runkeep.PLACED, task, old, begun if other == "old result" else {})
+        if other == "old result":
+            ended = START - timedelta(days=1)
+            async with first.runs.store.db.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
+                    " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s, %s)",
+                    (old, OP, SESSION, DEVICE_A, bytes(48), "A" * 86, ended, ended),
+                )
         monkeypatch.setattr(runkeep, "_remove", slow)
         second = following()
         post = second.post
@@ -1041,8 +1045,8 @@ def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
             return await post(path, body)
 
         second.post = noted
+        judging = asyncio.create_task(judged(second))
         try:
-            await judged(second)
             await until(removing.is_set)
             await asyncio.wait_for(alive.wait(), 20)
             await ends(scene)
@@ -1050,6 +1054,7 @@ def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
             assert not goes.is_set()
         finally:
             goes.set()
+        await judging
         await until(lambda: all(task.done() for task in second.tasks.values()))
         assert second.taking is not None
         await second.taking
@@ -1059,6 +1064,8 @@ def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
         return result
 
     assert carried(scene, hub, then)["state"] == "passed"
+    lost = f"runner.testrun attempt_lost placement_id={old}"
+    assert (lost in scene[DEVICE_B].world.logs) == (other == "lost record")
 
 
 def test_a_late_write_never_brings_a_forgotten_record_back(

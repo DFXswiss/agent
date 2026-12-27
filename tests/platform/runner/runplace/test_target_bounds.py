@@ -461,7 +461,7 @@ def test_a_result_nobody_takes_is_offered_until_the_hubs_time_passed_and_then_dr
     asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer=until))
     assert logs == [f"runner.runplace result_expired placement_id={PLACEMENT}"]
     assert made.kept == set()
-    assert made.runs.store.db.statements == ["UPDATE", "DELETE"]
+    assert made.runs.store.db.statements == ["UPDATE", "UPDATE", "DELETE"]  # the hub's time, its end, the row
 
 
 @pytest.mark.parametrize("state", ["cancelled", "lost", "refused", "gone"])
@@ -473,7 +473,7 @@ def test_a_result_the_hub_gave_up_is_dropped_without_another_offer(tmp_path: Pat
     asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer={"state": state, "go": False}))
     assert logs == [f"runner.runplace result_dropped placement_id={PLACEMENT} state={state}"]
     assert made.kept == set()
-    assert made.runs.store.db.statements == ["DELETE"]
+    assert made.runs.store.db.statements == ["UPDATE", "DELETE"]
 
 
 def test_an_end_without_the_hubs_time_is_reported_again_and_never_offered_on_a_default(tmp_path: Path) -> None:
