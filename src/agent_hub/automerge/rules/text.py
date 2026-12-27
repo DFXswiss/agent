@@ -808,10 +808,17 @@ def _worded(line: str) -> bool:
     """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`), the backticks of
     inline code, the address of a link or an image, the marks the line starts with (`_MARKERS`) and an answer that is
     no answer (`_PLACEHOLDER`)."""
-    text = _answer_text(_ANGLED.sub("](x", line))  # the addresses in `<...>` first: they are no tags
+    text = _answer_text(_ANGLED.sub(_bare, line))  # the addresses in `<...>` first: they are no tags
     text = _TARGET.sub(r"\1\2", _TARGET.sub(r"\1\2", text))  # twice: an image may be the text of a link
     text = _REFERENCE.sub(" ", text).replace("`", "").strip()
     return _PLACEHOLDER.match(_MARKERS.sub("", text)) is None
+
+
+def _bare(found: re.Match[str]) -> str:
+    """The start of a link's parentheses `found` (`_ANGLED`) with an address that reads the same with a link around it
+    and without: a dash, and behind it the address of an autolink, which a person reads when there is no link."""
+    link = _AUTOLINK.fullmatch(found.group(1))
+    return "](-" + (_ADDRESS_MARKS.sub("", link.group(1)) if link else "")
 
 
 def _above_unclosed(body: str) -> str:
@@ -1286,8 +1293,10 @@ _LINK_TITLE = r"""(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|\((?:[^()\\]|\\.)*+\)
 """The title of a link or an image, with escaped quotes in it."""
 _LINK_END = rf"(?:\s++{_LINK_TITLE})?\s*+\)"
 """What follows the address of a link or an image."""
-_ANGLED = re.compile(rf"\]\(\s*+<(?:[^<>\\]|\\.)*+>(?={_LINK_END})")
+_ANGLED = re.compile(rf"\]\(\s*+(<(?:[^<>\\]|\\.)*+>)(?={_LINK_END})")
 """The start of a link's parentheses with an address in `<...>`, which may hold spaces and is no tag (`_worded`)."""
+_ADDRESS_MARKS = re.compile(r"[()\\]")
+"""The characters an address without `<...>` holds only in pairs or escaped (`_bare`)."""
 _TARGET = re.compile(rf"(\\.)|!?\[{_LINK_TEXT}\]\(\s*+{_ADDRESS}{_LINK_END}")
 """A link or an image with its address and title, which nobody sees; its text is group 2 (`_worded`). Group 1 is an
 escaped character, which stays: an escaped bracket starts no link, and no search starts again at each of many
