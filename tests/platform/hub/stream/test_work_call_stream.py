@@ -309,7 +309,7 @@ def test_the_phase_calls_parses_only_with_the_switch_on(calls: bool) -> None:
             self.close_code: int | None = None
             self.frames: list[str] = []
 
-        def offer_data(self, text: str) -> bool:
+        def offer_data(self, text: str, lane: object = None) -> bool:
             self.frames.append(text)
             return True
 
