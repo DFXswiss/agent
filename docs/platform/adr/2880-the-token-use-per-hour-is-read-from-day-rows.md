@@ -192,5 +192,5 @@ Slowest single request / slowest single statement in ms over both routes and eve
   A request costs the same processor time with six readers as with one, the core is never idle, and of all looks at a running statement none found it waiting for a lock, and a few for a read or write of a file, only beside the job.
   So six requests at once share one core: at 17.2 ms each their answers take 103 ms together, which is why this cell lies around the bound on this machine.
   No read of rows that are not summed is part of it.
-- **The same without this change**: a request without `partial` runs the statement of #2880, so its cells are those of the code before #3097 on that machine.
+- **The same without this change**: a request without `partial` runs the statement of #2880, so its cells are those of the code before #3097 on that machine, except the cell "beside the job and a writer of late rows": there the job ran with the one-hour steps of #3097.
 - The cells still over 100 ms stand as open in [V-PR2880-b](../hub-call-inventory/V-PR2880-b.md).

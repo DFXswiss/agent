@@ -13,8 +13,9 @@ import pytest
 
 from agent_runner.ci import central_build, measuring
 from agent_runner.ci.reconcile import STEPS
+from agent_runner.credentials import cache
 from agent_runner.sync import ws
-from agent_runner.sync.http import HubTransportError
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KEY = ("0193002d-0000-7000-8000-00000000000a", 1)
 ORDER = {
@@ -30,7 +31,8 @@ ORDER = {
     "rows": [{"list": "test-results", "entry": "hub/tasks"}],
     "results": [],
 }
-ROW = {"list": "test-results", "entry": "hub/tasks", "line": "one line", "verdict": "pass"}
+ROW = {"list": "test-results", "entry": "hub/tasks", "line": "one line", "verdict": "pass", "milliseconds": None}
+CHANGE = {"list": "test-results", "entry": "hub/tasks", "was": "a line", "becomes": "another"}
 
 
 def check(report: Any = None, reason: str | None = None, state: str = "passed") -> Any:
@@ -78,11 +80,17 @@ class Area:
         return self.found
 
 
-async def passes(area: Area, hub: Hub, *lists: list[measuring.Key]) -> measuring.State:
+async def passes(
+    area: Area, hub: Hub, *lists: list[measuring.Key], items: list[Any] | None = None, broken: str | None = None
+) -> measuring.State:
+    """The passes over these lists; `items` gets the audit items, and that of the stage `broken` cannot be written."""
     kept = measuring.State()
 
-    async def record(*_values: Any) -> None:
-        return None
+    async def record(item: Any) -> None:
+        if item["detail"]["stage"] == broken:
+            raise OSError("no store")
+        if items is not None:
+            items.append(item)
 
     for jobs in lists:
         await measuring.step(cast(Any, area), cast(Any, hub), jobs, kept, record)
@@ -92,14 +100,17 @@ async def passes(area: Area, hub: Hub, *lists: list[measuring.Key]) -> measuring
 
 
 def test_a_job_is_started_once_and_its_end_is_reported_until_the_hub_lists_it_no_more() -> None:
-    area, hub = Area(check({"outcome": "done", "reason": None, "rows": [ROW]})), Hub()
+    area, hub = Area(check({"outcome": "done", "reason": None, "rows": [ROW], "changes": [CHANGE]})), Hub()
     kept = asyncio.run(passes(area, hub, [KEY], [KEY], []))
     [start] = hub.of("start")
     assert start["placement"] == 1
-    assert hub.of("end") == [{"placement": 1, "outcome": "done", "reason": None, "rows": [ROW]}] * 2
+    end = {"placement": 1, "outcome": "done", "reason": None, "rows": [ROW], "changes": [CHANGE]}
+    assert hub.of("end") == [end] * 2
     [asked] = area.asked
     assert (asked["url"], asked["cpus"], asked["timeout_seconds"]) == (ORDER["url"], 4, 5280)
-    assert json.loads(asked["order"]) == {name: ORDER[name] for name in ("kind", "timeout_seconds", "rows", "results")}
+    assert json.loads(asked["order"]) == {
+        name: ORDER[name] for name in ("kind", "timeout_seconds", "head", "rows", "results")
+    }
     assert (kept.tasks, kept.ends) == ({}, {})
 
 
@@ -113,8 +124,11 @@ def test_another_placement_of_the_job_is_a_job_of_its_own() -> None:
 
 def test_a_job_the_hub_takes_back_loses_its_vm_and_reports_nothing() -> None:
     area, hub = Area(forever=True), Hub()
-    kept = asyncio.run(passes(area, hub, [KEY], []))
+    items: list[Any] = []
+    kept = asyncio.run(passes(area, hub, [KEY], [], items=items))
     assert area.cancelled
+    told = [(item["detail"]["stage"], item["detail"]["reason"], item["result"]) for item in items]
+    assert told == [("accepted", None, "ok"), ("ended", "withdrawn", "failed")]
     assert hub.of("end") == []
     assert (kept.tasks, kept.ends) == ({}, {})
 
@@ -158,7 +172,26 @@ def test_only_an_archive_of_github_is_downloaded() -> None:
         (
             {"outcome": "lost", "reason": "time_up", "rows": [ROW]},
             None,
-            {"outcome": "lost", "reason": "time_up", "rows": [ROW]},
+            {"outcome": "lost", "reason": "time_up", "rows": [ROW], "changes": []},
+        ),
+        *(
+            ({"outcome": "done", "reason": None, "rows": rows}, None, {"outcome": "lost", "reason": "no_report"})
+            for rows in (
+                [{**ROW, "line": 1}],
+                [{**ROW, "milliseconds": "1"}],
+                [{**ROW, "milliseconds": True}],
+                ["x"],
+                1,
+            )
+        ),
+        *(
+            (report, None, {"outcome": "lost", "reason": "report_invalid"})
+            for report in (
+                {"outcome": "done", "reason": None, "rows": [{**ROW, "list": "other"}]},
+                {"outcome": "lost", "reason": "Not a code", "rows": []},
+                {"outcome": "lost", "reason": 7, "rows": []},
+                {"outcome": "done", "reason": None, "rows": [], "changes": [CHANGE] * (measuring.MAX_ROWS + 1)},
+            )
         ),
     ],
 )
@@ -170,6 +203,74 @@ def test_the_end_of_a_job(monkeypatch: pytest.MonkeyPatch, report: Any, reason: 
 def test_a_vm_the_device_refused_ran_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(central_build, "refused_before_start", lambda _found: True)
     assert measuring.end_of(check(None, "capacity")) == {"outcome": "refused", "reason": "capacity"}
+
+
+def test_a_report_reaches_the_hub_although_its_audit_row_fails() -> None:
+    area, hub = Area(check({"outcome": "done", "reason": None, "rows": [ROW]})), Hub()
+    asyncio.run(passes(area, hub, [KEY], [KEY], broken="ended"))
+    assert [end["rows"] for end in hub.of("end")] == [[ROW]] * 2
+    assert len(area.asked) == 1
+
+
+def test_a_job_the_device_failed_is_lost() -> None:
+    area, hub = Area(), Hub()
+    asyncio.run(passes(area, hub, [KEY], [KEY], broken="accepted"))
+    assert area.asked == []
+    assert hub.of("end") == [{"placement": 1, "outcome": "lost", "reason": "device_failed"}]
+
+
+def test_a_refused_start_starts_nothing_and_a_failed_hub_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(measuring, "RETRY_S", 0)
+    area, hub = Area(), Hub(HubRefusal(503, "unavailable"), HubRefusal(404, "not_found"))
+    asyncio.run(passes(area, hub, [KEY]))
+    assert (len(hub.of("start")), area.asked) == (2, [])
+
+
+def test_an_end_the_hub_did_not_take_is_sent_again() -> None:
+    class Away(Hub):
+        async def request(self, method: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+            answer = await super().request(method, path, body)
+            if path.endswith("/end") and len(self.of("end")) == 1:
+                raise HubTransportError("unreachable")
+            return answer
+
+    hub = Away()
+    asyncio.run(passes(Area(check({"outcome": "done", "reason": None, "rows": []})), hub, [KEY], [KEY]))
+    assert len(hub.of("end")) == 2
+
+
+def test_the_step_reads_the_jobs_of_the_desired_state_and_audits_each(monkeypatch: pytest.MonkeyPatch) -> None:
+    area, hub, items = Area(check({"outcome": "done", "reason": None, "rows": [ROW]})), Hub(), list[Any]()
+
+    async def audit(_context: Any, item: Any) -> None:
+        items.append(item)
+
+    monkeypatch.setattr(measuring, "Area", lambda *_values: area)
+    monkeypatch.setattr(measuring, "workvms_for", lambda context: context.workvms)
+    monkeypatch.setattr(cache, "_sync", lambda _context: SimpleNamespace(client=hub))
+    monkeypatch.setattr(central_build, "audit", audit)
+    context = SimpleNamespace(workvms=object())
+
+    async def reconcile(desired: Any, of: Any = context) -> None:
+        await measuring.device_step(cast(Any, SimpleNamespace(context=of, desired=desired)))
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    async def main() -> None:
+        await reconcile(None)
+        await reconcile({})
+        await reconcile({"measuring": [{"job_id": KEY[0], "placement": 1}]}, SimpleNamespace(workvms=None))
+        assert hub.calls == []
+        await reconcile({"measuring": [{"job_id": KEY[0], "placement": 1}]})
+        await reconcile({"measuring": []})
+
+    asyncio.run(main())
+    assert [what for what, _body in hub.calls] == ["start", "end"]
+    assert [(item["detail"]["stage"], item["detail"]["event"]) for item in items] == [
+        ("accepted", "measuring"),
+        ("ended", "measuring"),
+    ]
+    assert (items[1]["detail"]["workvm_id"], items[1]["detail"]["duration_ms"]) == ("wvm-00000001", 5)
 
 
 def test_the_step_is_wired_and_announced() -> None:
