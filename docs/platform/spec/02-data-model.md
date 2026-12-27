@@ -82,6 +82,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: one row per hosted orchestrator of a user (ADR-432 §7; migration `0088_hosted_orchestrator_tasks`), at most one per user (ADR-763 §2): the hub refuses a second one under the user's lock, and the unique index refuses it in the database (`409 orchestrator_unavailable`, `exists`); the hub reads it together with `hosted_orchestrator`
 - Table: `passkey`
   - Columns: `credential_id` bytea PK, `user_id`, `public_key` bytea(65) (uncompressed P-256 point; only ES256 is offered and accepted), `sign_count` bigint, `transports` text[], `prf_seen` bool, `created_at`, `last_used_at`, `removed_at` NULL
+  - Index: `passkey_user_used` (`user_id`, `last_used_at DESC`, `credential_id`) of the ones not removed, the order in which `GET /v1/me/approval-passkeys` answers them page by page (migration `20261227063743_passkey_user_used`)
   - Notes: verification via `agent_core.passkey`; since 2026-12-26 one that is not removed is also an approval key of its person (ADR-849 section 5), read from here and never copied; an approval changes neither `sign_count` nor `last_used_at`
 - Table: `approval_passkey`
   - Columns: `credential_id` bytea PK, `user_id` (index with `created_at`), `public_key` bytea(65) (uncompressed P-256 point, ES256 only), `sign_count` bigint, `created_at`, `retired_at` NULL
