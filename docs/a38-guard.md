@@ -1,7 +1,7 @@
 # dfx pr guard
 
 dfx pr guard explains a repository's centrally defined [A38 rules](a38.md), checks the newest author report that meets the requirements, and maintains one friendly English/German comment.
-Adopters keep only their manifest, integration, and contributing pointer; this guide is not copied into consumer repositories.
+Adopters keep only their manifest, integration, `docs/ci-runner-budget.md`, and contributing pointer; this guide is not copied into consumer repositories.
 The guard never checks out or executes pull-request code.
 A valid report is a consistent author declaration, not cryptographic proof of execution.
 
@@ -32,7 +32,7 @@ A repository whose guard and gate `ci-after-review-1.yml` are retired gets its l
 
 ## Installation
 
-The adopting repository's file checklist (manifest, `pr-guard.json`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository).
+The adopting repository's file checklist (manifest, `pr-guard.json`, `docs/ci-runner-budget.md`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository).
 This section is only the guard workflow.
 
 Install the [example workflow](../examples/a38-guard.yml) on the target repository's default branch.

@@ -4674,8 +4674,8 @@
    "/$defs/person_subscription/properties/token_share/maximum": "integer",
    "/$defs/quota_percent/oneOf/0/maximum": "answer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
-   "/properties/people/maxItems": "answer",
-   "/properties/subscriptions/maxItems": "answer"
+   "/properties/people/anyOf/0/maxItems": "answer",
+   "/properties/subscriptions/anyOf/0/maxItems": "answer"
   },
   "contracts/api/support-releases.response.json": {
    "/properties/releases/maxItems": "page",

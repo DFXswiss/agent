@@ -27,6 +27,7 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import { ownProgramAddress, programAddress } from './addresses';
+import { ordered } from './orders';
 import {
   byName,
   need,
@@ -313,33 +314,6 @@ export function summaryTarget(
  *  the lead step is the one that holds now minus the range, so the course of a centred axis reaches its left end
  *  (`withPreview`). */
 export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, seconds: range.seconds + range.step });
-
-/** The pauses before the figures are asked for again in ms, the last one for every later time (SUB-SUMMARY-ORDER). */
-const ORDER_PAUSES: readonly number[] = [100, 150, 250, 400, 500];
-/** How often the figures are asked for again: for about a minute. */
-const ORDER_ASKS = 120;
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The order an answer without figures names (SUB-SUMMARY-ORDER), null for one with figures. */
-function orderOf(body: unknown): string | null {
-  if (!isRecord(body) || body.order === undefined) return null;
-  if (!isRecord(body.order) || typeof body.order.id !== 'string') return unavailable();
-  return body.order.id;
-}
-
-/** The answer with the figures of `target` (SUB-SUMMARY-ORDER): the hub makes them after the request and names an order
- *  until they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order
- *  for one it no longer keeps; `unavailable` after `ORDER_ASKS` times or once the read was replaced (`live`). */
-async function ordered(context: RequestsContext, target: string, live: () => boolean): Promise<unknown> {
-  let body = await context.client.request('GET', target);
-  for (let turn = 0; ; turn += 1) {
-    const order = orderOf(body);
-    if (order === null) return body;
-    if (turn === ORDER_ASKS || !live()) return unavailable();
-    await pause(ORDER_PAUSES[Math.min(turn, ORDER_PAUSES.length - 1)]!);
-    body = await context.client.request('GET', `${target}${target.includes('?') ? '&' : '?'}order=${order}`);
-  }
-}
 
 /** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given: read
  *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). An earlier hub sends the course in
