@@ -2765,20 +2765,20 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
         return _job_of(connection, context, org_of, found[0], now)
 
 
-async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job | None:
-    """`_take_told`, and while others still build again whenever an event named another pull request: an event never
-    waits for the end of a build of something else."""
-    while True:
-        seen = TOLD.last
+async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane, going: Callable[[], bool]) -> _Job | None:
+    """`_take_told`, and while others still build again whenever an event named another pull request or a build asked
+    for once more became due: neither waits for the end of a build of something else. `going` is asked before each
+    take, also after a wait: the budget may have shrunk meanwhile."""
+    while going():
+        seen, due_then = TOLD.last, TOLD.asked().keys()
         job = _take_told(context, org_of, state)
         if job is not None:
             return job
-        while TOLD.last == seen:
+        while TOLD.last == seen and TOLD.asked().keys() <= due_then:
             if not state.now_at:
                 return None
             await asyncio.sleep(TOLD_POLL_S)
-        if not state.going(PER_PASS):
-            return None
+    return None
 
 
 async def _warm(read: AppRead, job: _Job) -> None:
@@ -2838,10 +2838,13 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             hubdecide.decide_finished(context.pool, context.clock, pulls=[key], patient=True)
 
     async def builder(first: bool) -> None:
-        # the budget may shrink during the call: then only the first builder goes on
-        while state.going(PER_PASS) and (first or not slow(app, context.clock())):
+        def going() -> bool:
+            # the budget may shrink during the call: then only the first builder goes on
+            return state.going(PER_PASS) and (first or not slow(app, context.clock()))
+
+        while going():
             try:
-                job = await _next_told(context, org_of, state)
+                job = await _next_told(context, org_of, state, going)
                 if job is None:
                     return
                 state.most = max(state.most, len(state.now_at) + 1)
