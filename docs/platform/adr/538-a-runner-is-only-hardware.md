@@ -1384,7 +1384,7 @@ path is removed only after every running session moved over by itself.
    The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
    This hold and its order are the decision of pull request #1448 in reply to a review finding, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule.
    The container mode is built since pull request #1860, which keeps the hold until the proposal of section 2 is confirmed and a person has approved its activation on the hub host (central-executor.md §2).
-   The confirmation is the orchestrator's of 2026-12-19; the approval of the activation is not given, so the hold stands.
+   The confirmation is the orchestrator's of 2026-12-19; the owner gave the approval of the activation on 2026-12-21, and the hold ended with it (pull request #1962, central-executor.md §2; §13 there is the order of the activation in production).
    **The
    program and its role:** the central executor is the runner program, enrolled and certified like a platform
    device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,

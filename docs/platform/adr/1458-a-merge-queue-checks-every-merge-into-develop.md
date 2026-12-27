@@ -5,7 +5,6 @@ Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) in sections 4 and 5: the merge that enqueues is the hub's own merge of P6 of ADR-1316, never the device's (step 1), and the queue with its required check is a ruleset of its own, `develop merge queue` (step 2).
 The queue takes one entry at a time without batching, with a check timeout of 15 minutes, and the hub orders no direct merge on a base that requires the queue.
 Section 4 is withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): no ruleset of `develop` requires a status check or a merge queue, and none is applied, so a person's merge by hand into `develop` is never blocked on a check.
-Changed by the amendment of 2026-12-27 of ADR-1921: a ruleset of `develop` requires the light checks of the head and holds a person's merge as well; the merge queue stays withdrawn.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -37,7 +36,7 @@ The first run on the combined content was the push run of develop, after the mer
 - A head that must contain the current tip of develop before its merge (the ruleset's "up to date"): every merge into develop would force every other finished pull request to take develop in, which is a new head with a new Review 1 and Review 2 each (ADR-1153); far more costly.
 - The hub checks the merge result itself before its merge: it would rebuild what the merge queue does - a branch of the merge result, a dispatch of `check` on it, the wait, one merge at a time - with its own state on the hub; more code, the same effect, and a person's merge would still pass unchecked.
 
-The chosen option is not applied since the owner's order of 2026-12-21 (ADR-1921 correction): no ruleset of `develop` requires the queue or a status check (for the light checks changed by the amendment of 2026-12-27), and the decisions below only keep the dormant `merge_group` trigger of the light workflows.
+The chosen option is not applied since the owner's order of 2026-12-21 (ADR-1921 correction): no ruleset of `develop` requires the queue or a status check, and the decisions below only keep the dormant `merge_group` trigger of the light workflows.
 
 ## 3. Decision
 
@@ -55,7 +54,6 @@ The chosen option is not applied since the owner's order of 2026-12-21 (ADR-1921
 ## 4. Switching it on (withdrawn on 2026-12-21)
 
 Withdrawn by the owner's order of 2026-12-21 (correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)): nobody carries out step 2 below, since a required status check or merge queue on `develop` also blocks a person's merge by hand.
-Changed by its amendment of 2026-12-27 for the light checks alone: `runbooks/ci-rules/develop.json` requires their commit statuses, and step 2 with its queue is still not carried out.
 The steps stay as the record of what was planned.
 
 The merge queue is a setting of the ruleset of develop, which only a person with admin rights on the repository changes:

@@ -35,10 +35,11 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from agent_hub import signals, vm_size
@@ -57,9 +58,10 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
 from agent_hub.models import candidate_rows
+from agent_hub.monitoring import capacity
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import logs as org_logs
-from agent_hub.platform import enrollments, fleet, fleet_store, invites, pause, retire, vm_class
+from agent_hub.platform import enrollments, fleet, fleet_series, fleet_store, invites, pause, retire, vm_class
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.sessions import work_cap
@@ -422,6 +424,45 @@ async def put_platform_decision(
     if answer["changed"] and device_id is not None:
         publish(Audience(kind="device", id=device_id), "reconcile", {})  # the device takes it at once
     return answer
+
+
+@router.get("/v1/platform/fleet/series", auth="browser", right="platform:admin", read_resource="platform.fleet_series")
+async def get_fleet_series(
+    context: Context, principal: CurrentPrincipal, range_id: str | None = Query(default=None, alias="range")
+) -> Response:
+    """The load and the work of the whole platform per step of the range, from the stored steps (ADR-3035,
+    `fleet_series` module docstring)."""
+    user, window = user_of(principal), capacity.parse_window(range_id, context.clock())
+
+    def work(connection: Any) -> dict[str, Any]:
+        fleet.require_admin(connection, user)
+        return fleet_series.platform_series(connection, cast(str, range_id), window)
+
+    return JSONResponse(await in_transaction(context, work))
+
+
+@router.get(
+    "/v1/platform/fleet/{device}/series",
+    auth="browser",
+    right="platform:admin",
+    read_resource="platform.fleet_device_series",
+)
+async def get_fleet_device_series(
+    device: str,
+    context: Context,
+    principal: CurrentPrincipal,
+    range_id: str | None = Query(default=None, alias="range"),
+) -> Response:
+    """The CPU, memory and disk use and the load figure of one runner device per step of the range, from the stored
+    steps (ADR-3035, `fleet_series` module docstring)."""
+    user, device_id = user_of(principal), path_id(device)
+    window = capacity.parse_window(range_id, context.clock())
+
+    def work(connection: Any) -> dict[str, Any]:
+        fleet.require_admin(connection, user)
+        return fleet_series.device_series(connection, device_id, cast(str, range_id), window)
+
+    return JSONResponse(await in_transaction(context, work))
 
 
 @router.put("/v1/orgs/{org}/devices/{device}/operator-root", auth="browser", right="org:admin")

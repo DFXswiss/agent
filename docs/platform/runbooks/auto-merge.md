@@ -51,8 +51,7 @@ Every step below fails closed: the pull request shows why it waits ("Auto-merge:
    Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.**
    In the repository's rulesets, allow the merge account to merge pull requests
-   into `develop` under the rules its rulesets hold (pull request, no deletion, no force push, and the statuses of
-   the light checks, by the owner's order of 2026-12-27, the amendment of ADR-1921).
+   into `develop` under the rules its rulesets hold (pull request, no deletion, no force push).
    Give it no bypass.
    Auto-merge itself takes the A38 guard's status, or, in a repository in `a38.guard_removed` of the approval policy,
    which runs no guard, the gate's `agent/approval` from the App `check_app_id` (ADR-871 second addendum of 2026-12-11).
