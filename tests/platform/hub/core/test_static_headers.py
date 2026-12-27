@@ -314,9 +314,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895); and the
-    # organization's setting of when the hub merges with its full list (ADR-1153, amendment of 2026-12-26)
-    assert len(SPA_ROUTES) == 142
+    # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895); and the full list
+    # of the person's approval keys below a workgroup's pull requests page (ADR-1821); and the organization's setting of
+    # when the hub merges with its full list (ADR-1153, amendment of 2026-12-26)
+    assert len(SPA_ROUTES) == 143
+    assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
@@ -363,8 +365,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
-    assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
-    assert "/offers" in SPA_ROUTES
+    assert {"/subscriptions/limits/{subscription}", "/offers"} <= set(SPA_ROUTES)
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/settings/task-handling" in SPA_ROUTES
     assert {
@@ -576,9 +577,11 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
 PULL_REPO_PAGES = (
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos/DFXswiss/agent",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/pulls/release-keys",
 )
 """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
-of the overview and one repository's open pull requests."""
+of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added
+below a workgroup's pull requests (ADR-1821 section 2)."""
 
 
 @pytest.mark.timing
@@ -587,7 +590,7 @@ def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
     to the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests of each path first, then `CALLS`
-    measured ones; the figures are printed for the inventory (M62)."""
+    measured ones; the figures are printed for the inventory (M62, M-PR2849)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for path in PULL_REPO_PAGES:
