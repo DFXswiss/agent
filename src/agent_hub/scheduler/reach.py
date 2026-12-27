@@ -387,7 +387,7 @@ def subscriptions(
 
     asked = str(org)
     wanted = [str(device) for device in devices]
-    served = shared.admin_orgs_by_device(connection, asked, owner, wanted, on=private)
+    served = shared.admin_orgs_by_device(connection, asked, owner, wanted, on=True) if private else {}
     union = sorted({admin for orgs in served.values() for admin in orgs})
     records = _records(connection, asked, union, walk)
     kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [walk.own_kind, OWN_API_KEY])).fetchall()}
