@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-26), on the owner's order to find what grows in the hub's database without need and to bound it.
 Point 1 follows the rule that work VMs are not logged, given on the same day.
-It amends [ADR-111](111-bounded-hub-storage.md) (sections 2 and 7), [ADR-063](063-audit-completeness-and-volume.md) (sections 3 and 4), [ADR-072](072-session-context-resume.md), [ADR-059](059-work-vm-on-request.md) (decisions 9 and 10), [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicated-mac.md) (section 10), [ADR-477](477-what-every-task-has-consumed.md) (section 6) and [ADR-642](642-every-view-in-one-place.md) (row 8).
+It amends [ADR-111](111-bounded-hub-storage.md) (sections 2 and 7), [ADR-063](063-audit-completeness-and-volume.md) (sections 3 and 4), [ADR-072](072-session-context-resume.md) and [ADR-059](059-work-vm-on-request.md) (decisions 9 and 10).
+It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicated-mac.md) (section 10), [ADR-477](477-what-every-task-has-consumed.md) (section 6) and [ADR-642](642-every-view-in-one-place.md) (row 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
