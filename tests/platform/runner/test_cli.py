@@ -593,14 +593,19 @@ def test_run_with_a_left_over_pool_setting_starts_and_reports_it_once(
 
 def test_the_start_names_every_left_over_setting_with_its_reason() -> None:
     """`lifecycle._announce` (ADR-1085 D3, ADR-820): a left-over `VM_DISK_GIB` is named with the disk per core that
-    holds now (`vm_size.GIB_PER_CPU`, 15), every other retired setting as decided by the hub, and a moved one once each
-    - a unit of the step the daemon's start runs, which the start test above shows for `POOL_SIZE` alone."""
+    holds now (`vm_size.GIB_PER_CPU`, 15), the two settings of the former token files with what replaces them
+    (ADR-538), every other retired setting as decided by the hub, and a moved one once each - a unit of the step the
+    daemon's start runs, which the start test above shows for `POOL_SIZE` alone."""
     lines: list[tuple[str, dict[str, str | int]]] = []
-    config: Any = SimpleNamespace(ignored=("VM_DISK_GIB", "POOL_SIZE"), moved=("SESSION_IDLE_SECONDS",))
+    ignored = ("VM_DISK_GIB", "POOL_SIZE", "OPERATOR_SUBSCRIPTION_DIR", "OPERATOR_SUBSCRIPTION_ORGS")
+    config: Any = SimpleNamespace(ignored=ignored, moved=("SESSION_IDLE_SECONDS",))
+    replaced = "replaced_by_further_subscription_use_pool"
     lifecycle._announce(config, lambda line, fields: lines.append((line, fields)))
     assert lines == [
         ("config_ignored", {"name": "VM_DISK_GIB", "disk_gib_per_core": 15}),
         ("config_ignored", {"name": "POOL_SIZE", "reason": "decided_by_hub"}),
+        ("config_ignored", {"name": "OPERATOR_SUBSCRIPTION_DIR", "reason": replaced}),
+        ("config_ignored", {"name": "OPERATOR_SUBSCRIPTION_ORGS", "reason": replaced}),
         ("config_moved", {"name": "SESSION_IDLE_SECONDS", "reason": "decided_by_hub"}),
     ]
 

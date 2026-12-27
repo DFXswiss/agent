@@ -843,8 +843,6 @@ class RecordSample:
     fable_usage: Usage
 
 
-
-
 class Series:
     """The samples of one subscription, oldest first, with their times: the newest before a time by bisection."""
 

@@ -30,14 +30,13 @@ from agent_runner.taskwipe import wipe
 from ..sessions.kit import TASK, WG, desired, session_id
 from .fallback_kit import FKit, fallback_kit, listed, on_platform, order, state
 from .kit import model_env
-from .test_operator import pool_dir
 
 OTHER_TASK = "01930004-0000-7000-8000-000000000002"
 
 
-def case(store_dsn: str, tmp_path: Path, body: Any) -> None:
+def case(store_dsn: str, _tmp_path: Path, body: Any) -> None:
     async def main() -> None:
-        async with model_env(store_dsn) as env, fallback_kit(env, pool_dir(tmp_path)) as found:
+        async with model_env(store_dsn) as env, fallback_kit(env) as found:
             await body(found)
 
     asyncio.run(main())

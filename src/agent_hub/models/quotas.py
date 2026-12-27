@@ -264,8 +264,6 @@ def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     }
 
 
-
-
 def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, datetime | None]:
     """Whether a reading shows the whole subscription used up, and until when: by `subscription_state` without a
     family (a window of the whole subscription at 100 % or more, released when the last of them resets), None for an

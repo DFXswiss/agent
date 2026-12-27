@@ -37,10 +37,10 @@ from agent_runner.vm import records as vm_records
 
 from ..credentials.continued import continued_request, set_turn
 from ..credentials.kit import BOB
-from ..sessions.kit import ORG, desired, session_id
-from .fallback_kit import AT, HOUR, FKit, listed, on_file, on_platform, order, state
+from ..sessions.kit import ORG, session_id
+from .fallback_kit import AT, ENTRY_A, HOUR, FKit, listed, on_entry, on_file, on_platform, order, state
 from .kit import ALICE, FLASH, api_key_body, store_record
-from .test_operator import pool_dir, put, token
+from .test_operator import token
 from .test_orders import NEXT_S, POLL_S, case, obeying, ran_on, secret, started, waiting
 
 VM = "vm-00000001"
@@ -65,7 +65,7 @@ def test_a_wait_is_carried_out_as_the_hub_names_it_and_follows_its_changes(store
     async def body(found: FKit) -> None:
         context = found.context
         store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         until = AT + HOUR
         # a hub that takes no fields of the model fallback: suspended for the wait, without `wait_until`
         found.set_desired(state(listed(1, {**order(2, "api_key"), "wait": waiting(until)}), api=False))
@@ -106,7 +106,7 @@ def test_a_wait_is_carried_out_as_the_hub_names_it_and_follows_its_changes(store
 def test_a_hub_with_the_fields_gets_the_wait_in_the_transition(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         until = AT + HOUR
         found.set_desired(obeying(listed(1, {**order(2, "api_key"), "wait": waiting(until, True)})))
         await fallback.run_once(found.deliverer)
@@ -129,7 +129,7 @@ def test_a_hub_with_the_fields_gets_the_wait_in_the_transition(store_dsn: str, t
 def test_a_guest_that_cannot_be_reached_is_asked_again_by_the_next_run(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         found.guest.calls.clear()
         found.guest.fail["control"] = GuestUnreachable("control")
         found.set_desired(obeying(listed(1, order(2, "api_key"))))
@@ -163,7 +163,7 @@ def test_a_session_suspended_or_ended_meanwhile_and_a_failing_round(
     async def body(found: FKit) -> None:
         env = found.kit.session_env
         store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         # an order without an access is no occasion for this step: the renewal withdraws the access
         found.set_desired(obeying(listed(1, order(2, None, None, reason=access.UNAVAILABLE))))
         await fallback.run_once(found.deliverer)
@@ -198,7 +198,7 @@ def test_a_session_suspended_or_ended_meanwhile_and_a_failing_round(
         await fallback.suspend(env, sid, fallback.SWITCH_REASON, {})
         assert len(await transitions(found, sid)) == before
         # a round that fails for one session is logged and leaves the others to the run
-        other = await started(found, 2, on_file("b"))
+        other = await started(found, 2, on_entry("b"))
         found.set_desired(obeying(listed(2, order(2, "api_key"))))
         found.guest.fail["control"] = RuntimeError("boom")
         await fallback.run_once(found.deliverer)
@@ -218,15 +218,15 @@ def test_a_continuation_waits_for_its_vm_its_guest_and_its_resume(
     async def body(found: FKit) -> None:
         context = found.context
         store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         until = AT + HOUR
-        found.set_desired(obeying(listed(1, {**on_file("a", 2), "wait": waiting(until)})))
+        found.set_desired(obeying(listed(1, {**on_entry("a", 2), "wait": waiting(until)})))
         await fallback.run_once(found.deliverer)
         assert (await found.stored(sid)).state == "suspended"
         # a prompt of a person resumed the session meanwhile; its order waits no more, but its VM does not run now
         await found.state(sid, "idle")
         await vm_state(found, "stopped")
-        found.set_desired(obeying(listed(1, on_file("a", 3))))
+        found.set_desired(obeying(listed(1, on_entry("a", 3))))
         await fallback.run_once(found.deliverer)
         assert await found.pause_row(sid) is not None
         assert pauses.held(context, sid)
@@ -247,7 +247,7 @@ def test_a_continuation_waits_for_its_vm_its_guest_and_its_resume(
         assert await found.pause_row(sid) is None
 
         # a move whose resume cannot reach the guest is tried again by the next run ...
-        other = await started(found, 2, on_file("b"))
+        other = await started(found, 2, on_entry("b"))
         found.set_desired(obeying(listed(2, order(2, "api_key", former=ran_on("operator", "exhausted", until)))))
         found.guest.fail["create_session"] = GuestUnreachable("create_session")
         await fallback.run_once(found.deliverer)
@@ -261,7 +261,7 @@ def test_a_continuation_waits_for_its_vm_its_guest_and_its_resume(
         # ... and one whose resume fails ends the pause without a sentence: the ordered record is gone, the runner's
         # check refuses the order, and no other access is taken. The first run keeps the pause open for the hub's
         # next order; none comes in time (the suites run with no time for it), and the next run fails the session
-        third = await started(found, 3, on_file("a"))
+        third = await started(found, 3, on_entry("a"))
         found.set_desired(obeying(listed(3, on_file("gone", 2))))
         await gateways.refresh(found.kit.session_env, await found.stored(third))
         told = len(found.guest.texts())
@@ -309,7 +309,7 @@ def test_the_step_never_waits_for_the_next_order_of_a_refused_resume(
             return now[0]
 
         env.clock = clock
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         # the hub orders the owner's own API key; the owner has no such record on this device
         found.set_desired(obeying(listed(1, order(2, "api_key", former=ran_on("operator", "unusable")))))
         await fallback.run_once(found.deliverer)
@@ -440,7 +440,7 @@ def test_a_refused_resume_without_a_next_order_fails_when_its_time_has_passed(
     async def body(found: FKit) -> None:
         now = [5000.0]
         found.kit.session_env.clock = lambda: now[0]
-        sid = await started(found, 1, on_file("b"))
+        sid = await started(found, 1, on_entry("b"))
         found.set_desired(obeying(listed(1, order(2, "api_key"))))
         await fallback.run_once(found.deliverer)
         now[0] += NEXT_S - 1.0
@@ -490,7 +490,7 @@ def test_a_purge_leaves_a_bound_session_and_a_starting_session_is_never_paused(s
     async def body(found: FKit) -> None:
         env = found.kit.session_env
         store_record(found.env, "anthropic_api_key", api_key_body())
-        bound = await started(found, 1, on_file("a"))
+        bound = await started(found, 1, on_entry("a"))
         # the owner's own subscription record is removed: a session bound to a subscription of the organization does
         # not run on it, so nothing is withdrawn from it
         credentials = len(found.credentials())
@@ -517,7 +517,7 @@ def test_the_reconcile_steps_run_only_with_a_device_state_and_their_area(
         context = found.context
         assert [(step.order, step.name) for step in reconcile.STEPS] == [(75, "model"), (57, "model_fallback")]
         store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         found.guest.calls.clear()
         found.set_desired(obeying(listed(1, order(2, "api_key"))))
         # without a device state (a pending device) neither step does anything
@@ -528,7 +528,7 @@ def test_the_reconcile_steps_run_only_with_a_device_state_and_their_area(
         await reconcile.fallback_step(Run(context=context, sync=None, book=None, desired={}))  # type: ignore[arg-type]
         assert controls(found, sid) == ["interrupt", "suspend"]
         # the renewal step provisions what the session's order names now (its gateway is on the API key)
-        put(found.pool.directory or tmp_path, "a", token(5))
+        found.replace("a", token(5))
         credentials = len(found.credentials())
         await reconcile.step(Run(context=context, sync=None, book=None, desired={}))  # type: ignore[arg-type]
         assert len(found.credentials()) == credentials
@@ -581,31 +581,29 @@ def test_the_daemon_task_runs_every_few_seconds_and_logs_failing_rounds(monkeypa
     asyncio.run(main())
 
 
-def test_the_task_of_the_token_files_renews_bound_sessions_and_drops_ended_bindings(
+def test_the_task_of_the_shared_subscriptions_renews_bound_sessions_and_drops_ended_bindings(
     store_dsn: str, tmp_path: Path
 ) -> None:
     async def body(found: FKit) -> None:
         context = found.context
         store_record(found.env, "anthropic_api_key", api_key_body())
-        bound = await started(found, 1, on_file("a"))
+        bound = await started(found, 1, on_entry("a"))
         plain = await started(found, 2, order(1, "api_key"))
-        found.set_desired(obeying(listed(1, on_file("a")), listed(2, order(1, "api_key"))))
+        found.set_desired(obeying(listed(1, on_entry("a")), listed(2, order(1, "api_key"))))
         found.guest.calls.clear()
-        directory = found.pool.directory
-        assert directory is not None
-        # the token of the file is replaced from outside: the bound session's gateway gets it, no other session's
-        put(directory, "a", token(3))
+        # the subscription is renewed elsewhere: the bound session's gateway gets the new token, no other session's
+        found.replace("a", token(3))
         await tasks.tick(context)
         assert [(sid, secret(body)) for sid, body in found.credentials()] == [(bound, token(3))]
         assert plain not in [sid for sid, _body in found.credentials()]
         # a renewal that fails for a session is logged with the session and leaves the round alive
-        put(directory, "a", token(4))
+        found.replace("a", token(4))
         found.guest.fail["put_credential"] = RuntimeError("boom")
         await tasks.tick(context)
         assert f"operator_refresh_failed session_id={bound} error=RuntimeError" in found.log()
-        # a session that is no longer live loses its binding: no gateway holds the token of its file any more
+        # a session that is no longer live loses its binding: no gateway holds that token any more
         del found.guest.fail["put_credential"]
-        assert found.pool.bindings == {bound: "a"}
+        assert found.pool.bindings == {bound: ENTRY_A}
         await found.state(bound, "stopped")
         await gateways.refresh_all(found.kit.session_env, set())
         assert found.pool.bindings == {}
@@ -616,8 +614,8 @@ def test_the_task_of_the_token_files_renews_bound_sessions_and_drops_ended_bindi
     case(store_dsn, tmp_path, body)
 
 
-def test_the_task_of_the_token_files_ends_at_once_without_them_and_logs_failing_rounds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_task_of_the_shared_subscriptions_ends_at_once_without_an_identity_and_logs_failing_rounds(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def main() -> None:
         stopping = asyncio.Event()
@@ -629,20 +627,14 @@ def test_the_task_of_the_token_files_ends_at_once_without_them_and_logs_failing_
                 stopping.set()
 
         log = io.StringIO()
-        # no token files and no identity: the task ends at once; a tick without a session service does nothing
-        off = SimpleNamespace(config=SimpleNamespace(), stopping=stopping, host=SimpleNamespace(sleep=sleep), log=log)
+        # no identity: the task ends at once, also with the settings of the former token files; a tick without a
+        # session service does nothing
+        config = SimpleNamespace(operator_subscription_dir="/pool", operator_subscription_orgs=(ORG,))
+        off = SimpleNamespace(config=config, stopping=stopping, host=SimpleNamespace(sleep=sleep), log=log)
         await tasks.run(off)
         assert sleeps == []
         await tasks.tick(off)
-        directory = pool_dir(tmp_path)
-        on = SimpleNamespace(
-            config=SimpleNamespace(
-                operator_subscription_dir=directory, operator_subscription_orgs=frozenset({desired().org_id})
-            ),
-            stopping=stopping,
-            host=SimpleNamespace(sleep=sleep),
-            log=log,
-        )
+        on = SimpleNamespace(identity=object(), stopping=stopping, host=SimpleNamespace(sleep=sleep), log=log)
         calls: list[Any] = []
 
         async def tick(context: Any) -> None:
@@ -665,14 +657,14 @@ def test_after_a_restart_the_binding_is_read_on_the_connection_of_the_journal(st
     the connection it holds and takes no second one (review of HOT-42)."""
 
     async def body(found: FKit) -> None:
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         # a restarted daemon: the pool knows no binding until it has read the store
         found.pool.bindings.clear()
         found.pool.loaded = False
         found.emit(200, sid)
         await found.consume()
         assert found.pool.loaded
-        assert found.pool.bindings == {sid: "a"}
+        assert found.pool.bindings == {sid: ENTRY_A}
 
     case(store_dsn, tmp_path, body)
 
@@ -714,7 +706,7 @@ def test_a_wait_of_a_typed_turn_continues_it_as_a_typed_turn_of_its_writer(store
 
     async def body(found: FKit) -> None:
         store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_file("a"))
+        sid = await started(found, 1, on_entry("a"))
         await set_turn(found.env.pool, sid, BOB)
         await typed(found, sid, True)
         found.set_desired(obeying(listed(1, {**order(2, "api_key"), "wait": waiting(AT + HOUR)})))

@@ -25,7 +25,6 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from ..sessions.kit import desired, session_id
 from .fallback_kit import FKit, fallback_kit, on_platform, order, state
 from .kit import model_env
-from .test_operator import pool_dir
 
 ASKING = {"outside_claims": {"api": 1}}
 
@@ -96,7 +95,7 @@ def test_a_start_on_an_ordered_dfx_access_is_claimed_first(
         assert hub.calls == []
 
     async def main() -> None:
-        async with model_env(store_dsn) as env, fallback_kit(env, pool_dir(tmp_path)) as found:
+        async with model_env(store_dsn) as env, fallback_kit(env) as found:
             await body(found)
 
     asyncio.run(main())

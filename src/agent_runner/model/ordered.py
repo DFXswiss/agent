@@ -303,7 +303,7 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
         raise Refused(orders.SEALED_USE)
     current = pool.current(name)
     if current is None:
-        raise Refused(orders.TOKEN_EXPIRED if pool.lapses(name) else missing)
+        raise Refused(orders.TOKEN_EXPIRED)  # it lapsed since the refresh read the record
     return name, current[0], current[1]
 
 

@@ -1,5 +1,5 @@
 {
-  "ceiling": 29,
+  "ceiling": 27,
   "names": {
     "agent_runner.catchup.plan": {
       "RETRY_AFTER_S": "SE-61"
@@ -33,8 +33,6 @@
     "OPERATOR_GITHUB_ORG": "GA-26",
     "OPERATOR_GITHUB_TOKEN_FILE": "GA-26",
     "OPERATOR_GITHUB_USERS": "GA-26",
-    "OPERATOR_SUBSCRIPTION_DIR": "CT-37",
-    "OPERATOR_SUBSCRIPTION_ORGS": "MQ-24",
     "SUBSCRIPTION_LOGIN_ARGV": "AM-01"
   }
 }

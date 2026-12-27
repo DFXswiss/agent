@@ -312,16 +312,16 @@ async def _pool_evidence(env: SessionEnv, session: LocalSession, held: Holding) 
     return await operator.used_pool(env.context, session.id)
 
 
-async def _unknown_bound(env: SessionEnv, session: LocalSession, name: str) -> str | None:
-    """`target` of a session bound to the entry `name` whose holder is not known: an ended release (`ENDED`) or a
-    revoked approval (None) of the bound entry - a verified end - withdraws for that cause; otherwise the gateway keeps
-    what it holds (`KEEP`, `bound_holder_unknown_kept`). Only an order of the hub or a verified end of a release takes
-    the access away, so no session that runs at the upgrade - whose holder the runner did not keep yet - is stopped by
-    it (owner decision on #2371, after Review 2 of #2349, finding 3, and of #2371 at aadebc80, finding 1). Nothing is
-    delivered on a guess either: the binding proves no completed change; an order of the hub provisions it anew."""
+async def _unknown_bound(env: SessionEnv, session: LocalSession, name: str) -> str:
+    """`target` of a session bound to the entry `name` whose holder is not known: an ended release (`ENDED`) of the
+    bound entry - a verified end - withdraws for that cause; otherwise the gateway keeps what it holds (`KEEP`,
+    `bound_holder_unknown_kept`). Only an order of the hub or a verified end of a release takes the access away, so no
+    session that runs at the upgrade - whose holder the runner did not keep yet - is stopped by it (owner decision on
+    #2371, after Review 2 of #2349, finding 3, and of #2371 at aadebc80, finding 1). Nothing is delivered on a guess
+    either: the binding proves no completed change; an order of the hub provisions it anew."""
     found = await bound_target(env, session, name)
-    if found is None or found == ENDED:
-        return found
+    if found == ENDED:
+        return ENDED
     _line(env, f"bound_holder_unknown_kept session_id={session.id}")
     return KEEP
 
@@ -752,9 +752,7 @@ async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, fa
     return Stamp(access=str(kind), owner_id=owner, version=version), body
 
 
-async def bound_target(
-    env: SessionEnv, session: LocalSession, name: str
-) -> tuple[Stamp, dict[str, Any] | None] | str | None:
+async def bound_target(env: SessionEnv, session: LocalSession, name: str) -> tuple[Stamp, dict[str, Any] | None] | str:
     """`target` of a session bound to the entry `name` of the organization's subscriptions that no order of its kind
     covers (module docstring: bound entry): the same entry again, or nothing. This device takes no other entry in
     its place (ADR-818 section 1). The organizations are read before the refresh, as `ordered.entry` reads them, and
@@ -793,33 +791,27 @@ def _ended(pool: operator.Pool, name: str, orgs: frozenset[str]) -> bool:
     return all(pool.ended(name, org) for org in orgs)
 
 
-def _not_served(
-    env: SessionEnv, session: LocalSession, pool: operator.Pool, name: str, orgs: frozenset[str]
-) -> str | None:
+def _not_served(env: SessionEnv, session: LocalSession, pool: operator.Pool, name: str, orgs: frozenset[str]) -> str:
     """`target` of a bound session none of whose organizations the pool serves any more: `ENDED` for an ended release,
     `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4) and for a further subscription
     the list still names for the session whose record could not be opened now - a failed fetch, an expired token, a
-    record that does not verify right now (ADR-818 section 7: a session that already runs keeps what it holds) -,
-    else None (no longer approved)."""
+    record that does not verify right now (ADR-818 section 7: a session that already runs keeps what it holds)."""
     if _ended(pool, name, orgs):
         _line(env, f"shared_release_ended session_id={session.id} file={name}")
         return ENDED
     if pool.unsettled(name):
         pool.note(f"kept:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={name}")
         return KEEP
-    if name.startswith(operator.SHARED_PREFIX) and pool.released is None:
+    if pool.released is None:
         # the desired state carries no list of shared subscriptions (absent, not empty): no end of the release is known
         # and no access was revoked, so the gateway keeps what it holds (Review 2 of #2371 at 2fa4fcf3, finding 2)
         pool.note(f"kept:{session.id}", name, f"shared_list_absent session_id={session.id} file={name}")
         return KEEP
-    if name not in pool.shared and (name in pool.unknown or any(pool.lists(name, org) for org in orgs)):
-        # the hub's list still names the further subscription for the session, and this device could not open its
-        # record now (`operator.refresh_shared` opens the record a live session is bound to or holds, with or without
-        # an order). Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
-        pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
-        return KEEP
-    _line(env, f"operator_access_revoked session_id={session.id}")
-    return None
+    # the hub's list still names the further subscription for the session, and this device could not open its record
+    # now (`operator.refresh_shared` opens the record a live session is bound to or holds, with or without an order).
+    # Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
+    pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
+    return KEEP
 
 
 async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -> bool:

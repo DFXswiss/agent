@@ -119,8 +119,6 @@ def parse_token(data: bytes) -> str | None:
     return text if TOKEN_RE.fullmatch(text) else None
 
 
-
-
 @dataclass
 class Pool:
     """The organization's pool of one daemon (module docstring)."""

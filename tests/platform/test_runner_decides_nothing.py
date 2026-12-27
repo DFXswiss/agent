@@ -139,7 +139,6 @@ orders; a function of that name would decide."""
 ALLOWED: dict[str, str] = {
     # measurement and reporting only: the order of a report, never of a choice
     "model/operator.py::Pool.__repr__": "the debug text names the entries in a stable order",
-    "quota/operator.py::snapshot": "the report `operator_quota` lists the token files by name",
     "quota/need.py::unmeasurable": "monitoring: the records that cannot be measured, listed by ID",
     # a name of choosing that chooses no access
     "model/selection.py::choose_model": "the model of the ordered access kind by the catalog, never an access",

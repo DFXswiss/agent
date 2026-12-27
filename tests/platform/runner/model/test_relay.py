@@ -22,7 +22,6 @@ from agent_runner.model.orders import Order
 from ..sessions.kit import ORG, desired, session_id
 from .fallback_kit import FKit, fallback_kit, listed, order, state
 from .kit import MARKERS, TOKEN, model_env, store_record, subscription_body
-from .test_operator import pool_dir
 
 KEY = "A" * 43  # 32 zero bytes, as `sessions.bootkey.reported` reads a key
 NEW_KEY = base64.urlsafe_b64encode(bytes([1]) * 32).rstrip(b"=").decode()
@@ -59,9 +58,9 @@ def answer_relay(found: FKit, answer: dict[str, Any]) -> None:
     found.guest.put_credential = put_credential  # type: ignore[method-assign,assignment]
 
 
-def case(store_dsn: str, tmp_path: Path, body: Any) -> None:
+def case(store_dsn: str, _tmp_path: Path, body: Any) -> None:
     async def main() -> None:
-        async with model_env(store_dsn) as env, fallback_kit(env, pool_dir(tmp_path)) as found:
+        async with model_env(store_dsn) as env, fallback_kit(env) as found:
             await body(found)
 
     asyncio.run(main())
