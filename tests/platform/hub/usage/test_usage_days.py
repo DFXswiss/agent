@@ -707,7 +707,7 @@ def test_what_the_hub_has_left_for_others_changes_no_answer(
     with transaction(meter.hub.pool) as connection, connection.cursor() as cursor:
         for _ in range(count):
             cursor.execute(TOKEN_WRITE, use.token_row(slot, **foreign))
-            cursor.execute(USAGE_WRITE, use.usage_row(slot, record=use.unlisted, owner=use.owner, **foreign))
+            cursor.execute(USAGE_WRITE, use.usage_row(slot, record=use.records[-1], owner=use.owner, **foreign))
     assert use.late() == [count, count]
     after = answers()
     assert after[:2] == before[:2]
