@@ -19,6 +19,7 @@ import psycopg
 
 from agent_hub.events.store import CONTENT_FREE_KINDS, CONTENT_FREE_REF, StoredEvent, append_events
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+from tests.platform.hub.seeding import storing
 
 Json = dict[str, Any]
 
@@ -97,7 +98,7 @@ class Scene:
         if connection is not None:
             connection.execute(statement, values)
             return task
-        with self.world.hub.pool.connection() as own, own.transaction():
+        with storing(self.world.hub.pool) as own:
             own.execute(statement, values)
         return task
 
@@ -108,7 +109,7 @@ class Scene:
         stores them."""
         now = self.world.hub.clock()
         target = wg or self.wg
-        with self.world.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.world.hub.pool) as connection:
             task = self.new_task(target, connection)
             session = new_id()
             connection.execute(
@@ -133,7 +134,7 @@ class Scene:
     ) -> list[StoredEvent]:
         """`append_events` in its own committed transaction (devices and direct service calls)."""
         hub = self.world.hub
-        with hub.pool.connection() as connection, connection.transaction():
+        with storing(hub.pool) as connection:
             return append_events(
                 connection,
                 list(events),
