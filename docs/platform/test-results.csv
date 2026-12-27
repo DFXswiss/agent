@@ -7,7 +7,7 @@ guest/basics,2026-12-27T06:30:39Z,87.752,4,pass,
 
 guest/gateway and capture,2026-12-26T18:32:34Z,60.019,4,pass,
 
-guest/hooks and tools,2026-12-27T04:24:19Z,136.960,2,pass,
+guest/hooks and tools,2026-12-27T05:38:45Z,140.446,4,pass,
 
 guest/sessions,2026-12-27T06:31:54Z,36.761,4,pass,
 
@@ -185,7 +185,7 @@ hub/profiles and reports,2026-12-27T07:14:52Z,141.903,4,fail,2027-01-10T00:00:00
 
 hub/pull request flow,2026-12-27T05:03:47Z,126.899,4,pass,
 
-hub/pulls,2026-12-27T04:39:13Z,247.293,4,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-27T05:01:17Z,246.499,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -285,7 +285,7 @@ repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
 repository/basics,2026-12-27T06:07:14Z,95.915,4,fail,2027-01-10T00:00:00Z
 
-repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
+repository/ci rules,2026-12-27T03:42:03Z,326.752,4,pass,
 
 repository/contracts,2026-12-27T03:15:08Z,52.075,4,fail,2027-01-10T00:00:00Z
 

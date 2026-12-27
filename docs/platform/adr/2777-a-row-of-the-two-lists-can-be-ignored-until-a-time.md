@@ -36,7 +36,7 @@ insbesondere wenn agents sehen dass andere session bereits daran arbeiten besond
    A check judges that at the moment of its run; a green verdict names no time until which it holds.
 5. Only the script of a list writes the column: `--ignore "<name>" <time>` and `--unignore "<name>"`.
    A passed run or a value of at most 100 ms that the script enters empties it, a red run or a slower value leaves it, and ignoring never changes a result or a value.
-6. When a row may be ignored, what the pull request says about it and who repairs it stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, for every core repository.
+6. When a row may be ignored, what the pull request says about it and who repairs it stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone, for every core repository.
    The reviews and the jobs of the coordinator follow it.
 7. `--resolve` of each script resolves the conflicts of a merge in its list.
    In the list of the test runs the side that changed a row stays, and the newer run when both did ([ADR-3037](https://github.com/DFXswiss/agent/blob/develop/docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md) point 2); a response time keeps its newer measurement.
