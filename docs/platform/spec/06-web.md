@@ -1812,10 +1812,11 @@ Its summary shows five figures, each the hub's counter over every organization o
 user (below): all tasks, the three ticket statuses and the urgent tasks; a figure is a link to the full list with that
 filter set (`?status=`, `?urgency=`, the full list's own parameters of these filters).
 One quiet control, "Situation"
-(`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
-its list – and "Show all {n}" with the hub's total; for a situation the number is the hub's counter of that situation
-in the route's organization (`needs_decision_mine`, `blocked`, `working`, `closed_since` of its attention summary), and
-the link reads "Show all" only while the hub has not delivered it.
+(`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
+With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, without
+first ten entries and without "Show all".
+Present state: its "Load more" reads the hub's next page.
+Target (§12.3c C4): the next page comes by itself while scrolling.
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
@@ -3411,7 +3412,7 @@ The Browser tab of the session detail (§5.5) shows:
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`), the newest ten beside the live view; "Show all" leads to the list page of
-  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
+  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords and for a typing that did not succeed), URL, title, result or error and notice, as
   text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
   `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
   reconnect: the tab pulls the newest page again);
@@ -5603,6 +5604,14 @@ The long-task monitor
    current epoch; every epoch of a workgroup for an admin reading it by inheritance, ADR-058 §2) and, until every
    runner verifies ADR-058, never wraps a workgroup key for a device when the user reads that workgroup only by
    inheritance and did not create the epoch (`compatSkip`).
+   An admin's browser also wraps the organization's own credential key, in every epoch it opens, for the admins
+   of the verified log and their agents without one, never for a device (`orgCredWraps`, ADR-1892, KM-35).
+   The wraps go out one request after another, at most 20 each, so the hub answers each within 100 ms (ADR-1191).
+   Right before each request, a run checks that the identity, the organization's verified log and the platform log are
+   still the ones it confirmed the wraps with; when one changed meanwhile it sends no more of them and starts again with
+   a new offer, at most three runs in all.
+   The logs of the user's other organizations start no run again: they count for the user's own `cred` slots alone, which
+   are confirmed once more with the logs of that moment.
 4. **Pending rotations:** if `rotation_pending` is non-empty and the user is admin (or wg writer for wg scopes):
    build and send the rotation batch automatically and silently (no notice, ADR-058 §3).
 5. **Credential re-wrap:** when a device becomes eligible for the user's `CK` (new assignment in a workgroup where the

@@ -590,7 +590,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{wraps:[{scope,scope_id,epoch,recipient_id,wrap,sig}]}` → `{stored,ignored}`; `wrapped_by` = the caller (an own-identity agent: the agent); a wrap to an agent is announced on its user's channel
 - Endpoint: `GET /v1/orgs/{org}/catch-up`
   - Right: org:member
-  - Request → Response: → list of `{scope,scope_id,epoch,recipient_id}` without wrap that this caller may create (W2); for an own-identity agent the slots it may fill as its user's agent, with its user's `cred` scope (ADR-082 §9.4)
+  - Request → Response: → list of `{scope,scope_id,epoch,recipient_id}` without wrap that this caller may create (W2); for an own-identity agent the slots it may fill as its user's agent, with its user's `cred` scope (ADR-082 §9.4);
+    for a caller that reads the organization's own `cred` scope (an active admin or an admin's agent, ADR-1892) also the slots of that scope for the active admins and their agents, never for a device (KM-35), in every epoch the caller has a wrap of that a current reader made, at most 200 per answer (the newest epochs when there are more)
 - Endpoint: `GET /v1/orgs/{org}/quotas`
   - Right: org:member
   - Request → Response: → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}|null,limited:{at,until,readable}|null},operator:{granted,subscriptions:[{label,state:usable|exhausted|blocked|deferred|ignored,readable,used_percent|null,free_percent?,release_at?,resets_at,limited_at,until,fetched_at,fable?:{used_percent|null,resets_at|null,release|null}}]},platform:{available}}`:
@@ -3693,7 +3694,7 @@ the same reason is unread); while a task waits `no_device`, every admin of the o
 A stored model credential of a user lets the
 user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
-attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most five
+attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
 
@@ -6921,6 +6922,7 @@ Every call is journaled, except refusals beyond
 the per-session limits below; every journaled read is also an audit row (`read.session.<tool>`), also a read refused
 before it was forwarded or answered (`rejected`); identical reads within 300 s are counted in one `audit.repeat` row
 like reads over HTTP (ADR-063 section 3).
+`get_reference` is the one exception ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): it returns text of the image and no platform data, so neither a call nor its refusal is journaled or audited, and it has a bucket of its own under the limit below.
 A read whose arguments the tool refused (`params_invalid`) or that
 failed inside the tool is audited but sends no `platform.read` event (its body would carry unchecked arguments);
 rights refusals keep their event (KOR-03).
@@ -6976,6 +6978,12 @@ Integers reject booleans.
 - Tool: `get_notifications`
   - Arguments: `{}`
   - Result: content-free pending pings `[{ping_id,kind,level?,ref,at}]`; marks them delivered
+- Tool: `get_reference`
+  - Arguments: `{operation?,topic?}`, exactly one of them
+  - Result: `{found:true,name,text,allowed?,parameters?}` – the text of an operation type or of a topic of the rules as this session reads it (`05-runner.md` §8);
+    for an operation also `allowed` (whether the rights profile allows the type) and `parameters` `[{name,type,required,description?}]`, generated from `contracts/ops/<type>.params.json`
+  - A name that is unknown, or whose text holds for other sessions only, answers `{found:false,entries:[{name,when}]}`: every topic, or the types closest to it (every type when none is close)
+  - The guest answers it alone from the installed files (ADR-2944): nothing goes to the runner or the hub, and what the caller sends is only looked up in the loaded index
 - Tool: `read_skill` (ADR-433 §4)
   - Arguments: `{skill?,path?,offset?}`
   - Result: without `skill` `{skills:[{name,description}],next_offset}`, the organization's skills of this start (`offset` counts skills);
@@ -6987,6 +6995,7 @@ Integers reject booleans.
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
   - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
     a guest with the change `HOT-52-waiting` gets it at once)
+  - A request the guest refuses itself says what helps to request it again (ADR-2944): the `message` of `params_invalid` names the example of the type, the one of `unknown_type` the closest known types, each with the next step; the `local_error` the runner gets stays the plain sentence
 - Tool: `get_operation`
   - Arguments: `{operation_id,wait_seconds?≤30}`
   - Result: as above; waits up to `wait_seconds` (30 when absent) for a final state, else `pending`; a `pending` answer to a main session about its own operation carries `wake?` (WAKE-NOTE), the platform's sentence that the session gets a prompt when the operation is final, so with nothing else to do it ends its turn instead of asking again (`05-runner.md` §9 "Wake";

@@ -110,6 +110,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.period import query_time
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
@@ -231,7 +232,7 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     cursor = coursepages.cursor_of(params.get("cursor"))
     # a further page without `until` ends where its pass does, so a span at the upper limit stays within it
-    end = coursepages.end_of(cursor) or now
+    end = coursepages.end_of(cursor, query_time(params, "since"), step) or now
     span = None if since is None and until is None and step is None else history.checked(since, until, step, end)
     if cursor is not None and span is None:
         raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
