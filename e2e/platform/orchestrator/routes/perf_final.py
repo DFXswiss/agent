@@ -40,7 +40,7 @@ from orchestrator.control import Route, RouteError
 from orchestrator.node import Node
 from orchestrator.routes import capacity
 from orchestrator.services import HUB_DATABASE
-from orchestrator.vms import VmError, default_budget, list_vms
+from orchestrator.vms import VM_HOST_MIB, VmError, default_budget, list_vms
 
 ALL_LINES = 10_000_000
 IDLE_FIELDS = ("idle.session_s", "idle.vm_s")
@@ -119,6 +119,7 @@ def get_load(ctx: Context, _params: dict[str, str], _body: Any) -> tuple[int, An
             "running_memory_mib": sum(vm.memory_mib for vm in running),
             "budget_mib": budget,
             "vm_memory_mib": ctx.config.vm_memory_mib,
+            "vm_footprint_mib": ctx.config.vm_memory_mib + VM_HOST_MIB,
         }
     return 200, {"hub": _uptime(ctx.hub_node), "runner": _uptime(ctx.runner_node), "vms": vms}
 

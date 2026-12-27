@@ -625,18 +625,17 @@ def test_a_claimed_check_keeps_its_room_until_the_capacity_sample_shows_its_vm(s
 @pytest.mark.parametrize(
     ("change", "cpu", "fits"),
     [
-        ({"vm_slots_free": 0}, 10, True),  # the former count said full, the resources hold the check
-        ({"vm_slots_free": 7}, 90, False),  # 0.8 of 8 cores free
-        ({"vm_slots_free": 7, "memory_free_mib": 4000}, 10, False),  # below the 4096 MiB of two cores
-        ({"vm_slots_free": 7, "disk_container_free_mib": 100}, 10, False),
+        ({}, 10, True),
+        ({}, 90, False),  # 0.8 of 8 cores free
+        ({"memory_free_mib": 4000}, 10, False),  # below the 4096 MiB of two cores
+        ({"disk_container_free_mib": 100}, 10, False),
     ],
-    ids=["room and a count of zero", "full by CPU", "full by RAM", "full by disk"],
+    ids=["room", "full by CPU", "full by RAM", "full by disk"],
 )
 def test_a_check_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(
     scene: Moves, change: dict[str, int], cpu: int, fits: bool
 ) -> None:
-    """ADR-2928: a device takes a check of two cores exactly when its own CPU, RAM and disk hold it, whatever the
-    count of VMs in its report says."""
+    """ADR-2928: a device takes a check of two cores exactly when its own CPU, RAM and disk hold it."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, {**FITTING, **change}, load=(cpu, 10))

@@ -873,6 +873,11 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     const device = await identity('device');
     same(await enroll.signEnrollment(data.body, device.sig, secrets.signing), data.body, 'signed enrollment');
     await enroll.verifyEnrollment(data.body, b(data.pk_inv));
+    // the capacity with three counters, signed by the same device (VM-SLOTS)
+    const three = data.three_counters;
+    same(fromUtf8(enroll.enrollmentText(three.body)), three.text, 'enrollment text with three counters');
+    same(await enroll.signEnrollment(three.body, device.sig, secrets.signing), three.body, 'signed three counters');
+    await enroll.verifyEnrollment(three.body, b(data.pk_inv));
   },
   dedupe: async (data) => {
     const dk = await kdf.dedupeKey(Secret.of(b(data.workgroup_key)));
