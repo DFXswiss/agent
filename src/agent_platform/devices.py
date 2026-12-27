@@ -5,8 +5,8 @@
   assigned to and, for platform devices, whether the verified platform log still certifies it; labels from the newest
   verified `device.profile` of the org scope, `organization` when the verified log assigns it to the whole
   organization (`device_assign_org`, ADR-075 section 5); the hub's list (`GET /v1/orgs/{org}/devices`) only adds
-  presence, version, capacity (with its counters and limits and the hub's figures of it: `capacity_low` with its
-  reasons, `memory_use`, `session_limit`), the device's `load` (ADR-819: its load score in percent with the CPU and
+  presence, version, capacity (with its counters and the hub's figures of it: `capacity_low` with its reasons and
+  `memory_use`), the device's `load` (ADR-819: its load score in percent with the CPU and
   RAM use it was computed from, the hub's time of the measurement and whether it is fresh; null for a device that
   never reported one), the device's VMs with workgroup and sessions and the
   hardware name its runner proposed (`name_hint`), the host name of a platform device (`host_name`, ADR-3033) and, for
@@ -62,13 +62,12 @@ HUB_FIELDS = (
     "capacity_reasons",
     "memory_use",
     "load",
-    "session_limit",
     "state",
     "vms",
 )
 """What the device list prints of the hub's row: presence, version, the reported capacity with the hub's figures of it
-(what is short, `capacity_reasons`, as the web's device card names it, the memory use, the session limit per VM;
-03-api.md section 4.5), the device's load (`load`: `score_pct`, `cpu_pct`, `memory_pct`, `measured_at` and `fresh` -
+(what is short, `capacity_reasons`, as the web's device card names it, the memory use; 03-api.md section 4.5), the
+device's load (`load`: `score_pct`, `cpu_pct`, `memory_pct`, `measured_at` and `fresh` -
 the hub judges the age, the tool does not), state and VMs."""
 
 

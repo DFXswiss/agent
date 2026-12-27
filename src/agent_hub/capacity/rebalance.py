@@ -409,8 +409,8 @@ def prepare_after_turn(
     from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
 
     if stuck.early_flag(connection, row[3], session_id, now):
-        # the flag of an early move (its start has waited at most 600 s): only a clearly less strained device with a
-        # free slot, between devices of `capacity.move`, as the early move itself (`stuck.consider`)
+        # the flag of an early move (its start has waited at most 600 s): only a clearly less strained device with
+        # room, between devices of `capacity.move`, as the early move itself (`stuck.consider`)
         chosen = room.for_moves(connection, stuck.early_candidates(chosen, source.capacity))
     return AfterTurn(chosen, now, queue)  # one of ADR-953 after 600 s as before
 

@@ -172,8 +172,6 @@ keep no target and nothing would be weighed."""
 ROOMY = {
     "vm_memory_budget_mib": 1_048_576,
     "vm_memory_used_mib": 8192,
-    "vm_slots_total": 128,
-    "vm_slots_free": 127,
     "pool_ready": 2,
     "memory_free_mib": 1_000_000,
 }
