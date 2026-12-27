@@ -1269,7 +1269,8 @@ def test_a_write_to_an_account_github_did_not_answer_for_waits_without_a_record_
     going = _intent(owner, _seed(owner), "status", clock())
     writer, pace = Undecided(), live.Pace()
     writer.undecided = frozenset({other})
-    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(), pace=pace) == {"held:scope_unknown": 1, "done": 1}
+    first = live.run_pass(hub_pool, clock(), _org(writer), Assessing(), pace=pace)
+    assert first == {"held:scope_unknown": 1, "done": 1}
     assert (_claims(owner), _runs(owner)) == ({going}, {going: "done"})
     writer.undecided = frozenset()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(), pace=pace) == {"done": 1}

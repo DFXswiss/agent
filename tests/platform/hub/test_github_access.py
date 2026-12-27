@@ -608,7 +608,8 @@ def test_a_decision_of_the_merge_writer_is_one_look_at_the_scope(*, outside: boo
     merger = AppWriter(Tokens(), access=access, transport=httpx.MockTransport(lambda _request: httpx.Response(503)))
     with pytest.raises(WriterError, match="scope_unknown"):
         merger.merge(_pinned(ORG_A, GIFT), "squash")
-    assert access(ORG_A, GIFT) is outside  # reached now; not listed, so only the hub's acting outside the list admits it
+    # reached now, but not listed: only the hub's acting outside the list admits it
+    assert access(ORG_A, GIFT) is outside
 
 
 # --- scenario 4: a workgroup restriction and a user without the right ------------------------------------------------

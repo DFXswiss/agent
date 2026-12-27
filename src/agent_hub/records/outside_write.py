@@ -40,7 +40,8 @@ hub's Ready of the core repositories:
 A claimed row is never run again, unless the writer sent nothing because GitHub's answer on the installation stopped
 deciding on its repository after the claim (`live.SCOPE_UNKNOWN`, ADR-2842): it then has no outcome and waits. A claim
 whose outcome a stopped hub never recorded is settled by a later pass after `STUCK` (`SETTLE`): `claimed` becomes
-`UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes `revert_failed`. A session's new Ready never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
+`UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes `revert_failed`. A session's new Ready
+never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
 Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED` and `OUTCOME` (the row by its
 primary key).
 """
