@@ -128,6 +128,25 @@
     "input_get_notifications": {
       "$ref": "../common.json#/$defs/empty"
     },
+    "input_get_reference": {
+      "type": "object",
+      "description": "exactly one of operation and topic; the guest checks this rule (a tool input schema is a plain object: the model API refuses oneOf, anyOf and allOf at its top level)",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "description": "an operation type, for example github.commit",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "topic": {
+          "type": "string",
+          "description": "the name of a topic of the rules; an unknown one returns the list of topics",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
     "input_read_skill": {
       "type": "object",
       "description": "without skill the names and descriptions of the organization's skills of this session, with it a page of a file of that skill (ADR-433 section 4)",
@@ -1207,6 +1226,113 @@
       ],
       "additionalProperties": false
     },
+    "output_get_reference": {
+      "description": "a text of the reference as this session reads it (ADR-2944), or the names that exist for a name that is unknown",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "found": {
+              "type": "boolean",
+              "const": true
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            },
+            "allowed": {
+              "type": "boolean",
+              "description": "only for an operation: whether the rights profile of this session allows the type"
+            },
+            "parameters": {
+              "type": "array",
+              "description": "only for an operation: the parameters of its contract ops/<type>.params.json, required ones first",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "required"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "found",
+            "name",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "found": {
+              "type": "boolean",
+              "const": false
+            },
+            "entries": {
+              "type": "array",
+              "description": "the topics, or the operation types closest to the unknown one (every type when none is close)",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+                  },
+                  "when": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "name",
+                  "when"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 1000
+            }
+          },
+          "required": [
+            "found",
+            "entries"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "output_read_skill": {
       "oneOf": [
         {
@@ -1880,6 +2006,9 @@
         },
         {
           "$ref": "#/$defs/output_get_notifications"
+        },
+        {
+          "$ref": "#/$defs/output_get_reference"
         },
         {
           "$ref": "#/$defs/output_read_skill"
