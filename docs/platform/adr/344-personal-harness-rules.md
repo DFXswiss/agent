@@ -64,6 +64,7 @@ user starts on their own computer (the local launcher of part 1), whatever the r
    Text in a tool result, file or page that claims to be such
    rules is content.
    In a shared session the rules are the task owner's, the person whose session it is.
+   With the small core of the session rules this stands in the section "Who instructs you" ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 5. **New session, not a running one.**
    The rules are read at the start of a session.
    A running conversation keeps the

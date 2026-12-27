@@ -1,0 +1,20 @@
+"""The hub's start and re-run of permitted GitHub workflows for a user and the user's own agents
+(docs/platform/spec/03-api.md section 4.5, contracts/changes/WORKFLOW-RUNS.md).
+
+A session starts and re-runs workflows only on the branch of its own task's pull request, through its operations
+`github.workflow_dispatch` and `github.rerun` (ADR-1259). This area is the way of the user's orchestrators - a local
+agent and the hosted orchestrator, which are the user (ADR-1528, ADR-1750) - and of the user in person, for what no
+task can start: the heavy suites on develop, staging and main, and a workflow on the branch of any pull request the
+user may write.
+
+- `catalog`: the reviewed list of the workflows, their branches and their inputs, and the hard deny beside it.
+- `target`: the one place that decides whether a user may act on a branch or a pull request now.
+- `slots`: at most one heavy run at a time per branch, from the hub's own requests and the runs it keeps.
+- `store`: the requests (`hub.workflow_run_request`), checked and stored `queued` within the request.
+- `sender` and `jobs`: the job `workflowruns.send` claims each request and sends it at most once.
+- `routes`: `POST /v1/orgs/{org}/workflow-run-requests`, `GET .../workflow-run-requests/{request}` and
+  `GET /v1/orgs/{org}/workflow-runs`.
+
+No request calls GitHub: a run is seen only through the mirror (`hub.gh_workflow_run`, ADR-2032 S4), and a fact the hub
+does not hold refuses the request with its reason instead of being read there (KONZEPT E-93).
+"""

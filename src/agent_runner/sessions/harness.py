@@ -16,6 +16,9 @@ GitHub (KOR-25, 05-runner.md section 12 step 3): `github_login(context, owner_id
 credential when it is cached on this device and opens (no hub or GitHub request, so the start never waits); anything
 else is "not connected", with the rule to request GitHub operations anyway (the runner holds them and asks the owner).
 The line travels in the context block, so it reaches guests of older golden versions too.
+
+A guest with the change HARNESS-CORE (`short`) reads the rules as a small core and topics (ADR-2944), so its facts are
+short lines of at most 120 characters; an older guest keeps the former lines, whose words its rules refer to.
 """
 
 from __future__ import annotations
@@ -44,6 +47,13 @@ GITHUB_CONNECTED = (
 )
 """The owner's connection acts only where released and while the owner writes there (KONZEPT E-72 point 1B): the
 line names the login of the cached record, not whether it may act in this session's workgroup (Review 2 at 4856950)."""
+GITHUB_CONNECTED_SHORT = (
+    "- GitHub of the task owner: connected as {login}, only for the workgroups the owner released it to"
+)
+GITHUB_NOT_CONNECTED_SHORT = (
+    "- GitHub of the task owner: not connected; request the GitHub operation anyway, the platform asks the owner first"
+)
+"""The two lines for a guest with the change HARNESS-CORE (module docstring)."""
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
     " platform asks the task owner to connect and then continues it. Do not explain what is missing and do not offer"
@@ -85,8 +95,15 @@ def context_markdown(
     rights: str,
     limits: SubagentValues,
     github: str | None = None,
+    short: bool = False,
 ) -> str:
-    """The context block (copy of `agent_guest.harness.context_markdown`)."""
+    """The context block; with `short` (a guest with the change HARNESS-CORE) the copy of
+    `agent_guest.harness.context_markdown`, else the block of the guests before it."""
+    connected = GITHUB_CONNECTED_SHORT if short else GITHUB_CONNECTED
+    missing = GITHUB_NOT_CONNECTED_SHORT if short else GITHUB_NOT_CONNECTED
+    limit_lines = (
+        short_limits(limits) if short else [f"- Subagent limits (settings of the platform): {subagent_limits(limits)}"]
+    )
     wg_id, wg_name, is_default = workgroup
     default = " (default workgroup)" if is_default else ""
     return "\n".join(
@@ -96,18 +113,18 @@ def context_markdown(
             f"- Task: {inline(task[1])} (`{inline(task[0])}`)",
             f"- Task owner: {inline(owner)}",
             f"- Rights of the task owner in the workgroup: {inline(rights)}",
-            f"- Subagent limits (settings of the platform): {subagent_limits(limits)}",
-            GITHUB_NOT_CONNECTED if github is None else GITHUB_CONNECTED.format(login=inline(github)),
+            *limit_lines,
+            missing if github is None else connected.format(login=inline(github)),
         ]
     )
 
 
-def subagent_limits(limits: SubagentValues) -> str:
-    """The subagent limits in words (copy of `agent_guest.harness.subagent_limits`)."""
+def _limit_words(limits: SubagentValues) -> str | None:
+    """The first four limits in words, None when one of them is unknown."""
     depth, running, total, runtime = limits[:4]
     if depth is None or running is None or total is None or runtime is None:
-        return UNKNOWN
-    words = ", ".join(
+        return None
+    return ", ".join(
         [
             f"depth {depth}" if depth else "no depth limit",
             f"{running} running at a time" if running else "no limit of running subagents",
@@ -115,6 +132,28 @@ def subagent_limits(limits: SubagentValues) -> str:
             f"runtime at most {runtime} s" if runtime else "no runtime limit",
         ]
     )
+
+
+def short_limits(limits: SubagentValues) -> list[str]:
+    """The lines of the subagent limits (copy of `agent_guest.harness.subagent_limits`)."""
+    words = _limit_words(limits)
+    if words is None:
+        return [f"- Subagent limits: {UNKNOWN}"]
+    lines = [f"- Subagent limits: {words}"]
+    task_live, device_waiting = (*limits[4:], None, None)[:2]
+    bounds = [] if task_live is None else [f"{task_live} live sessions of its task"]
+    if device_waiting is not None:
+        bounds.append(f"{device_waiting} waiting ones of its parent's device")
+    if bounds:
+        lines.append(f"- A subagent waits for a device only below {' and '.join(bounds)}")
+    return lines
+
+
+def subagent_limits(limits: SubagentValues) -> str:
+    """The subagent limits in words for a guest before HARNESS-CORE."""
+    words = _limit_words(limits)
+    if words is None:
+        return UNKNOWN
     # the bounds on a subagent that waits for a device, apart from the limits (E-92-V5), when the hub sends them
     task_live, device_waiting = (*limits[4:], None, None)[:2]
     waiting = waiting_phrase(task_live, device_waiting)
@@ -154,6 +193,7 @@ def session_context(
     owner_id: str,
     limits: SubagentValues,
     github: str | None = None,
+    short: bool = False,
 ) -> str:
     return context_markdown(
         org=(org_id, names.org or UNKNOWN),
@@ -163,4 +203,5 @@ def session_context(
         rights=rights(state, owner_id, wg_id),
         limits=limits,
         github=github,
+        short=short,
     )

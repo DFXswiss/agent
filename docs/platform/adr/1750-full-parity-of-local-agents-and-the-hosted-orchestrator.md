@@ -70,6 +70,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G4, [11-agent-access.md](../spec/11-agent-access.md) section 11a still describes the limit of ADR-320 section 3, and the rows `telegram-unlink` and `telegram-disconnect` of [agent-parity.md](../agent-parity.md) still say "never the hosted orchestrator"; both texts are reconciled with ADR-1528 and this ADR when the code is.
   Closed on 2026-12-19: section 11a and the two rows describe the built code of ADR-1528 and of the changes of section 5.
 - G5, the harness block "Hosted orchestrator" (`images/harness/RULES.md`) describes the built limits of G1 to G3 to the running session; it follows the code when a gap closes, not before.
+  Since #3125 the harness block is the block "You are the user's hosted orchestrator" of `images/harness/RULES.md` and the topic `hosted-orchestrator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - G6, no test holds this parity: a test like `tests/platform/test_agent_parity.py` that fails on a platform action one side has and the other lacks is open.
 - G7, `AGENTS.md` is a protected name that no platform session writes (ADR-045, ADR-1040); its paragraph on this rule is added by a person.
 
