@@ -1113,6 +1113,12 @@ PUT /v1/orgs/{org}/unique-name,2.4,2026-12-26T17:22:04.557Z,
 
 GET /v1/orgs/{org}/usage/hours,14.1,2026-12-27T06:31:01.789Z,
 
+POST /v1/orgs/{org}/workflow-run-requests,3.5,2026-12-27T07:15:39.472Z,
+
+GET /v1/orgs/{org}/workflow-run-requests/{request},1.1,2026-12-27T07:16:05.196Z,
+
+GET /v1/orgs/{org}/workflow-runs,2.0,2026-12-27T07:16:30.728Z,
+
 GET /v1/orgs/{org}/workflows,5.3,2026-12-26T11:03:30.655Z,
 
 GET /v1/orgs/{org}/workflows/{workflow},4.9,2026-12-26T11:03:30.648Z,

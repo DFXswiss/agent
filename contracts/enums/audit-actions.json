@@ -1518,6 +1518,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.workflow_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1555,6 +1559,14 @@
     },
     {
       "action": "read.workgroup.ci_starts",
+      "group": "read"
+    },
+    {
+      "action": "read.org.workflow_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.workflow_run_request",
       "group": "read"
     },
     {
