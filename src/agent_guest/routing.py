@@ -95,6 +95,8 @@ class Response:
     body: bytes | Iterable[bytes] = b""
     content_type: str = "application/json"
     headers: dict[str, str] = field(default_factory=dict)
+    sent: Callable[[], None] | None = None
+    """Called once the whole answer was written; never for one that was discarded (a late handler) or broke off."""
 
 
 def close_body(body: object) -> None:
@@ -442,6 +444,8 @@ class Handler(BaseHTTPRequestHandler):
             self._write(response)
         finally:
             close_body(response.body)
+        if response.sent is not None:
+            response.sent()
 
     def _write(self, response: Response) -> None:
         self.send_response(response.status)
