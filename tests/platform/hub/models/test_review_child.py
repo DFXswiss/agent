@@ -29,6 +29,8 @@ from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGEN
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
 from agent_hub.operations import placement
+from agent_hub.scheduler import load
+from agent_hub.sessions import child_retry
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
@@ -386,8 +388,27 @@ def test_a_refused_review_child_falls_back_when_no_device_of_its_program_takes_t
 ) -> None:
     """ADR-1882 amendment of 2026-12-23: the next attempt of a refused review child (`agent_hub.sessions.child_retry`)
     that no device of the second program takes never waits without a device - it is an ordinary child of the task on
-    the base's model, placed as any attempt, and the task keeps the fallback `no_device`; the task keeps its pin."""
+    the base's model, placed as any attempt, and the task keeps the fallback `no_device`; the task keeps its pin. The
+    attempt and its fallback choose from candidates read once, without the disk reservations `load.refreshed` reads
+    after the placement lock (ADR-1191)."""
+    reads: list[bool] = []
+    within: list[list[bool]] = []
+    inputs, start = load.inputs, child_retry.start
+
+    def read(*args: Any, **kwargs: Any) -> load.Inputs:
+        reads.append(kwargs.get("reserved_now", True))
+        return inputs(*args, **kwargs)
+
+    def started(*args: Any) -> UUID:
+        before = len(reads)
+        found = start(*args)
+        within.append(reads[before:])
+        return found
+
+    monkeypatch.setattr(load, "inputs", read)
+    monkeypatch.setattr(child_retry, "start", started)
     task, _session, child, other = _refused_review_child(keys, monkeypatch)
+    assert within == [[False]]
     [(attempt, device)] = _attempts_of(keys, child)
     # the other device runs no second program, but takes an ordinary child: the attempt runs there on the base model
     assert device == other.id

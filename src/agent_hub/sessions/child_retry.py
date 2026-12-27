@@ -257,6 +257,25 @@ def other_device(connection: Connection, wg_id: UUID, parent_device: UUID) -> bo
     return other_announced(connection, wg_id, parent_device, SUBAGENT_RETRY)
 
 
+def of_task(connection: Connection, task: TaskRow, now: datetime) -> list[Candidate]:
+    """The candidates of the task's children, before `device_for` keeps those one child can run on: `start` reads them
+    once for the attempt and for its fallback (ADR-1191). Without their disk reservations: nothing before
+    `load.refreshed` judges them, and it reads them after the placement lock (as `placement.device_for`)."""
+    return load.for_model(
+        connection,
+        load.inputs(
+            connection,
+            task.wg_id,
+            now,
+            binding.online_window(),
+            owner=task.owner_id,
+            task=task.id,
+            reserved_now=False,
+        ),
+        load.task_model(connection, task.id),
+    ).candidates
+
+
 def device_for(
     connection: Connection,
     task: TaskRow,
@@ -267,23 +286,22 @@ def device_for(
     runtime: str | None = None,
     needs: str | None = None,
     avoid: str | None = None,
+    read: list[Candidate] | None = None,
 ) -> UUID | None:
     """The device of a child's attempt (module docstring): the first eligible candidate with room for a child that is
     not the parent's device - for a child that took the subagent setting (`setting`) only one that announced
     `model.access_order`, as `agent_hub.operations.placement.device_for`, and for a child of its own program
     (`runtime`, a review child of ADR-1882) only one that announced that program's runtime and what its access needs
-    (`needs`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other one has room. None: none now, the
-    attempt waits."""
-    found = load.for_model(
-        connection,
-        load.inputs(connection, task.wg_id, now, binding.online_window(), owner=task.owner_id, task=task.id),
-        load.task_model(connection, task.id),
-    )
+    (`needs`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other one has room. `read`: the
+    candidates the caller read already in this transaction for the same `now` (`of_task`); absent: read here. Their
+    occupancy and disk reservations are read here in either case, after the placement lock (`load.refreshed`). None:
+    none now, the attempt waits."""
+    found = of_task(connection, task, now) if read is None else read
     # the one order of a child's candidates (`placement.order`, rule E-92): the least strained first (`room_key`,
     # ADR-1284), the scheduler's order among equals - the smallest occupancy of now once it takes the child, the lowest
     # load score, the turn of the round (ADR-1452; the caller holds the task row); a child of its own program only on
     # the devices that run it (ADR-1882)
-    running = load.with_runtime(connection, load.with_runtime(connection, found.candidates, runtime), needs)
+    running = load.with_runtime(connection, load.with_runtime(connection, found, runtime), needs)
     current = load.refreshed(connection, running)
     usable = fitting(connection, placement.order(current, now), str(parent_device), now, setting=setting)
     chosen = next((item for item in usable if item.device_id != avoid), usable[0] if usable else None)
@@ -355,6 +373,9 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     # `review2_model` (a held attempt waits for its hold as an ordinary child, then is placed as any)
     fallback = None if plan.unusable is None else _fallback(connection, plan, plan.unusable)
     device: UUID | None = None
+    # read once for the attempt and its fallback, which chooses again from the same candidates (a held attempt chooses
+    # no device)
+    found = [] if plan.held else of_task(connection, task, now)
     if fallback is None and not plan.held:
         needs = None if plan.access is None else plan.access.needs
         device = device_for(
@@ -366,11 +387,14 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             runtime=plan.runtime,
             needs=needs,
             avoid=plan.avoid,
+            read=found,
         )
     if fallback is None and plan.combined and device is None:
         fallback = _fallback(connection, plan)
     if fallback is not None and not plan.held:
-        device = device_for(connection, task, plan.parent_device, now, setting=plan.setting, avoid=plan.avoid)
+        device = device_for(
+            connection, task, plan.parent_device, now, setting=plan.setting, avoid=plan.avoid, read=found
+        )
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
