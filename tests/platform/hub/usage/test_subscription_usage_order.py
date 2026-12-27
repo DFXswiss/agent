@@ -144,6 +144,43 @@ def test_a_span_without_an_end_ends_when_its_work_begins(meter: Meter, used: lis
     assert ends == [format_time(now), format_time(asked)]
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_a_span_of_almost_the_longest_length_is_fetched_although_the_clock_goes_on(
+    meter: Meter, used: list[str], held: _Held, *, named: bool
+) -> None:
+    """Half a second below 92 days when its order is left: asked for again seconds later it is no longer refused for its
+    length, and its figures end 92 days after its start. A new request for it is refused."""
+    writer, since = meter.scene.writer, meter.hub.clock() - timedelta(days=92) + timedelta(milliseconds=500)
+    params = {"period": "range", "since": format_time(since)}
+    order = _placed(writer, params) if named else None
+    if order is None:
+        assert _repeat(writer, params) is None
+    meter.hub.clock.advance(5)
+    if order is not None:
+        assert _placed(writer, params, order) == order
+    else:
+        assert _repeat(writer, params) is None
+    held.free()
+    found = _fetched(writer, params, order) if order is not None else _get(writer, params).json()
+    assert (found["since"], found["until"]) == (format_time(since), format_time(since + timedelta(days=92)))
+    assert len(found["subscriptions"]) == 2
+    refused = _get(writer, {**params, "order": "new"} if named else params)
+    assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/since"]})
+
+
+def test_an_order_answers_only_the_parameters_it_was_left_for(meter: Meter, used: list[str]) -> None:
+    writer = meter.scene.writer
+    params = {"period": "range", "since": format_time(meter.hub.clock() - timedelta(days=60))}
+    order = _placed(writer, params)
+    assert len(_fetched(writer, params, order)["subscriptions"]) == 2
+    one = {**params, "subscription": used[0]}
+    own = _placed(writer, one, order)
+    assert own != order
+    assert [entry["subscription_id"] for entry in _fetched(writer, one, own)["subscriptions"]] == [used[0]]
+    refused = _get(writer, {"period": "month", "order": order}, contract=False)
+    assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/period"]})
+
+
 def test_an_order_of_somebody_else_or_of_another_read_is_unknown(meter: Meter, used: list[str]) -> None:
     writer, stranger = meter.scene.writer, meter.scene.stranger
     params = {"period": "range", "since": format_time(meter.hub.clock() - timedelta(days=60))}

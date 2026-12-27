@@ -59,10 +59,9 @@ monotonic = time.monotonic
 @dataclass(frozen=True)
 class Scope:
     """What an order is for: the read it answers, which also owns its statements (`task <owner>`,
-    `agent_hub.http.timing`), and the organization whose figures it holds."""
+    `agent_hub.http.timing`)."""
 
     owner: str
-    org: UUID | None = None
 
 
 SUMMARY = Scope(OWNER)
@@ -190,11 +189,12 @@ def find(context: Any, user: UUID, name: str | None, *, scope: Scope = SUMMARY) 
 
 
 def repeated(
-    context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes], *, scope: Scope
+    context: Any, user: UUID, asked: Hashable, leave: Callable[[], Callable[[], bytes]], *, scope: Scope
 ) -> Future[bytes] | None:
     """For a client that repeats its request instead of naming an order: the made answer of the order its request
     before left, which is then no longer kept; None while that order is not made, or once a new one is left
-    (`place`)."""
+    (`place`). `leave` checks the request and gives the work of that new order. It is not called for a repetition,
+    which was checked when its order was left: a span that ends now would grow with every repetition."""
     asked = (UNNAMED, asked)
     with _LOCK:
         _tidy()
@@ -203,7 +203,7 @@ def repeated(
                 if not order.answer.done():
                     return None
                 return _ORDERS.pop(order.id).answer
-    place(context, user, asked, work, scope=scope)
+    place(context, user, asked, leave(), scope=scope)
     return None
 
 

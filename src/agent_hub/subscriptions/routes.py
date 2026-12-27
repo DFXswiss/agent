@@ -114,9 +114,9 @@ KIND = records.SUBSCRIPTION
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of the second program's subscriptions an organization holds, served here beside `KIND`."""
 ORDER_NEW = "new"
+"""`order` of the first request of who used how much (SUB-USAGE-ORDER): the client fetches the figures later."""
 REPEAT_AFTER_S = 1
 """How soon a client that names no order repeats its request for a chosen span."""
-"""`order` of the first request of who used how much (SUB-USAGE-ORDER): the client fetches the figures later."""
 
 
 class UseBody(BaseModel):
@@ -254,37 +254,39 @@ async def get_subscriptions_usage(
     (`agent_hub.subscriptions.orders`). A client from before SUB-USAGE-ORDER names no order for its span: it gets
     `429 rate_limited` with `Retry-After` until the figures are made, and its unchanged repetition fetches them. The
     agent tool repeats such a request by itself."""
-    user, now = user_id(principal), context.clock()
-    name, fixed = usage.checked(period, since, until, now)
-    narrow = usage.narrowed(session, task, subscription)
-
-    def read(at: datetime) -> dict[str, Any]:
-        # a span without an end ends when it is read, so nothing between the request and its work is left out
-        span = usage.Span(fixed.since, at, None) if fixed is not None and until is None else fixed
-        with context.pool.connection() as connection, connection.transaction():
-            platform = platform_state(connection, context.config.platform_root_key)
-            return usage.answer(connection, user, name, span, at, narrow=narrow, platform=platform)
-
+    user, narrow = user_id(principal), usage.narrowed(session, task, subscription)
     asked = (period, since, until, session, task, subscription)
 
-    def work() -> bytes:
-        return _json(read(context.clock()))
+    def leave() -> Callable[[], bytes]:
+        """The period checked against the clock, and the work that makes its figures. A request for an order that is
+        kept is not checked again: the same one was when it left the order, and a span without an end grows since."""
+        name, fixed = usage.checked(period, since, until, context.clock())
 
+        def work() -> bytes:
+            at = context.clock()
+            span = usage.open_span(fixed, at) if fixed is not None and until is None else fixed
+            with context.pool.connection() as connection, connection.transaction():
+                platform = platform_state(connection, context.config.platform_root_key)
+                body = usage.answer(connection, user, name, span, at, narrow=narrow, platform=platform)
+            return _json(body)
+
+        return work
+
+    if order is None and period != "range":
+        return Response(await asyncio.to_thread(leave()), media_type="application/json")
     if order is None:
-        if fixed is None:
-            return await _encoded(await asyncio.to_thread(read, now))
-        made = orders.repeated(context, user, asked, work, scope=orders.USAGE)
+        made = orders.repeated(context, user, asked, leave, scope=orders.USAGE)
         if made is None:
             raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
         return Response(made.result(), media_type="application/json")
     found = orders.find(context, user, None if order == ORDER_NEW else order, scope=orders.USAGE)
-    if found is None:
-        found = orders.place(context, user, asked, work, scope=orders.USAGE)
+    if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
+        found = orders.place(context, user, asked, leave(), scope=orders.USAGE)
     elif found.answer.done():
         return Response(found.answer.result(), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
-        _json({"period": name, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
+        _json({"period": period, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
         media_type="application/json",
     )
 

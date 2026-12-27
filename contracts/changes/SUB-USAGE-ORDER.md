@@ -20,7 +20,9 @@ The hub read and computed the use of a chosen span inside `GET /v1/me/subscripti
 
 - `agent_hub.subscriptions.orders` makes the answers in the one thread that also makes the figures of "My subscriptions" (SUB-SUMMARY-ORDER).
 - An order belongs to its user and to this call: no other user and no other call fetches it.
-- A span without `until` ends when the work of the order begins.
+- A span without `until` ends when the work of the order begins, at most 92 days after `since`.
+- The span is checked when its order is left and not again when it is asked for, so one of almost 92 days stays valid while its client asks again.
+- An order answers the parameters it was left for: a request that names it with others leaves an order of its own.
 
 ## Clients
 
