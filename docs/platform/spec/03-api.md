@@ -746,7 +746,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Before all of them, as for every write on a pull request: `led_by_other` while another orchestrator of the user leads the pull request of the branch or of the run (ADR-2807, `agent_hub.orchestration.gate`).
     The same user's same `idempotency_key` answers the first request again, with other fields `409 conflict` reason `idempotency_mismatch`.
     The job `workflowruns.send` (every 5 seconds) judges the request again, commits its claim and sends it once: `sent`, `refused` (also `expired` after one hour without a writer, `rights_lost`, `run_changed`, `no_open_pull` when the branch has another pull request by then, `led_by_other`, or GitHub's answer `http_<status>`) or `unsettled` (GitHub may have taken it; never sent again).
-    Right before the call, when it holds its token, it judges the claimed request once more as a whole - right, repository, pull request, slot and the attempt of a re-run - and ends it `refused` with that reason when it no longer applies.
+    Right before the call, when it holds its token, it judges the claimed request once more as a whole - right, repository, pull request, slot and the attempt of a re-run - and ends it `refused` with that reason when it no longer applies (`base_mismatch` when the pull request got another base since the claim).
     Audit `pr.workflow_run {event, action, reason}` with the acting agent
 - Endpoint: `GET /v1/orgs/{org}/workflow-run-requests/{request}` / `GET /v1/orgs/{org}/workflow-runs?repo=&branch=` **(contracts/changes/WORKFLOW-RUNS.md)**
   - Right: org:member / org:member

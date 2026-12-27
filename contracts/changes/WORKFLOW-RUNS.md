@@ -24,7 +24,7 @@ Every refusal uses an existing code; a `409 conflict` names its `detail.reason`,
   A push of the branch to another commit whose delivery the hub received holds the branch as `head_unknown` until a read of the pull reader that began more than five minutes after it still names the reviewed head.
   GitHub may show an earlier read the old head.
   A push the hub does not know yet at the last check is not covered (ADR-1259).
-- Right before the call, once it holds its token, the hub judges the claimed request once more as a whole: the right, the repository, the pull request, the slot of the branch and the exact attempt of a re-run.
+- Right before the call, once it holds its token, the hub judges the claimed request once more as a whole: the right, the repository, the pull request with its base and head, the slot of the branch and the exact attempt of a re-run.
   What no longer applies ends `refused` with the reason of that judgement, audited like every refusal, and nothing is sent (ADR-1259 names what this check cannot see).
 - A re-run keeps the inputs of its run: of a workflow that takes inputs only a run no dispatch made, or one the hub itself started, runs again (else `inputs_unknown`).
 - An orchestrator's start or re-run on the branch of a pull request that another orchestrator of the user leads is `409 conflict` `led_by_other` ([ORCHESTRATOR-CLAIM](ORCHESTRATOR-CLAIM.md)), and a stored request ends `refused` with it when the lead changed before it is sent; develop, staging and main have no lead.

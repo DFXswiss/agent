@@ -171,6 +171,7 @@ def test_a_start_whose_pull_request_moved_in_the_mirror_is_not_sent(estate: Esta
         ("UPDATE hub.core_pull SET state = 'closed'", "no_open_pull"),
         ("UPDATE hub.core_pull SET number = 8", "rights_lost"),  # the user writes no task of number 8
         ("UPDATE hub.core_pull SET review1_result = 'defects'", "review1_missing"),
+        ("UPDATE hub.core_pull SET base = 'staging'", "base_mismatch"),
         ("UPDATE hub.wg_access SET access = 'read' WHERE access = 'write'", "rights_lost"),
         ("UPDATE hub.core_repo SET github_id = 5000 WHERE full_name = 'dfxswiss/app'", "head_unknown"),
         ("UPDATE hub.core_repo SET unlisted_at = now()", "rights_lost"),

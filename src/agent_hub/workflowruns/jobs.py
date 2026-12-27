@@ -132,13 +132,15 @@ def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) 
 
 def _gone(connection: Any, row: Any, order: Order, now: datetime, switches: store.Switches) -> str | None:
     """Why the claimed `order` no longer applies, None while it does: step 2 once more, and the same repository at
-    GitHub (its ID) and the same head of the pull request as claimed. develop, staging and main carry no review of a
-    head."""
+    GitHub (its ID) and the same base and head of the pull request as claimed: the inputs of the write name both.
+    develop, staging and main have no base and carry no review of a head."""
     again = _judged(connection, row, now, switches)
     if isinstance(again, str):
         return again
     if again.target.repository != order.target.repository:
         return "rights_lost"
+    if again.target.base != order.target.base:
+        return "base_mismatch"
     moved = again.target.number is not None and again.target.head_sha != order.target.head_sha
     return "not_the_head" if moved else None
 

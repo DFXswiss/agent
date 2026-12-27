@@ -153,7 +153,7 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
   Two limits remain: a push the hub cannot know yet at the last check, because its delivery has not arrived, or was lost and no read has shown the reader the new head yet, and a push between that check and GitHub's answer; either runs at its own, unreviewed commit.
   Whoever pushes to the branch may write the repository, and with that right start the workflow without the hub.
   That last check is one for everything: once the hub holds its token, right before the call, it judges the claimed request again exactly as at its claim.
-  It covers the user's right, the repository and its ID at GitHub, the pull request with its head, review and lead, the slot of the branch without the request itself, and the exact attempt a re-run was asked for.
+  It covers the user's right, the repository and its ID at GitHub, the pull request with its base, head, review and lead, the slot of the branch without the request itself, and the exact attempt a re-run was asked for.
   What no longer applies ends the request `refused` with the reason of that judgement, and nothing is sent.
   It reads the hub's own tables only, so it cannot see a change between the check and GitHub's answer: a right withdrawn, a lead taken, a run started or a run repeated in that moment does not stop the call.
   Nor can it see what GitHub knows and the hub does not yet: a run a person started or repeated there, whose delivery has not reached the hub or waits for its projection (up to 10 seconds).
