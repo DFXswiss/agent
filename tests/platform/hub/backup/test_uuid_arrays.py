@@ -1,6 +1,6 @@
 """DR-01 with `uuid[]` columns: a non-empty `vault_item.vm_sessions` (ADR-904) is exported as the strings of its IDs and
 restored as `uuid[]`, exactly; and the hub-wide cursor of the membership fill, which names other orgs (`pending`), is
-in no org's export, so a pending org never stops an export and a restore starts on an empty cursor."""
+in no org's export, so a pending org never stops an export and a restore keeps the cursor its migration seeded."""
 
 from __future__ import annotations
 
@@ -44,5 +44,5 @@ def test_a_uuid_array_round_trips_and_the_fill_cursor_is_not_exported(estate: Es
     assert back == estate.rows(query, estate.vault_item)
     assert back[0][0] == [UUID(estate.session), UUID(estate.task)]
     assert back[0][1] == "uuid[]"
-    # the restored hub has no cursor: its first start fills again
-    assert table_rows(target, "org_member_span_fill") == []
+    # the restored hub holds the finished cursor of its migration, without the pending org of the source
+    assert table_rows(target, "org_member_span_fill") == [("(1,,t,{})",)]

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner refuses a test.run that names model, refuses its sealed order as a target and issues no grant for it as the central executor"}
