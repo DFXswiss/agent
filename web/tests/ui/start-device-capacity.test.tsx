@@ -3,7 +3,8 @@
 // "Devices: net free" with the link to the monitoring page, the devices' "Net free over time" (the component, route and
 // range switch of the monitoring page) and the two hourly charts of the used device capacity, open; the monitoring page
 // shows the hourly charts too, closed until asked for. Off, nothing of it; for an organization the user is no member of
-// (no verified log), nothing; a failed read with its reason and "Reload", an hour not computed yet with its sentence.
+// (no verified log), nothing; a failed read with its reason and "Reload", an hour not computed yet with its sentence,
+// a window without any total with the sentence why.
 // The tests set the switches themselves (never the shipped value). uPlot is replaced as in `start-net-free.test.tsx`.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,10 +18,11 @@ import { StartScreen } from '../../src/ui/screens/home/routes';
 import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
 import { credWorld, type CredWorld } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
-import { CAPACITY } from '../core/monitoring/capacity-fixtures';
+import { CAPACITY, capacityWithoutTotal, totalMissing } from '../core/monitoring/capacity-fixtures';
 import { MANY_PEOPLE, PARTLY, PENDING, RUNNER_HOURS } from '../core/monitoring/runner-hours-fixtures';
 import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
+import { infoTexts } from './explained';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
   default: (props: { title: string; labels: readonly string[]; formatAxis?: (value: number) => string }) => (
@@ -91,16 +93,18 @@ describe('the device capacity on the start page', () => {
     expect(await within(devices).findByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
     expect(within(devices).queryByTestId('monitoring.capacity.disclosure')).toBeNull();
     // the total explained as the core-weighted average, and as measured headroom, not schedulable capacity
-    expect(within(devices).getByTestId('monitoring.capacity.intro')).toHaveTextContent(
-      'jedes nach seinen CPU-Kernen gewichtet',
-    );
-    expect(within(devices).getByTestId('monitoring.capacity.headroom')).toHaveTextContent(
-      'Das ist gemessener Spielraum, keine planbare Kapazität',
-    );
     const capacityChart = await within(within(devices).getByTestId('monitoring.capacity')).findByTestId('uplot');
+    expect(infoTexts('monitoring.capacity.info', devices)).toEqual([
+      expect.stringContaining('jedes nach seinen CPU-Kernen gewichtet'),
+      expect.stringContaining('Das ist gemessener Spielraum, keine planbare Kapazität'),
+    ]);
     expect(capacityChart).toHaveTextContent('Netto frei im Verlauf: Alle Geräte (nach Kernen gewichtet)');
     const hours = await within(devices).findByTestId('monitoring.hours');
     await within(hours).findByTestId('monitoring.hours.person');
+    for (const split of ['person', 'kind'])
+      expect(infoTexts(`monitoring.hours.${split}.info`, hours)).toEqual([
+        expect.stringContaining('eine Kernstunde ist ein voll genutzter CPU-Kern während einer Stunde'),
+      ]);
     const drawn = within(hours)
       .getAllByTestId('uplot')
       .map((item) => item.textContent);
@@ -127,6 +131,31 @@ describe('the device capacity on the start page', () => {
     expect(within(closed).queryByTestId('monitoring.hours')).toBeNull();
     fireEvent.click(within(closed).getByText('Genutzte Gerätekapazität pro Stunde'));
     expect(await within(closed).findByTestId('monitoring.hours')).toBeInTheDocument();
+  });
+
+  it('says why the devices have no total instead of "no data", and below the chart when device lines are drawn', async () => {
+    const t = await world(ALL_ON);
+    t.client.on(CAPACITY_READ, () => capacityWithoutTotal(totalMissing('no_measurement', 4), false));
+    open(t, 'de');
+    const capacity = await screen.findByTestId('monitoring.capacity');
+    expect(await within(capacity).findByTestId('monitoring.capacity.total-missing')).toHaveTextContent(
+      'Kein Gesamtwert in diesem Zeitraum: 4 Geräte liefern keinen Wert, zuerst Mac Studio M5 Ultra, das keine ' +
+        'brauchbaren Messwerte für CPU oder Speicher liefert.',
+    );
+    expect(within(capacity).queryByTestId('monitoring.chart.empty')).toBeNull();
+    expect(within(capacity).queryByTestId('uplot')).toBeNull();
+    document.body.innerHTML = '';
+    const drawn = await world(ALL_ON);
+    drawn.client.on(CAPACITY_READ, () => capacityWithoutTotal());
+    open(drawn);
+    const lines = await screen.findByTestId('monitoring.capacity');
+    expect(await within(lines).findByTestId('uplot')).toHaveTextContent(
+      'Net free over time: All devices (weighted by cores), Mac Studio M5 Ultra, Device 2',
+    );
+    expect(within(lines).getAllByTestId('monitoring.capacity.total-missing')).toHaveLength(1);
+    expect(within(lines).getByTestId('monitoring.capacity.total-missing')).toHaveTextContent(
+      'No total in this time range: Mac Studio M5 Ultra reports no CPU cores.',
+    );
   });
 
   it('keeps its own range in the address and reads the route again for it', async () => {

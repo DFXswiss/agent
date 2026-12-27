@@ -1,5 +1,5 @@
 {
-  "ceiling": 12,
+  "ceiling": 13,
   "runner_device": {
     "agent.antigravity-cli": {
       "reads": "the host receipt of the ready golden image attests the program (`attested_runtimes`)",
@@ -20,6 +20,11 @@
       "reads": "the device has a CI area with a spool (`ci/area.json`, `_ci_area`)",
       "goes_to": "the CI controller runs at the hub; no choice reads this feature",
       "package": "ADR-1316 P11a"
+    },
+    "ci.measuring": {
+      "reads": "the device has a CI area with a spool (`ci/area.json`, `_ci_area`)",
+      "goes_to": "every device hosts the VMs of the measuring runs the hub places on it, from an order alone",
+      "package": "ADR-1316 P11b"
     },
     "ci.placed_check": {
       "reads": "the device has a CI area with a spool (`ci/area.json`, `_ci_area`)",

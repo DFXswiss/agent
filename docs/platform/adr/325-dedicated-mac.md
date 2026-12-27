@@ -108,6 +108,7 @@ Built and reused (nothing of it is built twice):
   Mac: request one with mac.request."
   Test runs on the Mac are commands (`xcodebuild test …`); every one is a
   `workvm.run` record with its complete log like a work VM job.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) no command on the Mac is recorded; `mac.state` stays.
 - `workvm_browse` and the platform browser stay Linux (the session uses Safari or a Playwright script on the Mac
   through `workvm_exec`).
 
@@ -314,6 +315,7 @@ A box is never shared and never runs work VMs of others while it is out of the p
 - In the task: `mac.state` events (`waiting`, `assigned`, `released` with purpose, box name, model, chip, size,
   `until`, reason and runtime) and the `workvm.run` records of every command (`workvm_id` = the `mac_id`); the
   operation cards of `mac.request`/`mac.release`.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the commands are not recorded; the `mac.state` events and the operation cards stay.
 - In the device overview: the counters of §9; `agent-runner mac list` for the operator (box, state, since, task,
   erase times).
 - In the audit: the operations `mac.request`/`mac.release` (registration and transitions), and the runner's log lines

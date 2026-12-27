@@ -2,21 +2,21 @@
 the course of each range of the page - 24 hours, 7, 30 and 90 days, with the page's lead step - answers within 100 ms
 on every single request, and every statement of it within 100 ms, for 80 and for 200 subscriptions of another owner
 shared with the caller's organization, each measured every 15 minutes over the retention of 90 days. The course comes
-in pages (SUB-COURSE-PAGED, ADR-2469): every page of it is a request of its own, timed and bounded on its own.
+whole from an order (SUB-SUMMARY-ORDER, ADR-2721 point 10): the request that leaves it and every one that asks for its
+answer are timed and bounded on their own, and so is every statement of the hub's thread that makes the answer.
 
 The volume: the records of the reader (`hub.credential`, signed as the hub stores them) shared with the organization
 (`hub.subscription_use`), their samples (`hub.subscription_sample`, 8,640 each: 1.7 million rows for 200), and the steps
-of every length the samples give (`hub.subscription_step`), written in the order of time across the records, as the
-write path writes them while the samples arrive - so the rows of one record are spread over the table as in
-production -, and the figures of each one's newest sample (`hub.subscription_newest`). The backfill is done
+of every length the samples give, packed into one row per record and length (`hub.subscription_course`, ADR-3046), and
+the figures of each one's newest sample (`hub.subscription_newest`). The backfill is done
 (`hub.subscription_step_fill`). Each figure of a step is a fixed share: the timed read never computes a figure from a
 sample, so its value does not change the cost.
 
 The tables are measured as autovacuum leaves them while samples keep arriving: after the seed only autovacuum works
-on them (the test waits until it has vacuumed and analyzed the sample and the step table once, and runs no VACUUM
-itself), then before each round the clock moves by 5 minutes and every record gets a new sample through the hub's
-write path (`history.store_sample`, which updates the steps it changes): a cut step changes and new steps arrive in
-the pages autovacuum has not seen yet.
+on them (the test waits until it has vacuumed and analyzed the sample table once, and runs no VACUUM itself), then
+before each round the clock moves by 5 minutes and every record gets a new sample through the hub's write path
+(`history.store_sample`, which updates the steps it changes): each packed row it changes is written anew, its old
+version left dead.
 
 Every request is timed by the hub itself: its own request measurement (`agent_hub.http.timing.TIMINGS.request`, the
 figure of `agent_hub_request_duration_seconds` and of `Server-Timing`) and its own timer of each statement
@@ -32,7 +32,6 @@ statements are timed and bounded as well."""
 
 from __future__ import annotations
 
-import math
 import os
 import random
 import subprocess
@@ -82,17 +81,20 @@ CROSS JOIN LATERAL (SELECT %(newest)s - i * make_interval(secs => %(every)s) AS 
 """
 """The samples of the records, `count` of them `every` seconds apart up to `newest`."""
 _STEPS = """
-INSERT INTO hub.subscription_step (credential_id, step, ts, owner_id, at, general, fable)
-SELECT c.id, l.length, t.ts, c.owner_id, s.at, 42.5, 17.5
+INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)
+SELECT c.id, l.length, c.owner_id, l.low, array_agg(s.at ORDER BY t.ts), array_agg(42.5::float8 ORDER BY t.ts),
+  array_agg(17.5::float8 ORDER BY t.ts)
 FROM unnest(%(lengths)s::integer[], %(froms)s::timestamptz[], %(tos)s::timestamptz[]) AS l(length, low, high)
 CROSS JOIN LATERAL generate_series(l.low, l.high, make_interval(secs => l.length)) AS t(ts)
 CROSS JOIN (SELECT id, owner_id FROM hub.credential WHERE id = ANY(%(ids)s::uuid[])) c
 CROSS JOIN LATERAL (SELECT x.at FROM hub.subscription_sample x WHERE x.credential_id = c.id
   AND x.bucket < t.ts + make_interval(secs => l.length) ORDER BY x.bucket DESC LIMIT 1) s
-ORDER BY t.ts, l.length, c.id
+GROUP BY l.length, c.id, c.owner_id, l.low
+ORDER BY l.length, c.id
 """
 """Every step of every length the tables keep, from the oldest kept one to the one of the newest sample, holding the
-newest sample before its end - in the order of time across the records (module docstring)."""
+newest sample before its end, packed into one row per record and length (ADR-3046) as the migration and the write
+path leave it."""
 _NEWEST = """
 INSERT INTO hub.subscription_newest (credential_id, owner_id, at, starts, general, fable)
 SELECT id, owner_id, %(at)s, ARRAY[%(at)s::timestamptz], ARRAY[42.5::float8], ARRAY[17.5::float8]
@@ -101,8 +103,7 @@ FROM hub.credential WHERE id = ANY(%(ids)s::uuid[])
 """The figures of the newest samples; the first round of arriving samples replaces them through the write path."""
 _VACUUMED = """
 SELECT count(*) FROM pg_catalog.pg_stat_user_tables WHERE schemaname = 'hub'
-AND relname IN ('subscription_sample', 'subscription_step')
-AND last_autovacuum IS NOT NULL AND last_autoanalyze IS NOT NULL
+AND relname = 'subscription_sample' AND last_autovacuum IS NOT NULL AND last_autoanalyze IS NOT NULL
 """
 AUTOVACUUM_WAIT = 600.0
 
@@ -185,14 +186,15 @@ def _floor(moment: datetime, length: int) -> datetime:
 
 
 def _autovacuumed(database: HubDatabase) -> None:
-    """Wait until autovacuum has vacuumed and analyzed the sample and the step table once (module docstring); the
-    test vacuums nothing itself."""
+    """Wait until autovacuum has vacuumed and analyzed the sample table once (module docstring); the test vacuums
+    nothing itself. The packed rows of the steps are as their inserts left them: a few hundred rows, below the
+    thresholds of their autovacuum, read by their primary key with a look at the heap either way."""
     started = time.perf_counter()
     with database.admin() as admin:
-        while admin.execute(_VACUUMED).fetchone() != (2,):
-            assert time.perf_counter() - started < AUTOVACUUM_WAIT, "autovacuum did not visit the tables in time"
+        while admin.execute(_VACUUMED).fetchone() != (1,):
+            assert time.perf_counter() - started < AUTOVACUUM_WAIT, "autovacuum did not visit the table in time"
             time.sleep(1.0)
-    print(f"\nautovacuum visited the sample and the step table after {time.perf_counter() - started:.1f} s")
+    print(f"\nautovacuum visited the sample table after {time.perf_counter() - started:.1f} s")
 
 
 def _arrive(keys: Keys, ids: list[str], rng: random.Random) -> None:
@@ -278,51 +280,39 @@ def test_the_course_of_every_range_answers_within_100_ms_for_shared_subscription
     over: list[str] = []
 
     def timed(turn: int, seconds: int | None, step: int | None, cold: bool) -> None:
-        """Every page of the course one after the other (SUB-COURSE-PAGED), each request timed on its own."""
+        """The order and every request for its answer, each timed on its own."""
         params = {} if seconds is None or step is None else _window(keys.hub.clock(), seconds, step)
-        cursor: str | None = None
-        pages = 0
-        while True:
-            before = _cold(keys, captured) if cold else ""
-            captured["requests"].clear()
-            captured["statements"].clear()
-            answer = writer.browser.get(SUMMARY, params=params if cursor is None else {**params, "cursor": cursor})
-            assert answer.status_code == 200, answer.text
-            body = answer.json()
-            general = body["general"]
-            assert len(general["subscriptions"]) == count
-            page = body.get("history_page")
-            pages += 1
-            if seconds is not None and step is not None:
-                [line] = general["history"]["lines"]
-                assert len(line["values"]) == seconds // step + 1
-                assert line["values"][-2] is not None
-                assert page is not None
-                assert not page["restarted"]
-                assert page["counted"] == min(pages * coursepages.PAGE, count)
-            [(route, took)] = [item for item in captured["requests"] if item[0].endswith("/summary")]
-            ranked = sorted(captured["statements"], key=lambda item: -item[1])
-            counted = "" if page is None else f" page={pages} counted={page['counted']}/{page['total']}"
-            text = (
-                f"STEP-COURSE subscriptions={count} round={turn} range={seconds}s step={step}s{counted}"
-                f" {'cold' if cold and COLD else 'warm'}: {route} {took * 1000:.1f} ms,"
-                f" header {answer.headers.get('server-timing')}, statements {len(ranked)}"
-                f" ({sum(item[1] for item in ranked) * 1000:.1f} ms), slowest"
-                + "".join(f" | {item[1] * 1000:.1f} ms {item[0]}" for item in ranked[:3])
-                + before
-            )
-            lines.append(text)
-            if took >= BOUND or ranked[0][1] >= BOUND:
-                over.append(text)
-            if page is None or page["next"] is None:
-                break
-            cursor = page["next"]
-        if seconds is not None:
-            assert pages == math.ceil(count / coursepages.PAGE)
+        before = _cold(keys, captured) if cold else ""
+        captured["requests"].clear()
+        captured["statements"].clear()
+        answer = writer.browser.get(SUMMARY, params=params)
+        assert answer.status_code == 200, answer.text
+        body = answer.json()
+        general = body["general"]
+        assert len(general["subscriptions"]) == count
+        if seconds is not None and step is not None:
+            [line] = general["history"]["lines"]
+            assert len(line["values"]) == seconds // step + 1
+            assert line["values"][-2] is not None
+            assert body["history_page"]["counted"] == count
+        requests = [took for name, took in captured["requests"] if name.endswith("/summary")]
+        assert len(requests) >= 2
+        took = max(requests)
+        ranked = sorted(captured["statements"], key=lambda item: -item[1])
+        text = (
+            f"STEP-COURSE subscriptions={count} round={turn} range={seconds}s step={step}s"
+            f" {'cold' if cold and COLD else 'warm'}: {len(requests)} requests, slowest {took * 1000:.1f} ms,"
+            f" statements {len(ranked)} ({sum(item[1] for item in ranked) * 1000:.1f} ms), slowest"
+            + "".join(f" | {item[1] * 1000:.1f} ms {item[0]}" for item in ranked[:3])
+            + before
+        )
+        lines.append(text)
+        if took >= BOUND or ranked[0][1] >= BOUND:
+            over.append(text)
 
     for turn in range(ROUNDS):
         _arrive(keys, ids, rng)
-        # each page cold (`_cold`), then the same course again, page by page, on what the first pass read
+        # each answer cold (`_cold`), then the same one again on what the first read
         timed(turn, None, None, cold=True)
         timed(turn, None, None, cold=False)
         for seconds, step in RANGES:
@@ -342,14 +332,14 @@ def _plans(keys: Keys, database: HubDatabase, ids: list[str]) -> None:
         for row in admin.execute(
             "SELECT relname, n_live_tup, n_dead_tup, last_autovacuum, pg_relation_size(relid),"
             " pg_indexes_size(relid) FROM pg_catalog.pg_stat_user_tables WHERE schemaname = 'hub'"
-            " AND relname IN ('subscription_step', 'subscription_sample')"
+            " AND relname IN ('subscription_course', 'subscription_sample')"
         ):
             print(f"\nSTEP-COURSE TABLE {row}")
     for seconds, step in RANGES:
         span = summary.checked(_window(now, seconds, step), now).span
         assert span is not None
         params = stepcourse._params(span)
-        # the rows of one page (`coursepages.PAGE`), as each request of the course reads them
+        # the rows of one page (`coursepages.PAGE`), as each statement of the course reads them
         page = ids[: coursepages.PAGE]
         values = {**params, "ids": [UUID(record) for record in page], "owners": [None] * len(page)}
         values["times"] = [False] * len(page)
@@ -359,6 +349,6 @@ def _plans(keys: Keys, database: HubDatabase, ids: list[str]) -> None:
         text = [str(row[0]).strip() for row in found]
         print(
             f"\nSTEP-COURSE PLAN cold step={step}: "
-            + " / ".join(line for line in text if "Index Only" in line or "Heap" in line or "Buffers" in line)
+            + " / ".join(line for line in text if "Index" in line or "Heap" in line or "Buffers" in line)
             + f" / {text[-1]}"
         )

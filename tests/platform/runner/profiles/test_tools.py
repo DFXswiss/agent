@@ -142,7 +142,7 @@ def test_the_browser_tools_that_act_in_a_page_need_the_right_browser_input(store
                 assert refused == (
                     f"This session works with the profile orchestrator, which does not allow {tool} (it needs"
                     " browser.input). A person can change the task's profile. Do the work that needs none of it first,"
-                    " then ask the person with human.question and the reason missing_access."
+                    " then record an open step for the person with person.request and the reason missing_access."
                 ), tool
             refused = await check.tool(conn, local(), "workvm_exec")
             assert refused is not None
@@ -253,7 +253,7 @@ def test_the_session_start_carries_the_profile(store_dsn: str) -> None:
         assert request["profile"] == NARROW
         line = request["harness"]["context_markdown"].splitlines()[-1]
         assert line.startswith("Rights profile: narrow. Operation types this session may request: github.get_issue.")
-        assert "then ask the person with human.question and the reason missing_access" in line
+        assert "then record an open step for the person with person.request and the reason missing_access" in line
         assert "report this refusal" not in line
         async with pool.connection() as conn:
             await _session(conn, MAIN, None, 0)
@@ -271,7 +271,7 @@ def test_the_session_start_carries_the_profile(store_dsn: str) -> None:
         child_line = older["harness"]["context_markdown"].splitlines()[-1]
         assert "report this refusal and the work you completed to the session that started you" in child_line
         assert "never ask a person" in child_line
-        assert "human.question" not in child_line
+        assert "person.request" not in child_line
 
     with_pool(store_dsn, body)
 

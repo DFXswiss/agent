@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +13,13 @@ from harness_evals import candidate
 from harness_evals.cases import MARKER_RE, Case, files_below, load
 from harness_evals.double import Platform
 from harness_evals.gateway import Access
+from harness_evals.isolation import with_env
 from harness_evals.jobs import Machines
 from harness_evals.repository import Repository
 from harness_evals.trial import CONTRACTS, Setup
 
 from agent_doubles.model.scenario import Scenario, parse_scenario
+from agent_guest import skills as guest_skills
 from agent_guest.apisock import ApiClient
 from agent_guest.mcp import ToolCall
 
@@ -99,11 +101,12 @@ class Open:
     def agent(self, argv: Sequence[str], *, cwd: Path, settings: Path) -> list[str]:
         return ["/usr/bin/env", f"STUB_SETTINGS={settings}", *argv]
 
-    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str) -> list[str]:
+    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str, env: Mapping[str, str]) -> list[str]:
         def real(text: str) -> str:
             return text.replace("/workspace", str(workspace))
 
-        return ["/bin/bash", "-c", 'cd "$1" && exec /bin/bash -c "$2"', "command", real(cwd), real(shell)]
+        shell = real(shell)
+        return [*with_env(env), "/bin/bash", "-c", 'cd "$1" && exec /bin/bash -c "$2"', "command", real(cwd), shell]
 
     def owner(self, *, to_agent: bool) -> None:
         """Everything belongs to the one user."""
@@ -120,6 +123,7 @@ class Bench:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.skills: candidate.Skills = ()
 
     def platform(self, case: Case) -> Platform:
         workspace, private = self.root / "work", self.root / "private"
@@ -128,9 +132,19 @@ class Bench:
         repository = Repository(case, private / "remote.git", workspace)
         machines = Machines(Open(), workspace, private)
         session = candidate.SAMPLE_SESSION
-        harness = candidate.build(case, session, MODEL)
+        harness = candidate.build(case, session, MODEL, self.skills)
+        guest = private / "guest"
+        guest.mkdir()
+        guest_skills.install(str(guest), self.skills)
         return Platform(
-            case, harness, session, model_id=MODEL, repository=repository, machines=machines, contracts=CONTRACTS
+            case,
+            harness,
+            session,
+            model_id=MODEL,
+            repository=repository,
+            machines=machines,
+            contracts=CONTRACTS,
+            guest=guest,
         )
 
     def setup(self, url: str, **changes: Any) -> Setup:
@@ -151,6 +165,15 @@ class Bench:
             "graders": self.root / "graders",
         }
         return Setup(**(facts | changes))
+
+
+def write_skill(root: Path, name: str = "shop-rules", **files: str) -> Path:
+    """A skill of an organization in the directory `root`, with more files by their name without the ending `.md`."""
+    text = f"---\nname: {name}\ndescription: How the shop is changed.\n---\n\n# Shop rules\n\nSell.\n"
+    for path, content in ({"SKILL": text} | files).items():
+        (root / name).mkdir(parents=True, exist_ok=True)
+        (root / name / f"{path}.md").write_text(content, encoding="utf-8")
+    return root
 
 
 def checkout(platform: Platform) -> Path:
@@ -270,6 +293,8 @@ def replay(case: Case) -> Scenario:
         children.clear()
 
     for item in case.reference_operations:
+        if item["type"] == "get_subagent_result":
+            continue  # `read` does it at the same place
         kind, params = item["type"], literal(item["params"])
         turn = (kind, params.get("profile")) if kind in ("subagent.request", "subagent.instruct") else None
         if turn != together:

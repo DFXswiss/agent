@@ -25,7 +25,7 @@ extension point `<area>/device_state.py:SECTION`).
   `hub_self_merge` is the hub's switch of that name (the hub merges by itself, docs/pull-request-lifecycle.md), which
   states the session rules as well; `review2_after` names, only while it is on, the repositories and bases whose
   Review 2 follows the merge (`agent_hub.automerge.selfmerge.REVIEW2_AFTER`; empty while it is off), so the device's
-  approval gate holds no merge there on Review 2 (`agent_runner.github.review_records.follows`).
+  approval gate holds no merge there for a missing Review 2 (`agent_runner.github.review_records.follows`).
   `pull_records_outside_hub` is the hub's switch of that name (the hub's own light checks, Ready and merge outside the
   core repositories, `agent_hub.records.outside_read.acting`), which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
@@ -138,4 +138,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(("limits", "remote_children", "refused_children"), provide)
+SECTION = Section(
+    ("limits", "remote_children", "refused_children"), provide, lambda r: (remote.listing_read(r.device_id, r.now),)
+)

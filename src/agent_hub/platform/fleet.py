@@ -137,7 +137,7 @@ from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import parity, runner_version
-from agent_hub.device.features import CENTRAL_HOST
+from agent_hub.device.features import CENTRAL_HOST, central_host_sql
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
@@ -218,12 +218,12 @@ KIND_SQL = (
 
 CENTRAL_HOSTS_MAX = paging.CAP_LARGE
 CENTRAL_HOSTS_SQL = (
-    "SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND (%s = ANY(d.features)"
-    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)) ORDER BY d.id LIMIT %s"
+    f"SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND {central_host_sql('d')} ORDER BY d.id LIMIT %s"
 )
-"""The central executors' hosts (module docstring, "Runner devices only"): a device that announced
-`host.central_executor`, or that a central certificate names (a probe of the certificate's primary key, whose first
-column is the device). One small read per answer; the reads of the list then leave these IDs out by `NOT (d.id =
+"""The central executors' hosts (module docstring, "Runner devices only") that are not removed, by the shared rule
+`agent_hub.device.features.central_host_sql`: a device that announced `host.central_executor`, or that a central
+certificate names (a probe of the certificate's primary key, whose first column is the device). One small read per
+answer; the reads of the list then leave these IDs out by `NOT (d.id =
 ANY(...))` - an empty array while there is none - so their plans stay those of the reads without the rule (measured for
 #1945: the rule as a predicate per VM row took the summary's read over 100 ms)."""
 
@@ -387,12 +387,16 @@ _READ = {
 _MEM_STATE = 1 + FLEET_COLUMNS.index("mem_state")
 
 
-SAMPLES_BATCH = 100
-"""The devices or VMs whose newest samples one statement of `newest_samples` and `work_details` reads, so that every
-statement of a build stays within 100 ms (ADR-1191 section 1): each row reads its sample and the one before it by key,
-often each on a page of its own, and the database writes the sample's JSON (`fragment_sql`). In one statement the 302
-devices took 120 to 160 ms, the 1,500 work VMs in parts of 500 102.6 to 152.1 ms in the fleet's timing estate (task
-01a2a672); the figures of parts of 100 are in the pull request of this change."""
+SAMPLES_BATCH = 50
+"""The devices or VMs whose rows one statement of `_devices`, `newest_samples`, `agent_details` and `work_details`
+reads, so that every statement of a build stays within 100 ms (ADR-1191 section 1): each row reads its sample and the
+one before it by key, often each on a page of its own, and the database writes the sample's JSON (`fragment_sql`). In
+one statement the 302 devices took 120 to 160 ms, the 1,500 work VMs in parts of 500 102.6 to 152.1 ms in the fleet's
+timing estate (task 01a2a672). In parts of 100 the database ran a part of the samples in 1.7 ms warm and 28.7 ms with
+its pages read from disk, the 304 devices' read in 3.4 ms, yet the hub measured them at 101 to 106 and 100.5 ms in a
+heavy run (`tr-a1c83ecad25a`): the hub's figure grows with the rows a statement returns while other threads of its
+process hold the interpreter lock (`agent_details`), so each part returns half as many. The figures of parts of 50 are
+in the pull request of this change (#3020)."""
 NO_SAMPLE: tuple[Any, ...] = (None,)
 """The columns `sample_of` reads as no sample (an entity without a newest sample)."""
 
@@ -447,20 +451,38 @@ def sample_of(columns: tuple[Any, ...] | list[Any]) -> Latest | dict[str, Any] |
     return Latest(text, values)
 
 
-def encode(body: dict[str, Any]) -> bytes:
-    """The answer as JSON (as FastAPI writes it: compact, UTF-8, no NaN), each `Latest` replaced by the sample's JSON
-    text, in the order the encoder meets them: the devices' samples, then the VMs' samples."""
-    found = [
-        item["latest"].text for key in ("devices", "vms") for item in body[key] if isinstance(item["latest"], Latest)
-    ]
-    written = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+_ENCODER = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+"""`json.dumps` with the arguments of the answer (as FastAPI writes it: compact, UTF-8, no NaN)."""
+LISTS = ("devices", "vms")
+"""The members of the answer that hold the devices and VMs with their samples (`encode`)."""
+
+
+def _item_json(item: dict[str, Any]) -> str:
+    """One device or VM of the answer as JSON, its `Latest` replaced by the sample's JSON text."""
+    written = _ENCODER.encode(item)
+    latest = item.get("latest")
     parts = written.split(_MARK_JSON)
-    if len(parts) != len(found) + 1:  # only a text holding this process's random mark could do it
+    if len(parts) != (2 if isinstance(latest, Latest) else 1):  # only a text holding this process's mark could do it
         raise RuntimeError("fleet: the samples of the answer do not match their places")
-    out = [parts[0]]
-    for text, part in zip(found, parts[1:], strict=True):
-        out.append(text)
-        out.append(part)
+    return parts[0] + latest.text + parts[1] if isinstance(latest, Latest) else written
+
+
+def encode(body: dict[str, Any]) -> bytes:
+    """The answer as JSON, byte for byte `json.dumps` of it with `_ENCODER`'s arguments, each `Latest` replaced by the
+    sample's JSON text. Written member by member and each device and VM on its own: one `json.dumps` of the whole answer
+    of a large fleet (2.7 MB) held the interpreter lock in one stretch of about 11 ms, which every request of the hub's
+    process waited for while the builder wrote it (task 01a2a672); between two items another thread takes it."""
+    out = ["{"]
+    for index, (key, value) in enumerate(body.items()):
+        out.append(("," if index else "") + _ENCODER.encode(key) + ":")
+        if key in LISTS:
+            out.append("[" + ",".join([_item_json(item) for item in value]) + "]")
+            continue
+        written = _ENCODER.encode(value)
+        if _MARK_JSON in written:
+            raise RuntimeError("fleet: the samples of the answer do not match their places")
+        out.append(written)
+    out.append("}")
     return "".join(out).encode()
 
 
@@ -491,31 +513,45 @@ def require_admin(connection: Connection, user: UUID) -> None:
 
 _DEVICE_LOAD = 18
 """The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 18 device columns."""
+DEVICE_KEYS_SQL = (
+    "SELECT d.id::text FROM hub.device d WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
+    " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s"
+)
+"""The keys of the listed devices (`_devices`) in the answer's order, newest enrolment first, without the central
+executors' hosts `%s`."""
+DEVICE_DETAILS_SQL = (
+    "SELECT d.id::text, d.kind, d.state, d.owner_org::text, p.last_heartbeat_at, d.agent_version, d.capacity,"
+    " d.name_hint, ARRAY(SELECT o.org_id::text FROM hub.org_member o WHERE o.principal_id = d.id"
+    " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
+    " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
+    f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
+    f" d.runner_commit, d.features, {LOAD_COLUMNS}"
+    " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) JOIN hub.device d ON d.id = k.id"
+    " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+    " WHERE d.state <> 'removed' ORDER BY k.n"
+)
+"""The columns of the devices of the keys `%s` (the second parameter), in their order, each device by its primary key:
+one part of `_devices`."""
 
 
 def _devices(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
     """The listed devices; `hidden` the central executors' hosts (`central_hosts`, read here when the caller has not),
-    which the list leaves out."""
+    which the list leaves out. Their keys in one statement, then their columns by those keys in parts of
+    `SAMPLES_BATCH` devices (`DEVICE_DETAILS_SQL`), as `agent_vms` reads the VMs: all 304 devices of the fleet's timing
+    estate in one statement took 100.5 ms at the hub in a heavy run (`tr-a1c83ecad25a`, task 01a2a672), although the
+    database ran it in 3.4 ms (`SAMPLES_BATCH`)."""
     hidden = central_hosts(connection) if hidden is None else hidden
+    keys, more = paging.cut(
+        [row[0] for row in connection.execute(DEVICE_KEYS_SQL, (hidden, DEVICES_MAX + 1)).fetchall()], DEVICES_MAX
+    )
     # the IDs as text from the database (no UUID object per value); their newest samples by their keys in parts
     # (`newest_samples`)
-    rows, more = paging.cut(
-        connection.execute(
-            "SELECT d.id::text, d.kind, d.state, d.owner_org::text, p.last_heartbeat_at, d.agent_version, d.capacity,"
-            " d.name_hint, ARRAY(SELECT o.org_id::text FROM hub.org_member o WHERE o.principal_id = d.id"
-            " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
-            " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
-            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-            f" d.runner_commit, d.features, {LOAD_COLUMNS}"
-            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-            " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
-            " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
-            (ORG_IDS_MAX + 1, hidden, DEVICES_MAX + 1),
-        ).fetchall(),
-        DEVICES_MAX,
-    )
+    rows: list[tuple[Any, ...]] = []
+    for start in range(0, len(keys), SAMPLES_BATCH):
+        part = keys[start : start + SAMPLES_BATCH]
+        rows.extend(connection.execute(DEVICE_DETAILS_SQL, (ORG_IDS_MAX + 1, part)).fetchall())
     ids = [row[0] for row in rows]
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)

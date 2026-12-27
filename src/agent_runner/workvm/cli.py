@@ -7,6 +7,7 @@ r"""`agent-runner workvm install|status` and `workvm firewall render|check` (doc
 | `workvm unquota [--run \| --rollback]` | the homes from a volume with a quota to one without (`unquota`, root) |
 | `workvm firewall render [--egress utunN] [--bandwidth-mbit M]` | print the anchor text for the slot accounts |
 | `workvm firewall check` | compare the live filter with the rendered anchor; exit 1 on a problem |
+| `workvm idle --from N` | read-only: `workvm_slots_busy` while a slot account beyond the first N runs a VM (root) |
 | `workvm prove` | the running daemon proves its boundary and starts a real work VM (`proof`, runner account) |
 | `workvm status` | slots, self mode and the boundary as in `check` (read-only) |
 | `workvm image build [--name NAME]` | build and register the work image (`image.Builder`, runner account) |
@@ -58,7 +59,7 @@ device with work VMs), then `runner.workvm.image name=<name> state=<state> built
 `runner.workvm.images count=<n>`.
 
 A device that updates itself runs `install` through `main`, as root and from the approved commit's own source tree
-(`scripts/release/runner_update.py` `workvm_install`): this module and what `install` needs import only the standard
+(`scripts/release/runner_update.py` `own_workvm`): this module and what `install` needs import only the standard
 library and the runner's own modules, never a package of the runner account's environment.
 
 Commands and file writes go through `Machine` (`default_machine()`, replaced by tests; legacy injection style,
@@ -208,6 +209,9 @@ def register(subparsers: Any) -> None:
     status.set_defaults(handler=cmd_status)
     prove = actions.add_parser("prove", help="let the running daemon check the boundary and start a real work VM")
     prove.set_defaults(handler=cmd_prove)
+    idle = actions.add_parser("idle", help="whether the slot accounts beyond the first N run no VM (root, read-only)")
+    idle.add_argument("--from", dest="first", type=int, required=True, metavar="N", help="the slots that stay")
+    idle.set_defaults(handler=cmd_idle)
     fw = actions.add_parser("firewall", help="render or check the pf anchor com.apple/000.agent.workvm")
     fw_actions = fw.add_subparsers(dest="workvm_firewall_command", metavar="ACTION", required=True)
     render = fw_actions.add_parser("render", help="print the anchor text for the slot accounts")
@@ -694,6 +698,22 @@ def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     return EXIT_OK
 
 
+def cmd_idle(args: argparse.Namespace, ctx: Any) -> int:
+    """Read-only, before the release command installs with `--from` slots: `install` ends whatever runs in the slot
+    accounts beyond them (`_retired`), so `workvm_slots_busy` while one of them runs a VM, also when that cannot be
+    told (`_require_known`, `_refuse_running`)."""
+    if not _root(ctx):
+        raise RunnerError("workvm_root_required")
+    config: Config = ctx.config(require=frozenset())
+    _require_slots(config)
+    machine = default_machine()
+    kept = accounts.slot_accounts(config.vm_prefix, args.first, config.workvm_ssh_port_base)
+    _, retired = _there(machine, config, kept, {})
+    _refuse_running(machine, [account for account, _ in retired])
+    ctx.out.fact("workvm.idle", {"result": "ok", "slots": args.first, "beyond": len(retired)})
+    return EXIT_OK
+
+
 def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, int]]:
     """The slot accounts beyond the first `count` that exist (account, UID): left by an earlier install with more."""
     found: list[tuple[str, int]] = []
@@ -869,7 +889,8 @@ def _left_over(machine: Machine, names: Sequence[str], group: str, *, with_volum
 
 
 def cmd_prove(_args: argparse.Namespace, ctx: Any) -> int:
-    """`runner.workvm.proof state=proven|failed cause=<proof.CAUSES|-> seconds=<n>`; exit 1 unless proven."""
+    """`runner.workvm.proof state=proven|occupied|failed cause=<proof.CAUSES|proof.OCCUPIED|-> seconds=<n>`; exit 1 when
+    failed. `occupied`: running test runs hold the room (`proof.OCCUPIED`)."""
     from agent_runner.operations.cli import connect  # noqa: PLC0415 - `main` runs without the runner's packages
     from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
     from agent_runner.workvm import proof  # noqa: PLC0415 - as above
@@ -878,9 +899,10 @@ def cmd_prove(_args: argparse.Namespace, ctx: Any) -> int:
     started = time.monotonic()
     with vm_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
         cause = proof.ask(conn, time.monotonic, time.sleep)
-    fact = {"state": "failed" if cause else "proven", "cause": cause or "-", "seconds": int(time.monotonic() - started)}
+    state = {None: "proven", proof.OCCUPIED: "occupied"}.get(cause, "failed")
+    fact = {"state": state, "cause": cause or "-", "seconds": int(time.monotonic() - started)}
     ctx.out.fact("workvm.proof", fact)
-    return EXIT_FAILURE if cause else EXIT_OK
+    return EXIT_FAILURE if state == "failed" else EXIT_OK
 
 
 def _image_log(config: Config) -> Callable[[str], None]:
@@ -974,11 +996,12 @@ def main(argv: Sequence[str]) -> int:
     """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
     refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
     running VM (`_refuse_running`) and adds no slot (`_served`). With `--check`, or `--check-running` when the
-    runner is not restarted, it changes nothing (`check_slots`)."""
+    runner is not restarted, it changes nothing (`check_slots`), nor with `--idle`: no slot runs a VM (`cmd_idle`)."""
     parser = argparse.ArgumentParser(prog="workvm-install")
     parser.add_argument("--runner-account", required=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--check-running", action="store_true")
+    parser.add_argument("--idle", action="store_true")
     given = parser.parse_args(argv)
     args = argparse.Namespace(
         runner_account=given.runner_account,
@@ -999,6 +1022,8 @@ def main(argv: Sequence[str]) -> int:
     try:
         if given.check or given.check_running:
             return check_slots(ctx, restarts=not given.check_running)
+        if given.idle:
+            return cmd_idle(argparse.Namespace(first=0), ctx)
         return cmd_install(args, ctx)
     except RunnerError as error:
         print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)

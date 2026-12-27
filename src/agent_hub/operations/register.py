@@ -6,14 +6,15 @@ registration runs in one transaction:
 
 1. `requested_at` lies at most `FUTURE_SKEW` ahead of the hub clock; `device:session`: the session exists
    (`404 not_found`) and runs on the device (`403 forbidden`).
-2. The `operation.params` event is stored with the event rules (`agent_hub.events.store.append_events`, author = the
-   device); its header must be of kind `operation.params` and name the operation (`ref`), the request's workgroup
-   (`scope_id`), task and session, and the epoch of the dedupe tag; the request's task and workgroup must be the
-   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken explicitly:
-   `append_events` writes no audit row for the `operation.params` event (its kind is in
+2. The `operation.params` event is checked by the event rules (`agent_hub.events.store.check_events`, author = the
+   device) and stored by the last statement of the registration (`send_events`, `_store_params`), so the scope head of
+   the workgroup is held for that statement and the commit alone; its header must be of kind `operation.params` and
+   name the operation (`ref`), the request's workgroup (`scope_id`), task and session, and the epoch of the dedupe
+   tag; the request's task and workgroup must be the session's (`400 request_invalid` with the pointer otherwise). Then
+   the global audit lock is taken explicitly: the `operation.params` event gets no audit row of its own (its kind is in
    `agent_hub.audit.eventbatch.BATCHED_KINDS` since the owner decision of 2026-12-15, ADR-063 section 4), and a
    repetition stores nothing, so this explicit lock is what makes every registration hold it before the task row and
-   the dedupe slot - the lock order events → audit → task → slot of every registration.
+   the dedupe slot - the lock order organization row → audit → task → slot → scope head of every registration.
 3. Idempotency: the operation row is inserted in state `received` (transition 1, `at` = `requested_at`, by the
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code, the hand-over's `boot_key` and
@@ -134,8 +135,12 @@ registration runs in one transaction:
      names at most one record, its kind's decision is made once and refused after the dedupe slot, and its outcome is
      kept in the audit detail under the record's field, which a repetition answers;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
-     main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
-     `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
+     main session may turn to a person or book its task as done: `human.question` / `human.approval` /
+     `person.request` / `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3,
+     HOT-53);
+   - H4a no session asks a question (ADR-2911): `human.question` and `human.approval` of a main session are `rejected`
+     (`question_needs_reason`, a code every published runner knows), with or without a reason and whatever the switch
+     `work_through`; what only a person can do is an open step, a `person.request`;
    - H5/H6 with a dedupe slot: a held slot makes the operation a `duplicate` of its holder, otherwise the operation
      takes the slot for the type's window (`agent_hub.operations.dedupe`); without a slot it is accepted directly.
    - Routing (rule E-62, ADR-538 section 4b point 1, `limits.api` 6; `agent_hub.central.store.route_operation`): an
@@ -247,7 +252,7 @@ from agent_hub import compat
 from agent_hub.agents import combinations, pinning, review2_fallback, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
@@ -268,7 +273,7 @@ from agent_hub.device.features import (
     features_of,
 )
 from agent_hub.errors import HubError
-from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.events.store import append_events, check_events, recheck_events, send_events
 from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
@@ -302,6 +307,8 @@ from agent_hub.operations.types import (
     MAIN_ONLY,
     OPERATION_TYPES,
     PERSON_REQUEST,
+    QUESTION_REFUSED,
+    QUESTIONS,
     SUBAGENT_REQUEST,
     TASK_CAPTURE,
     window,
@@ -364,7 +371,8 @@ CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
 """The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
 child cannot wait for a device: the parent's runner has not announced `capacity.move` or no other active device of the
 workgroup did (rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
-reviewer of its own program, ADR-1882, falls back in `_review_fallback` instead): the same existing code of the closed
+reviewer of its own program, ADR-1882, that no device could ever start falls back in `_review_fallback` instead): the
+same existing code of the closed
 list as `CHILD_VERSION_REFUSAL`, read by every runner, and what is true - no place for a work VM of the child now, ask
 again later. No full or ineligible device is named instead."""
 TASK_LIVE_REFUSAL = "limit_exceeded"
@@ -570,8 +578,7 @@ def _session(connection: Connection, session_id: UUID, device: UUID) -> _Session
     return found
 
 
-def _check_header(request: RegistrationRequest, stored: StoredEvent) -> None:
-    header = stored.event["header"]
+def _check_header(request: RegistrationRequest, header: dict[str, Any]) -> None:
     expected = {
         "kind": PARAMS_KIND,
         "ref": request.operation_id,
@@ -1011,12 +1018,16 @@ def _refusal(
 def _person_refusal(
     connection: Connection, request: RegistrationRequest, task: TaskRow, entry: repairs.Entry | None
 ) -> tuple[str, str] | None:
-    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
+    """H4a: a question (`human.question`, `human.approval`) is `rejected` `question_needs_reason`, whatever its reason
+    and whatever the switch `work_through` (ADR-2911), and so is, `params_invalid`, a `person.request` without its
+    request or for nobody it may reach (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
     `agent_hub.tasks.repairs.refusal`, which judges the `entry` the registration read once."""
+    if request.type in QUESTIONS:
+        return "rejected", QUESTION_REFUSED
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
@@ -1027,7 +1038,7 @@ def _person_refusal(
         return repairs.refusal(connection, request.task_capture, entry, task)
     if request.type != PERSON_REQUEST:
         return None
-    refused = requests.refusal(connection, request.person_request, task, _asker(task))
+    refused = requests.refusal(connection, request.person_request, task)
     return None if refused is None else ("rejected", refused)
 
 
@@ -1331,9 +1342,11 @@ def _review_fallback(
 ) -> RegistrationRequest:
     """The request as the hub decides it (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`): a
     review subagent whose preferred model cannot be used for the task - one of the reasons of `review_child.decide`,
-    or no device that takes the reviewer of its program now (`no_device`, the placement of `_place`, kept for
-    `_child_placement`) - asks for the base's `review2_model` instead, so every check of `_decide`, the placement and
-    the child take that model under the task's own pin; every other request unchanged. A parent's device that has not
+    or no device that could ever start the reviewer of its program (`no_device`, `placement.startable` of the placement
+    of `_place`, kept for `_child_placement`) - asks for the base's `review2_model` instead, so every check of
+    `_decide`, the placement and the child take that model under the task's own pin; every other request unchanged. A
+    reviewer whose devices are closed for new sessions, offline or full now keeps the preferred model and waits as any
+    child. A parent's device that has not
     announced `model.access_order` would start a child it keeps on the request's own model rather than on the hub's
     (`_answer`, `child_model`), so such a fallback is refused `combination_unavailable` instead, as before the
     amendment."""
@@ -1344,9 +1357,9 @@ def _review_fallback(
     found = _review_decision(connection, request, task, held, known.features, now=now)
     if isinstance(found, combinations.Combination):
         device = _place(connection, task, parent, request, now=now, reviewer=found)
-        # a reviewer of its own program never waits for a device (`placement.Waits`, never routable for it): no device
-        # now is `no_device`, as without the hub switch `child_anywhere`
-        if isinstance(device, UUID):
+        # a state of the moment (closed for new sessions, offline, full) never decides the model: the reviewer keeps
+        # its own and waits, or is denied at a bound on waiting children, as any child (`_child_placement`)
+        if device is not None and placement.startable(device):
             _placed()[request.operation_id] = device
             return request
         found = _no_device(request)
@@ -1356,8 +1369,8 @@ def _review_fallback(
 
 
 def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback:
-    """The fallback of a reviewer of the preferred model that no device takes now (reason `no_device`); only for a
-    request `review_child.decide` gave its own combination, whose model is a preferred Review 2 model."""
+    """The fallback of a reviewer of the preferred model that no device could ever start (reason `no_device`); only for
+    a request `review_child.decide` gave its own combination, whose model is a preferred Review 2 model."""
     model = str(request.child_model)
     program, base_model = cast(tuple[str, str], review_child.preferred_of(model))
     return review2_fallback.Fallback(
@@ -1365,9 +1378,9 @@ def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback:
     )
 
 
-_PLACED: ContextVar[dict[str, UUID] | None] = ContextVar("placed", default=None)
-"""The device `_review_fallback` found for the reviewer of the registration under way, by operation: the placement of
-`_child_placement` reuses it, so a reviewer is placed once per registration."""
+_PLACED: ContextVar[dict[str, UUID | placement.Waits] | None] = ContextVar("placed", default=None)
+"""The device `_review_fallback` found for the reviewer of the registration under way, or its wait for one, by
+operation: `_child_placement` reuses it, so a reviewer is placed once per registration."""
 
 
 def _fresh_review() -> None:
@@ -1376,9 +1389,9 @@ def _fresh_review() -> None:
     _PLACED.set({})
 
 
-def _placed() -> dict[str, UUID]:
+def _placed() -> dict[str, UUID | placement.Waits]:
     """The reviewers placed in the registration under way (`_PLACED`, set by `register` through `_fresh_review`)."""
-    return cast(dict[str, UUID], _PLACED.get())
+    return cast(dict[str, UUID | placement.Waits], _PLACED.get())
 
 
 def _fall_back(
@@ -1652,8 +1665,8 @@ def _child_placement(
     hub switch `child_anywhere` is on: the parent's runner cannot follow a child elsewhere or no other device could
     take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
     version), a routable one is accepted and waits without a device; every other decision unchanged, without a
-    device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it (one that runs
-    its program, else it fell back before the checks)."""
+    device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it, one that runs
+    its program, or waits for one as any child; it fell back before the checks where no device could ever start it."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -2066,6 +2079,43 @@ def _new_task(request: RegistrationRequest) -> requests.PersonRequest | requests
     return None
 
 
+def _store_params(
+    connection: Connection,
+    request: RegistrationRequest,
+    events: list[Any],
+    device: UUID,
+    *,
+    now: datetime,
+    root_key: bytes,
+    created: dict[str, str],
+) -> tuple[str, Callable[[], object]]:
+    """Step 2: the checks of the registration's events, the audit lock and the check of the params event's header; the
+    ID of the params event and the call that stores it. The registration makes that call last: every append of the
+    workgroup waits for the scope head it takes, and nothing the registration runs reads the event. The registration of
+    a captured task stores its events at once, since the task's `task.meta` is read again in the same transaction; its
+    audit row takes the audit lock before the head there as well (`agent_hub.events.store`)."""
+    event = request.params_event
+    header = event.get("header")
+    if created or not isinstance(header, dict) or header.get("kind") != PARAMS_KIND:
+        stored = append_events(
+            connection, events, str(device), now=now, root_key=root_key, created_tasks=created, audits=True
+        )[0]
+        # held already when an event was stored now; a repetition stores none and holds no scope head either
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        _check_header(request, stored.event["header"])
+        return stored.id, lambda: None
+    # the organization's row, no scope head
+    ready = check_events(connection, events, str(device), now=now, root_key=root_key, origin_seqs=None)
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    ready = recheck_events(connection, ready)  # a repetition that waited for the first registration finds its event
+    _check_header(request, header)
+
+    def store_last() -> object:
+        return send_events(connection, ready, now=now)()
+
+    return str(header["id"]), store_last
+
+
 def _held_tasks(
     connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
 ) -> tuple[TaskRow, UUID | None]:
@@ -2118,6 +2168,14 @@ def register(
         )
 
 
+def _requested_at(request: RegistrationRequest, now: datetime) -> datetime:
+    """Step 1: the time the device asked, at most `FUTURE_SKEW` ahead of the hub clock."""
+    requested_at = moment(request.requested_at)
+    if requested_at > now + FUTURE_SKEW:
+        raise _invalid("/requested_at")
+    return requested_at
+
+
 def _register(
     connection: Connection,
     device: UUID,
@@ -2133,9 +2191,7 @@ def _register(
     """`register`, in the pipeline it opened for the type."""
     request.check_form()
     _fresh_review()  # this registration's review-child decision and its reviewer's device, each decided once
-    requested_at = moment(request.requested_at)
-    if requested_at > now + FUTURE_SKEW:
-        raise _invalid("/requested_at")
+    requested_at = _requested_at(request, now)
     session = _session(connection, UUID(request.session_id), device)
     events = [request.params_event]
     created: dict[str, str] = {}
@@ -2144,9 +2200,9 @@ def _register(
         requests.check_meta(asked, session.wg_id)
         events.append(asked.meta_event)
         created[asked.task_id] = str(session.wg_id)
-    stored = append_events(connection, events, str(device), now=now, root_key=root_key, created_tasks=created)[0]
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-    _check_header(request, stored)
+    params_event_id, store_params = _store_params(
+        connection, request, events, device, now=now, root_key=root_key, created=created
+    )
     _check_session(request, session)
     if request.type == SUBAGENT_REQUEST and request.github_identity is not None:
         identities.require_feature(connection, session.org_id, root_key)
@@ -2161,7 +2217,7 @@ def _register(
             request.type,
             None if request.dedupe is None else request.dedupe.epoch,
             None if request.dedupe is None else request.dedupe.tag,
-            stored.id,
+            params_event_id,
             requested_at,
             request.github_identity,
             request.triggered_by,
@@ -2170,7 +2226,9 @@ def _register(
         ),
     ).fetchone()
     if inserted is None:
-        return _replay(connection, request, stored.id, session, now, switches=switches, origin=origin)
+        replayed = _replay(connection, request, params_event_id, session, now, switches=switches, origin=origin)
+        store_params()
+        return replayed
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
@@ -2324,4 +2382,5 @@ def _register(
     if child is None:
         # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
         attention.refresh(connection, task.id, now, outcome.effects)
+    store_params()  # the workgroup's scope head last: held for this statement and the commit alone
     return outcome

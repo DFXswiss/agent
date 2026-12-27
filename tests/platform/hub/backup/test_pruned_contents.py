@@ -5,7 +5,7 @@ export."""
 
 from __future__ import annotations
 
-from agent_hub.storage import contents
+from agent_hub.storage import contents, expired
 from agent_hub.storage.counts import Pruned
 from tests.platform.hub.backup.support import Estate
 from tests.platform.hub.backup.test_restore import run
@@ -47,3 +47,16 @@ def test_the_export_restores_after_the_cleanup(estate: Estate, target: HubDataba
         ("operation.result", "cleanup-2026-12"),
         ("workvm.run", "cleanup-2026-12"),
     ]
+
+
+def test_the_export_restores_after_the_retention(estate: Estate, target: HubDatabase) -> None:
+    """The hook and read records of ADR-3022: the retention leaves no placeholder, and the gap is accounted for."""
+    stored_before_the_cutoff(estate, "session.hook")
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.event_audit_cover (scope_id, covered_seq) SELECT scope_id, seq FROM hub.scope_head"
+            " ON CONFLICT (scope_id) DO UPDATE SET covered_seq = EXCLUDED.covered_seq"
+        )
+    assert not run(target, [estate.export()]).startswith("restored ")
+    assert expired.prune(estate.hub.pool, estate.hub.clock()).events >= 1
+    assert run(target, [estate.export()]).startswith("restored ")

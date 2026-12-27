@@ -157,6 +157,10 @@ describe('the pull requests of a repository', () => {
       }).toString(),
     ).toBe('repo=a%2Fb&class=merge_ready&author=someone&task=none&release=1&ignored=1');
     expect(pullParams({ repo: 'a/b', cls: 'ready', author: '', withoutTask: false }).toString()).toBe('repo=a%2Fb');
+    // a count of the overview page says itself which pull requests it holds: the hub refuses the two switches with it
+    expect(pullParams({ repo: 'a/b', countedAs: 'red', release: true, ignored: true }).toString()).toBe(
+      'repo=a%2Fb&counted_as=red',
+    );
   });
 
   it('takes the contract fixture, a pull request without a task field, and refuses answers outside the form', async () => {

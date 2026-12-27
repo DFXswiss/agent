@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.billing import binding, credit
+from agent_hub.billing.prices import in_force_read
 from agent_hub.device.state import Section, StateRequest
 
 API = 4
@@ -37,4 +38,4 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(("billing",), provide)
+SECTION = Section(("billing",), provide, ahead=lambda r: (in_force_read(r.now),))

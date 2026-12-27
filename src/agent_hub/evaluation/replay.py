@@ -5,8 +5,8 @@ replaced stays in `hub.row_history` (E-66). This module puts the versions of the
 each one whether the hub merging every finished pull request into the default branch by itself would have merged that
 head: the decision is of exactly the pull request's head, and no rule fails but the ones that rule lifts (`LIFTED`: a
 finished draft leaves draft by itself; where Review 2 follows the merge, `selfmerge.REVIEW2_AFTER`, a missing Review 2
-and its merge blockers hold nothing, whatever the switch says now). A head whose decision only waited for a
-person's order (`person`) has no failing rule, so its class of ADR-1276 holds nothing back here.
+holds nothing, whatever the switch says now, while a recorded merge blocker holds as everywhere). A head whose decision
+only waited for a person's order (`person`) has no failing rule, so its class of ADR-1276 holds nothing back here.
 
 It compares each such head with what happened and with the review records of that head:
 
@@ -16,8 +16,10 @@ It compares each such head with what happened and with the review records of tha
 - `merged_unfinished`: it was merged at a head the stored decisions never saw finished, with the rules that failed last;
 - `open_blockers`: a review record of a finished head names a merge blocker. This must never happen: the command then
   exits with 1;
-- `review2_blockers`: the Review 2 of a finished head names a merge blocker where Review 2 follows the merge. The hub
-  would have merged before it: such a finding goes to a follow-up, so it is counted and is no failure.
+- `review2_blockers`: the Review 2 of a finished head names a merge blocker where Review 2 follows the merge, and the
+  head was not merged after it was recorded. The hub merges before such a Review 2: its finding goes to a follow-up, so
+  it is counted and is no failure. One recorded before the merge of that head is an `open_blockers` like any other: a
+  merge blocker any review recorded holds the merge (owner decision of 2026-12-27, ADR-1153).
 
 What the stored decisions do not say, and the report therefore names per head instead of judging it: whether the pull
 request was a draft then (`draft`, on which a session may still have worked) and the freeze and the settings of a link,
@@ -64,13 +66,15 @@ DECISIONS = (
 """The newest decision and the state of the pull requests into the default branch that are open or ended in the period,
 after a key (the primary key of `hub.core_pull_decision`)."""
 RECORDS = (
-    "SELECT repo_id, number, head_sha, run, blockers FROM hub.pull_record WHERE kind = 'review'"
+    "SELECT repo_id, number, head_sha, run, blockers, at FROM hub.pull_record WHERE kind = 'review'"
     " AND (repo_id, number, head_sha) IN"
     " (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[], %(heads)s::text[]) u(repo, number, head))"
 )
 """The review records of the finished heads (`pull_record_review`)."""
 
 Key = tuple[UUID, int]
+Record = tuple[int, datetime]
+"""The merge blockers a review record names and when it was recorded."""
 
 
 @dataclass(frozen=True)
@@ -108,9 +112,15 @@ class Pull:
 
     @property
     def lifted(self) -> frozenset[str]:
-        """The failing rules that hold nothing back here (module docstring). Where Review 2 follows the merge, that is
-        also `merge_blockers`, which counts both reviews: a blocker of Review 1 fails `review1` as well."""
-        return LIFTED | {"review2", "merge_blockers"} if self.review2_after else LIFTED
+        """The failing rules that hold nothing back here (module docstring). `merge_blockers` is never one of them: it
+        fails for a recorded blocker of either review, so a Review 2 with one finishes no head."""
+        return LIFTED | {"review2"} if self.review2_after else LIFTED
+
+    def followed(self, head: str, recorded: datetime) -> bool:
+        """A Review 2 of `head` recorded then held no merge: it follows the merge, and that head was not merged after
+        it."""
+        merged_after = head == self.head and self.merged_at is not None and self.merged_at > recorded
+        return self.review2_after and not merged_after
 
 
 @dataclass
@@ -149,7 +159,7 @@ def versions(
 
 
 def line_of(
-    pull: Pull, decided: list[Version], records: Mapping[tuple[UUID, int, str], Mapping[int, int]]
+    pull: Pull, decided: list[Version], records: Mapping[tuple[UUID, int, str], Mapping[int, Record]]
 ) -> dict[str, Any]:
     """The report's line of one pull request (module docstring)."""
     first: dict[str, Version] = {}
@@ -159,7 +169,8 @@ def line_of(
     heads = []
     for head, version in first.items():
         reviews = records.get((*pull.key, head), {})
-        later = reviews.get(2, 0) if pull.review2_after else 0
+        second = reviews.get(2)
+        later = second[0] if second is not None and pull.followed(head, second[1]) else 0
         if head != pull.head:
             outcome = "replaced"
         elif pull.state == "merged":
@@ -173,7 +184,7 @@ def line_of(
                 "draft": "draft" in version.blockers,
                 "outcome": outcome,
                 "review_records": len(reviews),
-                "open_blockers": sum(reviews.values()) - later,
+                "open_blockers": sum(blockers for blockers, _at in reviews.values()) - later,
                 "review2_blockers": later,
             }
         )
@@ -217,9 +228,9 @@ def _pulls(connection: Any, since: datetime, page: int) -> Iterator[Pull]:
 
 def _records(
     connection: Any, heads: list[tuple[UUID, int, str]], page: int
-) -> dict[tuple[UUID, int, str], dict[int, int]]:
-    """The merge blockers of each review record of `heads`, by its run."""
-    found: dict[tuple[UUID, int, str], dict[int, int]] = {}
+) -> dict[tuple[UUID, int, str], dict[int, Record]]:
+    """The merge blockers of each review record of `heads` and its time, by its run."""
+    found: dict[tuple[UUID, int, str], dict[int, Record]] = {}
     for start in range(0, len(heads), page):
         part = heads[start : start + page]
         params = {
@@ -227,8 +238,8 @@ def _records(
             "numbers": [number for _repo, number, _head in part],
             "heads": [head for _repo, _number, head in part],
         }
-        for repo, number, head, run, blockers in connection.execute(RECORDS, params).fetchall():
-            found.setdefault((repo, int(number), str(head)), {})[int(run)] = int(blockers)
+        for repo, number, head, run, blockers, at in connection.execute(RECORDS, params).fetchall():
+            found.setdefault((repo, int(number), str(head)), {})[int(run)] = (int(blockers), at)
     return found
 
 

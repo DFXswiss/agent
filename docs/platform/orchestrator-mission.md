@@ -15,16 +15,14 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D1: Know the open pull requests and tasks
 
 - Duty: know every open pull request of the user's repository list, the user's own pull requests elsewhere, and every open task of the user's organizations.
-- Needs: `op github.list_pull_requests`, `op github.get_pull_request`, `op github.list_repositories`, `tool pr list`, `tool pr show`, `tool org list`, `tool task list`, `tool task show`
-- Open: `tool mission repositories` ([#2808](https://github.com/DFXswiss/agent/pull/2808))
+- Needs: `op github.list_pull_requests`, `op github.get_pull_request`, `op github.list_repositories`, `tool pr list`, `tool pr show`, `tool org list`, `tool task list`, `tool task show`, `tool mission show`, `tool mission repositories add`, `tool mission repositories remove`
 - Before: everything but the stored list of repositories.
 - Closed by: the mission record.
 
 ### D2: Work in passes and wake on events
 
 - Duty: start a pass without a prompt of the user, and at once when a watched task goes idle, asks, fails or stops.
-- Needs: `tool task overview`
-- Open: `tool mission watch`, `tool mission passes` ([#2809](https://github.com/DFXswiss/agent/pull/2809) and the pull request that follows it)
+- Needs: `tool task overview`, `tool mission watch add`, `tool mission watch remove`, `tool mission watch list`, `tool mission passes show`
 - Before: woken only by a prompt of the user or a notice of a monitor.
 - Closed by: passes and wakes the hub runs; no prompt reaches the session before its tool is restored ([#2811](https://github.com/DFXswiss/agent/pull/2811)).
 
@@ -53,8 +51,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D6: Pull requests with red checks, a conflict or open findings
 
 - Duty: wake the responsible task, never two tasks on one pull request, and leave alone what another session leads.
-- Needs: `op github.get_pull_request`, `op github.list_reviews`, `op github.get_checks`, `tool pr show`, `tool task prompt`
-- Open: `tool mission lead` ([#2809](https://github.com/DFXswiss/agent/pull/2809))
+- Needs: `op github.get_pull_request`, `op github.list_reviews`, `op github.get_checks`, `tool pr show`, `tool task prompt`, `tool mission lead set`, `tool mission lead handover`, `tool mission lead end`, `tool mission lead list`
 - Before: everything but the lead of a task and a pull request.
 - Closed by: the leads, which the hub also checks before a write.
 
@@ -104,16 +101,14 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D13: State across passes, sessions and VM moves
 
 - Duty: keep the watched tasks, nudges, open questions, a handover and the user's standing instructions.
-- Needs: none
-- Open: `tool mission show`, `tool mission set`, `tool mission instructions` ([#2808](https://github.com/DFXswiss/agent/pull/2808))
+- Needs: `tool mission show`, `tool mission set`, `tool mission instructions add`
 - Before: nothing but the chat.
 - Closed by: the mission record, sealed like the user's other content and shared by both orchestrators.
 
 ### D14: Never the same work twice
 
 - Duty: run passes only while holding the claim, and see who holds it.
-- Needs: none
-- Open: `tool mission claim` ([#2809](https://github.com/DFXswiss/agent/pull/2809))
+- Needs: `tool mission claim take`, `tool mission claim renew`, `tool mission claim handover`, `tool mission claim release`, `tool mission claim show`
 - Before: nothing.
 - Closed by: a claim with an expiry and a handover.
 

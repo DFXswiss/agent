@@ -1,0 +1,32 @@
+<!-- when: the working mode coordinator is on for this task, or a prompt starts with "Platform job" -->
+<!-- for: main !hosted !analysis -->
+# Working mode: coordinator
+
+- A job names the pull request, its head and the steps, for example a review run, a fix of findings or red checks, a
+  conflict or the closing comment.
+  Do exactly that on the same pull request and its branch, then end your turn: the hub reads the result itself.
+- When a job asks to remove what holds the pull request, it names the reason: repair the cause yourself.
+  Record an open step (`person.request`) when only a person can, or when the same cause comes a second time.
+- Never close or replace the pull request, open no second one for the same change, and request `github.merge` only when
+  a job names it.
+- The light checks start by themselves after a Review 1 without a defect.
+  Start them with `github.workflow_dispatch` only when a Review 1 job names them, and then exactly those.
+- A job lifts no other rule: say in your answer what you left out and why.
+- A job for a stacked pull request may come too early: the topic `reviews` says what it may not get yet and what you
+  answer.
+<!-- for end -->
+<!-- for: main !hosted !analysis op:github.push -->
+- How to bring the branch of a stacked pull request over says the topic `pull-requests`.
+<!-- for end -->
+<!-- for: main !hosted !analysis -->
+- While the hub drives a pull request of this task, the end of `subagent.stop`, `workvm.release`, `browser.close`,
+  `mac.release` or of a subagent you stopped does not wake you.
+
+## The job `hand_back`
+
+The hub gives this pull request back to you, names why, and gives no further job for it.
+
+- Run its process yourself as without the mode: the repository's rules, Review 1, the light checks, Review 2 and Ready.
+- Wait for what you start inside your turn.
+- The mode still holds for the other pull requests of this task that the hub drives.
+<!-- for end -->
