@@ -23,10 +23,12 @@ GitHub as before.
 
 **Only what the rows answer exactly** (`Head.answer`): GitHub's list of the latest runs is not answered while two runs
 of one App share a name (`filter=latest` drops some of them), a combined status not beyond its first page, a status
-list not while a creator is unknown, and the workflow runs not while the mirror holds none of the head or lacks a time
-or file of one. The checks of GitHub's merge commit are never taken from here: nothing in the hub confirms that they are
-whole. Both limits - only a draft, never the merge commit - fall where the mirror proves the whole pull request
-(`agent_hub.automerge.mirrored`), which answers first; this module then answers the drafts it cannot prove.
+list not while a creator is unknown, and the workflow runs not while the mirror lacks a time or file of one. The counts
+the reader stored leave the workflow runs out, so for the drafts of `head_of`, where no delivery ledger proves that none
+was lost, GitHub is asked for them (`Head.flows`). The checks of GitHub's merge commit are never taken from here:
+nothing in the hub confirms that they are whole. Both limits - only a draft, never the merge commit - fall where the
+mirror proves the whole pull request (`agent_hub.automerge.mirrored`), which answers first; this module then answers the
+drafts it cannot prove.
 
 The answers have GitHub's form with the fields the rules read, and nothing of them is kept: each is made for its caller
 (`hubfacts.AppRead` asks here before its memo, so no answer of the mirror reaches another pull request of the same
@@ -77,9 +79,9 @@ class Head:
     """The rows are proven to be all of the commit's (`agent_hub.automerge.mirrored`): then no row is an answer too, and
     two runs of one name are both listed where their check suites differ, since GitHub's latest runs are the latest of
     each suite; two of one suite stay GitHub's to tell apart."""
-    flows: bool = True
-    """The workflow runs are answered too. The counts the reader stored leave them out, so nothing of `head_of` shows a
-    lost one; `agent_hub.automerge.mirrored` clears this where the delivery ledger does not prove them either."""
+    flows: bool = False
+    """The delivery ledger proves what the reader's counts do not show (`agent_hub.automerge.mirrored`), so the workflow
+    runs are answered too. Nothing proves them for the drafts of `head_of`: GitHub is asked for their workflow runs."""
 
     def answer(self, path: str, query: Query) -> Any:
         """GitHub's answer of `path` and `query` (an item list for a paged one), None for one the rows do not answer
@@ -166,7 +168,7 @@ class Head:
                     "pull_requests": [{"number": number} for number in run.linked_numbers],
                 }
             )
-        return found if found or self.whole else None
+        return found
 
 
 def head_of(connection: Any, repo_id: UUID, number: int, now: datetime, *, enabled: bool) -> Head | None:
