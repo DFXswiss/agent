@@ -175,16 +175,32 @@ def test_one_device_and_two_devices_give_the_same_device(placed: Any) -> None:
         assert len(answers) == 1, answers
 
 
-def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) -> None:
-    """ADR-1882 merged with rule E-92 (Review 2 of #1845 at f08d668): the parent and another device announced
-    `capacity.move` and both run the child's program, but neither has room. A child of the task's program waits there
-    (routable); a child of its own program does not - `other_mover` does not ask whether another device runs that
-    program - so it is not routable, and the registration takes the reviewer's fallback (`register._review_fallback`,
-    reason `no_device`)."""
+def test_a_child_of_its_own_program_waits_for_another_device_that_runs_it(placed: Any) -> None:
+    """ADR-1882, amendment of 2026-12-26: another device runs the child's program but is full, or offline, now - a
+    child of its own program waits for it (routable) like a child of the task's program. Without `capacity.move` that
+    device could never take it, and a further device that takes a remote child but does not run the program ends no
+    wait: not routable, and the registration takes the reviewer's fallback (`register._review_fallback`, reason
+    `no_device`)."""
     parent = device(STUDIO, studio(**FULL), 10)
-    other = device(ULTRA, studio(**FULL), 60)
-    assert placed(STUDIO, parent, other) == placement.Waits("capacity_exhausted", routable=True)
-    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == placement.Waits("capacity_exhausted", routable=False)
+    full = device(ULTRA, studio(**FULL), 60)
+    gone = replace(device(ULTRA, studio(), 60), online=False)
+    third = device(MINI, studio(), 5)
+    for runs in (None, (STUDIO, ULTRA), (ULTRA,)):
+        assert placed(STUDIO, parent, full, runs=runs) == placement.Waits("capacity_exhausted", routable=True)
+    assert placed(STUDIO, parent, gone, third, runs=(ULTRA,)) == placement.Waits("device_offline", routable=True)
+    never = placed(STUDIO, parent, full, third, runs=(ULTRA,), outdated=(ULTRA,))
+    assert isinstance(never, placement.Waits)
+    assert not never.routable
+
+
+def test_startable_tells_a_wait_from_a_child_no_device_could_ever_start() -> None:
+    """`placement.startable`: a device, a wait and a wait only a bound on waiting children refuses keep the child's own
+    program; no device at all and a wait nothing could end do not."""
+    assert placement.startable(UUID(ULTRA))
+    assert placement.startable(placement.Waits("device_offline", routable=True))
+    assert placement.startable(placement.Waits("device_offline", routable=False, full=placement.TASK_LIVE))
+    assert not placement.startable(placement.Waits("capacity_exhausted", routable=False))
+    assert not placement.startable(None)
 
 
 def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None:
