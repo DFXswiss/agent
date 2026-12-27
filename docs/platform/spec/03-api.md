@@ -1153,7 +1153,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     and `subscriptions {access, current: {subscription_id, owner_id, primary, provider}|null, served: [{subscription_id, owner_id, primary, provider, first_at, last_at, requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, tokens, token_share}], unattributed_tokens, decision}` (ADR-103 §5;
     `decision` ADR-818 §8, only in this answer: why the session runs on its model access - the newest row of `hub.access_decision` for it, null for a session the hub never decided for:
     `{seq, trigger, decided_at, applied, kind, source, wait, reason, chosen, most_free, in_flight, candidates}` with `chosen` the subscription of the organization it was placed on (else null, also on the owner's own subscription;
-    for a session pinned to a further program's family on its organization's record, ADR-1882 as amended, whose log row keeps no `source` so that the end of an outage never counts it, `source` is `shared` and `chosen` that record without a figure, named only where the reader may see it), `most_free` whether the session runs on it (it was eligible and the order has no wait),
+    for a session pinned to a further program's family on its organization's record, ADR-1882 as amended, `source` is `shared`, also where an older log row keeps none, and `chosen` that record without a figure, named only where the reader may see it), `most_free` whether the session runs on it (it was eligible and the order has no wait),
     it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another became freer, and for a session that waits on a used-up one),
     `in_flight` false for every decision since the amendment of 2026-12-16 of ADR-818 (before it: whether the penalty of the starts in flight put a freer candidate behind the chosen one)
     and `candidates` every other one the decision looked at, the eligible ones first in the order of the choice (the figure descending; at an equal figure the fewest placements, then the key;
@@ -1625,7 +1625,8 @@ of the task with `at`, `session_id` and its detail, null without one), `GET /v1/
 While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), `GET /v1/tasks/{task}` also adds `urgency_hold`, the newest open hold of a live session of the task by the urgency rule (ADR-1148 §7), null without one.
 It is `{session_id, urgency, threshold, variant, held_since, figure}`: the task's current urgency and its threshold, and `figure` `{free_percent, measured_at}` of the organization's figure in the variant of the hold as the hub stored it, null while the organization has none (`agent_hub.urgency.store.task_hold`).
 The organization is the hold's, the session's own organization, also for a session of an admin's private organization held by the figure of an organization its owner is an active admin of (ADR-1907 section 8, while the switch `admin_private_accesses` is on): the figure shown is the private organization's, which counts that organization's subscriptions, and the figure at the hold stays in the row.
-The job `urgency.sweep` computes that figure, in both variants, every 60 s (`hub.urgency_figure`), never at the request; it is the figure the rule judges by, at most about a minute old.
+The variant is `general`, `fable` for a session on a model of that family, or `openai` for a session of the second agent program, whose figure counts that program's subscriptions of the organization alone.
+The job `urgency.sweep` computes that figure, in every variant, every 60 s (`hub.urgency_figure`), never at the request; it is the figure the rule judges by, at most about a minute old.
 The answer never shows one computed five minutes ago or earlier (null then, as the rule then has none); `measured_at` is the time of its oldest reading.
 The threshold is the one that decides the release, also after the urgency changed during the hold; the urgency and the threshold the session was held at stay in the row and the audit, and a task that is `urgent` now names no hold.
 While the switch is off the field is absent.
@@ -2710,8 +2711,9 @@ names its own in `combination_detail` (below).
   Only when neither exists is the session `combination_unavailable` with `combination_detail` `credential`; a record
   that cannot be used now (the device cannot open the own record, no such relay serves the session) is tried again later, and once the session's task has read production logs the family is
   left out before any record is read.
-  The decision log row of an order on the organization's record names no source, so it counts for none of the first
-  program's subscriptions of the organization (the end of an outage, the hold by urgency).
+  The decision log row of an order on the organization's record names the source `shared` like one of the first
+  program, so it ends an outage of the organization, and the hold by urgency judges its session by the figure of the
+  second program's subscriptions (ADR-1148).
   Its subscription login is the device request `program.login`, routed like `claude.login` (§4.10), and only the
   device that measures the owner renews it without a request (`renewal: true` of `PUT
   /v1/device/credentials/{owner}/openai_subscription`, §6.1, `subscriptions.api` 7).
@@ -3609,12 +3611,14 @@ The figure "Action needed" of the overview `/subscriptions` is that `count`, and
 The hub also counts what the page shows as a number (SUB-OVERVIEW-COUNTS): `total` of a variant, of a category and of a provider is the number of its subscriptions, `asking` how many of them `owner_requests` names, and `left_out` how many the headline leaves out per reason (`left`).
 An older hub sends none of the three; the web client then shows no such number and counts none itself.
 `subscription_requests` of `GET /v1/me/attention/summary` counts by the same rule, without the keys of the sealed names, so there a token file is never taken for the record of its name.
-While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`) the answer also holds `urgency_holds` `{thresholds:{low,normal,high},orgs:[{org_id,held,general,fable}]}` (ADR-1148 §7).
-Per organization the caller is an active member of that holds at least one task now, by ID, `held` counts the tasks in the workgroups the caller reads whose main session the urgency rule holds now, and `general` and `fable` are the organization's kept figure in each variant as a plain number from 0 to 100, null when the organization has none or the kept one is five minutes old or older.
+While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`) the answer also holds `urgency_holds` `{thresholds:{low,normal,high},orgs:[{org_id,held,general,fable,openai}]}` (ADR-1148 §7).
+Per organization the caller is an active member of that holds at least one task now, by ID, `held` counts the tasks in the workgroups the caller reads whose main session the urgency rule holds now.
+`general`, `fable` and `openai` (the subscriptions of the second agent program; absent from an older hub) are the organization's kept figure in each variant as a plain number from 0 to 100, null when the organization has none or the kept one is five minutes old or older.
 The workgroups are those of every task count of the start page (`wg:read`, `agent_hub.attention.read.readable_workgroups`), so `held` matches the tile "Paused" it links to and names nothing of a workgroup the caller cannot read.
 An organization without such a held task is left out, so the list stays as short as the page's line; the most held come first, then by organization ID.
-The figures are those the hub keeps (`hub.urgency_figure`: both variants computed every 60 s by the job `urgency.sweep`, the only writer), the ones the rule judges by, never computed at the request, so each is at most about a minute old.
-The organization's figure is the headline of `workspace` over the subscriptions the sessions of that organization may use - the further subscriptions the one rule releases for it and, while it is granted, the operator's token files, never an own subscription of a member (`summary.org_rows`, `summary.org_figure`); every member sees it, also one without the platform role `operator`.
+The figures are those the hub keeps (`hub.urgency_figure`: every variant computed every 60 s by the job `urgency.sweep`, the only writer), the ones the rule judges by, never computed at the request, so each is at most about a minute old.
+The organization's figure is the headline of `workspace` over the subscriptions the sessions of that organization may use - the further subscriptions the one rule releases for it, the subscriptions of the second agent program it holds (in `openai` alone) and, while it is granted, the operator's token files, never an own subscription of a member (`summary.org_rows`, `summary.org_figure`).
+Every member sees it, also one without the platform role `operator`.
 Amended on 2026-12-21 ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), section "Amendment of 2026-12-21"): while the organization has a live main session on a device, a further subscription counts only when its owner's records one of those devices opens (`urgency.rule.DEVICES`, `summary.org_rows` with `devices`).
 Without such a session every further subscription counts as before.
 While the switch is off the field is absent.

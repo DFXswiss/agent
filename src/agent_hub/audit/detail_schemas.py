@@ -4689,7 +4689,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "urgency": [{"type": "string", "enum": ["low", "normal", "high"]}],
             "threshold": [{"type": "integer", "minimum": 1, "maximum": 100}],
-            "variant": [{"type": "string", "enum": ["general", "fable"]}],
+            "variant": [{"type": "string", "enum": ["general", "fable", "openai"]}],
             "free_percent": [{"type": "string", "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"}],
         },
         "required": ["urgency", "threshold", "variant", "free_percent"],
