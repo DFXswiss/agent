@@ -480,7 +480,7 @@ Size limits from `04-crypto.md` E8.
   - Partial UNIQUE index `work_placement_live` (`work_start`) WHERE the state is live (one live placement per ticket), index `work_placement_ticket` (`work_start`,`created_at`) and partial index `work_placement_target` (`target`,`created_at`) WHERE the state is live (`work_placements` of the desired state).
     Index `work_placement_session` (`session_id`,`target`) (hub migration `20261226000100_work_placement_session`, built concurrently): whether the hub placed a work VM of a session on the device that pushes its samples (`agent_hub.outbox.handlers_metrics`).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended placement stays as a row.
-  - History trigger `work_placement_history`: every change of `state` keeps the old one in `row_history`, selected by the session; a report that only renews the lease or sets `missing_since` calls no trigger function.
+  - History trigger `work_placement_history`: every change of `state` or `missing_since` keeps the old value in `row_history`, selected by the session; a report that only renews the lease calls no trigger function.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: a placement is made only while the switch `work_vm_anywhere` is on; one made then is settled after it went off (an unstarted one ends `cancelled` with the reason `withdrawn` at its ticket's next poll or close, `store.withdraw`).
     While the switch is off the job `workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, and an unstarted one whose source fell silent, `cancelled` with the reason `switched_off`: no session can call such a VM then.

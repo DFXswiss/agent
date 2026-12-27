@@ -54,6 +54,15 @@ def marked(scene: Moves, session: str) -> bool:
     return bool(found[0][0])
 
 
+def kept_marks(scene: Moves, placement: str) -> list[bool]:
+    """The old values of `missing_since` in the history, in order: whether each was a time (rule E-66)."""
+    kept = (
+        "SELECT old_values ->> 'missing_since' IS NOT NULL FROM hub.row_history WHERE table_name = 'work_placement'"
+        " AND row_key ->> 'id' = %s AND old_values ? 'missing_since' ORDER BY changed_at, id"
+    )
+    return [bool(row[0]) for row in scene.desk.rows(kept, placement)]
+
+
 def test_a_running_placement_its_source_forgot_ends_with_the_second_list(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -86,7 +95,8 @@ def test_a_running_placement_its_source_forgot_ends_with_the_second_list(
         "SELECT count(*) FROM hub.row_history WHERE table_name = 'work_placement' AND row_key ->> 'id' = %s"
         " AND old_values ->> 'state' = 'running'"
     )
-    assert scene.desk.rows(history, forgotten) == [(1,)]  # the end alone: a mark keeps no old values
+    assert scene.desk.rows(history, forgotten) == [(1,)]  # the end alone
+    assert kept_marks(scene, forgotten) == [False]  # the mark, which stays on the ended row
 
 
 def test_a_source_without_any_record_names_none(scene: Moves) -> None:
@@ -104,6 +114,7 @@ def test_a_placement_named_again_begins_anew(scene: Moves) -> None:
     later(scene)
     assert held(scene, placement) == []
     assert not marked(scene, session)
+    assert kept_marks(scene, placement) == [False, True]  # the cleared time is kept
     later(scene)
     assert held(scene) == []  # the first of a new row
     assert placements(scene, session) == [(scene.room.id, "running", None)]

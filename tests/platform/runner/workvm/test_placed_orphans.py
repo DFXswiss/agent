@@ -19,6 +19,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync import runtime as sync_runtime
 from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import records, service
+from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 
 from .kit import SESSION, TASK, World, session
@@ -117,7 +118,8 @@ by_scope = pytest.mark.parametrize(
     ],
     ids=["run", "browser", "session"],
 )
-"""Only the start knew a run's or a browser's VM; a session's VM stays for its next call or the idle end."""
+"""Only the start knew a run's or a browser's VM; a session's VM of an explicit request stays for its next call or the
+idle end."""
 
 
 @by_scope
@@ -226,6 +228,85 @@ def test_a_start_cancelled_while_its_volume_opens_ends_a_vm_only_it_knew(
 
     assert world.run(body).cancelled == cancelled
     assert rows(world) == [left]
+
+
+def test_a_start_cancelled_again_while_its_vm_ends_waits_for_that_end(world: World) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        closing, ending, go = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def hang() -> None:
+            closing.set()
+            await asyncio.Event().wait()
+
+        class Slow(Closing):
+            async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+                ending.set()
+                await go.wait()
+                return await super().post(path, body)
+
+        hub = Slow(hang)
+        wire(world, vms, hub)
+        pending = asyncio.create_task(vms.obtain(session(), scope="run", cpus=4))
+        await closing.wait()
+        pending.cancel()
+        await asyncio.wait_for(ending.wait(), timeout=10)
+        pending.cancel()
+        await asyncio.wait({pending}, timeout=0.1)
+        assert not pending.done()
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert rows(world) == [("deleted", "failed", PLACEMENT, False)]  # by then, not some time later
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+
+
+def test_an_implicit_start_given_up_once_its_vm_runs_ends_the_vm_of_a_task(world: World) -> None:
+    """No request holds the VM of a first tool call, so it does not stay as after `workvm.request`."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        async def leaves() -> None:
+            vms.deps.moves.leaving[SESSION] = TASK
+
+        hub = Closing(leaves)
+        wire(world, vms, hub)
+        start = vms._begin(session(), 4)
+        with pytest.raises(OperationFailed) as caught:
+            await start.task
+        assert (caught.value.code, start.vm.scope) == ("device_short", "task")
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+@pytest.mark.parametrize("scope", ["run", "browser", "session"])
+def test_a_refused_volume_ends_the_vm_of_every_scope_and_tells_the_hub_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    """The hub does not take the end: the pass tells it again, not the same start a second time."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        placed = wire(world, vms, hub)
+        hub.refusal = HubRefusal(503, "unavailable")
+
+        async def refused(*_args: Any) -> None:
+            raise WorkVmError("workvm_volume_failed")
+
+        monkeypatch.setattr(vms, "open_volume", refused)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain(session(), scope=scope, cpus=4)
+        assert caught.value.code == "workvm_unavailable"
+        assert len([line for line in world.logs if " placed_end_failed " in line]) == 1
+        assert rows(world) == [("deleting", "failed", PLACEMENT, True)]
+        hub.refusal = None
+        assert len(await placed.settle(vms)) == 1
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
 
 
 def test_the_pass_ends_a_vm_only_its_start_knew_when_that_start_could_not(

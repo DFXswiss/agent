@@ -325,12 +325,17 @@ class PlacedSource:
             await self.end_unowned(vms, row)  # it takes the lock itself
 
     async def end_unowned(self, vms: WorkVms, vm: WorkVm) -> None:
-        """The start of the running VM ended before its caller had it. A session's or task's VM stays, for the next call
-        or the idle end; only this start knew one of `OWNED_SCOPES`, so it ends. It is no VM of this daemon any more
-        (`known`), so the pass ends it when this deletion fails."""
-        if vm.scope in OWNED_SCOPES:
-            self.known.discard(vm.id)
-            await vms.delete(vm, reason="failed")
+        """The start of the running VM ended before its caller had it. Only this start knew one of `OWNED_SCOPES`, so it
+        ends here, unless its end began already; it is no VM of this daemon any more (`known`), so the pass ends it
+        when this deletion fails. A session's or task's VM stays after an explicit request, for the next call or the
+        idle end. Two ends of its own are elsewhere: an implicit start, the first call of a tool, ends the VM it leaves
+        (`WorkVms._end_start`), and a volume that does not open ends the VM of every scope (`WorkVms.obtain`)."""
+        if vm.scope not in OWNED_SCOPES:
+            return
+        self.known.discard(vm.id)
+        row = await records.get(self.db, vm.id)
+        if row is not None and row.state == RUNNING:
+            await vms.delete(row, reason="failed")
 
     # -- the end -----------------------------------------------------------------------------------------------
 

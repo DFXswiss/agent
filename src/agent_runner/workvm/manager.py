@@ -2570,7 +2570,8 @@ class WorkVms:
         """A request taken out for a move fails `device_short`: one withdrawn by a cut (`withdraw`) - a waiting one at
         its next look (`_queued`), one withdrawn after it got its slot once its start ended (the VM it started stays the
         task's and ends with the task's sessions; the turn is not given it) -, and one of a session that leaves this
-        device (the leaving mark of a release or a cut) unless a cut decision holds it (`_held`)."""
+        device (the leaving mark of a release or a cut) unless a cut decision holds it (`_held`). A test run's or a
+        browser's VM on another device does not stay: only this start knew it, so it ends (`_handed_over`)."""
         leaving = waiter.session_id in self.deps.moves.leaving and not self._held(waiter)
         if waiter.withdrawn or leaving:
             raise OperationFailed("device_short", message=WITHDRAWN)
