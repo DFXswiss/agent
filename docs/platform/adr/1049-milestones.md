@@ -261,9 +261,11 @@ The list and the job decide by the same rule from counts (`state.decide`, which 
 The list reads the state of each pull request from `hub.milestone_pr.state`, which triggers keep in the transaction of every write of a link row or its watch.
 A writer of a link row never waits for a row of `hub.milestone_pr`, which would close a circle of locks: the trigger leaves a row another transaction holds as it is.
 Such a row, and one just linked, which a writer that began before does not see, can differ from its link row; the triggers mark both in `hub.milestone_pr_check`.
-The job corrects it in its next pass, so the list of the open milestones is behind for 60 seconds and the length of a pass at most, unless the row is held again at that moment.
+One write of a link corrects at most 100 rows of `hub.milestone_pr`, so it stays within 100 ms however many milestones hold the pull request.
+When more rows name the link, the trigger marks the link as a whole, and the job corrects its rows page by page and removes the mark (migration `20261227075200_milestone_link_bound`).
+The job corrects such a row in its next pass, so the list of the open milestones is behind for 60 seconds and the length of a pass at most, unless the row is held again at that moment.
 The job corrects the marked rows of every milestone in each pass and removes a mark after 10 minutes, longer than any transaction of the hub lives.
-For a reached or cancelled milestone the list reads the state of a marked pull request from its link rows, in the statement that counts, so these are never behind; the milestone's own page and its parts always read the link rows.
+For a reached or cancelled milestone the list reads the state of a marked pull request, or of one whose link is marked, from its link rows, in the statement that counts, so these are never behind; the milestone's own page and its parts always read the link rows.
 
 **Inputs.**
 

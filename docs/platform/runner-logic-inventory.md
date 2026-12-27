@@ -4636,7 +4636,7 @@ covers that.
   - Verdict: stays
   - Kind: policy-check
   - Where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49)
-  - Decides: that only the owner's own identity (never an agent) and only the owner of the session's task gets a screen.
+  - Decides: that only the owner of the session's task, or an active agent of that owner (ADR-106 section 3b), gets a screen.
   - Package: -
 - ID: WV-11
   - Risk: low
@@ -4656,10 +4656,11 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, threshold
-  - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601); `manager.py` `FLUSH_SECONDS`, `LOCK_SECONDS` (#3112)
+  - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601); `manager.py` `FLUSH_SECONDS`, `LOCK_SECONDS` (#3112), `HELD_SECONDS`, `STORE_SECONDS` (#3224)
   - Decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
     A VM that ran gets at most 5 s (`FLUSH_SECONDS`) to write its page cache to its disk before its processes end, and the guard waits 1 s at a time (`LOCK_SECONDS`) for the VM's lock.
-    Both stay on the device: a VM without its network boundary must end also while the hub is out of reach.
+    It waits at most 30 s in all (`HELD_SECONDS`) for the lock of a VM it ended already, and at most 2 s (`STORE_SECONDS`) for an answer of the store before it goes on without it.
+    All four stay on the device: a VM without its network boundary must end also while the hub is out of reach.
   - Package: -
 - ID: WV-22
   - Risk: low

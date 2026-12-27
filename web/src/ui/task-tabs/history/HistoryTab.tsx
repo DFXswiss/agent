@@ -332,6 +332,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
             Row={EntryRow}
             same={sameShown}
             newest="end"
+            headAbove
             page={PAGE}
             maxRows={MAX_ROWS}
             as="ol"

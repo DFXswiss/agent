@@ -71,12 +71,12 @@ is left to the next pass):
    placement's lock it reads, under the pass lock, the live builds of every device and executor (`_DEVICE_LOAD`,
    `_EXECUTOR_LOAD`: only a placement pass makes a build live, and a report or an order only lowers what they hold)
    and the plan of the build, its workgroup's candidates (`load.candidates`); then it takes the placement's lock
-   (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free and holds it only through the ranking of the
-   plan on what holds now (the plan's devices still online candidates of the workgroup, `load.current`, and the
-   occupancy, the disk reservations, the classes, the bookings and the announced feature, read again after the lock),
-   the claim and the write of its one build to its commit, so a call that appends an audit row waits for no read of
-   the candidates. Its admission is atomic: a build is placed only on a device that has room for the build's size in its
-   own class, however many builds it holds - judged as a placed test run's target is (ADR-1776),
+   (`agent_hub.scheduler.occupancy.try_lock`, after the audit lock) only when free and holds it only through the
+   ranking of the plan on what holds now (the plan's devices still online candidates of the workgroup, `load.current`,
+   and the occupancy, the disk reservations, the classes, the bookings and the announced feature, read again after the
+   lock), the claim and the write of its one build to its commit, so a call that appends an audit row waits for no read
+   of the candidates. Its admission is atomic: a build is placed only on a device that has room for the build's size in
+   its own class, however many builds it holds - judged as a placed test run's target is (ADR-1776),
    never by the workgroup's session VM: the class offers the size, the disk of its clone fits the measured figures less
    every promise of disk not yet measured (the hub's reservations, the live image builds not started yet or started
    since the measurement among them, those placed before it in the same pass included, judged against the same disk
@@ -1372,8 +1372,8 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int, tr
     `LOCK` is held for the whole transaction; a report or an order only lowers it) and its workgroup's candidates of
     `now`, the plan (`load.candidates` as the placement of a test run reads them, `run`, without their reservations,
     which the ranking under the lock reads; none while `LISTED_BUILDS` builds live). Phase B: the
-    placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) is only tried, never waited for, and held
-    from there through the ranking of the plan on what is promised now (`ranked_device` with `found`), the claim and
+    placement's lock (`occupancy.try_lock`, after the audit lock) is only tried, never waited for, and held from
+    there through the ranking of the plan on what is promised now (`ranked_device` with `found`), the claim and
     the write to the commit (`_place`); a plan without a candidate takes no lock. The step takes no task or session
     row, so it holds none while it tries the audit lock and never waits for a row under it (the claims are `SKIP
     LOCKED`), the lock order of every request of the hub.
@@ -1400,7 +1400,7 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int, tr
     found: list[Any] = []
     if load is not None and load.executor() is not None:
         found = scheduler_load.candidates(connection, task[1], now, online_seconds, run=True, reserved_now=False)
-    if load is None or (found and not _try_lock(connection, occupancy.LOCK)):
+    if load is None or (found and not occupancy.try_lock(connection)):
         if _claim(connection, build):  # tried: the scan moves on to the builds behind it in the next pass
             connection.execute(_CHECKED, (now, build.id))
         return 0

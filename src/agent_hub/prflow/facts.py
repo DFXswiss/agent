@@ -307,7 +307,7 @@ class FactsAssessor:
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        after = selfmerge.review2_after(pull.full_name, pull.view.base)
+        after = selfmerge.review2_after(kept.facts, pull.view.base)
         found = assessment_of(facts, now, kept.facts, review2_after=after)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":

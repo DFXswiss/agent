@@ -143,7 +143,10 @@ def test_an_own_agent_signs_the_todos_and_its_person_owns_the_task(desk: Desk) -
         assert desk.rows(TEXT_ROWS, task) == [
             (event["header"]["ref"], own.actor.id, event["header"]["id"], own.actor.id) for event in todos
         ]
-        assert desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task) == [(writer.id,)]
+        # the agent that signed the first `task.meta` is kept as the opener (ADR-1010 section 3)
+        assert desk.rows("SELECT owner_id::text, opener_id::text FROM hub.task WHERE id = %s", task) == [
+            (writer.id, own.actor.id)
+        ]
 
 
 def test_a_repetition_names_the_events_the_creation_stored(desk: Desk) -> None:

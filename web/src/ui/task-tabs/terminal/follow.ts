@@ -4,7 +4,7 @@
 // - `useFollowEnd`: the protocol opens at its newest line, like a terminal or a chat, and stays there while new lines
 //   arrive. Once the person scrolls away from the end it no longer moves (`away`), and `toNewest` brings it back and
 //   follows again. While the person is away, the first line in view stays where it is: its place is noted on every
-//   scroll, and when the content changes (a page loaded by "Load more", which `ScrollKeeper` of `WindowedList` corrects
+//   scroll, and when the content changes (a further page of the list, which `ScrollKeeper` of `WindowedList` corrects
 //   at once, and lines above the view that the browser draws only later at their real height) the box scrolls back by
 //   the distance that line moved. Browsers with scroll anchoring do the same themselves; Safari before 27 has none.
 // - `useFillHeight`: in the page frame the protocol fills the height the window has left below its top, so its own box
