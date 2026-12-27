@@ -53,8 +53,9 @@ function statusCode(status: number): string {
 }
 
 /**
- * A refused request: the catalog code, the HTTP status (0 without a response), the hub's `detail` and, for a `429`,
- * the whole seconds of its `Retry-After` header (null without one).
+ * A refused request: the catalog code, the HTTP status (0 without a response), the hub's `detail` and, for a `429` or
+ * a `503`, the whole seconds of its `Retry-After` header (null without one). A `503` names it while the hub is still
+ * building an answer it keeps ready (`GET /v1/platform/fleet`).
  */
 export class HubError extends Error {
   readonly code: string;
@@ -91,7 +92,8 @@ export function parseBody(raw: Uint8Array): unknown {
 export function errorOf(status: number, body: unknown, headers?: Pick<Headers, 'get'>): HubError {
   const data = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
   const code = typeof data.error === 'string' && KNOWN_CODES.has(data.error) ? data.error : statusCode(status);
-  return new HubError(code, status, data.detail ?? null, status === 429 ? retryAfterOf(headers) : null);
+  const waits = status === 429 || status === 503;
+  return new HubError(code, status, data.detail ?? null, waits ? retryAfterOf(headers) : null);
 }
 
 export interface ClientOptions {
