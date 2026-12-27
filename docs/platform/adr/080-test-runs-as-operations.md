@@ -103,6 +103,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
   run reconciliation marks every run still `running` as `error` (reason `restart`) and writes its final event.
   The
   pipeline fails the operation found `executing` (`timeout`, retryable) as before: a run is never executed twice.
+  Changed by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md): the next process takes the run up again, and a lost one is started again.
 - **Cancellation**: a session that ends (`session_ended`) or a task that closes (`task_closed`) ends its runs
   `cancelled` within one poll; credit used up ends them `cancelled` (`credit_exhausted`).
   Stopping a single run by a

@@ -42,7 +42,7 @@ from agent_hub.tasks.fields import STATUS_KEPT
 from agent_hub.workflows import moves, store
 from agent_hub.workitems import follow
 from tests.platform.hub import lock_waits
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import (
@@ -282,6 +282,41 @@ def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organizati
             "EXPLAIN (FORMAT JSON) " + moves.PROBE_SQL,
             {"topic": UUID(subject), "org": UUID(desk.org), "status": UUID(int=1)},
         ).fetchone()
+    conditions = _index_conditions(plan)
+    assert conditions, plan
+    assert all("org_id" in condition and "status_id" in condition for condition in conditions), conditions
+
+
+def test_the_probe_of_a_change_reads_the_index_when_every_task_holds_one_status(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    """Right after a move every task of a topic holds the same status, and the change's probe of the statuses none holds
+    (`moves.HELD_OF_SQL`) still reads only the index of the topic's tasks by status: as an equality with a limit it read
+    all of `hub.task` once per status, 549 to 689 ms at 100,000 tasks (inventory V-PR2190-b)."""
+    flow, (held, _other) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    (template,) = _tasks(desk, subject, held, 1)
+    asked = sorted([UUID(held), *(UUID(new_id()) for _ in range(8))])
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as seed:
+        seed.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at,"
+            " last_activity_at, closed_at, number, status, status_id, urgency, assignee_id, topic_id, model_consent)"
+            " SELECT (substr(s.id::text, 1, 24) || lpad(to_hex(g), 12, '0'))::uuid, s.org_id, s.wg_id, s.owner_id,"
+            " s.state, s.state_reason, s.created_at, s.state_at, s.last_activity_at, s.closed_at, s.number + g,"
+            " s.status, s.status_id, s.urgency, s.assignee_id, s.topic_id, s.model_consent"
+            " FROM hub.task s, generate_series(1, 3000) g WHERE s.id = %s",
+            (template,),
+        )
+    with migrated_db.admin() as admin:
+        admin.execute("ANALYZE hub.task")
+    with desk.hub.pool.connection() as connection:
+        (plan,) = connection.execute(
+            "EXPLAIN (FORMAT JSON) " + moves.HELD_OF_SQL,
+            {"statuses": asked, "org": UUID(desk.org), "topic": UUID(subject)},
+        ).fetchone()
+        assert moves.held_of(connection, UUID(desk.org), UUID(subject), asked) == [UUID(held)]
+    assert "Seq Scan" not in str(plan), plan
     conditions = _index_conditions(plan)
     assert conditions, plan
     assert all("org_id" in condition and "status_id" in condition for condition in conditions), conditions
