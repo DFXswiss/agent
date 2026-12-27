@@ -1044,6 +1044,24 @@ def test_the_first_read_after_a_pause_says_outdated_and_the_next_read_is_current
     assert (fresh["outdated"], fresh["built_at"]) == (False, format_time(watch.hub.clock()))
 
 
+def test_the_first_read_after_a_build_takes_the_answer_its_builder_kept(watch: Watch) -> None:
+    """`fleet_store.Builds._built`: the builder keeps the answer it stored as the copy of its process, so no request
+    reads the bytes of that build from the database; the kept answer is the stored one."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    copies = fleet_store.copies_of(reader.browser.base.app.state)
+    held = copies.copy
+    assert held is not None
+    with watch.hub.pool.connection() as connection:
+        found = connection.execute("SELECT seq, built_at, overview, pages FROM hub.fleet_answer").fetchone()
+    assert found is not None
+    assert (held.seq, held.built_at, held.answer, held.pages) == (found[0], found[1], bytes(found[2]), bytes(found[3]))
+    stored = fleet_store.read(watch.hub.pool, reader.id, copies)
+    assert stored is not None
+    assert stored.copy is held
+
+
 def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, migrated_db: HubDatabase) -> None:
     """`fleet_store.Copies`: a process's copy names its answer by `seq` and `built_at` together. When the row of
     `hub.fleet_answer` is deleted and written anew, `seq` starts again; once it reaches the number of the copy with

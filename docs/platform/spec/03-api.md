@@ -3648,12 +3648,6 @@ any other subscription of another owner only when the caller used it in the span
 consumption in percent of one subscription's quota, 100 = one full window; null without one, always for `range`), `quota_share` (of everybody's `quota_percent`), `token_share` (of everybody's tokens) and `subscriptions` (`subscription_id`, `tokens`, `token_share`, `estimated_percent` per subscription the person used, the largest estimated share first);
 `people_total` their count, sums, distinct sessions and summed `quota_percent`.
 Under `session`/`task` the people are built from the entries the filter keeps: a person left out of one entry and kept in another counts only the entries the person is kept in, and `quota_share`, `token_share` and `people_total` are over the people kept.
-With `limit` (1 to 200, contracts/changes/LISTS-ADMIN.md) at most that many rows of `subscriptions`, never more than 20, and of `people` with `subscriptions_total`; every figure stays the one of the whole answer.
-A list inside a row ends at `limit` and at 10: of each listed subscription the `people` (`people_count`), of each of these `by_session` (`by_session_count`), of each person of `people` the `subscriptions` (`subscriptions_count`).
-With `part` (`subscriptions`, `people`) and optional `before` and `limit` one page of that list with `next_before` and `total`; the pages of the subscriptions hold the own ones first, then those of the workspace and the others, by ID; the numbers are exact.
-A page of `people` also names `people_total`; `sort` orders it by `share` (default) or `tokens`, and with `subscription` it counts the use of that subscription alone.
-`part=sessions` with `subscription` and `user` is one page of every session of that person on that subscription that the caller sees, `{period,since?,until?,part,sessions,next_before,total}`, each as in `by_session`, the latest use first; it takes no `session` and no `task`.
-A subscription without use the caller sees has an empty page, whether it exists or not.
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/me/subscriptions/usage/hours` | user | `?since[&until][&minute][&partial=true]` → `{since,until,minute,hours:[{start,tokens}],lines:[{category,provider,tokens:[…]}][,prepared]}`: the token use per hour, from which the bar chart "Token use per hour" of "My subscriptions" is drawn (SUB-HOURS, ADR-896).
 Per hour the sum of the four token counts of the rows of `hub.subscription_usage` of the subscriptions the page lists – every row of a subscription the caller owns, every row of a subscription of the caller's workspace by the sessions of its workspace organizations and the caller's rows on it – and of the caller's own rows on any other subscription of another owner,
@@ -4223,8 +4217,9 @@ Follow-up requests
     a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
     it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them; it does not depend on the cursor, but may change between two requests;
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
-  - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): a page (`before` or `limit`) of `task`, filtered by nothing else than `wg`, `action`, `from` and `to`, also names `total`, bounded: 1001 means more than 1000.
-    It is absent when the newest 5000 rows of the task do not settle it, when these hold more than 250 moves (`task.rank`) the filters keep, and for a member when they hold rows of a workgroup the member does not read: a client then shows no number.
+  - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
+    Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
+    `total` is absent when the task has more rows than these and they hold at most 200 of those asked for: a client then shows no number.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;

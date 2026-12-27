@@ -1079,9 +1079,7 @@
   "src/agent_hub/subscriptions/usage.py": {
    "BY_SESSION_MAX": "page",
    "MAX_ANSWER": "answer",
-   "MAX_SESSIONS": "answer",
-   "NESTED_MAX": "page",
-   "ROWS_MAX": "page"
+   "MAX_SESSIONS": "answer"
   },
   "src/agent_hub/support/routes.py": {
    "RELEASES_MAX": "page",
@@ -4679,8 +4677,7 @@
    "/$defs/quota_percent/oneOf/0/maximum": "answer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
    "/properties/people/maxItems": "answer",
-   "/properties/subscriptions/maxItems": "answer",
-   "/properties/sessions/maxItems": "page"
+   "/properties/subscriptions/maxItems": "answer"
   },
   "contracts/api/support-releases.response.json": {
    "/properties/releases/maxItems": "page",

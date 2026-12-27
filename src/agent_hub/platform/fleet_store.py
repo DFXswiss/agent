@@ -9,9 +9,10 @@ time it was built for (`built_at`); a request reads the stored answer with the r
 two together name it, since the number starts again at 0 when the row is deleted and written anew. A process keeps the
 bytes of the answer it read last (`Copies`); a request sends the number and the `built_at` of that copy, and the
 statement returns the answer's bytes only when the stored number or `built_at` differs, else the right, the two and the
-reader's orgs alone. So a request holds its pooled connection for a
-read of one small row and decodes nothing large while no new answer was stored, and the database still decides every
-time which answer is current. Whether a listed device holds other `fleet.Marks` now than in the build is compared by the
+reader's orgs alone. The builder keeps the answer it stored as that copy (`Builds._built`), so no request of its process
+reads the bytes of its builds, the first one after a build neither; only an answer another process stored is read once.
+So a request holds its pooled connection for a read of one small row and decodes nothing large while no other process
+stored an answer, and the database still decides every time which answer is current. Whether a listed device holds other `fleet.Marks` now than in the build is compared by the
 database in the same statement (`fleet.MARK_SQL`); only the values of the changed ones come.
 
 **Pages read only their rows.** The build also prepares the index of the answer - where each row begins, every order and
@@ -129,7 +130,7 @@ STORE_SQL = (
     "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %b, checks = %s, marks = %s::jsonb,"
     " pages = %b, pages_of = seq + 1"
     " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
-    " WHERE id = 1"
+    " WHERE id = 1 RETURNING seq"
 )
 """The newest answer built, in the place of the one before, with the next number (`seq`), and in the same statement
 `synchronous_commit` off for its transaction only (in autocommit the statement is its transaction), as
@@ -188,7 +189,7 @@ class Copy:
 
 
 class Copies:
-    """The copy of the newest stored answer one hub process read (`read`): a request reads only the number and the
+    """The copy of the newest stored answer one hub process built (`Builds._built`) or read (`read`): a request reads only the number and the
     `built_at` of the stored answer with the right and takes the bytes from here while both are the same (a conditional
     read, as an HTTP client with its `ETag`), so no request transfers or decodes the answer of a build another request
     of the process read already. The database decides each time: a copy of another number or another `built_at` is
@@ -239,7 +240,7 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     no `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`); the answer's bytes only when `copies`
     holds none of its number and `built_at` (then kept there). When a device it lists holds no longer the `Marks` of
     the build, `Stored.view` lays them over it."""
-    known = copies.copy
+    known = kept = copies.copy
     seq, built_at = (None, None) if known is None else (known.seq, known.built_at)
     with pool.connection() as connection:
         connection.autocommit = True
@@ -258,7 +259,8 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
         answer, pages = (None if value is None else bytes(value) for value in (row[4], row[5]))
         assert answer is not None  # checked above
         known = Copy(int(row[2]), row[3], answer, pages, row[6])
-        copies.copy = known
+        if copies.copy is kept:  # else the builder stored a newer one meanwhile
+            copies.copy = known
     # the database sends the bytes whenever the number or the time built for differs
     if known is None or (known.seq, known.built_at) != (row[2], row[3]):
         raise RuntimeError("fleet: the stored answer came without its bytes")
@@ -266,13 +268,14 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     return Stored(row[3], known, copies, marks, frozenset(str(org) for org in row[1]))
 
 
-def store(connection: Any, built_at: datetime, body: dict[str, Any], pulls: list[dict[str, Any]], marks: str) -> None:
+def store(connection: Any, built_at: datetime, body: dict[str, Any], pulls: list[dict[str, Any]], marks: str) -> Copy | None:
     """Store the answer `body` built for `built_at` (`fleet.overview` without `fleet.CI_PULLS`, which is `pulls`) with
     what its devices held of their `fleet.Marks` in the build's snapshot (`fleet.raw_marks`) and the index of its pages
-    (`fleet_pages.prepared`, `STORE_SQL`)."""
+    (`fleet_pages.prepared`, `STORE_SQL`). The stored answer as a copy of this process, None without the row."""
     answer, places = fleet.written(body)
     pages = fleet_pages.prepared(body, places, pulls)
-    connection.execute(STORE_SQL, (built_at, answer, Jsonb(pulls), marks, pages))
+    row = connection.execute(STORE_SQL, (built_at, answer, Jsonb(pulls), marks, pages)).fetchone()
+    return None if row is None else Copy(int(row[0]), built_at, answer, pages, None)
 
 
 Build = Callable[[Any, datetime], tuple[dict[str, Any], list[dict[str, Any]]]]
@@ -289,8 +292,11 @@ class Builds:
     """The builder of one hub app (`builds_of`, module docstring): one task at a time, started by a reader's `ask` or
     the hub's `start`, each step on the builder's own worker thread."""
 
-    def __init__(self, pool: Any, clock: Callable[[], datetime], build: Build) -> None:
+    def __init__(
+        self, pool: Any, clock: Callable[[], datetime], build: Build, copies: Copies | None = None
+    ) -> None:
         self._pool, self._clock, self._build = pool, clock, build
+        self._copies = Copies() if copies is None else copies
         self._asked = False
         self._task: asyncio.Task[None] | None = None
         self._retry_at = 0.0
@@ -450,8 +456,11 @@ class Builds:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 body, pulls = self._build(connection, now)
                 marks = fleet.raw_marks(connection, body["devices"])
-            store(connection, now, body, pulls, marks)
+            copy = store(connection, now, body, pulls, marks)
             del body, pulls  # freed by their counts before the collector runs again
+            if copy is not None:
+                _ = copy.index  # decoded here, not in the first request
+                self._copies.copy = copy
         self.stored = began
 
 
@@ -459,7 +468,7 @@ def builds_of(state: Any, pool: Any, clock: Callable[[], datetime], build: Build
     """The builder of the app whose `state` this is (`app.state`), made on first use."""
     builds = getattr(state, "fleet_builds", None)
     if builds is None:
-        builds = state.fleet_builds = Builds(pool, clock, build)
+        builds = state.fleet_builds = Builds(pool, clock, build, copies_of(state))
     return builds
 
 

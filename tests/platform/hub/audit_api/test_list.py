@@ -818,40 +818,64 @@ def test_rows_are_logged_as_reads(watch: Watch) -> None:
     assert [(row["result"], row["target_kind"], row["target_id"]) for row in found] == [("ok", "org", watch.mine.id)]
 
 
-def of_task(watch: Watch, who: Actor, task: str, **query: str) -> tuple[list[int], Any]:
-    """The rows and the `total` of a task's audit."""
+def of_task(watch: Watch, who: Actor, task: str, **query: str) -> tuple[list[int], Any, Any]:
+    """The rows, the `total` and the `next_before` of a task's audit."""
     response = who.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params={"task": task, **query})
     assert response.status_code == 200, response.text
-    return seqs(response.json()["rows"]), response.json().get("total")
+    body = response.json()
+    return seqs(body["rows"]), body.get("total"), body["next_before"]
 
 
-def test_a_page_of_a_task_names_its_total(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The number of the task's rows comes with each page that asks for the task and at most its workgroup, only where
-    it is right: never for a member when rows of another workgroup are left out, never beyond what the count reads."""
+def test_the_first_page_of_a_task_names_its_total_on_request(watch: Watch) -> None:
+    """`total=true` counts the rows of the task the reader may read and the filters keep; no other request does."""
     task, shown = new_id(), watch.mine.default_wg
     found = [add(watch, "operation.accepted", watch.admin, wg=shown, task=task) for _ in range(3)][::-1]
     add(watch, "operation.accepted", watch.admin, wg=shown, task=new_id())
-    assert of_task(watch, watch.admin, task) == (found, None)  # as before
+    assert of_task(watch, watch.admin, task, limit="2") == (found[:2], None, encode_before(found[1]))
+    asked = {"limit": "2", "total": "true"}
     for who in (watch.admin, watch.member):
-        assert of_task(watch, who, task, limit="2") == (found[:2], 3)
-        assert of_task(watch, who, task, limit="2", before=encode_before(found[1])) == (found[2:], 3)
-        assert of_task(watch, who, task, limit="2", before=encode_before(found[-1])) == ([], 3)
-        assert of_task(watch, who, task, limit="2", wg=shown) == (found[:2], 3)
-    assert of_task(watch, watch.admin, new_id(), limit="2") == ([], 0)
+        assert of_task(watch, who, task, **asked) == (found[:2], 3, encode_before(found[1]))
+        assert of_task(watch, who, task, total="true", wg=shown) == (found, 3, None)
+    assert of_task(watch, watch.admin, new_id(), **asked) == ([], 0, None)
     closed = add(watch, "task.close", watch.admin, wg=shown, task=task)
     for action in ("operation.accepted", "operation"):  # one action, a dotted group
-        assert of_task(watch, watch.admin, task, limit="2", action=action) == (found[:2], 3)
-        assert of_task(watch, watch.member, task, limit="2", action=action, wg=shown) == (found[:2], 3)
-    assert of_task(watch, watch.admin, task, limit="2", action="task.close") == ([closed], 1)
-    assert of_task(watch, watch.admin, task, limit="2", action="session") == ([], 0)
-    assert of_task(watch, watch.admin, task, limit="2", action="operation", actor=watch.admin.id)[1] is None
-    found = [closed, *found]
+        assert of_task(watch, watch.member, task, action=action, **asked)[:2] == (found[:2], 3)
+    assert of_task(watch, watch.admin, task, action="task.close", **asked) == ([closed], 1, None)
     ended = {"to": format_time(watch.now() - timedelta(days=1))}
-    assert of_task(watch, watch.admin, task, limit="2", **ended) == ([], 0)
+    assert of_task(watch, watch.admin, task, **asked, **ended) == ([], 0, None)
+    nothing = {"from": format_time(watch.now()), **ended}
+    assert of_task(watch, watch.admin, task, **asked, **nothing) == ([], 0, None)
     hidden = add(watch, "operation.accepted", watch.admin, wg=watch.hidden, task=task)
-    assert of_task(watch, watch.member, task, limit="9") == (found, None)
-    assert of_task(watch, watch.admin, task, limit="9") == ([hidden, *found], 5)
-    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 3)
-    assert of_task(watch, watch.admin, task, limit="1") == ([hidden], None)
-    monkeypatch.setattr("agent_hub.audit.query.HISTORY_MAX", 2)
-    assert of_task(watch, watch.admin, task, limit="1") == ([hidden], 3)  # more than 2
+    own = add(watch, "operation.accepted", watch.member, wg=watch.hidden, task=task)
+    assert of_task(watch, watch.member, task, total="true") == ([own, closed, *found], 5, None)
+    assert of_task(watch, watch.admin, task, total="true") == ([own, hidden, closed, *found], 6, None)
+
+
+def test_the_total_of_a_task_is_never_a_wrong_one(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The request reads the newest `TARGET_SCAN` rows of the task: when they do not settle the total none is named, and
+    the next page goes on below them, so no row is lost."""
+    task, shown = new_id(), watch.mine.default_wg
+    closed = add(watch, "task.close", watch.admin, wg=shown, task=task)
+    found = [add(watch, "operation.accepted", watch.admin, wg=shown, task=task) for _ in range(4)][::-1]
+    monkeypatch.setattr("agent_hub.audit.query.TARGET_SCAN", 4)
+    assert of_task(watch, watch.admin, task, limit="2", total="true") == (found[:2], None, encode_before(found[1]))
+    assert of_task(watch, watch.admin, task, limit="9", total="true") == (found, None, encode_before(found[-1]))
+    asked = {"action": "task.close", "limit": "9"}
+    assert of_task(watch, watch.admin, task, total="true", **asked) == ([], None, encode_before(found[-1]))
+    assert of_task(watch, watch.admin, task, before=encode_before(found[-1]), **asked) == ([closed], None, None)
+    monkeypatch.setattr("agent_hub.audit.query.TASK_MAX", 3)
+    assert of_task(watch, watch.admin, task, limit="1", total="true")[:2] == (found[:1], 4)  # more than 3
+    monkeypatch.setattr("agent_hub.audit.query.TARGET_SCAN", 6)
+    assert of_task(watch, watch.admin, task, limit="1", total="true")[:2] == (found[:1], 4)
+    assert of_task(watch, watch.admin, task, limit="1", total="true", action="task.close")[:2] == ([closed], 1)
+
+
+def test_the_total_of_a_task_goes_with_the_first_page_of_a_task_alone(watch: Watch) -> None:
+    path, task = f"/v1/orgs/{watch.mine.id}/audit", new_id()
+    for asked in (
+        {"total": "true"},
+        {"total": "false", "task": task},
+        {"total": "true", "task": task, "before": encode_before(9)},
+        {"total": "true", "task": task, "target": task},
+    ):
+        assert refused(watch.admin.browser, path, **asked) == ["/total"], asked
