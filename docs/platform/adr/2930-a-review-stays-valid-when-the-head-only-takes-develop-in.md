@@ -33,8 +33,8 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
    - The pull request changes the same files as at the reviewed head.
    - The change of each file against its merge base with the base branch is the same at both heads.
 2. The change of a file is the same when its patch is the same: every line, added, removed or around the change, in the same order.
-   Only the line numbers may differ, and where the base branch changed the file as well, the unchanged and removed lines of each hunk have to stand exactly once in the file at the new merge base.
-   Otherwise a merge could put the same lines beside another place that looks the same.
+   Only the line numbers may differ, and where the base branch changed the file as well, the unchanged and removed lines of each hunk have to stand exactly once in the file at the old and at the new merge base.
+   Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed one of two equal places.
    A file for which GitHub gives no patch, such as an image or a renamed file, is the same when its content is the same at both heads and at both merge bases.
    GitHub answers a renamed image whose content changed like one whose content did not, so a missing patch never counts as an unchanged file.
    The mode of every file has to be the same at both heads and at both merge bases as well, because no patch names it.
@@ -46,7 +46,8 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
    A conflict in any other file, a Markdown file included, voids the review.
 5. Anything else voids the review, and so does everything the hub cannot tell: an own commit, a merge of another branch, more than 20 merges, 300 files or more, a file whose content GitHub does not give, or a repeated refusal of GitHub.
 6. This holds for Review 1 and Review 2, and only for a review record without an open merge blocker.
-   While the other run named a merge blocker at the same time or later, neither is carried: taking the base branch in never clears a blocker.
+   While the newest record of either run names a merge blocker, neither run is carried, whichever was recorded first: taking the base branch in never clears a blocker.
+   So a run is carried again only once the other one was repeated without a blocker.
    It holds for every open pull request of every repository whose reviews are records: the listed, coordinated core repositories and every repository the organization does not list.
    No repository needs a file, an entry in a list or a switch for it, and a repository added later has it at once.
    The base branch is the one the pull request names.
@@ -98,5 +99,5 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
 - Outside the core repositories the hub marks Ready and merges by itself only with the switch `pull_records_outside_hub`.
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
-- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per list and one per file both sides changed; outside the core repositories one of the pull request more.
+- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per list and two per file both sides changed; outside the core repositories one of the pull request more.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.

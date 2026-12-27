@@ -221,8 +221,8 @@ def test_a_measurement_of_the_branch_counts_after_the_base_was_taken_in(
     file.parent.mkdir(parents=True)
     monkeypatch.setattr(touched, "handlers", lambda: SERVED)
 
-    def enter(at: str, message: str) -> None:
-        file.write_text(f"{HEADER}GET /one,1.0,{at}\nGET /two,0,0\n", "utf-8")
+    def enter(at: str, message: str, duration: str = "1.0") -> None:
+        file.write_text(f"{HEADER}GET /one,{duration},{at}\nGET /two,0,0\n", "utf-8")
         git(root, "add", ".")
         git(root, "commit", "-q", "--allow-empty", "-m", message)
 
@@ -255,6 +255,11 @@ def test_a_measurement_of_the_branch_counts_after_the_base_was_taken_in(
 
     git(root, "checkout", "-q", "measured")
     assert take_in(OLD) == 1  # an older row than the branch's took its place
+    git(root, "checkout", "-q", "-b", "slow", "unmeasured")
+    enter(mine, "measured, over the bound", "150.0")
+    capsys.readouterr()
+    assert take_in(later) == 0
+    assert "- GET /one: measured again, 150.0 ms, over 100 ms\n" in capsys.readouterr().out
     git(root, "checkout", "-q", "-b", "copied", "unmeasured")
     enter(NEW, "a row of the base, copied")
     assert take_in(later) == 1

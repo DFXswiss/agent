@@ -9,12 +9,14 @@ standard library, so the script runs without an installed hub.
 - **Any file**: the same status, the same earlier name and the same patch - every hunk with its context, without its
   line numbers, whitespace included (`same_patch`) - and either the same content at both heads and at both merge bases
   (`same_contents`) or, where the base branch changed the file as well, a place of every hunk nobody can mistake: its
-  lines of the base stand exactly once in the file at the new merge base (`placed`). A merge that put the same lines
-  beside another occurrence of their context has the same patch, so the patch alone does not say where they stand.
+  lines of the base stand exactly once in the file at the old and at the new merge base (`placed`). A merge that put
+  the same lines beside another occurrence of their context has the same patch, so the patch alone does not say where
+  they stand; and where the base branch changed one of two equal places, the one left over may be the other one.
 - **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
   (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
   one whose content did not, so a missing patch alone never says that nothing changed.
-- **Every file**: the same mode at both heads and at both merge bases (`same_modes`); no patch names a mode.
+- **Every file**: the same mode at both heads and at both merge bases (`same_modes`), also of a list only one of the two
+  changes names (`common`); no patch names a mode.
 - **A list of test runs or response times** (`LISTS`, the same paths in every repository): judged row by row over the
   four contents (`rows_kept`). A row the pull request did not change is the base's; one only the pull request changed is
   its own; of one both changed the newer run stands there.
@@ -84,7 +86,7 @@ def hunks(patch: str) -> tuple[str, ...]:
 
 def placed(file: File, base: str) -> bool:
     """Whether each hunk of the file's patch has one place only: its unchanged and removed lines, together, stand
-    exactly once in `base`, the file's text at the merge base."""
+    exactly once in `base`, the file's text at a merge base."""
     parts: list[list[str]] = []
     for line in (file.patch or "").split("\n"):
         if HUNK.match(line):
@@ -115,11 +117,13 @@ def same_patch(before: File, after: File) -> bool:
 
 
 def common(before: Sequence[File], after: Sequence[File]) -> tuple[File, ...]:
-    """The files both own changes have with the same status and earlier name, as the later one names them: those whose
-    `Entries` the caller reads for `difference`. A file of an added or removed status is absent at the merge bases or
-    at the heads."""
-    first = {file.name: file for file in before}
-    return tuple(file for file in after if file.name in first and _alike(first[file.name], file))
+    """The files whose `Entries` the caller reads for `difference`: those both own changes have with the same status and
+    earlier name, as the later one names them, and a list only one of them modified, because the base branch may have
+    brought all its rows. A file of an added or removed status is absent at the merge bases or at the heads."""
+    first, second = {file.name: file for file in before}, {file.name: file for file in after}
+    both = [file for file in after if file.name in first and _alike(first[file.name], file)]
+    lone = [file for file in (*before, *after) if (file.name in first) != (file.name in second)]
+    return (*both, *(file for file in lone if file.name in LISTS and file.status == "modified"))
 
 
 def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[str, Entries]) -> Difference:
@@ -132,13 +136,14 @@ def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[s
     rows: list[str] = []
     moved: list[File] = []
     for name in sorted(first.keys() | second.keys()):
-        if name not in shared:
-            (rows if name in LISTS else changed).append(name)
+        if name not in shared or not same_modes(entries[name]):
+            changed.append(name)
+            continue
+        if name not in first or name not in second:
+            rows.append(name)
             continue
         old, new, found = first[name], second[name], entries[name]
-        if not same_modes(found):
-            changed.append(name)
-        elif same_contents(found) and (same_patch(old, new) or (old.patch is None and new.patch is None)):
+        if same_contents(found) and (same_patch(old, new) or (old.patch is None and new.patch is None)):
             continue
         elif name in LISTS:
             rows.append(name)

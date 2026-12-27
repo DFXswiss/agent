@@ -10,7 +10,7 @@ import base64
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -207,9 +207,25 @@ def test_a_list_counts_by_its_rows(app: App, head: str, proof: str | None) -> No
 
 def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:
     app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
+    app.content("src/a.py", OLD_BASE, "a\nb\nend\n")
     app.content("src/a.py", MAIN, "new\na\nb\nend\n")
     assert judge(app).proof == "patch"
     app.content("src/a.py", MAIN, "a\nb\nnew\na\nb\n")
+    assert judge(app).reason == "own_change"
+    # the base changed one of two equal places: the one left over may not be the reviewed one
+    app.content("src/a.py", OLD_BASE, "a\nb\nmiddle\na\nb\nend\n")
+    app.content("src/a.py", MAIN, "a\nother\nmiddle\na\nb\nend\n")
+    assert judge(app).reason == "own_change"
+
+
+def test_a_list_only_the_new_head_changes_keeps_its_mode(app: App) -> None:
+    listed(app, "both")
+    app.compared(OTHER, OLD_BASE, file())
+    app.compared(HEAD, MAIN, file(), file(LIST, None))
+    for ref in (OLD_BASE, OTHER, MAIN, HEAD):
+        app.answers[f"contents/{LIST}@{ref}"] = app.answers[f"contents/{LIST}@{OLD_BASE}"]
+    assert judge(app).proof == "lists"
+    app.blobs((LIST, HEAD, "9"), mode=0o100755)
     assert judge(app).reason == "own_change"
 
 
@@ -361,16 +377,23 @@ def test_a_review_with_a_merge_blocker_or_of_the_head_itself_is_not_due(
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == frozenset()
 
 
-def test_a_merge_blocker_of_the_other_run_holds_both_until_a_later_review(
-    writer: psycopg.Connection[Any], scene: Scene
+@pytest.mark.parametrize("blocked_at", [NOW, NOW + LATER_ON, NOW + 2 * LATER_ON], ids=["before", "same", "after"])
+def test_a_merge_blocker_of_the_other_run_holds_both_until_it_is_repeated_clean(
+    writer: psycopg.Connection[Any], scene: Scene, blocked_at: datetime
 ) -> None:
-    """Into develop Review 1 alone decides, so carrying it would clear the blocker Review 2 named."""
-    reviewed(writer, scene)
-    decide(writer, review(scene, Finding("merge_blocker", "security"), run=2, head=OTHER, at=NOW + LATER_ON))
+    """Into develop Review 1 alone decides, so carrying it would clear the blocker Review 2 named, whichever of the two
+    was recorded first."""
+    decide(writer, review(scene, Finding("merge_blocker", "security"), run=2, head=OTHER, at=blocked_at))
+    clean, _decided = decide(writer, review(scene, head=OTHER, at=NOW + LATER_ON))
     assert due(writer, scene) == []
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == frozenset()
-    fixed, _decided = decide(writer, review(scene, head=LATER, at=NOW + 2 * LATER_ON))
-    assert due(writer, scene) == [(1, fixed.record.id, LATER)]
+    # nor is it carried when the blocker came while the heads were compared
+    assert not keep(writer, item(scene, record=clean.record.id), PROVEN)
+    assert store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD) == []
+    fixed, _decided = decide(writer, review(scene, head=LATER, at=NOW + 3 * LATER_ON))
+    assert due(writer, scene) == []
+    repeated, _decided = decide(writer, review(scene, run=2, head=LATER, at=NOW + 4 * LATER_ON))
+    assert sorted(due(writer, scene)) == [(1, fixed.record.id, LATER), (2, repeated.record.id, LATER)]
 
 
 @pytest.mark.parametrize(
@@ -597,6 +620,7 @@ def test_the_statements_read_by_key_with_many_records(
         (review_carry.DUE, {"repos": [scene.repo]}),
         (review_carry.PENDING, pull),
         (review_carry.LOCK, head[:2]),
+        (review_carry.BLOCKED, head[:2]),
         (store.REVIEW_CARRIES, head),
     ):
         plan = "\n".join(row[0] for row in writer.execute("EXPLAIN (ANALYZE) " + query, params).fetchall())

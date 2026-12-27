@@ -325,6 +325,9 @@ def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
     own = renewed(root, base, lacking) if lacking else {}
     # the row that stands is the branch's or a newer one of the base, never an older one
     lacking = [name for name in lacking if name not in own or name not in held or times.newer(own[name], held[name])]
+    # a slow measurement of the branch stays named when a faster one of the base took its place
+    slow = {name: row.duration_ms for name, row in own.items() if float(row.duration_ms) > times.BOUND_MS}
+    over = {name: duration for name, duration in slow.items() if name not in lacking} | over
     return report, Rows(lacking, over, ignored, wrong)
 
 

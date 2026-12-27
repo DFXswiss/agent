@@ -6,10 +6,10 @@ their new head changes nothing of their own change, and this module carries Revi
 the one definition for every repository: no list, file or switch names one.
 
 - **Due**: an open pull request whose newest review record of a run - the record of a review, never a carried one - has
-  no merge blocker and names another head, while the head has no comparison of that run yet. A merge blocker the other
-  run named at the same time or later holds it back (`_OPEN`): taking the base branch in never clears a blocker. So
-  each head is compared once per run, always with the head that was reviewed. A release pull request is never due
-  (`ELIGIBLE`, `_released`).
+  names another head, while the head has no comparison of that run yet. While the newest record of either run names a
+  merge blocker, neither run is due, whichever was recorded first (`_OPEN`): taking the base branch in never clears a
+  blocker. So each head is compared once per run, always with the head that was reviewed. A release pull request is
+  never due (`ELIGIBLE`, `_released`).
   - `DUE`: a listed coordinated repository, by its rows of `hub.core_pull`.
   - `DUE_OUTSIDE`: every other repository, by the rows of `hub.pull_record_pull` whose head a session named within
     `OUTSIDE_WINDOW`. Such a row names no base branch, so the comparison first reads the pull request (`Reads.pull`); it
@@ -91,10 +91,14 @@ _NEWEST: LiteralString = (
     " AND y.kind = 'review' ORDER BY y.run, y.at DESC, y.id DESC"
 )
 _OPEN: LiteralString = (
-    "(SELECT n.*, max(n.at) FILTER (WHERE n.blockers > 0) OVER () AS blocked_at FROM (" + _NEWEST + ") n) x"
+    "(SELECT n.*, bool_or(n.blockers > 0) OVER () AS blocked FROM (" + _NEWEST + ") n) x"
 )
-"""The newest review of each run (at most two rows), each with the time of the newest one that names a merge blocker."""
-_CLEAN: LiteralString = "x.blockers = 0 AND (x.blocked_at IS NULL OR x.blocked_at < x.at)"
+"""The newest review of each run (at most two rows), each with whether any of them names a merge blocker."""
+_CLEAN: LiteralString = "NOT x.blocked"
+_BLOCKED: LiteralString = "SELECT count(*) FROM (" + _NEWEST + ") n WHERE n.blockers > 0"
+BLOCKED: LiteralString = _BLOCKED.replace("{pull}", "y.repo_id = %s AND y.number = %s")
+BLOCKED_OUTSIDE: LiteralString = _BLOCKED.replace("{pull}", "y.pull_id = %s")
+"""How many runs have a merge blocker in their newest record, asked again under the lock of `keep`."""
 _UNCOMPARED: LiteralString = (
     " NOT EXISTS (SELECT 1 FROM hub.pull_record_comparison c WHERE {pull} AND c.head_sha = {head} AND c.run = x.run)"
 )
@@ -385,7 +389,8 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
             old_base, reviewed, new_base, head = [await reads.text(name, place) for place in places]
             same = same and own_change.rows_kept(old_base, reviewed, new_base, head)
         for file in found.moved if same else ():
-            same = same and own_change.placed(file, await reads.text(file.base_name, after.base))
+            for base in (after.base, before.base):  # both patches have the same lines, so one stands for both
+                same = same and own_change.placed(file, await reads.text(file.base_name, base))
         if not same:
             return Judged(None, OWN_CHANGE, before.base, after.base)
         return Judged(LISTS if found.lists else PATCH, None, before.base, after.base)
@@ -419,8 +424,8 @@ def pending(connection: Any, repo: UUID, number: int, head: str) -> frozenset[in
 
 def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: datetime) -> bool:
     """Store the comparison and carry the record over when it proved the review (module docstring, "Kept"); whether a
-    record was carried. Nothing is stored for a head that moved, a pull request that is no longer open and a run the
-    head has a review of its own for."""
+    record was carried. Nothing is stored for a head that moved, a pull request that is no longer open, a run the head
+    has a review of its own for and while the newest record of either run names a merge blocker."""
     from agent_hub.records import store as records  # noqa: PLC0415 - the records import the pulls area
 
     if item.outside:
@@ -430,6 +435,12 @@ def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: date
         row = connection.execute(LOCK, (item.repo_id, item.number)).fetchone()
         own = records.review_recorded(connection, item.repo_id, item.number, item.head, item.run)
     if row is None or tuple(row) != (item.head, "open") or own is not None:
+        return False
+    if item.outside:
+        blocked = connection.execute(BLOCKED_OUTSIDE, (item.repo_id,)).fetchone()
+    else:
+        blocked = connection.execute(BLOCKED, (item.repo_id, item.number)).fetchone()
+    if blocked != (0,):
         return False
     values = {
         "org": item.org,

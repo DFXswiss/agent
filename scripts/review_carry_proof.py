@@ -113,7 +113,11 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     found = own_change.difference(before, after, shared)
     kept: list[str] = []
     changed = list(found.changed)
-    changed += [file.name for file in found.moved if not own_change.placed(file, content(places[2], file.base_name))]
+    changed += [
+        file.name
+        for file in found.moved
+        if not all(own_change.placed(file, content(place, file.base_name)) for place in (places[0], places[2]))
+    ]
     for name in found.lists:
         (kept if own_change.rows_kept(*(content(place, name) for place in places)) else changed).append(name)
     if changed:

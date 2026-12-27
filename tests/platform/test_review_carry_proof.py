@@ -145,6 +145,22 @@ def test_a_change_with_two_places_voids_it(clone: Clone) -> None:
         assert (code, found["reason"], found["files"]) == (1, "own_change", ["code.py"])
 
 
+def test_the_place_left_over_of_two_equal_ones_voids_it(tmp_path: Path) -> None:
+    """The reviewed head changed the first of two equal places; develop changed that one, and the merge put the change at
+    the second one: the same patch at a place nobody reviewed."""
+    block = "a\nb\nc\nold\nd\ne\nf\n"
+    clone = Clone(tmp_path)
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({"two.py": block + "middle\n" + block})
+    clone.reviewed = clone.commit({"two.py": block.replace("old", "own") + "middle\n" + block})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    theirs = block.replace("old", "theirs") + "middle\n"
+    clone.commit({"two.py": theirs + block})
+    code, found = clone.judge(clone.merge({"two.py": theirs + block.replace("old", "own")}))
+    assert (code, found["files"]) == (1, ["two.py"])
+
+
 def renamed(clone: Clone) -> str:
     """The reviewed head renames a binary; the merge of develop follows it."""
     clone.git("switch", "-q", "--detach", clone.reviewed)

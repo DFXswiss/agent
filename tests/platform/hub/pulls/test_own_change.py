@@ -130,6 +130,11 @@ def test_a_list_is_left_to_its_rows_in_every_repository() -> None:
         before, after = code(name=name), code(CODE.replace("+c", "+e"), name)
         assert difference([before], [after]) == Difference((), (name,), ())
         assert difference([before], []) == Difference((), (name,), ())  # the base brought every row
+        assert difference([], [after]) == Difference((), (name,), ())
+        run: Entries = (("100644", "1"), ("100644", "1"), ("100644", "1"), ("100755", "1"))
+        assert difference([], [code(None, name)], run) == Difference((name,), (), ())  # its mode is no row
+        assert difference([before], [], run) == Difference((name,), (), ())
+        assert difference([], [code(name=name, status="added")]).changed == (name,)
         assert difference([before], [before]) == Difference((), (), ())
 
 
