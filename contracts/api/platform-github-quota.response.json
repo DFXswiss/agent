@@ -37,11 +37,15 @@
     },
     "scarcest": {
       "description": "The identity with the smallest current share; null while none has a live window.",
-      "type": [
-        "string",
-        "null"
-      ],
-      "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        }
+      ]
     },
     "times": {
       "description": "The start of every step in Unix seconds, oldest first.",
@@ -123,21 +127,29 @@
         },
         "app": {
           "description": "The slug of the GitHub App; null for an account, a token or an App the hub does not know.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
           ]
         },
         "account": {
           "description": "The login of the GitHub account: the one the App is installed on, or the account itself; null when the hub does not know it.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
           ]
         },
         "now": {
           "description": "GitHub's word on the live window; null while no executor has one.",
-          "oneOf": [
+          "anyOf": [
             {
               "type": "null"
             },
@@ -156,7 +168,7 @@
           "type": "array",
           "maxItems": 360,
           "items": {
-            "oneOf": [
+            "anyOf": [
               {
                 "type": "null"
               },

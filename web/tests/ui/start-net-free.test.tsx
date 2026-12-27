@@ -1215,7 +1215,7 @@ describe('the chart "GitHub quota" of "Model availability" (the owner\'s order o
     start(t);
     const part = await screen.findByTestId('subscriptions.github');
     fireEvent.click(await within(part).findByTestId('monitoring.chart.table-toggle'));
-    expect(within(part).getByRole('table')).toHaveTextContent(/40%.*0%/);
+    expect(within(part).getByRole('table')).toHaveTextContent(/12:10:000%12:05:0040%/);
   });
 
   it('is neither shown to nor asked for by anybody else', async () => {
