@@ -17,7 +17,7 @@ the audit only), and `request_operation_id` names the operation, so a reply find
 Audit `task.create {origin: device, captured: true}` with the initial urgency and person (ADR-455 section 1) by the
 session on behalf of the owner. Its attention record is
 `needs_decision/assigned` until the step is closed, whatever its owner and its status (`agent_hub.attention.derive`,
-rule 6), which tells the person at once (`task.attention`) and lists it among the person's open steps
+rule 1a), which tells the person at once (`task.attention`) and lists it among the person's open steps
 (`agent_hub.attention.steps`). While `work_management` is on the owner
 watches the task as its creator and the person as its assignee from that moment (ADR-906 section 9,
 `agent_hub.watchers.changes.requested`); nobody is told `task.assigned` beside `task.attention`. The decision

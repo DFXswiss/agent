@@ -1,12 +1,14 @@
-// The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): the first ten on the start page with the
+// The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): the first eight on the start page with the
 // way to all of them, nothing while none waits; the full list on the sub-page of the situations (`?show=steps`) with
-// the hub's next page at its end, the empty sentence, a failed read with "Reload" and the kept rows of the last good
-// one; a new notification and a changed number of the hub read the steps again.
+// the hub's next page at its end, the search, the order and the empty sentence; at both places a failed read with
+// "Reload" and the kept rows of the last good one; a new notification and a changed number of the hub read the steps
+// again.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { type AttentionAcross, putAcross } from '../../src/core/store/slices/attention';
+import { putEvents } from '../../src/core/store/slices/events';
 import { putPage } from '../../src/core/store/slices/notifications';
 import { I18nProvider } from '../../src/ui/i18n';
 import { HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
@@ -16,6 +18,7 @@ import { at, record } from '../core/attention/rows';
 import { notification } from '../core/notifications/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { verified } from './chat-world';
 import { explained } from './explained';
 
 afterEach(() => cleanup());
@@ -62,16 +65,16 @@ const home = (t: TaskWorld) => mount(t, `/o/${t.org}`);
 const full = (t: TaskWorld) => mount(t, `/o/${t.org}/situation?show=steps`);
 
 describe('the open steps on the start page', () => {
-  it('reads and shows the first ten in the order of the hub, each with the way to its task, and the way to all', async () => {
-    const t = await world((w) => ({ items: steps(w, 10), next_before: 'c', total: 12 }));
+  it('reads and shows the first eight in the order of the hub, each with the way to its task, and the way to all', async () => {
+    const t = await world((w) => ({ items: steps(w, 8), next_before: 'c', total: 12 }));
     home(t);
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(10));
-    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual(['/v1/me/open-steps?limit=10']);
+    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8));
+    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual(['/v1/me/open-steps?limit=8']);
     const links = screen.getAllByTestId('home.steps.open');
-    expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 10).map((one) => one.task.task_id));
+    expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 8).map((one) => one.task.task_id));
     expect(links[0]).toHaveAttribute('href', `/o/${t.org}/t/${id(1)}`);
     expect(links[0]).toHaveTextContent('Step without a readable title');
-    expect(screen.getAllByTestId('home.steps.since')).toHaveLength(10);
+    expect(screen.getAllByTestId('home.steps.since')).toHaveLength(8);
     const all = screen.getByTestId('home.steps.show-all');
     expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=steps`);
     // the hub's number of all steps, not that of the read ones
@@ -79,10 +82,17 @@ describe('the open steps on the start page', () => {
   });
 
   it('has no way to all while it shows every step', async () => {
-    const t = await world((w) => ({ items: steps(w, 10), next_before: null }));
+    const t = await world((w) => ({ items: steps(w, 8), next_before: null }));
     home(t);
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(10));
+    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8));
     expect(screen.queryByTestId('home.steps.show-all')).toBeNull();
+  });
+
+  it.each([9, 10])('has the way to all with %i steps, although fewer than the usual ten are shown', async (total) => {
+    const t = await world((w) => ({ items: steps(w, 8), next_before: 'c', total }));
+    home(t);
+    expect(await screen.findByTestId('home.steps.show-all')).toHaveTextContent(`Show all ${total}`);
+    expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8);
   });
 
   it('shows the urgency and a step of another organization with the way into that one', async () => {
@@ -96,16 +106,30 @@ describe('the open steps on the start page', () => {
     expect(screen.getByTestId('home.steps.org')).not.toBeEmptyDOMElement();
   });
 
-  it('shows nothing while none waits and when the first read failed', async () => {
+  it('shows nothing while none waits', async () => {
     const t = await world(() => ({ items: [], next_before: null }));
     const { container } = home(t);
     await waitFor(() => expect(t.client.of(ROUTE)).toHaveLength(1));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
-    cleanup();
-    const failed = await world(() => Promise.reject(new Error('offline')));
-    const second = home(failed);
-    await waitFor(() => expect(failed.client.of(ROUTE)).toHaveLength(1));
-    expect(second.container).toBeEmptyDOMElement();
+  });
+
+  it('says that a read failed, keeps the rows of the last good one, and reads again on "Reload"', async () => {
+    let fail = true;
+    const t = await world((w) =>
+      fail ? Promise.reject(new Error('offline')) : { items: steps(w, 1), next_before: null },
+    );
+    home(t);
+    // the first read failed: a person must not take the empty place for "nothing waits"
+    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(/^The open steps could not be read: \S/);
+    expect(screen.queryByTestId('home.steps.list')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('home.steps.reload'));
+    expect(await screen.findByTestId('home.steps.open')).toBeVisible();
+    expect(screen.queryByTestId('home.steps.failed')).toBeNull();
+    fail = true;
+    act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
+    expect(await screen.findByTestId('home.steps.failed')).toBeVisible();
+    expect(screen.getByTestId('home.steps.open')).toBeVisible();
   });
 
   it('reads the steps again on a new notice and on a changed number of the hub', async () => {
@@ -169,11 +193,69 @@ describe('every open step on the sub-page of the situations', () => {
     expect(screen.queryByTestId('home.steps.page.rows.older')).toBeNull();
     expect(t.client.of(ROUTE).map((call) => call.target.split('?')[1])).toEqual([
       'limit=50',
-      'limit=50',
       'limit=50&before=c',
+      // after a failure the shown pages are read again
       'limit=50',
       'limit=50&before=c',
     ]);
+  });
+
+  it('reads only the next page while scrolling, and every shown page again on a new notice', async () => {
+    const t = await world((w, before) => {
+      const page = before === null ? 1 : Number(before);
+      return { items: [step(w, page)], next_before: page < 3 ? String(page + 1) : null, total: 3 };
+    });
+    full(t);
+    const reads = () => t.client.of(ROUTE).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
+    for (const shown of [1, 2, 3]) {
+      await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(shown));
+      if (shown < 3) act(() => screen.getByTestId('home.steps.page.rows.older').focus());
+    }
+    expect(reads()).toEqual([null, '2', '3']);
+    act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
+    await waitFor(() => expect(reads()).toEqual([null, '2', '3', null, '2', '3']));
+  });
+
+  it('keeps the news of a reload that still runs when the next page is asked for', async () => {
+    let held: Promise<void> | null = null;
+    let release: () => void = () => undefined;
+    let first = 1;
+    const t = await world(async (w, before) => {
+      const page = before === null ? first : 9;
+      const next = before === null ? 'c' : null;
+      if (held !== null) await held;
+      return { items: [step(w, page)], next_before: next, total: 2 };
+    });
+    full(t);
+    const end = await screen.findByTestId('home.steps.page.rows.older');
+    held = new Promise((resolve) => (release = resolve));
+    first = 2;
+    act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
+    await waitFor(() => expect(t.client.of(ROUTE)).toHaveLength(2));
+    act(() => end.focus());
+    await waitFor(() => expect(t.client.of(ROUTE)).toHaveLength(3));
+    held = null;
+    act(() => release());
+    const shown = () => screen.getAllByTestId('home.steps.open').map((link) => link.dataset.task);
+    await waitFor(() => expect(shown()).toEqual([id(2), id(9)]));
+  });
+
+  it('searches the titles of the loaded steps and orders them by title, unreadable ones last', async () => {
+    const t = await taskWorld();
+    t.client.on(ROUTE, () => ({ items: steps(t, 3), next_before: null, total: 3 }));
+    const titled = (seq: number, title: string) => {
+      const entry = verified(t, 'task.meta', { title }, { seq });
+      return { ...entry, header: { ...entry.header, task: id(seq) } } as typeof entry;
+    };
+    putEvents(t.store, t.wg, [titled(1, 'Sign in at the bank'), titled(2, 'Approve the release')]);
+    full(t);
+    await screen.findByText('Sign in at the bank');
+    const shown = () => screen.getAllByTestId('home.steps.open').map((link) => link.dataset.task);
+    expect(shown()).toEqual([id(1), id(2), id(3)]);
+    fireEvent.change(screen.getByTestId('home.steps.page.sort'), { target: { value: 'title' } });
+    await waitFor(() => expect(shown()).toEqual([id(2), id(1), id(3)]));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'bank' } });
+    await waitFor(() => expect(shown()).toEqual([id(1)]));
   });
 
   it('says so while none waits', async () => {

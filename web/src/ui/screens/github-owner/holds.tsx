@@ -1,6 +1,7 @@
 // What holds a release pull request, in plain words (ADR-2895): the hub names the reasons as codes (`Hold`), this module
-// says each in one line, and a count of a list links to exactly the rows it counts on staging. An item of the release
-// gate this page has no words for keeps its own name and its state, so none is left out.
+// says each kind in one line, all items of the release gate in the last one, so a card never has more than ten entries
+// (C3); a count of a list links to exactly the rows it counts on staging. An item of the gate this page has no words
+// for keeps its own name and its state, so none is left out.
 import { Link } from 'react-router-dom';
 import type { Hold, Release } from '../../../core/github/owner';
 import { StateLabel } from '../../calm/StateLabel';
@@ -76,7 +77,11 @@ export function ReleaseLines(props: {
   const { owner, org, repo, release, pullPath } = props;
   const { t } = useI18n();
   const lines = useLines();
-  const found = release.holds.flatMap((hold) => lines(owner, org, repo, release.base, hold));
+  const said = (holds: readonly Hold[]) => holds.flatMap((hold) => lines(owner, org, repo, release.base, hold));
+  const found = [
+    ...release.holds.filter((hold) => hold.kind !== 'gate').map((hold) => said([hold])),
+    said(release.holds.filter((hold) => hold.kind === 'gate')),
+  ].filter((group) => group.length > 0);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="github-owner.release" data-number={release.number}>
       <Link
@@ -90,20 +95,24 @@ export function ReleaseLines(props: {
         <StateLabel label={t('github-owner.release.free')} tone="good" wrap testId="github-owner.release.free" />
       ) : (
         <ul className="flex min-w-0 flex-col gap-1 text-sm">
-          {found.map((line) => (
-            <li
-              key={line.key}
-              className="min-w-0 [overflow-wrap:anywhere]"
-              data-testid="github-owner.hold"
-              data-key={line.key}
-            >
-              {line.to === undefined ? (
-                line.text
-              ) : (
-                <Link className={`${LINK} ${TOUCH}`} to={line.to}>
-                  {line.text}
-                </Link>
-              )}
+          {found.map((group) => (
+            <li key={group[0]!.key} className="flex min-w-0 flex-wrap items-center gap-x-4">
+              {group.map((line) => (
+                <span
+                  key={line.key}
+                  className="min-w-0 [overflow-wrap:anywhere]"
+                  data-testid="github-owner.hold"
+                  data-key={line.key}
+                >
+                  {line.to === undefined ? (
+                    line.text
+                  ) : (
+                    <Link className={`${LINK} ${TOUCH}`} to={line.to}>
+                      {line.text}
+                    </Link>
+                  )}
+                </span>
+              ))}
             </li>
           ))}
         </ul>

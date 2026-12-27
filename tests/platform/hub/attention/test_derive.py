@@ -362,7 +362,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         ),
         (_inputs("idle", main_state="stopped", main_reason="agent_exited"), Attention("done", "idle")),
         # ADR-2911: an open step waits for its person until the task is closed - without a session, after one worked on
-        # it, before its own pull request and conflict; the used-up credit comes first, a session at work shows itself
+        # it, while one works, waits or failed, and before its own pull request and conflict
         (_inputs("idle", main_id=None, step_of=PERSON), Attention("needs_decision", "assigned", "user", PERSON)),
         (
             _inputs("idle", main_state="idle", step_of=PERSON, pull="merge", conflict_untold=True),
@@ -374,11 +374,15 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         ),
         (
             _inputs("idle", main_state="idle", main_reason="credit_exhausted", step_of=PERSON),
-            Attention("needs_decision", "credit_empty", "session", MAIN),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
+        *(
+            (_inputs(state, main_state=main, step_of=PERSON), Attention("needs_decision", "assigned", "user", PERSON))
+            for state, main in (("scheduling", None), ("starting", "agent_starting"), ("working", "working"))
         ),
         (
-            _inputs("working", main_state="working", main_working=True, step_of=PERSON),
-            Attention("working", "working"),
+            _inputs("failed", main_state="failed", step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON),
         ),
         (_inputs("closed", main_id=None, step_of=PERSON), Attention("done", "closed")),
     ],
