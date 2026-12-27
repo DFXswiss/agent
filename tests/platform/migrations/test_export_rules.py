@@ -14,10 +14,10 @@ required check of its own pull request.
 A relation the replay does not see would pass both comparisons silently (it is neither in the replay nor in the rules),
 so `test_the_replay_reads_every_table_statement` fails for every form the replay does not read: a `CREATE`, `DROP` or
 `ALTER ... RENAME TO` of a table that its pattern does not match (another schema, a temporary or foreign table, a table
-name built in a string, a drop list it reads only in part), a view of any kind (`export_tables` compares the relations
-of `information_schema.columns`, views included), `SELECT ... INTO hub.<name>`, an `ALTER ... SET SCHEMA` and dynamic
-SQL (`EXECUTE`) that may create, drop, rename or move a table (`DYNAMIC_TABLE`). Such a migration then teaches the
-replay its form, or is written in a form it reads.
+name built in a string, a drop list it reads only in part), a view other than a plain `CREATE VIEW hub.<name> AS` (that
+one holds no rows, and `schema_tables` leaves it out), `SELECT ... INTO hub.<name>`, an `ALTER ... SET SCHEMA` and
+dynamic SQL (`EXECUTE`) that may create, drop, rename or move a table (`DYNAMIC_TABLE`). Such a migration then teaches
+the replay its form, or is written in a form it reads.
 """
 
 from __future__ import annotations
@@ -48,7 +48,9 @@ VIEW = re.compile(
     r"\b(?:CREATE|DROP|ALTER)\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP|TEMPORARY|RECURSIVE|MATERIALIZED)\s+)*VIEW\b",
     re.IGNORECASE,
 )
-"""A view of the schema `hub` is a relation of `information_schema.columns` as well, which `export_tables` compares."""
+"""Every statement about a view, of which the replay reads `PLAIN_VIEW` alone."""
+PLAIN_VIEW = re.compile(rf"\bCREATE\s+VIEW\s+{SCHEMA}\"?\w+\"?\s+AS\b", re.IGNORECASE)
+"""A view is no table: `agent_hub.backup.tables.schema_tables` leaves it out, so it needs no rule."""
 INTO_HUB = re.compile(rf"\bINTO\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?(?:TABLE\s+)?{SCHEMA}", re.IGNORECASE)
 INSERT_BEFORE = re.compile(r"\b(?:INSERT|MERGE)\s*$", re.IGNORECASE)
 SELECT_WORD = re.compile(r"\bSELECT\b", re.IGNORECASE)
@@ -71,10 +73,11 @@ SET_SCHEMA = re.compile(r"\bSET\s+SCHEMA\b", re.IGNORECASE)
 DYNAMIC = re.compile(r"\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b|ON\b)[^;]*", re.IGNORECASE)
 """Dynamic SQL up to the end of its statement; not a trigger's `EXECUTE FUNCTION` or a `GRANT EXECUTE ON`."""
 ALTER_TABLE = re.compile(r"\bALTER\s+TABLE\b", re.IGNORECASE)
-DYNAMIC_TABLE = re.compile(r"TABLE|RENAME|SCHEMA", re.IGNORECASE)
+DYNAMIC_TABLE = re.compile(r"TABLE(?!_name\b)|RENAME|SCHEMA", re.IGNORECASE)
 """Dynamic SQL is read as no table statement when, without its `ALTER TABLE`s, it holds none of these words: it then
 changes a constraint, a trigger or a column of a table (the migrations rebuild a check constraint and pause a trigger
-this way), but never creates, drops, renames or moves one - also not with the words split over joined strings."""
+this way), but never creates, drops, renames or moves one - also not with the words split over joined strings.
+`table_name` is the column of `hub.row_history`, which a trigger function names in a dynamic `INSERT`."""
 
 
 def plain(text: str) -> str:
@@ -115,7 +118,7 @@ def unread(text: str) -> list[str]:
         found.append("rename")
     if SET_SCHEMA.search(body):
         found.append("schema")
-    if VIEW.search(body):
+    if len(VIEW.findall(body)) != len(PLAIN_VIEW.findall(body)):
         found.append("view")
     if select_into(body):
         found.append("select_into")
@@ -155,7 +158,11 @@ def test_a_form_the_replay_does_not_read_is_named() -> None:
     assert unread("ALTER TABLE scratch RENAME TO kept;") == ["rename"]
     assert unread("ALTER TABLE other.e SET SCHEMA hub;") == ["schema"]
     assert unread("CREATE FOREIGN TABLE hub.f (id uuid) SERVER s;") == ["create"]
+    assert unread("CREATE VIEW hub.v AS SELECT 1 AS x;") == []
+    assert replay(["CREATE VIEW hub.v AS SELECT 1 AS x;"]) == set()
+    assert unread("CREATE VIEW other.v AS SELECT 1 AS x;") == ["view"]
     assert unread("CREATE OR REPLACE VIEW hub.v AS SELECT 1 AS x;") == ["view"]
+    assert unread("DROP VIEW hub.v;") == ["view"]
     assert unread("CREATE MATERIALIZED VIEW hub.m AS SELECT 1 AS x;") == ["view"]
     assert unread('DROP TABLE hub.a, hub."b" CASCADE;') == []
     assert replay(['CREATE TABLE hub.a (id uuid); CREATE TABLE hub.b (id uuid); DROP TABLE hub.a, hub."b";']) == set()
@@ -170,7 +177,9 @@ def test_a_form_the_replay_does_not_read_is_named() -> None:
         "execute",
     ]
     assert unread("DO $$ BEGIN EXECUTE 'DR' || 'OP TABLE hub.' || name; END $$;") == ["execute"]
+    assert unread("DO $$ BEGIN EXECUTE 'DROP TABLE ' || table_name; END $$;") == ["drop", "execute"]
     # what the migrations do with dynamic SQL and triggers today is read as no table statement
+    assert unread("BEGIN EXECUTE format('INSERT INTO hub.row_history (table_name) VALUES (%L)', t); END") == []
     assert unread("DO $$ BEGIN EXECUTE 'ALTER TABLE hub.n ADD CONSTRAINT c CHECK (k IN (' || a || '))'; END $$;") == []
     assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s DISABLE TRIGGER %I', t, g); END $$;") == []
     assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s RENAME TO %I', t, n); END $$;") == [

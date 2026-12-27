@@ -346,7 +346,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
-        "audit_count": (
+        "audit_count_closed": (
+            "latest",
+            "one row per workgroup, organization, action and result in a UTC day and seven days that are over, moved"
+            " there from audit_count_open by the job audit.counts and the restore, and back by hub.prune_audit_reads"
+            " (V54, 20261227073011_audit_count_closed)",
+        ),
+        "audit_count_open": (
             "latest",
             "one row per workgroup, organization, action and result in ten minutes, a UTC day and seven days"
             " with audit rows: their number and seq range, written by the job audit.counts and the restore, and lowered"
@@ -1357,7 +1363,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
             " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
             " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's"
-            " on one device (indexes work_placement_live, work_placement_target, work_placement_session)",
+            " on one device (indexes work_placement_live, work_placement_target, work_placement_session); a source's"
+            " list, once a minute per device, reads its running ones among the live ones and changes at most 100"
+            " (workplace.store.held, by work_placement_live or work_placement_target)",
         ),
         "vm_image_build": (
             "record",

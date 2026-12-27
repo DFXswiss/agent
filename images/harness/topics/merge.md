@@ -37,8 +37,8 @@ it, and why.
 
 ## What stays with a person
 
-- A release into `staging` or `main`, a pull request from a fork, a change of any file in `.github/`, and a change of
-  the merge rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
+- A release into `main` (one into `staging` a local agent or the hosted orchestrator merges, never you), a pull request
+  from a fork, a change of a file in `.github/` or of the merge rules (`.agent/ci.json`, the guard, auto-merge code).
 - Holding a finished pull request open: a draft alone does not hold it.
   When an instruction says draft only or no merge and the hub would merge it by itself, only a person's opt-out holds
   it.

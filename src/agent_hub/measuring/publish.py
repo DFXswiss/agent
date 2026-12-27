@@ -37,6 +37,8 @@ NO_WRITER = frozenset({"not_configured", "environment_refused"})
 but in production also those of a hub that has just started."""
 RUNS = 5
 BOUND_MS = 100.0
+ROUNDED_MS = 1.0
+"""Less than this a repository's script may round a duration it enters."""
 _RUNS = (
     "SELECT m.id, m.org_id, m.repo_id, r.full_name, m.head, m.night IS NOT NULL, m.created_at,"
     " (SELECT max(j.ended_at) FROM hub.measuring_job j WHERE j.run_id = m.id)"
@@ -48,12 +50,14 @@ _OF_PULL = (
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _CHANGES = (
-    "SELECT DISTINCT ON (r.list, r.entry) r.list, r.entry, r.was, r.becomes, r.run_id FROM hub.measuring_row r"
+    "SELECT DISTINCT ON (r.list, r.entry) r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds,"
+    " r.run_id FROM hub.measuring_row r"
     " JOIN hub.measuring_run m ON m.id = r.run_id WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
 _ROWS = (
-    "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false), l.duration"
+    "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
+    " l.duration, l.state, l.at, l.result"
     " FROM hub.measuring_row r LEFT JOIN hub.measuring_job j ON j.id = r.enter_job_id"
     " LEFT JOIN hub.core_list_row l ON l.repo_id = %s AND l.branch = %s AND l.list = r.list AND l.entry = r.entry"
     " AND l.gone_at IS NULL WHERE r.run_id = %s ORDER BY r.list, r.entry"
@@ -92,17 +96,38 @@ def _good(row: lists.Row | None) -> bool:
     return row.result == "pass" if row.duration is None or row.result else row.duration <= BOUND_MS
 
 
+def sound(change: store.Change, verdict: str | None, milliseconds: float | None) -> bool:
+    """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported:
+    another VM enters the lines, and the pull request takes no line that says anything else."""
+    before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
+    if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
+        return False
+    if change.list == lists.TESTS:
+        return after.result == verdict
+    return milliseconds is None or (after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS)
+
+
+def _before(row: lists.Row, now: lists.Row | None) -> bool:
+    """Whether develop's row is the one from before this run: an older one than the run entered (`now`)."""
+    return row.at is not None and now is not None and now.at is not None and row.at < now.at
+
+
 def _ms(value: float | None) -> str:
     return "" if value is None else f"{value:.1f} ms"
 
 
 def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
-    it; one the script left alone holds a slow value of production, or was not finished."""
+    it; one the script left alone holds a slow value of production, or was not finished. Before the run a row was what
+    develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that line decides
+    where the list holds this run already, or a newer one."""
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
-    for name, entry, verdict, milliseconds, was, becomes, entered, held in rows:
+    for name, entry, verdict, milliseconds, was, becomes, entered, held, state, at, result in rows:
+        if was is not None and not sound(store.Change(name, entry, was, becomes), verdict, milliseconds):
+            unfinished.append(text.Row(entry))
+            continue
         if was is None:
             slow = name == lists.TIMES and held is not None and held > BOUND_MS
             if entered and slow and (verdict == "pass" or (milliseconds is not None and milliseconds <= held)):
@@ -116,7 +141,8 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
         now = parsed(name, becomes)
         row = text.Row(entry, _ms(now.duration if now is not None else milliseconds) if name == lists.TIMES else "")
         bad[name].append(row)
-        if _good(parsed(name, was)):
+        before = lists.Row(entry, state, at, held, result=result)
+        if _good(before if _before(before, now) else parsed(name, was)):
             worse.append(row)
     return text.Facts(
         head=run.head,
@@ -140,9 +166,13 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
     rows = connection.execute(_CHANGES, ([run.id, *(row[0] for row in of_pull)],)).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
-    for name, entry, was, becomes, _run in rows:
-        found.setdefault(paths[name], []).append(store.Change(name, entry, was, becomes))
-    return found, sum(row[4] != run.id for row in rows)
+    earlier = 0
+    for *line, verdict, milliseconds, run_id in rows:
+        change = store.Change(*line)
+        if sound(change, verdict, milliseconds):
+            found.setdefault(paths[change.list], []).append(change)
+            earlier += run_id != run.id
+    return found, earlier
 
 
 def _publish(context: Any, run: Run) -> writer.Written:

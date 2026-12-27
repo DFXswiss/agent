@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -473,6 +474,26 @@ def test_the_pass_needs_a_desired_state_the_setting_and_the_role(
     _step(context, None)
     _step(context, {"central": {}})
     assert hub.posted == []
+
+
+def test_the_pass_serves_and_keeps_the_spool_off_the_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`serve` takes the channel's lock, which an upload thread holds while it cuts or renames a partial file of up to
+    64 GiB, and `keep_spool` the disk: both run in a thread, never on the runner's loop (Review 1 of #3292)."""
+    context = _context(tmp_path, monkeypatch, Hub())
+    loop_thread = threading.current_thread()
+    ran: list[tuple[str, threading.Thread]] = []
+
+    def served(found: Any, kept: buildrun.State, orders: list[Mapping[str, Any]]) -> None:
+        ran.append(("serve", threading.current_thread()))
+
+    def kept_spool(found: Any, ordered: list[str]) -> None:
+        ran.append(("keep", threading.current_thread()))
+
+    monkeypatch.setattr(buildrun, "serve", served)
+    monkeypatch.setattr(buildrun, "keep_spool", kept_spool)
+    _step(context, {"central": {"builds": []}})
+    assert [name for name, _thread in ran] == ["serve", "keep"]
+    assert all(thread is not loop_thread for _name, thread in ran)
 
 
 def test_the_steps_of_an_executor_read_its_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

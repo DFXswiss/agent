@@ -68,7 +68,7 @@ registration runs in one transaction:
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
-     or head is a release branch or could not be read - a person merges releases;
+     or head is a release branch or could not be read - a session merges no release;
    - H3d a session's merge is the hub's merge request (ADR-1905, the owner's decision of 2026-12-21, superseding the
      session refusal of ADR-1433): a `github.merge` whose registration names no `merge_target` is `rejected` with
      `runner_outdated` (a runner before it would merge on the device: fail closed); an accepted one asks the hub's
@@ -644,12 +644,13 @@ def _answer(
     (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
     before the next desired state), `child_access` (the child's access
-    order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
-    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
-    a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
-    runner announced `vm.cpus`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
-    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`, else the code that device
-    read for the refusal of `request` before)."""
+    order, null without a decision - also for a child on another device, whose access is decided right after this answer
+    and which starts from its own device's state, `children.create_child`) and `child_model` (the model that order was
+    decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
+    the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only
+    with `with_cpus`: for a device whose runner announced `vm.cpus`; the error code in the form the device reads
+    (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
+    `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         op_type = None if request is None else request.type
@@ -2462,7 +2463,8 @@ def _register(
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     if child is None:
-        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
+        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`), or
+        # its start right after this answer does, for one on another device (`agent_hub.sessions.child_retry.begin`)
         attention.refresh(connection, task.id, now, outcome.effects)
     store_params()  # the workgroup's scope head last: held for this statement and the commit alone
     return outcome

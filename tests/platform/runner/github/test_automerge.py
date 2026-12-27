@@ -43,6 +43,8 @@ from agent_runner.sessions import records
 from agent_runner.store.pool import open_pool
 from tests.platform.hub.automerge.rules import device_original as original
 
+from .run10_kit import NoGit
+
 REPO = "DFXswiss/app"
 HEAD = "a" * 40
 OTHER = "b" * 40
@@ -83,7 +85,7 @@ class Answer:
         self.headers: dict[str, str] = {}
 
 
-class FakeClient:
+class FakeClient(NoGit):
     """GitHub as the reader sees it: `routes` maps `(method, path)` (and `("ITEMS", path)` for lists) to an answer or
     an exception; every call is recorded in `calls`."""
 
@@ -95,6 +97,7 @@ class FakeClient:
         self.permits: list[frozenset[str]] = []  # the Ready permit each GraphQL call went out under (ADR-1298)
         self.bot_id: int | None = None
         self.company_app: str | None = None
+        self.cache_key, self.cache = "automerge", quota.ResponseCache()  # what the device keeps of missing files
 
     def _found(self, key: tuple[str, str]) -> Any:
         found = self.routes.get(key)

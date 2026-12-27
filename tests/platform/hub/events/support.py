@@ -5,11 +5,13 @@ write access and a member `reader` with read access to the workgroup `wg`, an or
 a second org device `other_device` (assigned to `wg` as well, always with the larger ID) and a `stranger` (a
 registered user of another org). `task`/`session` rows (the tasks area's tables) let device-authored session events
 pass E7, and a `task` row lets a task-bound event (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`,
-`task.agent_name`) name its task.
+`task.agent_name`) name its task. The orgs and the workgroup are stored by the hub's own services in transactions whose
+`COMMIT` does not wait for the disk (`stored_org`, `stored_batch`); the routes that create them have their own tests.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -18,9 +20,49 @@ import httpx
 import psycopg
 
 from agent_hub.events.store import CONTENT_FREE_KINDS, CONTENT_FREE_REF, StoredEvent, append_events
-from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+from agent_hub.orgs.genesis import create_org
+from agent_hub.orgs.routes import publish_append
+from agent_hub.workgroups import session_vm
+from tests.platform.hub.orgs.support import SESSION_VM_CPUS, Actor, OrgDraft, World, new_id
+from tests.platform.hub.seeding import storing
 
 Json = dict[str, Any]
+
+
+def stored_org(world: World, founder: Actor | None = None, *, private: bool = False) -> OrgDraft:
+    """An org (default: non-private, with a new founder), stored as `POST /v1/orgs` stores it
+    (`agent_hub.orgs.routes._create`), but as a test's own data (`storing`): a scene prepares a test and is no request,
+    so a stall of the test machine's disk is no slow statement of the route."""
+    draft, hub = world.org(founder, private=private), world.hub
+    invite = world.platform_invite(draft.founder) if private else None
+    body = draft.create_body(invite)
+    with storing(hub.pool) as connection:
+        created = create_org(
+            connection,
+            appender=draft.founder.appender,
+            genesis=body["genesis"],
+            wraps=body["wraps"],
+            events=body["events"],
+            platform_invite_id=invite,
+            now=hub.clock(),
+            root_key=hub.config.platform_root_key,
+        )
+        session_vm.store(connection, [created.default_wg], body["session_vm_cpus"])
+    assert created.result is not None
+    draft.submitted = len(draft.entries)
+    publish_append(created.result, hub.pool)
+    return draft
+
+
+def stored_batch(draft: OrgDraft, by: Actor, wraps: Sequence[Json]) -> None:
+    """The pending entries of `draft`, stored as `POST /v1/orgs/{org}/log` stores them
+    (`agent_hub.orgs.routes._append`), but as a test's own data, like `stored_org`."""
+    pool, entries = draft.world.hub.pool, draft.pending()
+    with storing(pool) as connection:
+        result = draft.append_on(connection, by, wraps)
+        session_vm.store(connection, session_vm.created(entries), SESSION_VM_CPUS)
+    draft.submitted = len(draft.entries)
+    publish_append(result, pool)
 
 
 @dataclass
@@ -40,7 +82,7 @@ class Scene:
 
     @classmethod
     def build(cls, world: World) -> Scene:
-        draft = world.public_org()
+        draft = stored_org(world)
         admin = draft.founder
         writer, reader = world.user(), world.user()
         # `device` has the smaller ID: of two devices with the same load score the hub places on the smaller ID
@@ -52,11 +94,10 @@ class Scene:
         draft.add("wg_create", admin, wg=wg, epoch=1)
         draft.add("grant", admin, subject=writer.id, wg=wg, access="write")
         draft.add("grant", admin, subject=reader.id, wg=wg, access="read")
-        response = draft.post(admin, draft.wraps(admin, "wg", wg, 1, [admin, writer, reader]))
-        assert response.status_code == 200, response.text
+        stored_batch(draft, admin, draft.wraps(admin, "wg", wg, 1, [admin, writer, reader]))
         world.join(draft, device, wgs={wg: "device"})
         world.join(draft, other_device, wgs={wg: "device"})
-        stranger = world.public_org().founder
+        stranger = stored_org(world).founder
         return cls(world, draft, admin, writer, reader, device, other_device, stranger, wg)
 
     @property
@@ -97,7 +138,7 @@ class Scene:
         if connection is not None:
             connection.execute(statement, values)
             return task
-        with self.world.hub.pool.connection() as own, own.transaction():
+        with storing(self.world.hub.pool) as own:
             own.execute(statement, values)
         return task
 
@@ -108,7 +149,7 @@ class Scene:
         stores them."""
         now = self.world.hub.clock()
         target = wg or self.wg
-        with self.world.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.world.hub.pool) as connection:
             task = self.new_task(target, connection)
             session = new_id()
             connection.execute(
@@ -133,7 +174,7 @@ class Scene:
     ) -> list[StoredEvent]:
         """`append_events` in its own committed transaction (devices and direct service calls)."""
         hub = self.world.hub
-        with hub.pool.connection() as connection, connection.transaction():
+        with storing(hub.pool) as connection:
             return append_events(
                 connection,
                 list(events),

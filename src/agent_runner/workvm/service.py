@@ -116,7 +116,7 @@ from agent_runner.workvm.manager import (
     WorkVms,
 )
 from agent_runner.workvm.manager import port_free as manager_port_free
-from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
+from agent_runner.workvm.placed_source import FEATURE, Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -202,6 +202,14 @@ def _placed_party(context: Any) -> Party | None:
     from agent_runner.runplace.wiring import party_for  # noqa: PLC0415 - the placed runs import the work VMs
 
     return party_for(context)
+
+
+def _work_placed_announced(context: Any) -> bool:
+    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`)."""
+    from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
+
+    found = runtime(context)
+    return found is not None and FEATURE in found.ws.announced
 
 
 def _placement_cancel(context: Any) -> Any:
@@ -668,7 +676,8 @@ class Boundary:
     (HOT-57: the reload of `workvm install` must not tear down the work VMs of a device being updated; the anchor stays
     loaded without the watcher). While only the watcher is missing the check is repeated after `WATCHER_RECHECK`.
     When it stops holding the alarm goes up once: log line `runner.alert workvm_boundary problems=<codes>` and `alert`
-    (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
+    (`BoundaryAlarm`: audit row, in a task of its own, since the store may hang and no end of a VM waits for it);
+    `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
     the last check (`unreadable`: no status could be read). With `anchor_mismatch` the line also names what deviates,
     `missing=<count>*<kind>,…` and `additional=…` (`-`: none; `firewall.Status`), without addresses, accounts or
     interface numbers. A listing of the rules cut off by a load of the filter is no failure: `firewall.check` reads it
@@ -697,6 +706,8 @@ class Boundary:
         self.deviation = ""
         """What deviates with `anchor_mismatch`, as the alarm's log line names it."""
         self.alerted = False
+        self.raising: asyncio.Task[None] | None = None
+        """The alarm on its way (`_raise`); kept here so it is not collected before it ended."""
         self.held = False
         self.down_since: float | None = None
         self.uids: dict[str, int] = {}
@@ -738,19 +749,22 @@ class Boundary:
         else:
             self.down_since = None
         self.held = self.ok or (self.down_since is not None and now - self.down_since < WATCHER_GRACE)
-        await self._alarm()
+        self._alarm()
 
-    async def _alarm(self) -> None:
+    def _alarm(self) -> None:
         if not self.held and not self.alerted:
             self.alerted = True
             self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}{self.deviation}")
-            try:
-                await self.alert(self.problems)
-            except Exception as error:  # the alarm is best effort; the log line above keeps it
-                self.log(f"runner.workvm boundary_alert_failed error={type(error).__name__}")
+            self.raising = asyncio.create_task(self._raise(self.problems), name="workvm boundary alarm")
         elif self.ok and self.alerted:
             self.alerted = False
             self.log("runner.workvm boundary_restored")
+
+    async def _raise(self, problems: Sequence[str]) -> None:
+        try:
+            await self.alert(problems)
+        except Exception as error:  # the alarm is best effort; the log line of `_alarm` keeps it
+            self.log(f"runner.workvm boundary_alert_failed error={type(error).__name__}")
 
 
 def image_disk(image: str, images: Path | None = None) -> Path:
@@ -1309,7 +1323,7 @@ def footprints_of(
     async def footprints(slots: Sequence[int]) -> dict[int, int]:
         from agent_runner.metrics.vm import top_argv  # noqa: PLC0415 - the monitoring imports the VM area
 
-        uids = accounts.wrapper_accounts(wrapper_text()) or {}
+        uids = accounts.wrapper_accounts(await host.blocking(wrapper_text)) or {}  # a file: never on the event loop
         pids: dict[int, int] = {}
         for slot in slots:
             uid = uids.get(slot_accounts[slot]) if slot < len(slot_accounts) else None
@@ -1450,6 +1464,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         post=HubLink(context).post,
         party=functools.partial(_placed_party, context),
         log=shell_log,
+        announced=functools.partial(_work_placed_announced, context),
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:

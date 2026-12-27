@@ -26,6 +26,7 @@ from agent_hub.tasks import kept
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.events.support import Json, Scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.seeding import storing
 
 CAPACITY = {
     "vm_memory_budget_mib": 65536,
@@ -73,7 +74,7 @@ class Desk:
         return self.scene.world.rows(query, *params)
 
     def execute(self, query: str, *params: object) -> None:
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             connection.execute(query, params)
 
     def online(

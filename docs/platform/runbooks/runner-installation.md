@@ -49,7 +49,7 @@ A runner device has one job, to host Lima VMs, and looks the same after every VM
 Until the work packages end, these stay installed: Lima, what this runbook installs for today's runner, and the runner's update service.
 The Command Line Tools of macOS stay as well, with the `git` and `python3` the runner and its release use, and so does the CI controller on the device that carries it, until P11a and P11b.
 So does what [runner-host-inventory.md](../runner-host-inventory.md#outside-this-repository) lists with a condition that is not met yet (the metrics exporter, the log and metrics agent, the egress client, remote access).
-The update service is the owner's exception of 2026-12-25 ([platform-release.md](platform-release.md) §2.4).
+The update service is the owner's exception of 2026-12-25 ([platform-release.md](platform-release.md) §2.4); its own Python is part of it.
 What has a work package or a condition goes when that is met, never before; every other package, application and service is left over and is removed.
 [device-state.md](device-state.md) shows how to prove that a VM left nothing on a device.
 
@@ -65,6 +65,8 @@ What has a work package or a condition goes when that is met, never before; ever
   environment **that has pip** (`python3.12 -m venv <venv>`; `uv venv` only with `--seed`), owned by the runner
   account: the platform profile below installs the `login` extra with `<venv>/bin/python -m pip` as the runner
   account and stops with `login_extra_install_failed` when the environment has no pip.
+  The Python it is made from may be Homebrew's or one uv keeps in the runner account's home.
+  The update service of the device never uses it: root starts no program the runner account can write, so the release command installs a Python of the service's own, and there is nothing to install for it by hand ([platform-release.md §2.4](platform-release.md#24-the-update-service-one-step-per-mac-once)).
   The golden build
   reads `images/`, `src/agent_guest/` and `contracts/` from this checkout; an install without a checkout (wheel)
   needs `AGENT_RUNNER_GOLDEN_TEMPLATE` pointing to a checkout's `images/golden.yaml`, else the build stops with

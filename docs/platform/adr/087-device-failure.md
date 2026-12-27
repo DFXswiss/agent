@@ -1,6 +1,6 @@
 # ADR-087: Device failure – interrupted cloud sessions continue on another device, temporary VMs start again
 
-Status: Accepted (2026-11-25); amended by ADR-1006 (2026-12-12): a device a platform operator retired (`retired_at`)
+Status: Accepted (2026-11-25); amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) (2026-12-26): a restart of the runner takes test runs up again (section 5); amended by ADR-1006 (2026-12-12): a device a platform operator retired (`retired_at`)
 has failed at once, whatever `offline_since` says (§1), and its sessions end `stopped` with `device_failed` instead of
 waiting when no placement is found (§3 point 2), since a retired device never comes back
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; the moves of ADR-631 off a short device are always on.

@@ -134,8 +134,8 @@ def end(scene: Moves, device: Actor, job: dict[str, Any], outcome: str = "done",
     return bool(response.json()["taken"])
 
 
-def line(row: tuple[str, str], verdict: str = "pass") -> dict[str, str]:
-    return {"list": row[0], "entry": row[1], "line": f"line of {row[1]}", "verdict": verdict}
+def line(row: tuple[str, str], verdict: str = "pass", size: int = 0) -> dict[str, str]:
+    return {"list": row[0], "entry": row[1], "line": f"line of {row[1]}".ljust(size), "verdict": verdict}
 
 
 def jobs(scene: Moves) -> list[tuple[Any, ...]]:
@@ -475,12 +475,13 @@ def test_a_stop_takes_the_vm_from_its_device(scene: Moves) -> None:
 
 
 def change(row: tuple[str, str]) -> dict[str, str]:
-    return {"list": row[0], "entry": row[1], "was": f"{row[1]},1", "becomes": f"{row[1]},2"}
+    was, becomes = (f"{row[1]},{at}".ljust(rules.MAX_LINE_BYTES) for at in (1, 2))
+    return {"list": row[0], "entry": row[1], "was": was, "becomes": becomes}
 
 
 def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
-    """A run of 2,000 rows, as many per VM as one may have, measured and entered; a statement over
-    100 ms fails every hub test."""
+    """A run of 2,000 rows, as many per VM as one may have, each with the longest line, measured and entered; a
+    statement over 100 ms fails every hub test."""
     rows = [("response-times", f"GET /v1/{number}") for number in range(2000)]
     batches = [rows[at : at + rules.MAX_ROWS] for at in range(0, len(rows), rules.MAX_ROWS)]
     run_of(scene, *(store.Planned(rules.TIME, 2, 60, tuple(batch)) for batch in batches))
@@ -490,13 +491,14 @@ def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
             [job] = listed(scene, device)
             measured = [(row["list"], row["entry"]) for row in start(scene, device, job)["rows"]]
             assert len(measured) == rules.MAX_ROWS
-            assert end(scene, device, job, rows=[line(row) for row in measured])
+            assert end(scene, device, job, rows=[line(row, size=rules.MAX_LINE_BYTES) for row in measured])
     left = set(rows)
     while placed(scene):
         for device in (scene.short, scene.room):
             for job in listed(scene, device):
                 entered = [
-                    (row["list"], row["line"].removeprefix("line of ")) for row in start(scene, device, job)["results"]
+                    (row["list"], row["line"].removeprefix("line of ").rstrip())
+                    for row in start(scene, device, job)["results"]
                 ]
                 assert len(entered) == rules.MAX_ROWS
                 assert end(scene, device, job, changes=[change(row) for row in entered])
