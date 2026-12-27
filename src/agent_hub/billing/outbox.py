@@ -11,6 +11,9 @@
   charged once the runner is updated. The model is the item's `model`, else the session's.
 - Tokens are charged only for items of a **platform device** (ADR-062 section 1: the hub decides, an org device can
   neither cause nor avoid a charge).
+- `run_usage` (ADR-2970, an extension after the usage area's base handler): what a placed test run used through its own
+  grant of the central model relay, charged like a `usage` item with the item's `access_origin` and `model`, to the
+  session of the run; it names no person, so the consumption counts as unattributed.
 - `runtime` (base handler claimed here): VM runtime attributed to a session of an org the pushing device serves (also
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
   item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
@@ -54,12 +57,13 @@ from psycopg.types.json import Jsonb
 from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.billing import mac as booked_mac
+from agent_hub.central import runs
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.outbox import runtime
 from agent_hub.outbox.base import Handler, ItemContext, session_facts
-from agent_hub.outbox.bodies import RuntimeBody, UsageBody
+from agent_hub.outbox.bodies import RuntimeBody, RunUsageBody, UsageBody, UsageDelta
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
 
@@ -198,25 +202,47 @@ def book_tokens(item: ItemContext, body: UsageBody) -> None:
     if origin == "own":
         return
     at = max(measured(item, body.at), facts.created_at)  # a request is never older than its session
+    model = body.model or facts.model_id
+    _charge_tokens(item, ids, origin=origin, at=at, model=model, delta=body.delta, triggered_by=body.triggered_by)
+
+
+def _charge_tokens(
+    item: ItemContext,
+    ids: tuple[UUID, UUID, UUID, UUID],
+    *,
+    origin: str,
+    at: datetime,
+    model: str | None,
+    delta: UsageDelta,
+    triggered_by: str | None,
+) -> None:
+    """Book the tokens of `delta` by the price list in force at `at`; nothing without one."""
     version = prices.in_force(item.connection, at)
     if version is None:
         return
-    kind = origin
-    model = body.model or facts.model_id
-    counts = {name: getattr(body.delta, name) for name in COUNTS}
-    amount = prices.token_charge(version.prices, kind, model, counts)
-    quantity = {**counts, "model": model, "access": kind}
+    counts = {name: getattr(delta, name) for name in COUNTS}
     book(
         item,
         ids,
         kind="tokens",
         at=at,
-        amount=amount,
+        amount=prices.token_charge(version.prices, origin, model, counts),
         version=version.version,
-        quantity=quantity,
+        quantity={**counts, "model": model, "access": origin},
         count=sum(counts.values()),
-        triggered_by=body.triggered_by,
+        triggered_by=triggered_by,
     )
+
+
+def book_run_tokens(item: ItemContext, body: RunUsageBody) -> None:
+    """The token charge of one `run_usage` item (ADR-2970, module docstring): the same price and origins as a `usage`
+    item, booked to the session of the run and attributed to no person."""
+    facts = runs.facts(item, body.placement_id)  # refused for every device but the grant's executor
+    if body.access_origin == "own" or not platform_device(item):
+        return
+    ids = (facts.org_id, facts.wg_id, facts.task_id, facts.id)
+    at = max(measured(item, body.at), facts.created_at)
+    _charge_tokens(item, ids, origin=body.access_origin, at=at, model=body.model, delta=body.delta, triggered_by=None)
 
 
 def served_bearer(item: ItemContext, body: RuntimeBody) -> tuple[UUID, UUID, UUID, UUID] | None:
@@ -333,6 +359,6 @@ def mac_minimum(
     return round(body.runtime_ms * (covered / (end - start)))
 
 
-HANDLERS: Mapping[str, Handler] = {"usage": book_tokens, "runtime": book_runtime}
+HANDLERS: Mapping[str, Handler] = {"usage": book_tokens, "run_usage": book_run_tokens, "runtime": book_runtime}
 BASE_KINDS = frozenset({"runtime"})
 """This area's `runtime` handler is the base handler of the kind (`agent_hub.outbox.chains`, ADR-037)."""

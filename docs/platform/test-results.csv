@@ -61,7 +61,7 @@ hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
 hub/capacity,2026-12-27T00:35:21Z,274.158,2,pass,
 
-hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
+hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
 
 hub/capacity: work start,2026-12-27T02:39:53Z,593.306,4,fail,2027-01-24T00:00:00Z
 
@@ -175,7 +175,7 @@ hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
 hub/organizations,2026-12-27T00:30:42Z,162.845,2,fail,2027-01-10T00:00:00Z
 
-hub/outbox,2026-12-26T20:31:06Z,245.269,4,pass,
+hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
@@ -229,7 +229,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-26T19:36:01Z,120.859,2,fail,2027-01-10T00:00:00Z
+hub/usage,2026-12-26T20:45:03Z,86.895,2,fail,2027-01-10T00:00:00Z
 
 hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 

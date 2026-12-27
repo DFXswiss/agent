@@ -1,0 +1,9 @@
+{
+  "state": "accepted",
+  "go": false,
+  "relay": {
+    "state": "granted",
+    "grant_id": "01a269d0-0000-7000-8000-000000000005",
+    "sealed": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}
