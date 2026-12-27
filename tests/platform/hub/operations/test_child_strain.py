@@ -68,7 +68,7 @@ def placed(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> Any:
     monkeypatch.setattr(
         placement,
         "other_mover",
-        lambda _connection, _wg, parent, _task=None: any(
+        lambda _connection, _wg, parent, _task=None, **_own: any(
             item.device_id != str(parent) and item.device_id not in older for item in found
         ),
     )

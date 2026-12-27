@@ -146,6 +146,7 @@ import asyncio
 import contextlib
 import json
 import math
+import posixpath
 import re
 import secrets
 import socket
@@ -823,6 +824,9 @@ class Deps:
     idle CPU."""
     boundary_holds: Callable[[], Awaitable[bool]] | None = None
     """The running work VMs may stay (HOT-57: a watcher missing only for a short time, `service.Boundary.holds`);
+    None: `boundary_ok`."""
+    boundary_look: Callable[[], Awaitable[bool]] | None = None
+    """A check of the boundary begun after the call, never a cached answer (`service.Boundary.fresh`, for `proof`);
     None: `boundary_ok`."""
     volume_ok: Callable[[], Awaitable[bool]] = field(default_factory=lambda: _in_place)
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode): the cached answer of the
@@ -4040,9 +4044,9 @@ class WorkVms:
         saved = await self._held_files(vm)
         if saved is None:
             return unsaved.UNKNOWN
-        if (cause := unsaved.in_workspace(pack, saved)) is not None:
+        if (cause := await bulkio.run(unsaved.in_workspace, pack, saved)) is not None:
             return cause
-        left = unsaved.left_to_compare(pack, saved)
+        left = await bulkio.run(unsaved.left_to_compare, pack, saved)
         if left is None:
             return unsaved.LEFT_OUT
         if left:
@@ -4052,7 +4056,7 @@ class WorkVms:
             )
             if listing.returncode != 0 or listing.truncated:
                 return unsaved.UNREADABLE
-            if not unsaved.left_as_mirrored(listing.stdout, saved):
+            if not await bulkio.run(unsaved.left_as_mirrored, listing.stdout, saved):
                 return unsaved.LEFT_OUT
         return None
 
@@ -6289,13 +6293,15 @@ class WorkVms:
             if not workspace.exists():
                 _empty_export(workspace)
             mirrored = await records.mirror(self.deps.db, vm.id, session.id, ".")
-            prefixed = None if mirrored is None else _below(mirrored, root)
+            below = posixpath.normpath(root)  # `out/` and `./out` name what the manifest calls `out`
+            prefixed = None if mirrored is None else _below(mirrored, below)
             outcome = await bulkio.run(sync.merge_from_vm, workspace, packed, prefixed, merged)
             await _import(env, session, root, merged)
             if baseline is not None:
                 pack = await bulkio.run(sync.read_pack, packed)
-                gone = [f"{root}/{name}" for name in unsaved.deletions(pack, prefixed)]
-                held = unsaved.values(pack, root)
+                dropped = await bulkio.run(unsaved.deletions, pack, prefixed)
+                gone = [f"{below}/{name}" for name in dropped if name not in outcome.kept]
+                held = await bulkio.run(unsaved.values, pack, below)
                 baseline.bring(session.id, session.vm_id, held, self.deps.now(), gone=gone)
         return {
             "direction": direction,
