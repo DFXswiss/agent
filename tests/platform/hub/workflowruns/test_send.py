@@ -71,7 +71,8 @@ def test_a_light_check_carries_the_head_the_number_and_the_base(estate: Estate) 
 
 def test_only_a_run_id_in_its_form_binds_a_start() -> None:
     assert made_of({"workflow_run_id": 5}) == 5
-    for data in (None, [], {}, *({"workflow_run_id": value} for value in ("5", 0, -1, True, 2**63))):
+    wrong: list[Any] = [None, [], {}, *({"workflow_run_id": value} for value in ("5", 0, -1, True, 2**63))]
+    for data in wrong:
         assert made_of(data) is None
 
 

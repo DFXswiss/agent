@@ -351,9 +351,7 @@ def test_only_a_push_of_the_branch_to_another_commit_holds_it(estate: Estate) ->
 
 
 @pytest.mark.parametrize("bound", ["LOOK", "PUSH_BYTES"])
-def test_more_pushes_than_are_read_hold_the_branch(
-    estate: Estate, monkeypatch: pytest.MonkeyPatch, bound: str
-) -> None:
+def test_more_pushes_than_are_read_hold_the_branch(estate: Estate, monkeypatch: pytest.MonkeyPatch, bound: str) -> None:
     estate.pull(7)
     estate.push(MOVED, ref="refs/heads/other")
     monkeypatch.setattr(target, bound, 1)

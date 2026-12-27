@@ -92,6 +92,15 @@ def _led(connection: Any, row: Any, number: int | None, now: datetime) -> bool:
     return lead is not None and lead.holder != Holder(row[21], row[22])
 
 
+def _changed(connection: Any, row: Any, aim: target.Target, run: store.Run | None, now: datetime) -> str | None:
+    """Why a target that is still permitted is not the one the request was made for, None when it is."""
+    if run is not None and run.attempt != row[10]:
+        return "run_changed"
+    if aim.number != row[6]:
+        return "no_open_pull"
+    return "led_by_other" if _led(connection, row, aim.number, now) else None
+
+
 def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) -> Order | str:
     """The order of a held request that still applies, else the reason it does not (step 2)."""
     if row[17] <= now - store.OPEN_FOR:
@@ -116,13 +125,8 @@ def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) 
         return refusal.reason
     except HubError:  # the right or the repository is gone since the request
         return "rights_lost"
-    if run is not None and run.attempt != row[10]:
-        return "run_changed"
-    if aim.number != row[6]:
-        return "no_open_pull"
-    if _led(connection, row, aim.number, now):
-        return "led_by_other"
-    return Order(row[1], entry, aim, row[9], bool(row[11]))
+    changed = _changed(connection, row, aim, run, now)
+    return Order(row[1], entry, aim, row[9], bool(row[11])) if changed is None else changed
 
 
 def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any) -> tuple[str, Any, Any]:
