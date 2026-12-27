@@ -36,6 +36,9 @@ _KEYS = frozenset({"head_key", "facts_key", "named_checks", "criteria"})
 """The facts `hubfacts.facts_of` adds itself."""
 _NEEDED = frozenset(item.name for item in fields(conditions.Facts) if item.default is MISSING) - _KEYS
 """The kept facts a decision needs; a row without one of them decides nothing."""
+_READ = ("head_release", "migration_files", "wording", "merge_methods")
+"""The kept facts whose condition fails closed while a build did not read them: a merge waits then, but nobody holds it,
+so a row without one of them decides nothing here either."""
 _LINKS = 10
 """The newest task links of the pull request whose merge order counts (`hubdecide.ROWS_PER_PULL`)."""
 _SET = (
@@ -67,7 +70,8 @@ def hold_of(
     its head; `kept` the facts of the head the coordinator read."""
     from agent_hub.prflow.facts import FactsAssessor  # noqa: PLC0415 - the flow reads the coordinator's light checks
 
-    usable = FactsAssessor().read(connection, repo_id, number, base) if kept.keys() >= _NEEDED else None
+    whole = kept.keys() >= _NEEDED and all(kept.get(name) is not None for name in _READ)
+    usable = FactsAssessor().read(connection, repo_id, number, base) if whole else None
     row = None if usable is None else connection.execute(_SET, (repo_id, number, task_id)).fetchone()
     if usable is None or row is None:
         return False, None

@@ -130,7 +130,7 @@ def test_an_unanswered_request_for_changes_ends_at_the_person() -> None:
 
 
 def test_without_the_switch_a_finished_head_waits_as_before() -> None:
-    assert step(ended("pr_text", leads=False), DONE, 10 * HOUR).order is None
+    assert step(replace(ended("pr_text"), leads=False), DONE, 10 * HOUR).order is None
 
 
 def test_a_hold_the_hub_cannot_read_has_the_same_hour() -> None:
