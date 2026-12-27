@@ -99,9 +99,9 @@ The hub's own records count what the measurement script of the phase-2 task read
 - On a feature pull request into `develop` the light checks start automatically only once Review 1 of the head has no defect, also for a task in the working mode `coordinator`.
   The start on push in parallel with Review 1 is no exception to [ADR-902](902-no-ci-before-review-1.md) any more.
 - The switch `coordinator_light_on_push` (`src/agent_hub/features.json`) alone decides whether the code of sections 1 and 2 runs.
-  While it is off, no `review_1` job names light checks, check H4c refuses every light dispatch of a session with `light_not_coordinated`, and a red light check does not end the wait for the reviews.
+  While it is off, no `review_1` job names light checks, check H4c refuses every light dispatch of a session with `light_not_coordinated`, and a red light check does not end the wait for Review 1.
 - No pull request is left without light checks by that: in a coordinated core repository the hub starts them on the Review 1 record without a merge blocker with its job `prflow.dispatch`, whatever the working mode of the task (`docs/a38.md`, section "Review records").
-- A red light check then goes to `fix_checks`, or to `rerun` where ADR-1467 allows it, once both reviews of the head are there ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3).
+- A red light check then goes to `fix_checks`, or to `rerun` where ADR-1467 allows it, as soon as Review 1 of the head has no defect: since [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) Review 2 waits for the light checks.
 - What stays of this ADR: only the hub's check H4c decides on a session's light dispatch, the light checks stay marked in `$defs/light` of `contracts/workflow-dispatch.json`, no fork's branch is ever dispatched, the gate reuses a matching dispatch (section 3), and heavy suites start only by hand.
   On a pull request they wait for green light checks of the head ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - The code of the start on push stays behind the switch; its removal is a change of its own.

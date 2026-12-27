@@ -5,6 +5,7 @@ It amends [ADR-902](902-no-ci-before-review-1.md), [ADR-863](863-heavy-suites-on
 It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md), [ADR-2663](2663-one-row-per-heavy-test-run.md) and [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md): the heavy runs a pull request touches come after Review 1 and the light checks, no longer before Review 1.
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) stage 1 in the same way, and [ADR-1478](1478-coordinator-light-checks-on-push.md) where it names the start of heavy suites.
 It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 6 of its amendment of 2026-12-27: a start of the light checks by hand needs Review 1 as well.
+It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3: Review 2 waits for the light checks.
 It amends [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) point 23: the rows of the heavy runs and the repair of a red run come after a clean Review 1.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
@@ -49,24 +50,34 @@ It amends [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-
    - It is red while a heavy run the pull request touches has no renewed row that passed or is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)), and while the change brings a run without a row or with a row that does not pass.
    - The part `platform tests` of `platform-pr-check` computes it with `scripts/list_checks.py --rows` and posts it, so it needs no runner of its own and none before Review 1.
      A red one leaves that part green; one that could not be judged or posted fails it, so green light checks always come with this status.
-   - It holds Ready and every merge through the hub, as every commit status of the head does.
-     No rule file names it: GitHub shows it on the head and holds nobody's merge by hand on it, so whoever merges by hand reads it.
+   - It holds every Ready and every merge through the hub.
+     A Ready a session asks for is refused with `checks_not_green` while the status is red or pending, after Review 1 and before Review 2 is judged.
+     No other check holds that Ready, as before.
+     No rule file names it: GitHub shows it on the head and holds nobody's Ready or merge by hand on it, so whoever does either by hand reads it.
    - It stands in no list of the light checks: neither in `.github/pr-guard.json` nor in the lists of the release gate and of the gate that starts the light checks, and the hub judges the light state of a head without it.
-     Once the light checks are green and only this status is red, the hub gives the job `fix_checks`, which says to start the runs, and orders neither Review 2 nor Ready for that head.
+     Once Review 1 has no defect, the light checks are green and only this status is not, the hub gives the job `fix_checks`, which says to start the runs, and orders neither Review 2 nor Ready for that head.
+     A head without that Review 1 gets Review 1, or the fix of its findings, first.
    - What an edit cures, such as a test in no run or a row without a run, stays part of the light checks, and so do the measured response times, which come before Review 1.
-10. The light checks of a push to `develop`, `staging` and `main` read the rows as before.
+10. Review 2 waits for the light checks in the working mode `coordinator` too ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
+    After a clean Review 1 the hub orders no Review 2 while the light checks run, have not started or cannot be read, at most `CHECKS_WAIT`; a red one gives the fix first.
+    Three heads do not wait, because nothing would end the wait: that of a fork whose light checks nobody started, one whose checks are held without a red or running one, and, by review comments, a draft whose label `ci` comes only with the job of Review 2.
+11. The light checks of a push to `develop`, `staging` and `main` read the rows as before.
     No Review 1 and no heavy run of a pull request waits for them.
 
 ## Consequences
 
 - A pull request that touches a heavy run gets Review 1 and the light checks twice: at the head with the change and at the head with the rows.
   All its heavy runs therefore run at one head, and their rows go into one commit.
-- Review 2 is given at the head with the rows.
+- Review 2 is given at the head with the rows; one the hub ordered before a light check ran again or a row was missing keeps its job.
 - A heavy run that fails for the change itself is repaired in a new head, which starts again with Review 1.
 - The head with the rows is a new head: by point 6 it needs a new Review 1 and green light checks, and its `heavy test rows` turns green with them.
 - A branch whose workflow file is older than this decision still has the rows inside its light checks and posts no `heavy test rows`; it takes `develop` in once.
+  A missing status holds nothing by itself.
 - Nothing refuses a `test.run` of a heavy run or a workflow started with a person's own access while the light checks are not green.
   Enforcing that is a change of its own.
+- The hub does not check who posted `heavy test rows`.
+  GitHub's combined status, which it reads, names no creator, and a creator would prove little: the workflow file and the script that compute the status are those of the branch.
+  So whoever may write to the branch or post commit statuses can turn it green, as with the statuses of the light checks; a review sees a change of the script, and the release reads the rows themselves (ADR-2559).
 
 ## Alternatives considered
 

@@ -1,5 +1,3 @@
-CONTRIBUTING.md
-docs/a38.md
-docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md
-images/harness/topics/ci.md
-tests/platform/test_develop_merge_gate.py
+contracts/api/device-operations.response.json
+src/agent_hub/operations/readying.py
+src/agent_hub/prflow/parity.py (no marker: develop's new comparison learned the status heavy_test_rows)

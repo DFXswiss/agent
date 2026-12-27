@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.platform import dispatch_status
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "auto-release-pr.yaml"
 SCRIPT = ROOT / "scripts" / "release-ancestry.sh"
@@ -201,7 +203,7 @@ def test_the_job_needs_no_checkout_and_each_branch_has_its_own_group() -> None:
     in progress never cancelled; the step's env carries the facts the script reads (no expression inside it)."""
     data = workflow()
     assert data["concurrency"] == {"group": "auto-release-pr-${{ github.ref }}", "cancel-in-progress": False}
-    assert [s.get("name") for s in job()["steps"]] == [STEP]
+    assert [s.get("name") for s in job()["steps"]] == [STEP, dispatch_status.DEVELOP_OPEN_STEP]
     assert all("uses" not in s for s in job()["steps"])
     assert job()["runs-on"] == "ubuntu-latest"
     assert step()["env"] == {
@@ -317,3 +319,78 @@ def test_the_ancestry_script_comes_from_the_pushed_commit(tmp_path: Path) -> Non
     assert "feature script staging" in out
     assert "feature script main" in out
     assert created(state) == ["develop->staging", "staging->main"]
+
+
+# --- the light checks of a head of develop, open until their run ended (ADR-957, addendum) ----------------------------
+
+STATUS_GH = r"""#!/usr/bin/env bash
+# `gh api` as the step uses it: a read answers how many statuses of the context stand on the commit (FAKE_KNOWN, `fail`
+# fails it), a post is recorded and fails with FAKE_POST=fail.
+printf '%s\n' "$*" >> "$FAKE_LOG"
+case "$*" in
+  *"-X POST"*) if [ "$FAKE_POST" = fail ]; then exit 1; fi ;;
+  *) if [ "$FAKE_KNOWN" = fail ]; then exit 1; fi; echo "$FAKE_KNOWN" ;;
+esac
+"""
+HEAD = "a" * 40
+
+
+def open_step() -> dict[str, Any]:
+    found: dict[str, Any] = job()["steps"][-1]
+    return found
+
+
+def run_open(tmp: Path, *, known: str = "0", post: str = "ok") -> tuple[int, list[str], str]:
+    """The step under bash with a fake `gh` and `sleep`: its exit code, the `gh` calls and the output."""
+    for name, text in (("gh", STATUS_GH), ("sleep", "#!/bin/sh\nexit 0\n")):
+        (tmp / name).write_text(text, encoding="utf-8")
+        (tmp / name).chmod(0o755)
+    env = {
+        "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}",
+        "REPO": REPO,
+        "SHA": HEAD,
+        "CONTEXT": open_step()["env"]["CONTEXT"],
+        "GITHUB_SERVER_URL": "https://github.com",
+        "FAKE_LOG": str(tmp / "log"),
+        "FAKE_KNOWN": known,
+        "FAKE_POST": post,
+    }
+    done = subprocess.run(
+        ["bash", "-e", "-c", open_step()["run"]], env=env, capture_output=True, text=True, check=False, timeout=60
+    )
+    return done.returncode, (tmp / "log").read_text(encoding="utf-8").splitlines(), done.stdout + done.stderr
+
+
+def test_a_pushed_head_of_develop_shows_its_light_checks_as_open() -> None:
+    """After the release pull requests and also when that step failed, on develop alone; its values come through env."""
+    step_ = open_step()
+    assert step_["name"] == dispatch_status.DEVELOP_OPEN_STEP
+    assert step_["if"] == "always() && github.ref == 'refs/heads/develop'"
+    assert step_["env"] == {
+        "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+        "REPO": "${{ github.repository }}",
+        "SHA": "${{ github.sha }}",
+        "CONTEXT": dispatch_status.DEVELOP_CONTEXT,
+    }
+    assert "${{" not in step_["run"]
+
+
+def test_the_open_status_is_posted_once_and_never_over_a_result(tmp_path: Path) -> None:
+    code, calls, out = run_open(tmp_path)
+    assert code == 0, out
+    assert len(calls) == 2
+    assert calls[1].startswith(f"api -X POST repos/{REPO}/statuses/{HEAD} -f state=pending ")
+    assert f"-f context={dispatch_status.DEVELOP_CONTEXT} " in calls[1]
+    (tmp_path / "log").unlink()
+    code, calls, out = run_open(tmp_path, known="1")
+    assert code == 0, out
+    assert len(calls) == 1
+    assert "-X POST" not in calls[0]
+
+
+@pytest.mark.parametrize(("known", "post", "count"), [("fail", "ok", 3), ("0", "fail", 6)])
+def test_an_open_status_that_is_not_posted_fails_the_run(tmp_path: Path, known: str, post: str, count: int) -> None:
+    code, calls, out = run_open(tmp_path, known=known, post=post)
+    assert code == 1
+    assert len(calls) == count
+    assert "::error::the commit status 'light checks of develop' (pending) was not posted" in out

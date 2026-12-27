@@ -206,6 +206,9 @@ Judging the two lists only reads files and takes about ten seconds, so it is a l
    - a row that is too old and that `develop` does not have at all, or has in a form that still passes: the change took the newer result away.
 
    Every other reason is named with the words "Not of this change" and leaves the check green: the row was red or old before the change.
+
+   Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a missing, red or old row of a heavy run no longer fails `check`, because that run may start only once `check` is green.
+   The status `heavy test rows` holds every Ready and merge through the hub for it instead.
 6. One exception to point 5: a pull request that changes nothing but the two lists is not held by a red run it enters.
    The measuring run of [ADR-2852](2852-the-hub-measures-develop-every-night.md) reports what `develop` gives and did not cause it; holding it back would keep the good rows of that night away from `develop` too.
    Once it is merged, the red row holds `develop` -> `staging` by point 4.
@@ -215,9 +218,6 @@ Judging the two lists only reads files and takes about ten seconds, so it is a l
 8. On `staging` and `main` the step ends at once, because the release gate judges there.
    The release gate, its events and the 72 hours stay exactly as they are.
 9. `platform-heavy-results-check.yml` stays as the start by hand that judges the heavy test runs of the same head again.
-
-Point 5 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a missing, red or old row of a heavy run no longer fails `check`, because that run may start only once `check` is green.
-The status `heavy test rows` holds Ready and the merge for it instead.
    It changes the status `heavy results check` alone and never the check `check`; for that a person re-runs the run of `develop`.
 
 The gap of point 14 exists here as well: a green head of `develop` without a new push can outlive the 72 hours, which point 7 names a day ahead and the release gate catches before `main`.

@@ -125,9 +125,10 @@ class Estate:
         platform = Platform(hub)
         platform.append("role_grant", subject=scene.writer.id, role="inviter")
         platform.append("org_platform_access", org=scene.org, granted=True)
-        # ADR-079: the scene's devices run this release (they announced `log.policy`), so the switch is appended
+        # ADR-079: the scene's devices run this release (they announced `log.policy` and `log.capacity`), so the switch
+        # and the certification of a device with the three counters (contracts/changes/VM-SLOTS.md) are appended
         with hub.pool.connection() as connection, connection.transaction():
-            connection.execute("UPDATE hub.device SET features = array_append(features, 'log.policy')")
+            connection.execute("UPDATE hub.device SET features = features || ARRAY['log.policy', 'log.capacity']")
         platform.append("platform_policy", name="open_platform_invites", on=True)
         platform.invite_user()
         enrolled = platform.enroll()
@@ -618,6 +619,11 @@ class Estate:
                 " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
                 " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
                 (core_pull, org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                # the wait of that pull request for a person (`agent_hub.personwaits`)
+                "INSERT INTO hub.pull_person_wait (pull_id, org_id, login, set_at) VALUES (%s, %s, 'someone', %s)",
+                (core_pull, org, now),
             ),
             (
                 # the writer ignores that pull request in their own reads (ADR-1035 amendment 1)

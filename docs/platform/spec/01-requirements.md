@@ -1214,7 +1214,8 @@ row adds `R-` rows with their tests and replaces the row here.
   - Requirement: PR conflict auto-fix button; updates the PR branch, no automatic merge.
   - Status: gebaut
   - As built today: Pull requests per task and workgroup with a fresh conflict state ("being checked" while GitHub computes); "Fix conflicts" sends a fixed instruction to the original session (resume, ADR-072);
-    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md)); the instruction asks for the tests with `test.run` before the merge commit (K-27).
+    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md));
+    the instruction asks for the push of the merge commit first and for the targeted tests with `test.run` after it (K-27, [ADR-1088](../adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
   - Package: KOR-48
 - ID: K-42
   - Ref: [Idee 42](../KONZEPT.md#k-idee-42)

@@ -2330,7 +2330,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Since 2026-12-27 [ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)** (owner order of the same day): the order of the runs of a pull request is fixed.
   Review 1 of the current head comes first; only without a defect do its light checks start; only when all of them are green may a heavy run start.
   No start by hand goes around it.
-  Their rows follow, and the check `heavy test rows`, which is no light check, holds Ready and the merge until they are there.
+  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
   The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
   The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
 

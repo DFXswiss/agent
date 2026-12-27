@@ -1564,6 +1564,32 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "the hub's read" not in plain
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {"paths": ("src/a.py",), "overlap": 1},
+        {"paths": (), "overlap": 0},
+        {"reason": machine.MERGE_UNKNOWN},
+    ],
+    ids=["plain", "listed", "clean", "unknown"],
+)
+def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict[str, object]) -> None:
+    """ADR-1088, amendment of 2026-12-27: the session merges itself, a workspace with other work goes to a new subagent,
+    and the merge is pushed before any test."""
+    job = texts.text(_order("conflict", **values), REPO, 7)
+    assert job.count(texts.MERGE_SELF) == 1
+    assert "never leave the merge to a subagent whose turn still runs" in job
+    assert job.count(texts.DIRTY) == 1
+    assert "neither wait nor discard anything" in job
+    assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
+    assert "which never merges, closes or force-pushes the pull request" in job
+    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
+    assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
+    assert "before any test: the base moves while a test run waits" in job
+    assert job.index("push to the same branch") < job.index("Run the targeted tests")
+
+
 def test_the_round_after_the_limit_asks_the_person() -> None:
     state = replace(step(facts(turn_ended=False), State()), rounds=machine.ROUNDS)
     asked = step(facts(review1=Review(machine.DEFECTS, 9, NOW)), state)
@@ -2243,7 +2269,7 @@ def test_a_scope_counts_only_from_the_source_the_switch_names(records: bool) -> 
 def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -> None:
     """While the records decide, the Review 2 job and the closing of a carried head name the review record and its
     head, never a comment ID, and the closing says that a person merges the pull request (ADR-1468 section 6): the
-    closing record keeps codes only, so the closing job names it, and a closing comment names it as a fact line."""
+    closing record keeps codes only, so the closing job names it; no comment on GitHub names who merges."""
     found = facts(carriable=frozenset({1, 2}), light_ran=True, records=True)
     both = observed(_judged(1, record=CARRIED_RECORD), _judged(2, record=CARRIED_RECORD))
     carried = step(replace(found, ci="pending"), both)
@@ -2267,7 +2293,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert machine.Write.of(write.json()) == write
     comment = texts.hub_closing_comment(write, REPO, 7)
     assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in comment
-    assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment
+    assert texts.MERGED_BY_PERSON not in comment  # who merges stands on agent.dfx.swiss, not on GitHub
     assert "comment None" not in comment
     # a closing comment the hub could not write goes back to the session still naming the record and the merge
     refused = replace(delivered(hub), writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
@@ -2275,7 +2301,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert (back.kind, back.carried_records) == (machine.WRITE_BACK, (CARRIED_RECORD, CARRIED_RECORD))
     given = texts.text(back, REPO, 7)
     assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in given
-    assert texts.MERGED_BY_PERSON in given
+    assert texts.MERGED_BY_PERSON not in given
     review2 = texts.text(
         _order("review_2", run=2, comments=(None,), carried=(OTHER, None), carried_records=(CARRIED_RECORD, None)),
         REPO,
@@ -2710,3 +2736,77 @@ def test_a_fix_checks_job_compares_with_the_base_first() -> None:
     assert text.index("1. A check of this head failed") < text.index("1b.") < text.index("2. Fix the cause")
     found = texts.text(_order("fix_checks", comment_id=9), REPO, 7)
     assert found.index("1a. Review 1 of this head found defects") < found.index("1b.")
+
+
+def test_missing_rows_of_the_heavy_runs_come_after_a_clean_review_1() -> None:
+    """ADR-3478: green light checks with open rows order Review 1 or the fix of its findings first, then the runs, and
+    no Review 2 of that head - also without the hub leading and without the light checks on push."""
+    for more in ({}, {"leads": True, "light": ("platform-pr-check.yml",)}, {"records": True}):
+        rows = facts(ci=machine.ROWS_OPEN, rows_open=True, **more)
+        first = step(rows, State(quick=True, step="observe", repo=REPO, number=7, head=HEAD, since=NOW))
+        assert first.order is not None
+        assert first.order.kind == "review_1", more
+        found = replace(rows, review1=Review(machine.DEFECTS, 101, NOW))
+        assert cast(machine.Order, step(found, State()).order).kind == "fix_review", more
+        reviewed = replace(rows, review1=clean(1))
+        for review2 in (None, Review(machine.INVALID, 102, NOW)):
+            runs = step(replace(reviewed, review2=review2), State())
+            order = cast(machine.Order, runs.order)
+            assert (runs.step, order.kind, order.run) == ("fixing", "fix_checks", None), more
+            assert texts.ROWS_STEP in texts.text(order, REPO, 7)
+        fixes = replace(reviewed, review2=Review(machine.DEFECTS, 102, NOW))
+        assert cast(machine.Order, step(fixes, State()).order).kind == "fix_review", more
+
+
+def test_review_2_waits_for_the_light_checks() -> None:
+    """ADR-3478: no Review 2 while the light checks run, have not started or cannot be read; a red one is fixed first
+    and a green one brings Review 2; the wait ends with the question after `CHECKS_WAIT`."""
+    for more in (
+        {"records": True},
+        {"light_ran": True},
+        {"labels": ("ci",)},
+        {"draft": False},
+        {"leads": True, "records": True},
+    ):
+        for reason in (machine.CHECKS_PENDING, machine.LIGHT_MISSING, "read_throttled"):
+            running = facts(ci="pending", wait=(reason, None, ()), review1=clean(1), **more)
+            waits = step(running, State())
+            assert (waits.step, waits.order, waits.wait_reason) == ("checks", None, reason), more
+            # an invalid Review 2 of the head is given again only then, too
+            again = step(replace(running, review2=Review(machine.INVALID, 102, NOW)), State())
+            assert (again.step, again.order) == ("checks", None)
+            green = step(replace(running, ci="success", wait=machine.NO_WHY), waits, timedelta(minutes=9))
+            assert cast(machine.Order, green.order).kind == "review_2"
+            red = step(replace(running, ci="failure", wait=machine.NO_WHY), waits, timedelta(minutes=9))
+            assert cast(machine.Order, red.order).kind == "fix_checks"
+            late = step(running, waits, machine.CHECKS_WAIT + timedelta(minutes=1))
+            assert cast(machine.Order, late.order).reason == machine.CHECKS_REASON
+
+
+def test_a_review_2_that_has_its_job_keeps_it_while_a_light_check_runs_again() -> None:
+    green = facts(ci="success", records=True, review1=clean(1))
+    given = delivered(step(green, State()))
+    assert given.step == "review_2"
+    again = step(replace(green, ci="pending", wait=(machine.CHECKS_PENDING, None, ())), given, timedelta(minutes=5))
+    assert (again.step, again.order) == ("review_2", given.order)
+
+
+def test_a_head_whose_light_checks_nothing_would_end_gets_its_review_2() -> None:
+    """A fork's head nobody started checks for, checks held without a red or running one, and, by review comments, the
+    draft that gets its label `ci` with the job `review_2`; held checks with open rows wait."""
+    pending = facts(ci="pending", review1=clean(1), wait=(machine.LIGHT_MISSING, None, ()))
+    fork = replace(pending, records=True, wait=(machine.FORK_HEAD, None, ()))
+    held = replace(pending, records=True, wait=(machine.CHECKS_HELD, None, ()))
+    for found in (pending, fork, held):
+        assert cast(machine.Order, step(found, State()).order).kind == "review_2"
+    waits = step(replace(held, rows_open=True), State())
+    assert (waits.step, waits.order, waits.wait_reason) == ("checks", None, machine.CHECKS_HELD)
+
+
+def test_no_review_2_is_ordered_in_a_running_turn_before_green_light_checks() -> None:
+    turn = facts(leads=True, records=True, turn_ended=False, review1=clean(1), ci="pending")
+    turn = replace(turn, wait=(machine.CHECKS_PENDING, None, ()))
+    begun = State(step="review_1", repo=REPO, number=7, head=HEAD, since=NOW, quick=True)
+    waits = step(turn, begun)
+    assert (waits.step, waits.order) == ("review_1", None)
+    assert cast(machine.Order, step(replace(turn, ci="success"), begun).order).kind == "review_2"

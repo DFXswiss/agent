@@ -42,8 +42,9 @@ history without file contents into the job's shallow checkout, so every pull req
 elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
 
 After that guard `platform` runs `scripts/response_times_touched.py` and `scripts/due_tests.py check` (`touched_guard`)
-against the same history: an endpoint the change touches and did not measure again fails the run, and so does a heavy
-test run it touches that is not renewed or did not pass. Neither starts a test or a hub.
+against the same history: an endpoint the change touches and did not measure again fails the run. A heavy test run it
+touches that is not renewed or did not pass fails it on develop, staging and main alone; on a pull request the check
+`heavy test rows` judges it, which is no light check (ADR-3478). Neither starts a test or a hub.
 `scripts/inventory_additions.py` runs with them: an existing entry of the hub call inventory the change makes longer
 fails the run (ADR-3427).
 """

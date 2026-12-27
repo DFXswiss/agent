@@ -42,13 +42,13 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
   trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
   a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it, and
   the draft events of the account the session acts as - `actor` - hold nothing, so a session takes its own pull
-  request out of draft again; a timeline that did not read: `facts_unavailable`), a label `waits-for:<login>`
-  `waits_for`, an earlier pull request of the line `Merge order` that is still open `earlier_open` (both
-  `agent_hub.automerge.holds`, whoever asks), a text without the English or German summary block its repository requires
-  `summary_missing` (ADR-702, amendment of 2026-12-26; no merge asks it), Review 1 not clean `review1_missing`,
-  the check of the rows of the heavy runs on the head and not green `checks_not_green` (ADR-3478; no other check),
-  Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
-  with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
+  request out of draft again; a timeline that did not read: `facts_unavailable`), a pull request that waits for a
+  person `waits_for` (`agent_hub.personwaits`), an earlier pull request of the line `Merge order` that is still open
+  `earlier_open` (both `agent_hub.automerge.holds`, whoever asks), a text without the English or German summary block
+  its repository requires `summary_missing` (ADR-702, amendment of 2026-12-26; no merge asks it), Review 1 not clean
+  `review1_missing`, the check of the rows of the heavy runs on the head and not green `checks_not_green` (ADR-3478; no
+  other check), Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts
+  count Review 2 only with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
 - the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
   coordinator role, `prflow.live.WRITER`, ADR-1759 section 7): `hub_writer_unavailable`.
 
@@ -309,15 +309,16 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     repository requires in the text (`Assessment.summary_both`, else `summary_missing`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1, no open
     check of the rows of the heavy runs (`Assessment.heavy_rows_open`, else `checks_not_green`, ADR-3478) and a clean
-    Review 2 of the head -, never another check or merge condition. Where Review 2 follows the merge (`Assessment.review2_after`),
-    Review 1 is enough while no Review 2 of the head has defects (`Assessment.review2_holds`)."""
+    Review 2 of the head -, never another check or merge condition. Where Review 2 follows the merge
+    (`Assessment.review2_after`), Review 1 is enough while no Review 2 of the head has defects
+    (`Assessment.review2_holds`)."""
     hold = draft_hold.hold_for(assessment.ready_hold, own)
     if hold == "held":
         return "draft_hold"
     if hold != "none":
         return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
     if assessment.waits is not None:
-        return assessment.waits  # the label `waits-for:<login>` or an earlier pull request that is still open
+        return assessment.waits  # the wait for a person or an earlier pull request that is still open
     if not assessment.summary_both:
         return SUMMARY_MISSING
     if assessment.review2_model_read is not True:

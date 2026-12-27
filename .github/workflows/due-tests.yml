@@ -71,9 +71,10 @@ jobs:
           cat "$RUNNER_TEMP/selected"
           cat "$RUNNER_TEMP/selected" >> "$GITHUB_OUTPUT"
 
-      # The disk's queue stays short, so no COMMIT waits behind a burst of other writes (the reasons stand in the script)
+      # The disk's queue stays short, so no COMMIT waits behind a burst of other writes. No script of the checkout, which
+      # may be an older revision without it (tests/platform/test_ci_small_writeback.py).
       - name: Write out file changes in small amounts
-        run: bash scripts/ci_small_writeback.sh
+        run: sudo sysctl -w vm.dirty_background_bytes=4194304
       # the two servers of test.yml
       - name: Start PostgreSQL 16 for the legacy tests
         if: contains(fromJSON(steps.select.outputs.suites), 'test')

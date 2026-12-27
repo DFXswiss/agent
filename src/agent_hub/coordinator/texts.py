@@ -355,8 +355,9 @@ BASE_STEP = (
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
 ROWS_STEP = (
     f"1c. When {HEAVY_ROWS} is the only red check, no job failed and nothing is to be fixed: every light check of this"
-    " head is green, so its heavy test runs may start now, once Review 1 of this head has no defect. The status names the runs; start each once with test.run,"
-    " enter its row and commit all rows in one push. The new head starts with Review 1 again."
+    " head is green, so its heavy test runs may start now, once Review 1 of this head has no defect. The status names"
+    " the runs; start each once with test.run, enter its row and commit all rows in one push. The new head starts with"
+    " Review 1 again."
 )
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""
 FIX_CHECKS_STEPS = (
@@ -423,41 +424,57 @@ RECORD_FINDINGS_STEP = (
     " fix every one of them in the same push as the failed check."
 )
 """`FINDINGS_STEP` while the record decides (`Order.records`)."""
+MERGE_SELF = (
+    " Call it yourself, at once: never leave the merge to a subagent whose turn still runs, because an instruction"
+    " reaches it only when that turn ends."
+)
+"""What every conflict job says of who merges (ADR-1088, amendment of 2026-12-27)."""
+DIRTY = (
+    "workspace_dirty: neither wait nor discard anything - commit and push the named files when they are finished work"
+    " of the change, then call it once more; for any other files start a new subagent (subagent.request) at once, whose"
+    " empty workspace takes the steps of this job and which never merges, closes or force-pushes the pull request"
+)
+"""What every conflict job says of a workspace that holds other work (same amendment)."""
+PUSH_FIRST = (
+    " Do both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on"
+    " this branch that the branch moved (subagent.instruct); a subagent started for this merge reports the pushed SHA"
+    " to the session that started it instead, and that session tells the other one. Run the targeted tests of the files"
+    " you resolved and repair what the merge broke in a further commit."
+)
+"""The end of a conflict job's step of the commit and the push (same amendment)."""
 CONFLICT_STEPS = (
-    "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
-    " changed.",
-    "3. Commit with merge: true and push to the same branch. A refusal (merge_unsupported for a fork head): use"
-    " github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
+    f"2. {DIRTY}. Else resolve every listed conflict, keeping the intent of both sides.",
+    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST} A refusal (merge_unsupported for a fork"
+    " head): use github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
 )
 PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
 PREPARED_CALL = (
-    "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
-    " change, then call it once more; call it with discard: true, which drops them for good, only after the person"
-    " of an open step for it (person.request, reason reserved_approval) approved it on the step's whiteboard in an"
-    " entry never edited (updated_at equals created_at); a closed step alone is no approval (ADR-2911)."
-    " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
-    " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
-    " head."
+    f"2. Call github.merge_base with {{call}}.{MERGE_SELF} {DIRTY}; call it with discard: true, which drops them for"
+    " good, only after the person of an open step for it (person.request, reason reserved_approval) approved it on the"
+    " step's whiteboard in an entry never edited (updated_at equals created_at); a closed step alone is no approval"
+    " (ADR-2911). merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's"
+    " own fork branch once, and when that is refused too, say so with both refusals; never call github.merge_base again"
+    " for this head."
 )
 PREPARED_RESOLVE = (
     "3. Resolve only the conflicts github.merge_base lists, keeping the intent of both sides, and remove every conflict"
     " marker. Leave every other file as the merge prepared it: a merged file you change on purpose needs a decision"
-    ' "edited" in the commit (else conflicts_unresolved). Run the targeted tests of the files you resolved.'
+    ' "edited" in the commit (else conflicts_unresolved).'
 )
 PREPARED_COMMIT = (
     "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
-    " merge_pending), and push to the same branch. merge_outdated: the base or the branch moved - call"
+    f" merge_pending), and push to the same branch.{PUSH_FIRST} merge_outdated: the base or the branch moved - call"
     " github.merge_base again and resolve anew."
 )
 CLEAN = (
     "3. When github.merge_base lists no conflict, change nothing and run no tests: commit with merge: true and without"
     " paths, and push to the same branch at once. When it lists conflicts, resolve only those, keeping the intent of"
-    " both sides, remove every conflict marker and run the targeted tests of the files you resolved; leave every other"
-    ' file as the merge prepared it (a merged file you change on purpose needs a decision "edited").'
+    " both sides, and remove every conflict marker; leave every other file as the merge prepared it (a merged file you"
+    ' change on purpose needs a decision "edited").'
 )
 CLEAN_COMMIT = (
-    "4. Commit with merge: true and without paths before any other commit, and push to the same branch."
+    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{PUSH_FIRST}"
     " merge_outdated: call github.merge_base again."
 )
 
@@ -475,11 +492,13 @@ def _conflict(order: Order, call: str) -> list[str]:
         first = (
             "1. GitHub's last answer for this head was a merge conflict, and it has not reported for"
             f" {minutes} minutes whether the head merges into its base now, so the hub orders no review: call"
-            f" github.merge_base with {call}. When it answers up_to_date, change nothing, say so and end your turn."
+            f" github.merge_base with {call}.{MERGE_SELF} {DIRTY}. When it answers up_to_date, change nothing, say so"
+            " and end your turn."
         )
         return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:
-        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+        first = f"1. GitHub reports a merge conflict: call github.merge_base with {call}.{MERGE_SELF}"
+        return [first, *CONFLICT_STEPS]
     paths, total = order.paths, cast(int, order.overlap)
     calling = PREPARED_CALL.format(call=call)
     if not paths:
@@ -905,9 +924,9 @@ MERGED_BY_PERSON = (
     " carried one (ADR-1468 section 6)."
 )
 """The sentence of the closing of a head carried by a review record (ADR-1468 section 6, `records_decide`): it names
-why nothing merges it by itself, so the pull request never waits without a stated reason; the closing comment carries
-it as a fact line, the job of a closing the record keeps as a step. A head carried by a comment keeps its closing of
-before."""
+why nothing merges it by itself, so the pull request never waits without a stated reason; the job of a closing the hub
+keeps as a record carries it as a step, and the closing comment on GitHub does not: who merges is no fact of the code.
+A head carried by a comment keeps its closing of before."""
 RECORDS_LINE = "- A38 records: {first} and {second}"
 """The fact line of the A38 records when a review row of the head came from a review record (`comment_id` None): each
 one by its comment, or as the hub's review record; never a comment `None`."""
@@ -943,8 +962,6 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             f"- Head: {order.head}",
             named,
             *carried,
-            # only a carried review record names the merge by a person: a carried comment keeps its text of before
-            *([f"- Merge: {MERGED_BY_PERSON}"] if any(order.carried_records) else []),
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",

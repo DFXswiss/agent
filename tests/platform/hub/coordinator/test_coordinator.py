@@ -482,9 +482,14 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     records = ops.hub.app.state.hub.config.features.enabled(features.RECORDS_DECIDE)
     given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {}
     _review(ops, repo, 1, "no_defect", at=now, **{"comment": 501, **given})
+    if records:  # Review 2 waits for the light checks, which start on the record (ADR-3478)
+        assert _sweep(ops, now + timedelta(minutes=4)) == 0
+        assert _state(ops, task).step == "checks"
+        _checks(ops, repo, "success", built=now + timedelta(minutes=5))
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = _state(ops, task).order
     assert review2 is not None
+    _checks(ops, repo, "success", built=now + timedelta(minutes=5), light_missing=True)  # as if they started anew
     labels = None if records else ("ci",)  # while the record decides no job names the label `ci`, which starts nothing
     found = (review2.kind, review2.comments, review2.labels, review2.report, review2.records)
     assert found == ("review_2", (None,) if records else (501,), labels, False, records)
@@ -520,7 +525,8 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     rows = audit_rows(ops.desk, "task.mode_driver")
     steps = [(row[0], row[3]["step"]) for row in rows if "reason" not in row[3]]  # a reason is a row of its own
     hub = [step for actor, step in steps if actor == "hub"]
-    assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
+    waited = ["checks"] if records else []  # Review 2 waited for the light checks
+    assert hub == ["observe", "review_1", *waited, "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
 
 
@@ -727,6 +733,7 @@ def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_re
     _post(ops, job["id"], session)
     _turn(ops, session)
     _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _checks(ops, repo, "success", built=now + timedelta(minutes=5))
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = cast(machine.Order, _state(ops, task).order)
     assert (review2.kind, review2.comments, review2.records) == ("review_2", (None,), True)
@@ -2322,7 +2329,7 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
             "triage": {**alone, "stale": 0, "rerun": [], "going": False},
         }
 
-    assert store.checks_of(found(False, "success"), triage) == "failure"
+    assert store.checks_of(found(False, "success"), triage) == machine.ROWS_OPEN
     assert store.checks_of(found(False, "pending"), triage) == "pending"
     assert store.checks_of(found(True, "failure"), triage) == "failure"
     assert store.checks_of({**found(False, "success"), "light_missing": True}, triage) == "pending"

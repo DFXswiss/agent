@@ -1,6 +1,6 @@
-"""U-HUB-automerge (ADR-695, addendum of 2026-12-25; `agent_hub.automerge.holds`): a label `waits-for:<login>` and an
-earlier pull request the line `Merge order` names hold the hub's Ready and its merge, name their reason and end by
-themselves.
+"""U-HUB-automerge (ADR-695, addendum of 2026-12-25; `agent_hub.automerge.holds`): a wait for a person the hub
+keeps (`agent_hub.personwaits`) and an earlier pull request the line `Merge order` names hold the hub's Ready and its
+merge, name their reason and end by themselves.
 
 Red on the old state: the hub took such a finished draft out of draft and merged it."""
 
@@ -19,6 +19,7 @@ from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
 from agent_hub.prflow import store as pull_store
+from tests.platform.hub import person_waits
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import facts, full, merge_item, shown
 from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
@@ -170,28 +171,21 @@ def test_only_the_visible_line_of_the_section_names_an_order() -> None:
     assert len(holds.after_pulls(TEXT.format(f"after {many}"), REPO, NUMBER)) == holds.NUMBERS_MAX
 
 
-@pytest.mark.parametrize(
-    ("labels", "waits"),
-    [
-        ([], False),
-        (["ci", "bug"], False),
-        (["waits-for:dev-one"], True),
-        (["Waits-For:dev-one"], True),
-        (["waits-for:"], False),
-        (["waits-for: "], False),
-        (["not waits-for:dev-one"], False),
-    ],
-)
-def test_a_label_with_a_login_waits_for_a_person(checkpoints: Checkpoints, labels: list[str], waits: bool) -> None:
-    """The same answer in Python (`waits_for`, the read outside the core repositories) and in SQL (`FACTS`)."""
+@pytest.mark.parametrize("login", ["dev-one", None])
+def test_a_wait_the_hub_keeps_holds_until_a_person_ends_it(checkpoints: Checkpoints, login: str | None) -> None:
     switched(checkpoints, facts())
-    assert holds.waits_for(labels) is waits
-    labelled(checkpoints, *labels)
-    assert held_now(checkpoints) == (waits, False)
+    assert held_now(checkpoints) == (False, False)
+    person_waits.wait(checkpoints.outbox.desk, login=login, number=NUMBER)
+    assert held_now(checkpoints) == (True, False)
+    person_waits.end(checkpoints.outbox.desk, number=NUMBER)
+    assert held_now(checkpoints) == (False, False)
 
 
-def labelled(checkpoints: Checkpoints, *labels: str) -> None:
-    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET labels = %s WHERE number = %s", list(labels), NUMBER)
+def test_a_label_on_github_holds_nothing(checkpoints: Checkpoints) -> None:
+    """The hub reads no label `waits-for:<login>` any more, whoever sets one."""
+    switched(checkpoints, facts())
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-one}'")
+    assert held_now(checkpoints) == (False, False)
 
 
 def after(checkpoints: Checkpoints, *numbers: int) -> None:
@@ -268,7 +262,7 @@ def test_a_held_pull_request_is_merged_only_once_the_hold_ends(checkpoints: Chec
 
 def set_hold(checkpoints: Checkpoints, hold: str) -> None:
     if hold == holds.WAITS_FOR:
-        labelled(checkpoints, "bug", "waits-for:dev-one")
+        person_waits.wait(checkpoints.outbox.desk, number=NUMBER)
         return
     after(checkpoints, EARLIER)
     earlier(checkpoints)
@@ -276,7 +270,7 @@ def set_hold(checkpoints: Checkpoints, hold: str) -> None:
 
 def end_hold(checkpoints: Checkpoints, hold: str) -> None:
     if hold == holds.WAITS_FOR:
-        labelled(checkpoints, "bug")
+        person_waits.end(checkpoints.outbox.desk, number=NUMBER)
         return
     earlier(checkpoints, "merged")
 
@@ -325,10 +319,8 @@ def test_a_persons_merge_order_lifts_no_hold_and_the_card_names_it(checkpoints: 
     assert order(checkpoints, person_id=owner(checkpoints, task), repo=OTHER)[0] == 200
     set_hold(checkpoints, hold)
     assert again(checkpoints) == 0
-    labels = ["waits-for:dev-one"] if hold == holds.WAITS_FOR else []
     for draft in (False, True):
         found = facts(**UNCLASSED, draft=draft) | {"after_pulls": [EARLIER]}
-        labelled(checkpoints, *labels)
         [answer] = full(checkpoints, merge_item(found))
         assert (answer["state"], answer["reason"], answer["attempt"]) == (store.WAITING, hold, None)
         assert answer["tell"] is None  # what a person or another pull request holds is no work of the task

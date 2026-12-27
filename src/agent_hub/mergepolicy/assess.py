@@ -22,9 +22,9 @@ The rules of a stage, in their order:
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
   GitHub's merge commit, and every check the trusted lifecycle requires), `release_gate` (on the head, the release
-  gate the hub declares for the base, such as `release gate` of `main` (`inputs.DECLARED_GATES`), and every check its
-  rulesets require: `Inputs.release_gate`, kept by the hub's reader, `agent_hub.mergepolicy.inputs`; ADR-1658 D-6
-  closed by ADR-1688), `migrations`,
+  gate the hub declares for the base, such as `release gate` of `main` (`inputs.DECLARED_GATES`), or the organization's
+  setting names (`agent_hub.automerge.mergerules`), and every check its rulesets require: `Inputs.release_gate`,
+  kept by the hub's reader, `agent_hub.mergepolicy.inputs`; ADR-1658 D-6 closed by ADR-1688), `migrations`,
   `not_mergeable`, `changes_requested`, `merge_method`. The authorization is always `person_order`: the hub merges
   no release pull request by itself, it carries out a merge request under a release grant (ADR-1660). An agent merges
   the one into `staging` that way for its person, and only a person the one into `main` (CONTRIBUTING.md, "Release
@@ -70,10 +70,10 @@ from agent_hub.mergepolicy.profile import Profile, profile_of, stage_of
 RULES = ("release_head", "release_reviews", "release_gate", "checks_without_ci", "stage", "facts", "merge_blockers")
 """The codes of the assessment's own rules (the others are reasons of `agent_hub.automerge.conditions.REASONS`)."""
 RELEASE_GATE_STATES = ("success", "none", "pending", "missing", "failure")
-"""The state on the head of the release gate the hub declares for a base and of every check its rulesets require
-(`Inputs.release_gate`): `success` every one passed, `none` no gate is declared and the rulesets require none,
-`pending` one still runs, `missing` one has no run or status on the head, `failure` one did not pass; None (not read)
-is `unknown`."""
+"""The state on the head of the release gate the hub declares for a base or the organization's setting names, and of
+every check its rulesets require (`Inputs.release_gate`): `success` every one passed, `none` no gate is named and the
+rulesets require none, `pending` one still runs, `missing` one has no run or status on the head, or the gate no status,
+`failure` one did not pass; None (not read) is `unknown`."""
 PERMANENT = frozenset({"closed", "fork", "release_base", "base_not_allowed", "protected_path", "release_head", "stage"})
 """The rules a head can never meet once they fail: a new head, a person or a change of the trusted state is needed."""
 OBSERVATIONS = (
@@ -111,7 +111,7 @@ FEATURE_FIELDS: Mapping[str, str] = {
 
 SOURCES: Mapping[str, tuple[str, str, str]] = {
     "closed": ("pull_request", "ADR-695", "The pull request is closed or merged."),
-    "waits_for": ("pull_request", "ADR-695", "A label waits-for:<login> names a person the pull request waits for."),
+    "waits_for": ("pull_request", "ADR-695", "The hub keeps that the pull request waits for a person."),
     "earlier_open": (
         "pull_request",
         "ADR-695",
@@ -216,8 +216,8 @@ class Inputs:
     guard_pin: str | None = None
     """The revision the repository's guard workflow pins, for the provenance only."""
     release_gate: str | None = None
-    """The state on the head of the declared release gate of the base and of every check its rulesets require
-    (`RELEASE_GATE_STATES`); None when the hub did not read it."""
+    """The state on the head of the release gate of the base, declared or named by the organization's setting, and of
+    every check its rulesets require (`RELEASE_GATE_STATES`); None when the hub did not read it."""
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a feature head also needs `merge_blockers`."""
     open_blockers: int | None = None
@@ -329,9 +329,9 @@ UNREAD_GATE = "The hub did not read the release gate of the base or the checks i
 
 
 def _release_gate(inputs: Inputs) -> Rule:
-    """The declared release gate of the base and the checks its rulesets require (`RELEASE_GATE_STATES`): `none` (no
-    gate declared, none required) asks nothing, `success` passes, a state the hub did not read or does not know is
-    `unknown`, every other one fails."""
+    """The release gate of the base and the checks its rulesets require (`RELEASE_GATE_STATES`): `none` (no gate
+    declared or named by the organization's setting, none required) asks nothing, `success` passes, a state the
+    hub did not read or does not know is `unknown`, every other one fails."""
     state = inputs.release_gate
     if state == "none":
         return _rule("release_gate", "not_applicable")

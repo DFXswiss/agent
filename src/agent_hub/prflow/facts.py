@@ -31,10 +31,10 @@ The mapping:
   person's. None as well while the hub's own records of the pull request (`hub.core_pull_change`) hold a draft or ready
   change newer than the Ready the timeline names last (`_outdated`): the timeline then misses events, and the newest
   one may be a person's Ready. Ready and the merge read the hold as before.
-- `waits`: the label `waits-for:<login>` or an earlier pull request of the line `Merge order` that is still open
-  (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
-  from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
-  that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
+- `waits`: the wait for a person (`agent_hub.personwaits`) or an earlier pull request of the line `Merge order` that is
+  still open (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and
+  the merge from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of
+  the hub that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
 - `summary_both`: every summary block the repository requires is in the text (`hubfacts.SUMMARY_BOTH`); it keeps Ready
   from being allowed, never the merge.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default

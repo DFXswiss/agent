@@ -19,7 +19,10 @@ A person's order to start a run means its place in this order, not an earlier on
 - The whole way is: Review 1, light checks fully green, heavy runs, their rows, the check of the rows.
   No light check asks for the row of a heavy run, so there is no exception to "fully green".
   Where a repository has a check of the rows, such as `heavy test rows` in `DFXswiss/agent`, it is no light check: it is
-  red until each touched heavy run has a renewed row that passed or is ignored, and holds Ready and the merge.
+  red until each touched heavy run has a renewed row that passed or is ignored, and holds Ready and the merge through
+  the hub.
+  A branch whose workflow file is older than that check takes the base branch in first: its light checks still ask for
+  the rows and cannot turn green before the heavy runs.
 - Review 1 carries over to a new head in three cases only, and in each the light checks must be green again there before
   a heavy run starts:
   - the head only takes the base branch in, also with a conflict in nothing but CSV files, and the reviews are records

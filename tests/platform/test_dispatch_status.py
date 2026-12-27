@@ -56,12 +56,35 @@ def load(name: str) -> dict[Any, Any]:
 
 def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
-    lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py)."""
+    lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py), and the light result of
+    a head of develop has two steps of its own (`DEVELOP_STEPS`)."""
+    others = {ds.LISTS_STEP, *ds.DEVELOP_STEPS}
     return [
         step
         for step in job.get("steps") or []
-        if "/statuses/" in str(step.get("run") or "") and step.get("name") != ds.LISTS_STEP
+        if "/statuses/" in str(step.get("run") or "") and step.get("name") not in others
     ]
+
+
+def test_the_light_result_of_a_head_of_develop_has_exactly_its_two_steps() -> None:
+    """ADR-957, addendum: the release automation posts `pending` last, the job `check` the result, also after a failed
+    or cancelled part; no other step posts the context, and it is no check run's name, no required check and no context
+    of a dispatched run, so it never holds a merge through a ruleset."""
+    found = [
+        (path.name, job_name, step["name"])
+        for path in sorted(WORKFLOWS.glob("*.y*ml"))
+        for job_name, job in (load(path.name).get("jobs") or {}).items()
+        for step in job.get("steps") or []
+        if (step.get("env") or {}).get("CONTEXT") == ds.DEVELOP_CONTEXT or step.get("name") in ds.DEVELOP_STEPS
+    ]
+    assert found == [(*ds.DEVELOP_OPEN, ds.DEVELOP_OPEN_STEP), (*ds.DEVELOP_RESULT, ds.DEVELOP_RESULT_STEP)]
+    name, job_name = ds.DEVELOP_RESULT
+    assert ds.develop_result() in load(name)["jobs"][job_name]["steps"]
+    names = _check_run_names() | _required_contexts() | ds.all_contexts()
+    assert ds.DEVELOP_CONTEXT not in names
+    assert not any(ds.DEVELOP_CONTEXT.startswith(f"{required} / ") for required in _required_contexts())
+    for path in (ROOT / "docs" / "platform" / "runbooks" / "ci-rules").glob("*.json"):
+        assert ds.DEVELOP_CONTEXT not in path.read_text(encoding="utf-8"), path.name
 
 
 def test_only_the_part_platform_has_the_step_of_the_two_lists() -> None:
