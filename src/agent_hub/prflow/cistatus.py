@@ -32,9 +32,9 @@ workflow's first step refuses it. A run on a head that no start of its own expla
 start of another head of the same pull request, says nothing about the head unless it succeeded (`_own_runs`): only the
 first such run of each workflow, and none of a workflow that ran on that other head since its start, so a run a person
 starts by hand shows. Only one started in those two minutes before the start's own run came is left out in its place.
-None is left out after a run of its workflow that succeeded on the head, so a later run that fails is never hidden
-behind a green one, and a start that provably never left the hub (`stale`, `refused:unsent_<code>`) leaves none out;
-any other failed one may have reached GitHub.
+None is left out that was run again, or after a run of its workflow that succeeded on the head, so a later run
+that fails is never hidden behind a green one, and a start that provably never left the hub (`stale`,
+`refused:unsent_<code>`) leaves none out; any other failed one may have reached GitHub.
 The entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run
 to the end (`_LEFT`) for `FOLLOW`.
 
@@ -162,7 +162,7 @@ _LEFT = (
 """The heads left behind whose entry still says "runs" (the partial index `core_head_light_running`)."""
 _RUNS = (
     "SELECT DISTINCT ON (w.repository_id, w.head_sha, w.id) w.repository_id, w.head_sha, w.id, w.workflow_file,"
-    " w.status, w.conclusion, w.created_at, w.event"
+    " w.status, w.conclusion, w.created_at, w.event, w.attempt"
     " FROM unnest(%(repos)s::bigint[], %(heads)s::text[], %(owners)s::text[]) AS h(repository_id, head_sha, owner)"
     " JOIN hub.gh_workflow_run w ON w.repository_id = h.repository_id AND w.head_sha = h.head_sha AND w.owner = h.owner"
     " WHERE w.workflow_file = ANY(%(files)s::text[])"
@@ -196,6 +196,7 @@ class Run:
     conclusion: str | None
     created_at: datetime | None
     event: str | None
+    attempt: int = 1
 
     @property
     def order(self) -> tuple[bool, datetime | int, int]:
@@ -235,11 +236,19 @@ class Start:
 
     @property
     def refused(self) -> str | None:
-        """Why the start was not carried out, None for one that was or still can be."""
+        """The code of a start that was not carried out or not confirmed (`unclear`), None for one that was or still can
+        be."""
         for outcome in self.outcomes:
             if outcome == "failed" or outcome.startswith("refused:"):
                 return outcome.removeprefix("refused:")
         return None
+
+    @property
+    def unclear(self) -> bool:
+        """The start may have reached GitHub although it did not succeed: an error of the write (`failed`), no usable
+        answer (`SENT`) or GitHub's own failure."""
+        code = self.refused or ""
+        return code == "failed" or code in SENT or code.startswith("github_5")
 
     @property
     def sent(self) -> bool:
@@ -300,6 +309,8 @@ def _own_runs(head: Head, runs: Iterable[Run]) -> list[Run]:
     def may_stray(run: Run) -> bool:
         if run.created_at is None or run.result == SUCCESS or run.workflow in head.other_ran:
             return False
+        if run.attempt > 1:
+            return False  # run again on this head; its first attempt, which may have been green, is no longer read
         if run.event in LISTED or (own is not None and own - SKEW <= run.created_at):
             return False
         if any(seen.workflow == run.workflow and seen.result == SUCCESS and seen.order < run.order for seen in listed):
@@ -350,6 +361,8 @@ def _reason(head: Head, now: datetime) -> str:
         said = "not started: conflict with the base branch"
     elif start is not None and start.refused is not None:
         said = f"not started: the start was refused ({start.refused})"
+        if start.unclear:
+            said = f"the start is not confirmed, GitHub shows no run ({start.refused})"
     elif start is not None and start.sent and start.ran_at is not None:
         late = now - start.ran_at > NO_RUN
         said = "started by the hub, but GitHub shows no run" if late else "started, waits for the run"
@@ -484,8 +497,8 @@ def _runs(connection: Any, heads: Sequence[Head]) -> dict[tuple[int, str], list[
         "files": files,
     }
     found: dict[tuple[int, str], list[Run]] = {}
-    for repository, sha, ident, path, status, conclusion, created, event in connection.execute(_RUNS, params):
-        run = Run(int(ident), str(path).rsplit("/", 1)[-1], str(status), conclusion, created, event)
+    for repository, sha, ident, path, status, conclusion, created, event, attempt in connection.execute(_RUNS, params):
+        run = Run(int(ident), str(path).rsplit("/", 1)[-1], str(status), conclusion, created, event, int(attempt))
         found.setdefault((int(repository), str(sha)), []).append(run)
     return found
 

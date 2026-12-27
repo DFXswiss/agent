@@ -248,7 +248,7 @@ def test_the_true_reason_of_a_reviewed_head_without_a_run(
     _started(owner, repo, now, "claimed", "refused:http_422")
     assert _shown(hub_pool, now)[1] == "not started: the start was refused (http_422)"
     _started(owner, repo, now + timedelta(seconds=1), "claimed", "failed", kind="ci_recover")
-    assert _shown(hub_pool, now)[1] == "not started: the start was refused (failed)"
+    assert _shown(hub_pool, now)[1] == "the start is not confirmed, GitHub shows no run (failed)"
     _started(owner, repo, now + timedelta(seconds=2), "claimed", "stale")
     assert _shown(hub_pool, now)[1] == "the start is due"
     _started(owner, repo, now + timedelta(seconds=3), "claimed", "done")
@@ -361,6 +361,43 @@ def test_a_later_run_that_is_not_green_never_hides_behind_an_earlier_green_one(
         found = cistatus.of_runs(_head(other_start=now), [later, before])
         assert found is not None
         assert (found.state, found.run_id) == (state, 902)
+
+
+def test_a_run_by_hand_that_is_run_again_and_fails_shows_its_failure(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """The second attempt keeps the number and the time of the green first one, right after a start of another head."""
+    now, writer = clock(), Posting()
+    _started(owner, repo, now, "claimed", "done")
+    _push(owner, repo, NEXT)
+    at = now + timedelta(seconds=30)
+    _run(owner, 901, "completed", at, conclusion="success", head=NEXT)
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "completed", at, conclusion="failure", head=NEXT, attempt=2)
+    _pass(hub_pool, now, writer)
+    assert writer.posts == [
+        (NEXT, Entry("success", "passed", _run_url(901), 901)),
+        (NEXT, Entry("failure", "failed: ci.yml", _run_url(901), 901)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "unclear"),
+    [
+        ("failed", True),
+        ("refused:timeout", True),
+        ("refused:github_502", True),
+        ("refused:github_422", False),
+        ("refused:unsent_timeout", False),
+    ],
+)
+def test_only_a_start_github_surely_did_not_take_is_called_refused(
+    clock: FixedClock, outcome: str, unclear: bool
+) -> None:
+    now = clock()
+    head = _head(review1="clean", start=cistatus.Start(now, now, ("claimed", outcome)))
+    said = cistatus.waiting(head, now, PAGE_URL).description
+    assert said.startswith("the start is not confirmed" if unclear else "not started: the start was refused")
 
 
 @pytest.mark.parametrize("outcome", ["failed", "refused:github_502"])
