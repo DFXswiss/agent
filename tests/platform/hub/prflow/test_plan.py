@@ -72,6 +72,18 @@ def test_review_1_defects_are_fixed_before_anything_else() -> None:
     assert kinds(view(), assessment(review1="defects", light="missing")) == ["fix_review", "status"]
 
 
+@pytest.mark.parametrize("draft", [True, False])
+def test_a_review_2_that_follows_the_merge_holds_it_only_with_defects(draft: bool) -> None:
+    """Red before for `defects`: Ready and the merge were planned over a recorded merge blocker (ADR-1153, amendment of
+    2026-12-27); a missing Review 2 is still only ordered beside them."""
+    write = "ready" if draft else "merge_request"
+    missing = assessment(review2="missing", review2_after=True)
+    assert kinds(view(draft=draft), missing) == ["review_2", write, "status"]
+    blocked = plan(view(draft=draft), replace(missing, review2="defects"), FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in blocked.intents] == ["fix_review", "status"]
+    assert blocked.explanation == "review2_defects"
+
+
 def test_light_checks_are_dispatched_once_after_a_clean_review_1() -> None:
     verdict = assessment(light="missing", review2="missing")
     assert kinds(view(), verdict) == ["ci_dispatch", "status"]

@@ -373,7 +373,7 @@ def lock_user(connection: Connection, user: UUID) -> None:
     """Serialise the confirmations of one user (generations and log batches stay ordered under concurrency).
 
     Its place in the one lock order of the hub (`agent_hub.sessions.taskstate`, module docstring): like the per-task
-    prompt lock, before the locks of `append_events` (org rows, scope heads) and before the global audit lock - every
+    prompt lock, before the locks of `append_events` (org rows, the global audit lock, scope heads) - every
     holder of this lock may append audit rows or events after it (`confirm`, `convert`, `install`,
     `agents.orchestrator.register`), so no transaction may wait for it while it holds the audit lock. The creation of
     a hosted orchestrator takes it first for that reason (`hosted.lock_new`, before `append_events`); taken after the

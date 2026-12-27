@@ -59,6 +59,9 @@ def test_the_hubs_rule_is_the_rule_of_adr_1298_only() -> None:
     assert readying.refusal_of(assessment(review2="defects")) == "review2_defects"
     assert readying.refusal_of(assessment(review2="missing")) == "review2_missing"
     assert readying.refusal_of(assessment(review2="invalid")) == "review2_missing"
+    # where Review 2 follows the merge only a missing one holds nothing (ADR-1153, amendment of 2026-12-27)
+    assert readying.refusal_of(assessment(review2="missing", review2_after=True)) is None
+    assert readying.refusal_of(assessment(review2="defects", review2_after=True)) == "review2_defects"
     # the label `waits-for:<login>` or an open earlier pull request, after a person's hold (ADR-695, 2026-12-25)
     for waits in ("waits_for", "earlier_open"):
         assert readying.refusal_of(assessment(waits=waits)) == waits

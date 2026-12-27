@@ -20,7 +20,8 @@ device applies what the hub's answers name and decides nothing of its own:
 - a code only for a running VM whose guest has the change `GUEST-HUB-LINK` (its golden record, `GUEST_HUB_LINK`), that
   the hub names no enrolled link of and that holds no code within the lifetime the hub named (`code_until`). The codes
   are asked in work of their own (`want`, `_work`), never awaited by the health pass: one VM at a time, as the hub makes
-  a device's links one after the other, each VM queued once, at most `LINKS_MAX`, a deleted VM's dropped (`end`); the
+  a device's links one after the other, each VM queued once, at most `LINKS_MAX`, a deleted VM's dropped (`end`) and a
+  stopped VM's dropped or cancelled by the next pass, also one without a running VM (`prune`); the
   round stops at the first refusal or failure, and the rest is queued again by the next pass (as the work VM part's
   link phase, `workvm.manager.WorkVms._link_phase`). A read that finds `guest_links` withdrawn or the route off drops
   the queued codes and cancels the one asked (`_withdraw`), and the hub's current instruction is checked again before a
@@ -225,8 +226,10 @@ class SessionLinks:
     """How the last read named `own_ask_max_s` (`named`, `missing`, `unreadable`): each change is logged once."""
     _no_route: bool = False
 
-    async def read(self, running: set[str]) -> States | None:
-        """The hub's states for this pass, None while `guest_links` is not named or the read failed (logged)."""
+    def prune(self, running: set[str]) -> None:
+        """Forget what concerns VMs that no longer run: their answers, holds and queued codes, and cancel the code asked
+        now for a VM that stopped. The health pass calls it at once, before its read and also when no VM runs, so a
+        stopped VM's code is never asked or handed after the pass that found it stopped."""
         for gone in set(self.answered) - running:
             del self.answered[gone]
         for gone in set(self.queue) - running:
@@ -234,6 +237,12 @@ class SessionLinks:
         self.code_until = {vm_id: until for vm_id, until in self.code_until.items() if vm_id in running}
         self.without_change &= running
         self.no_code &= running
+        if self.current is not None and self.current not in running and self.worker is not None:
+            self.worker.cancel()  # its done callback starts the work again for the rest of the queue
+
+    async def read(self, running: set[str]) -> States | None:
+        """The hub's states for this pass, None while `guest_links` is not named or the read failed (logged)."""
+        self.prune(running)
         self._no_route = False
         if not named(self.desired()):
             self._withdraw()
