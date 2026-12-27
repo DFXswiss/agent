@@ -176,6 +176,30 @@ def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
         assert "name_hint" not in found[desk.scene.other_device.id], name
 
 
+def test_the_org_device_list_names_the_host_name_of_a_platform_device(world: World, fleet: Fleet) -> None:
+    """ADR-3033: `host_name` beside `name_hint` for a platform device that reported one, absent while none is known;
+    an organization's own device never carries one (the hub never stores it)."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    named, seq = platform_ready(fleet, desk, 4)
+    unnamed, other_seq = platform_ready(fleet, desk, 4)
+    for device, platform_seq in ((named, seq), (unnamed, other_seq)):
+        draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=platform_seq)
+        response = draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [device]))
+        assert response.status_code == 200, response.text
+    # an enrolment names no hardware: the device reported it on its connection
+    named_row = "UPDATE hub.device SET host_name = 'runner-07', name_hint = 'Mac mini M6' WHERE id = %s"
+    desk.execute(named_row, named.id)
+    listed = draft.founder.browser.get(f"/v1/orgs/{draft.id}/devices").json()["devices"]
+    found = {item["device_id"]: item for item in listed}
+    assert (found[named.id]["host_name"], found[named.id]["name_hint"]) == ("runner-07", "Mac mini M6")
+    assert "host_name" not in found[unnamed.id]
+    own = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/devices").json()["devices"]
+    assert own
+    assert all(item["kind"] == "org" and "host_name" not in item for item in own)
+    assert read.host_name_json(None) == {}
+
+
 def test_workgroup_rights(desk: Desk) -> None:
     for path in (f"/v1/workgroups/{desk.wg}", f"/v1/workgroups/{new_id()}", "/v1/workgroups/nope"):
         response = desk.scene.stranger.browser.get(path)

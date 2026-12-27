@@ -126,6 +126,9 @@
           "name_hint": {
             "$ref": "../common.json#/$defs/device_name_hint"
           },
+          "host_name": {
+            "$ref": "../common.json#/$defs/device_host_name"
+          },
           "latest": {
             "anyOf": [
               {

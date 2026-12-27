@@ -210,6 +210,9 @@ Only into an **empty, migrated** database:
    Its memory does not grow with the size of the files (the suite measures it with an
    org of large context checkpoints and signed events).
    The same limit as for the export is enough.
+   Before it commits, the restore fills the kept counts no file carries (audit rows, operations, figures of the sessions, open sessions), so the restored hub answers its first requests from them.
+   After the commit and the line `restored <rows>` it vacuums and analyses their tables.
+   `failed vacuum` after that line means that everything is restored; run `VACUUM (ANALYZE)` in the database as the owner before step 6.
 4. `agent-hub rebuild-projections --check` – one JSON line; `differences` must be empty.
    Its table comparison reads one
    digest per row through a cursor, so it also works for tables larger than 1 GB.

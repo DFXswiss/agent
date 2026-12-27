@@ -48,6 +48,8 @@ class Extra:
     """Further rows of `GET /v1/orgs/{org}/devices` (devices the log does not know)."""
     name_hints: dict[str, object] = field(default_factory=dict)
     """`name_hint` of a device row (the hardware name its runner proposed); none without an entry."""
+    host_names: dict[str, object] = field(default_factory=dict)
+    """`host_name` of a device row (ADR-3033: the host name of a platform device); none without an entry."""
     capacities: dict[str, Json] = field(default_factory=dict)
     loads: dict[str, Json] = field(default_factory=dict)
     """The capacity a device reports (`CAPACITY` without an entry); the row carries the hub's figures of it."""
@@ -168,6 +170,7 @@ def install(hub: HubFake) -> None:
                 "assigned_org": org_state.org_assigned(p.id),
                 "vms": state.vms.get(p.id, []),
                 **({"name_hint": state.name_hints[p.id]} if p.id in state.name_hints else {}),
+                **({"host_name": state.host_names[p.id]} if p.id in state.host_names else {}),
             }
             for p in org_state.principals.values()
             if p.kind == DEVICE and p.active

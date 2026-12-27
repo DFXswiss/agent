@@ -9,13 +9,15 @@
   `memory_use`), the device's `load` (ADR-819: its load score in percent with the CPU and
   RAM use it was computed from, the hub's time of the measurement and whether it is fresh; null for a device that
   never reported one), the device's VMs with workgroup and sessions and the
-  hardware name its runner proposed (`name_hint`) and, for a platform device, `serves` (ADR-471: the organizations it
+  hardware name its runner proposed (`name_hint`), the host name of a platform device (`host_name`, ADR-3033) and, for
+  a platform device, `serves` (ADR-471: the organizations it
   serves, whether it joined this one by itself, its sessions and VMs) and `runner_version` (KONZEPT E-89: the running
   and the expected runner version, `below_minimum_version` for a device the hub gives no work) and `start_failures`
   (rule E-78 point 6: the starts that failed there in the hub's window, `failing` when they take it out of the
   placement), and a device the log
   does not know is not shown. For an admin a
-  device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`). A device
+  device without a label gets "<host name> · <hardware>" (or the one known) as its label once, without a question
+  (`label_unnamed`, `named`); a label that exists is never replaced. A device
   whose hub row carries a retirement mark (`retired`, ADR-1006) is in no row; an admin gets each retired org device
   still in the log under `retired` with the `member remove` that takes it out (`next`).
 - `device unassign`: `device_unassign` plus the rotation of R (`membership.submit`), then the credential-key check;
@@ -115,14 +117,49 @@ def name_hint(value: object) -> str | None:
         return None
 
 
+def host_name(value: object) -> str | None:
+    """A host name of the hub's list (`host_name`, ADR-3033) that is one label (a valid label without white space or
+    dot, not `localhost`), else None; twin of the web client's `hostName`."""
+    name = name_hint(value)
+    if name is None or name.lower() == "localhost" or any(char.isspace() or char == "." for char in name):
+        return None
+    return name
+
+
+def is_host_hint(host: str | None, hint: str | None) -> bool:
+    """Whether the hardware name is no hardware but the host name itself: a computer without a model proposes its host
+    name (`agent_runner.hardware`), equal but for case and surrounding space, or the full host name whose first label it
+    is; twin of the web client's `isHostHint`."""
+    if host is None or hint is None:
+        return False
+    name = hint.strip().lower()
+    return not any(char.isspace() for char in name) and name.split(".")[0] == host.strip().lower()
+
+
+def proposed_label(host: str | None, hint: str | None) -> str | None:
+    """The label an admin writes for a device without one (ADR-3033): "<host name> · <hardware>", or the one of them
+    that is known, the host name alone when the hardware name is the host name (`is_host_hint`); the hardware name
+    alone when the two together exceed `LABEL_MAX`; None when neither is known; twin of the web client's
+    `proposedLabel`."""
+    if host is None:
+        return hint
+    if hint is None or is_host_hint(host, hint):
+        return host
+    both = f"{host} · {hint}"
+    return both if len(both) <= LABEL_MAX else hint
+
+
 def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     hint = name_hint(row.get("name_hint"))
+    host = host_name(row.get("host_name"))
     serves = row.get("serves")
     version = row.get("runner_version")
     failures = row.get("start_failures")
     return {
         **{key: row.get(key) for key in HUB_FIELDS},
         **({} if hint is None else {"name_hint": hint}),
+        # ADR-3033: the host name of a platform device (the hub sends none for an org device or while it knows none)
+        **({} if host is None else {"host_name": host}),
         # ADR-471: a platform device's organizations served, whether it joined this one by itself, its load
         **({"serves": serves} if isinstance(serves, dict) else {}),
         # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work (the hub
@@ -181,11 +218,24 @@ def device_rows(account: Account, org: str) -> tuple[list[dict[str, Any]], list[
     ], retired
 
 
+def _proposal(row: dict[str, Any], known: frozenset[str]) -> str | None:
+    """The label `label_unnamed` writes for `row`: its proposal (`proposed_label`) while the device has no label and no
+    `device.profile` event of any status (`known`, from `labelled`), else None."""
+    if row["device_id"] in known or row["label"] is not None:
+        return None
+    hub = row["hub"] or {}
+    return proposed_label(hub.get("host_name"), hub.get("name_hint"))
+
+
 def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
-    """An admin names every device without a label once by the hardware name its runner proposed (`name_hint`): a
-    `device.profile` sealed and signed like `device rename`, without a question. A label a person set is never
-    touched: a device with any `device.profile` event counts as labelled, also one that cannot be verified
-    (`labelled`). A write that fails (no current org key, a refusal) is left for the next list. The devices named."""
+    """An admin names every device without a label once by what its runner names (ADR-3033): "<host name> ·
+    <hardware>" (`proposed_label`), the hardware name alone while the hub knows no host name: a `device.profile` sealed
+    and signed like `device rename`, without a question. A label that exists is never replaced, also one that is only
+    the hardware name (an earlier proposal; screens name such a platform device by its host name): a device with any
+    `device.profile` event counts as labelled, also one that cannot be verified (`labelled`). A device that gets a
+    label between that read and the write keeps it: directly before each write the labels are read again and the
+    device is named only while it still has none. A write that fails (no current org key, a refusal) is left for the
+    next list. The devices named; twin of the web client's `labelUnnamedDevices`."""
     if not account.org_log(org).state.is_admin(account.user_id):
         return []
     known = labelled(account, org)
@@ -193,14 +243,17 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
         return []
     named = []
     for row in rows:
-        hint = (row["hub"] or {}).get("name_hint")
-        if row["label"] is not None or hint is None or row["device_id"] in known:
+        name = _proposal(row, known)
+        if name is None:
+            continue
+        fresh = labelled(account, org)
+        if fresh is None or _proposal(row, fresh) != name:
             continue
         try:
-            device_rename(account, row["device_id"], hint, org)
+            device_rename(account, row["device_id"], name, org)
         except PlatformError:
             continue
-        row["label"] = hint
+        row["label"] = name
         named.append(row["device_id"])
     return named
 

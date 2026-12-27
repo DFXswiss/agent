@@ -67,7 +67,7 @@ import {
   type MemoryUse,
 } from './capacity';
 import { workgroupOrder } from './members';
-import { withNameHint } from './name-hint';
+import { withHostName, withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
@@ -138,6 +138,9 @@ export interface HubDevice extends CapacityFigures {
   // (ADR-760); the agent tool's `device list` still shows them
   /** The hardware name the device's runner proposed (`name-hint.ts`), absent while none is known. */
   readonly name_hint?: string;
+  /** The host name of a platform device (ADR-3033, `name-hint.ts`), absent while none is known and for an org
+   *  device. */
+  readonly host_name?: string;
   /** Platform devices (ADR-471, E-50): whom the device serves and how much runs on it (counts only). */
   readonly serves?: DeviceServes;
   /** The retirement mark (ADR-1006 C6): null or absent (an older hub) for a device that is not retired. */
@@ -170,22 +173,25 @@ const isDeviceServes = (value: unknown): value is DeviceServes =>
   count(value.sessions) &&
   count(value.vms);
 
-/** The row with its proposal, its runner version and its start failures checked: a malformed `name_hint`,
- *  `runner_version` or `start_failures` is dropped, never the row. */
+/** The row with its proposal, its host name, its runner version and its start failures checked: a malformed
+ *  `name_hint`, `host_name`, `runner_version` or `start_failures` is dropped, never the row. */
 function hubDevice(row: HubDevice): HubDevice {
   const {
     name_hint: hint,
+    host_name: host,
     runner_version: version,
     start_failures: failures,
     ...rest
   } = row as HubDevice & {
     readonly name_hint?: unknown;
+    readonly host_name?: unknown;
     readonly runner_version?: unknown;
     readonly start_failures?: unknown;
   };
   return {
     ...rest,
     ...withNameHint(hint),
+    ...withHostName(host),
     ...(isDeviceRunnerVersion(version) && { runner_version: version }),
     ...(isDeviceStartFailures(failures) && { start_failures: failures }),
   };
