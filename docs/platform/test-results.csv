@@ -141,7 +141,7 @@ hub/models: organization programs,2026-12-24T20:45:20Z,576.170,1,pass,
 
 hub/models: private admin access,2026-12-26T20:33:24Z,258.960,2,fail,2027-01-10T00:00:00Z
 
-hub/models: program limits and quotas,2026-12-25T05:22:44Z,247.515,4,fail,2027-01-24T00:00:00Z
+hub/models: program limits and quotas,2026-12-26T23:59:32Z,334.506,4,fail,2027-01-24T00:00:00Z
 
 hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
