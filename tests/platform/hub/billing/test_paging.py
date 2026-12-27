@@ -24,11 +24,14 @@ def _id(ms: int) -> str:
     return ids.uuid7(1_795_000_000_000 + ms)
 
 
-def _charge(bill: Bill, *, task: str, session: str, amount: int, at: datetime, kind: str = "tokens") -> None:
+def _charge(
+    bill: Bill, *, task: str, session: str, amount: int, at: datetime, kind: str = "tokens", person: str | None = None
+) -> None:
     quantity = TOKENS if kind == "tokens" else {"runtime_ms": 1000}
     bill.execute(
         "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
-        " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, 1, %s)",
+        " amount_micro_usd, price_version, quantity, triggered_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, 1, %s, %s)",
         ids.uuid7(),
         bill.org,
         bill.meter.desk.wg,
@@ -39,6 +42,7 @@ def _charge(bill: Bill, *, task: str, session: str, amount: int, at: datetime, k
         at,
         amount,
         Jsonb(quantity),
+        person,
     )
 
 
@@ -114,13 +118,15 @@ def test_task_charges_page_by_page(bill: Bill, charged_task: tuple[str, list[str
     assert (len(newest["sessions"]), newest["next_before"], newest["total_micro_usd"]) == (4, None, 611)
 
 
-def test_the_people_of_a_task_s_charges_page_by_page(bill: Bill, charged_task: tuple[str, list[str]]) -> None:
+def test_the_people_of_a_task_s_charges_page_by_page(bill: Bill) -> None:
     """LISTS-HUB-PARTS: the pages count the sessions and the people; `people` stays whole unless `people=<n>` asks for
     its first ones, and its own route goes on behind them."""
-    task, (first, second, third) = charged_task
+    task, _session = bill.meter.session("platform")
+    now = bill.hub.clock()
+    first, second, third = _id(1), _id(2), _id(3)
     small, large = sorted(ids.uuid7() for _ in range(2))
-    for session, person in ((first, small), (second, large), (third, None)):
-        bill.execute("UPDATE hub.charge SET triggered_by = %s WHERE session_id = %s", person, session)
+    for session, person, amount in ((first, small, 110), (second, large, 200), (third, None, 300)):
+        _charge(bill, task=task, session=session, amount=amount, at=now - timedelta(minutes=1), person=person)
     path = f"/v1/tasks/{task}/charges"
     whole = _get(bill, path)
     assert {"total", "people_total"} & set(whole) == set()
@@ -144,7 +150,7 @@ def test_the_people_of_a_task_s_charges_page_by_page(bill: Bill, charged_task: t
         before = f"&before={rows['next_before']}"
     assert found == ordered
     # two people with the same amount: by their ID
-    bill.execute("UPDATE hub.charge SET amount_micro_usd = 110 WHERE session_id = %s", second)
+    _charge(bill, task=task, session=first, amount=90, at=now, person=small)
     assert [row["user_id"] for row in _get(bill, f"{path}/people")["people"]] == [small, large, None]
 
 
