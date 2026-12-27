@@ -3418,6 +3418,9 @@
   }
  },
  "sql": {
+  "src/agent_hub/scheduler/delivery.py": {
+   "LIMIT 2": "page"
+  },
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"

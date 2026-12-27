@@ -388,7 +388,9 @@ def test_a_prompt_waits_only_since_the_session_could_take_it(two: Desk, cause: s
         two.execute("UPDATE hub.session SET wait_at = %s WHERE id = %s", now, session)
     elif cause == "order":
         order_waits(two, session)
-        two.execute("UPDATE hub.session_access SET wait = NULL WHERE session_id = %s", session)  # it applies now
+        two.execute(  # the next order applies now
+            "UPDATE hub.session_access SET wait = NULL, decided_at = %s WHERE session_id = %s", now, session
+        )
     else:
         two.execute(
             "UPDATE hub.session SET release_requested_at = %s, release_closed_at = %s, release_outcome = 'busy',"
@@ -419,6 +421,8 @@ def test_a_prompt_delivered_late_between_two_measurements_still_counts_for_the_a
     assert jobs.measure_delivery(context) == 0
     assert delivery.STATE.counts(two.hub.clock()) == {}
     assert delivery.STATE.worst(two.hub.clock()) == {device.id: delivery.Waits(1, 14.0)}
+    pass_time(two, 15)
+    assert jobs.measure_delivery(context) == 0  # reads back over the last measurement (`OVERLAP_SECONDS`)
     pass_time(two, 15)
     assert taken(two, delivery.STATE.since(two.hub.clock())) == {}
     assert jobs.measure_delivery(context) == 0
