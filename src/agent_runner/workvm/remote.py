@@ -98,8 +98,8 @@ known, and a repeated ID whose result was given up is refused `call_expired`, ne
 stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
 The IDs are in the memory of the target's runner only, so after its restart it takes no placement up again
 (`placed_target`) and a repetition finds nobody: no call runs twice. What the source still knows of such a call is in
-`Sent`: it did not run (its last record was never begun), it ran (a record of its result or `call_expired` came), or
-neither is known.
+`Sent`: it did not run (its last record was never begun), it ran (a record of its result came), or neither is known.
+`call_expired` proves nothing: an input that could not be stored uses up its call ID as well, and nothing ran then.
 
 **The target's scratch files** - the input of a call until it ran, its kept output - are sealed with the key of the
 placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
@@ -424,13 +424,14 @@ class Sent:
     heard: bool = False
     """A record of the call's result came: it ran."""
     refused: str | None = None
-    """The word of the target's `x` record that refused the call: `call_expired` for one that ran, any other also for
-    one whose kept answer it may not read any more (module docstring, "The target's scratch files")."""
+    """The word of the target's `x` record that refused the call. None of them says whether it ran: `call_expired` is
+    also the word for a call whose input could not be stored, the others also for one whose kept answer the target may
+    not read any more (module docstring, "Each call once" and "The target's scratch files")."""
 
     @property
     def ran(self) -> bool | None:
         """Whether the target ran the call; None: that is not known."""
-        if self.heard or self.refused == "call_expired":
+        if self.heard:
             return True
         return None if self.whole else False
 

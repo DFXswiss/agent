@@ -211,6 +211,7 @@ from agent_runner.workvm import (
     jobs,
     lifetime,
     records,
+    remote,
     resources,
     resultfiles,
     sshagent,
@@ -281,6 +282,10 @@ CALL_MARGIN = 5.0
 GUEST_MARGIN = 5.0
 GUEST_MAX = 33.0
 LIMA_REASON_LIMIT = 200
+START_TIMEOUT = 30.0
+START_SETTLED = timedelta(seconds=2 * (START_TIMEOUT + remote.MARGIN))
+"""After this time a start sent to another device takes effect no more: its call ends at the latest after its time and
+the margin of its stream, and what the device began then ends within as long again (`Run.unsure_until`)."""
 GIB = 1024**3
 """Bytes of a GiB (`Instance.disk_bytes` of `limactl list --json` in GiB, `_clone_disk`)."""
 _LIMA_MESSAGE = re.compile(r'\bmsg="((?:[^"\\]|\\.)*)"')
@@ -1186,6 +1191,9 @@ class Run:
     workvm_id: str
     command: str
     started_at: datetime
+    unsure_until: datetime | None = None
+    """Set while it is not known whether the job started: its start is on its way to another device or got no answer.
+    It is known once the VM names the job; a VM that does not name it after this time never got it (`WorkVms._wait`)."""
 
 
 @dataclass(frozen=True)
@@ -1201,7 +1209,7 @@ class Ended:
     by: str | None = None
     """The session whose `workvm.release` deleted the VM."""
     lost: bool = False
-    """The VM ended on another device: whether the job still ran then is not known."""
+    """The VM ended on another device, or its start got no answer: whether the job still ran then is not known."""
 
     def message(self, job_id: str) -> str:
         if self.lost:
@@ -2125,7 +2133,7 @@ class WorkVms:
 
     def _asks_hub(self, session: LocalSession) -> bool:
         """Whether the hub may place a work VM of the session on another device: this runner announced `work.placed`
-        (`Deps.asks_elsewhere`; no runner does yet), knows the hub and takes a placement up. The hub decides whether it
+        (`Deps.asks_elsewhere`), knows the hub and takes a placement up. The hub decides whether it
         does (rule E-76)."""
         deps = self.deps
         known = deps.start_request is not None and deps.placed is not None
@@ -4208,6 +4216,8 @@ class WorkVms:
                     raise WorkVmError("workvm_unresponsive")
                 view = await self._wait(vm, {"job_id": job_id, "wait_seconds": 0, "limit": RUN_OUTPUT_LIMIT})
             except WorkVmError:
+                if job_id not in self.runs:
+                    continue  # it never started (`_wait`), or a call beside this look took it out
                 view = JobView(job_id, "", "running", None, "", 0, 0, 0)
                 silent = True
             if view.state == "running" and ended is not None:
@@ -4218,7 +4228,11 @@ class WorkVms:
 
     def _end(self, job_id: str, ended: Ended) -> None:
         """Keep why the job ended with its VM (`lost_jobs`, at most `ENDED_JOBS_KEPT`) and log it: `runner.workvm
-        job_lost job_id= workvm_id= action= reason= [by=]`."""
+        job_lost job_id= workvm_id= action= reason= [by=]`. Of a job that may never have started nobody says that it
+        was still running (`Ended.lost`)."""
+        run = self.runs.get(job_id)
+        if run is not None and run.unsure_until is not None:
+            ended = replace(ended, lost=True)
         self.lost_jobs[job_id] = ended
         while len(self.lost_jobs) > ENDED_JOBS_KEPT:
             del self.lost_jobs[next(iter(self.lost_jobs))]
@@ -6373,13 +6387,15 @@ class WorkVms:
         """The part of a tool call that reaches its VM. For a VM on another device (ML-18) the calls without a stream
         end while the guest still waits for the answer (`jobs.ANSWER_BY`), and once the hub said that the placement
         ended, the VM ends here and the tool error says so: of a command whether it ran (`CallFailed.ran`, marked from
-        the moment its start is sent), of a job what `lost_jobs` keeps (`call`)."""
+        the moment its start is sent), of a job what `lost_jobs` keeps (`call`). A `workvm_sync` is not tied to that
+        answer, as on this device: an export may outlast it and the stream's idle time, so its next call opens a stream
+        again and goes on for its own time (`SYNC_TIMEOUT`) or until the hub said that the placement ended."""
         placed = self.deps.placed
         if vm.remote_placement is None or placed is None:
             yield
             return
         left = _budget(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
-        due = jobs.ANSWER_BY.set(time.monotonic() + left)
+        due = jobs.ANSWER_BY.set(None if tool == "workvm_sync" else time.monotonic() + left)
         try:
             yield
         except CallFailed as failed:
@@ -6817,18 +6833,29 @@ class WorkVms:
     ) -> str:
         """Start the job; on another device a failure says what is known of it (`CommandLost`): any answer but a success
         may come after the start (a time-out there, a broken channel to the VM), only `EXIT_REFUSED` proves that no
-        process was started."""
+        process was started. Such a job is followed from before its start is sent, also when the call is cancelled, so
+        an end of its VM names it like any other (`lost_jobs`); one that did not start is followed no longer."""
         job_id = job_id or jobs.new_job_id()
+        elsewhere = vm.remote_placement is not None
+        if elsewhere:
+            self._started(vm, session, job_id, command).unsure_until = self.deps.now() + START_SETTLED
         started = await self.deps.shell_for(vm)(
-            jobs.start_argv(job_id, cwd, timeout), stdin=spec, timeout=30.0, limit=jobs.HEADER_LIMIT
+            jobs.start_argv(job_id, cwd, timeout), stdin=spec, timeout=START_TIMEOUT, limit=jobs.HEADER_LIMIT
         )
         if started.returncode != 0:
-            if vm.remote_placement is None:
+            if not elsewhere:
                 raise WorkVmError("workvm_answer_invalid")
+            ran = False if started.returncode == EXIT_REFUSED else None
             if started.lost is not None:
-                raise CommandLost(started.lost.ran, job_id)
-            raise CommandLost(False if started.returncode == EXIT_REFUSED else None, job_id)
-        self._started(vm, session, job_id, command)
+                ran = started.lost.ran
+            if ran is False:
+                self.runs.pop(job_id, None)
+                self.lost_jobs.pop(job_id, None)  # its VM ended meanwhile
+            raise CommandLost(ran, job_id)
+        if not elsewhere:
+            self._started(vm, session, job_id, command)
+        elif (run := self.runs.get(job_id)) is not None:  # None: its VM ended meanwhile
+            run.unsure_until = None
         return job_id
 
     async def _exec(
@@ -7096,6 +7123,8 @@ class WorkVms:
         self.last_call[vm.id] = self.deps.now()
 
     async def _wait(self, vm: WorkVm, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
+        """The job as its VM names it now. That settles a start whose answer was lost (`Run.unsure_until`): it ran, or
+        it never did when the VM does not know the job once its start can take effect no more."""
         job_id = str(arguments["job_id"])
         limit = int(arguments.get("limit", jobs.OUTPUT_LIMIT))
         wait = float(arguments.get("wait_seconds", 30 if command is None else 0))
@@ -7107,7 +7136,17 @@ class WorkVms:
             limit=jobs.HEADER_LIMIT + limit + 1,
         )
         label = command if command is not None else await self._label(vm, job_id)
-        return jobs.parse_wait(result, job_id=job_id, command=label, limit=limit)
+        run = self.runs.get(job_id)
+        unsure = None if run is None else run.unsure_until
+        try:
+            view = jobs.parse_wait(result, job_id=job_id, command=label, limit=limit)
+        except WorkVmError as error:
+            if error.code == "workvm_job_unknown" and unsure is not None and self.deps.now() >= unsure:
+                self.runs.pop(job_id, None)
+            raise
+        if run is not None:
+            run.unsure_until = None
+        return view
 
     async def _label(self, vm: WorkVm, job_id: str) -> str:
         run = self.runs.get(job_id)

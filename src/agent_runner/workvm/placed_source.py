@@ -183,7 +183,7 @@ class PlacedShell:
         finally:
             try:
                 await _stopped(call, watch)
-            finally:  # also when the caller is cancelled once more meanwhile
+            finally:  # only now nothing of the call writes to it any more
                 if sink is not None:
                     sink.close()
 
@@ -229,9 +229,22 @@ def _left() -> float:
 
 
 async def _stopped(*tasks: asyncio.Future[Any]) -> None:
-    """End the tasks of a call, every one cancelled before the first wait. A cancellation that comes while `RemoteShell`
-    drops a broken stream is swallowed there with the end of the stream's reader, so it is given again until the task
-    ended."""
+    """End the tasks of a call (`_end_all`) to the last one, also when the caller is cancelled meanwhile, however often:
+    its cancellation is raised only then, so no call goes on without a caller."""
+    ending = asyncio.ensure_future(_end_all(tasks))
+    cancelled = False
+    while not ending.done():
+        try:
+            await asyncio.shield(ending)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+async def _end_all(tasks: Sequence[asyncio.Future[Any]]) -> None:
+    """Every task is cancelled before the first wait. A cancellation that comes while `RemoteShell` drops a broken
+    stream is swallowed there with the end of the stream's reader, so it is given again until the task ended."""
     while going := [task for task in tasks if not task.done()]:
         for task in going:
             task.cancel()
