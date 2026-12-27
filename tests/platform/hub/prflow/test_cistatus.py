@@ -372,6 +372,42 @@ def test_a_wait_for_a_person_shows_once_no_session_of_the_task_works(
     assert _pass(hub_pool, clock(), Posting()) == {}  # the entry that is there stays true and costs no request
 
 
+def test_an_entry_never_turns_into_a_wait_for_a_person_while_the_task_works(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Review 2 of #3297: the entry of a merge blocker the session is fixing keeps saying so beside the label."""
+    task = _task(owner, repo, state="working")
+    _reviewed(owner, repo, "defects")
+    _coordinated(owner, task, _kept_state(clock, step=machine.FIXING, wait_reason=machine.PERSON_WAIT))
+    owner.execute(
+        "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
+        " posted_at) VALUES (%s, %s, %s, 7, '{ci.yml}', 'pending', %s, %s, now())",
+        (repo, HEAD, ORG, "not started: Review 1 found a merge blocker", PAGE_URL),
+    )
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+
+
+@pytest.mark.parametrize("mode", ["never", "off", "handed back"])
+def test_the_label_shows_a_wait_only_after_the_work_also_without_the_coordinator(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, mode: str
+) -> None:
+    task = _task(owner, repo, state="working")
+    if mode == "off":
+        _coordinated(owner, task, None, state="off")
+    elif mode == "handed back":
+        back = {f"{coordinator.HANDED}1:invented": _kept_state(clock, step=machine.HANDED_BACK)}
+        _coordinated(owner, task, {**_kept_state(clock, number=9, step=machine.OBSERVE), "others": back})
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+    owner.execute("UPDATE hub.task SET state = 'working'")
+    assert _pass(hub_pool, clock(), Posting()) == {}  # the entry that is there stays
+
+
 def test_a_running_review_1_is_named_with_the_time_its_job_reached_the_session_and_posted_once(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:

@@ -463,8 +463,8 @@ def waiting(head: Head, now: datetime, page: str) -> Entry | None:
 
 def _silent(head: Head) -> str:
     """The true words of a head that should have no entry but has one, which GitHub cannot delete."""
-    if head.person:
-        return PERSON  # also while its task works: the entry never changes with each turn
+    if head.person and head.kept is not None and head.kept.description == PERSON:
+        return PERSON  # stays while its task works: the entry never changes with each turn, but it never begins so
     if head.review1 == "defects":
         return "not started: Review 1 found a merge blocker"
     return "not started: " + ("conflict with the base branch" if head.conflict else "no clean Review 1 yet")
@@ -502,7 +502,7 @@ def _awaited(head: Head, now: datetime) -> str | None:
     if led and ((reviewing := _reviewing(head, lead)) is not None or _works(head, lead)):
         return reviewing
     if head.person or (led and (lead.wait in ASKS or lead.step == machine.ASKED)):
-        return PERSON
+        return None if lead.task and lead.busy else PERSON  # also for a task without the mode: its work comes first
     if not lead.task:
         return NO_TASK if now - lead.opened_at >= SETTLE else None
     return COORDINATOR_OFF if lead.mode == "off" else None

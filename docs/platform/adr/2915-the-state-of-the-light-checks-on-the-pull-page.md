@@ -32,8 +32,9 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    - "no task leads this pull request", from five minutes after its opening on, since the link of its task is stored a little later;
    - "the coordinator is off for the task of this pull request".
 
-   A wait for a person shows only once no session of the task works any more (#3297).
-   A task that handed the pull request back runs it itself: alone it gets no entry, and beside a task that drives the pull request that one decides (#3297).
+   A wait for a person shows only once no session of the task works any more, whether or not the coordinator leads the task (#3297).
+   An entry that already says so keeps it during later work while a label `waits-for:<login>` is there, so it does not change with each turn.
+   A task that handed the pull request back runs it itself: alone it gets no entry but that wait, and beside a task that drives the pull request that one decides (#3297).
    GitHub deletes no commit status, so a head that has an entry when its task works on it again keeps one, with true words ("not started: ...") until the next push.
    A head without the entry is neither merged early nor held: no gate, no merge path and no rule reads the entry (decision 6), and a required light check without a run stays missing by itself.
    Review 1 still comes before every light check.
