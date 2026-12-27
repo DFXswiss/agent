@@ -2,6 +2,7 @@
   "source": "src/agent_runner/relay/program_families.py",
   "why": "The relay registers one family by its name.",
   "found": {
+    "alias": 2,
     "provider": 1
   }
 }

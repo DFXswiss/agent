@@ -2,7 +2,7 @@
   "source": "src/agent_hub/subscriptions/shared.py",
   "why": "Released records are read by rules of their own for each kind.",
   "found": {
-    "kind": 4,
-    "alias": 22
+    "kind": 5,
+    "alias": 25
   }
 }

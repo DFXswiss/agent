@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/subscriptions/usagedays.py",
-  "why": "The use per day is read with the condition that one kind needs.",
-  "found": {
-    "alias": 3
-  }
-}

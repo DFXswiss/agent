@@ -20,13 +20,15 @@ to list its values.
 
 What is still to be repaired stands in the allow-list `tests/platform/subscription_kinds/<owner>/`, one file per
 source file with the number of places of each shape. The names of functions and constants do not count, so a move or a
-rename inside a file changes nothing. More places than listed, or one in a file without an entry, fail. Fewer are only
-a hint: a repair by somebody else never fails the check. The list only shrinks:
-`tests/platform/test_subscription_kinds_ceiling.py` compares it with the one of develop.
+rename inside a file changes nothing. The check fails on what the branch itself added: more places of a shape in a file
+than its entry allows and also more than the merge base with `origin/develop` has. Above the list alone is a hint, so
+two pull requests that pass one by one never turn develop, or the branch of somebody else, red together. Without a
+merge base the list alone decides, and the output says so. Fewer places than listed are a hint as well. The list only
+shrinks: `tests/platform/test_subscription_kinds_ceiling.py` compares it with the one of the merge base.
 
 `make platform-lint` runs this script, so it is part of the static checks of every pull request.
 
-    python3 scripts/subscription_kinds.py            # what is not listed fails; what is listed but gone is a hint
+    python3 scripts/subscription_kinds.py            # what this branch added unlisted fails, the rest is a hint
     python3 scripts/subscription_kinds.py --all      # every place found, with its line
     python3 scripts/subscription_kinds.py --shrink   # takes repaired places off the allow-list; it never adds one
 """
@@ -34,15 +36,18 @@ a hint: a repair by somebody else never fails the check. The list only shrinks:
 from __future__ import annotations
 
 import ast
+import io
 import json
+import os
 import re
+import subprocess
 import sys
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +63,8 @@ ROOTS = ("src/agent_hub", "src/agent_runner", "src/agent_platform", "src/agent_g
 SUFFIXES = frozenset({".py", ".ts", ".tsx", ".json", ".md", ".sql"})
 ALLOW_LIST = "tests/platform/subscription_kinds"
 SHRINK = "python3 scripts/subscription_kinds.py --shrink"
+BASE_REF = "origin/develop"
+FETCH = ("fetch", "--quiet", "--no-tags")
 OWNERS = {
     "part-a": "choosing, placing and running sessions, and quota",
     "part-b": "personal subscriptions, login, renewal and the shape of the API",
@@ -91,7 +98,9 @@ HISTORY = ("/migrations/", "/runner_raises/", "/contract_changes/")
 GENERATED = re.compile(r"generated[^\n]{0,40}do not edit", re.IGNORECASE)
 LOOKUPS = {"get": 2, "pop": 2, "setdefault": 2, "getattr": 3}
 """The calls whose last argument is a default, with their number of arguments then."""
-WRAPPERS = frozenset({"frozenset", "set", "tuple", "list", "sorted", "dict", "MappingProxyType"})
+WRAPPERS = frozenset({"frozenset", "set", "tuple", "list", "sorted", "join"})
+"""The calls that loop over their argument, so a set of a table holds its keys; `join` puts a text together."""
+COPIES = frozenset({"dict", "MappingProxyType"})
 
 
 @dataclass(frozen=True)
@@ -144,8 +153,11 @@ class Found:
 
 
 def load_registry(root: Path = ROOT) -> Registry:
-    document = json.loads((root / REGISTRY).read_text(encoding="utf-8"))
-    return Registry(tuple(document["kinds"]))
+    return registry_of((root / REGISTRY).read_bytes())
+
+
+def registry_of(document: bytes) -> Registry:
+    return Registry(tuple(json.loads(document)["kinds"]))
 
 
 def registry_problems(root: Path = ROOT) -> list[str]:
@@ -282,10 +294,8 @@ class Python:
         """The strings an expression holds, as far as it is made of constants."""
         if isinstance(node, ast.Constant):
             return frozenset({node.value}) if isinstance(node.value, str) else frozenset()
-        if isinstance(node, ast.Name):
-            return self.constant(module, node.id)
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            return self._attribute(module, node.value.id, node.attr)
+        if isinstance(node, ast.Name | ast.Attribute):
+            return self._named(module, node)
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
             return self.strings(module, node.left) - self.strings(module, node.right)
         if isinstance(node, ast.JoinedStr):
@@ -299,16 +309,59 @@ class Python:
             parts = (*node.keys, *node.values)
         elif isinstance(node, ast.FormattedValue | ast.Starred):
             parts = (node.value,)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in WRAPPERS:
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in COPIES:
             parts = node.args
+        elif isinstance(node, ast.Call) and called(node.func) in WRAPPERS:
+            return frozenset[str]().union(*(self.iterated(module, part) for part in node.args))
+        elif isinstance(node, ast.Subscript):
+            module, row = self.defined(module, node)
+            parts = (row,)
         return frozenset[str]().union(*(self.strings(module, part) for part in parts))
 
-    def _attribute(self, module: str, base: str, name: str) -> frozenset[str]:
-        found = self.modules[module].imports.get(base)
+    def iterated(self, module: str, node: ast.expr) -> frozenset[str]:
+        """The strings a loop over an expression meets: of a table its keys alone, of a generator
+        (`repr(kind) for kind in KINDS`) what it loops over."""
+        if isinstance(node, ast.GeneratorExp):
+            return frozenset[str]().union(*(self.iterated(module, loop.iter) for loop in node.generators))
+        place, value = self.defined(module, node)
+        if isinstance(value, ast.Dict):
+            rows = zip(value.keys, value.values, strict=True)
+            return frozenset[str]().union(
+                *(self.strings(place, key) if key else self.iterated(place, row) for key, row in rows)
+            )
+        return self.strings(module, node)
+
+    def defined(self, module: str, node: ast.expr, steps: int = 8) -> tuple[str, ast.expr | None]:
+        """What a name or a lookup in a constant table (`KINDS[FAMILY]["subscription"]`) stands for, with the module it
+        is written in; nothing when a key is no constant. `steps` ends a cycle."""
+        found = self.modules.get(module)
+        if found is None or steps == 0:
+            return module, None
+        if isinstance(node, ast.Name) and node.id in found.constants:
+            return self.defined(module, found.constants[node.id], steps - 1)
+        if isinstance(node, ast.Name):
+            package, attribute = found.imports.get(node.id, ("", None))
+            return self.defined(package, ast.Name(attribute or ""), steps - 1)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            package, attribute = found.imports.get(node.value.id, ("", None))
+            package = f"{package}.{attribute}" if attribute else package
+            return self.defined(package, ast.Name(node.attr), steps - 1)
+        if isinstance(node, ast.Subscript):
+            keys = self.strings(module, node.slice)
+            place, table = self.defined(module, node.value, steps - 1)
+            rows = zip(table.keys, table.values, strict=True) if isinstance(table, ast.Dict) and len(keys) == 1 else ()
+            row = next((value for key, value in rows if self.strings(place, key) == keys), None)
+            return self.defined(place, row, steps - 1) if row else (place, None)
+        return module, node
+
+    def _named(self, module: str, node: ast.Name | ast.Attribute) -> frozenset[str]:
+        if isinstance(node, ast.Name):
+            return self.constant(module, node.id)
+        found = self.modules[module].imports.get(node.value.id) if isinstance(node.value, ast.Name) else None
         if found is None:
             return frozenset()
         package, attribute = found
-        return self.constant(f"{package}.{attribute}" if attribute else package, name)
+        return self.constant(f"{package}.{attribute}" if attribute else package, node.attr)
 
 
 def python_docstrings(tree: ast.Module) -> set[int]:
@@ -359,9 +412,12 @@ class PythonScan:
             ):
                 self.add(node, where, "built", "_subscription")
         elif isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load):
-            held = [text for text in self.python.strings(self.module, node) if not STATEMENT.match(text)]
-            if self.registry.some(kind for text in held for kind in self.registry.named(text)):
+            if self.one_kind(node):
                 self.add(node, where, "alias", node.id if isinstance(node, ast.Name) else node.attr)
+        elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            # a row of a table of every kind; a table that is itself a finding is counted where it is named
+            if self.one_kind(node) and not self.one_kind(node.value):
+                self.add(node, where, "alias", ast.unparse(node))
         elif isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
                 self.provider(side, where, self.python.strings(self.module, side))
@@ -370,6 +426,11 @@ class PythonScan:
         elif isinstance(node, ast.Dict):
             keys = [self.python.strings(self.module, key) for key in node.keys if key is not None]
             self.provider(node, where, frozenset[str]().union(*keys))
+
+    def one_kind(self, node: ast.expr) -> bool:
+        """Whether the expression holds some of the kinds, but not all of them."""
+        held = [text for text in self.python.strings(self.module, node) if not STATEMENT.match(text)]
+        return self.registry.some(kind for text in held for kind in self.registry.named(text))
 
     def judge_values(self, node: ast.AST, where: str) -> None:
         """The names of providers `node` fixes: allowed values and defaults."""
@@ -753,20 +814,30 @@ def prose_scan(registry: Registry, source: str, text: str) -> list[Found]:
 # --- the whole tree ---------------------------------------------------------------------------------------------------
 
 
+def read_tree(root: Path) -> dict[str, bytes]:
+    """The files of the working tree the scan reads, by their path from the root: the contracts and the code."""
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for area in ("contracts", *ROOTS)
+        for path in sorted((root / area).rglob("*"))
+        if path.suffix in SUFFIXES and path.is_file()
+    }
+
+
+def chosen(files: Mapping[str, bytes]) -> dict[str, str]:
+    """The scanned files among `files` with their texts."""
+    contracts = {data for name, data in files.items() if name.startswith("contracts/") and name.endswith(".json")}
+    texts = {name: data.decode("utf-8") for name, data in files.items() if not name.startswith("contracts/")}
+    return {
+        name: text
+        for name, text in texts.items()
+        if not excluded(name, text, name.endswith(".json") and files[name] in contracts)
+    }
+
+
 def sources(root: Path = ROOT) -> dict[str, str]:
-    """The scanned files with their texts, by their path from the root."""
-    sizes: dict[int, list[Path]] = {}
-    for path in (root / "contracts").rglob("*.json"):
-        sizes.setdefault(path.stat().st_size, []).append(path)
-    found: dict[str, str] = {}
-    for area in ROOTS:
-        for path in sorted((root / area).rglob("*")):
-            if path.suffix in SUFFIXES and path.is_file():
-                source, text = path.relative_to(root).as_posix(), path.read_text(encoding="utf-8")
-                same = sizes.get(path.stat().st_size, []) if path.suffix == ".json" else []
-                if not excluded(source, text, any(copy.read_bytes() == path.read_bytes() for copy in same)):
-                    found[source] = text
-    return found
+    """The scanned files of the working tree with their texts, by their path from the root."""
+    return chosen(read_tree(root))
 
 
 def module_name(source: str) -> str:
@@ -898,11 +969,77 @@ def write_entry(path: Path, entry: Mapping[str, Any]) -> None:
     path.write_text(json.dumps(entry, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+# --- the merge base with develop --------------------------------------------------------------------------------------
+
+
+def git(root: Path, *args: str, stdin: bytes | None = None) -> bytes | None:
+    """The output of a git command in `root`, None when it failed."""
+    done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=False)
+    return done.stdout if done.returncode == 0 else None
+
+
+def merge_base(root: Path) -> str | None:
+    """The merge base of `origin/develop` and HEAD. In GitHub Actions the checkout is shallow, so develop's history is
+    fetched there without file contents, as `scripts/runner_raises.py --fetch` does; a clone of a person is never
+    turned into a partial one."""
+    found = git(root, "merge-base", BASE_REF, "HEAD")
+    if found is None and os.environ.get("GITHUB_ACTIONS") == "true":
+        shallow = git(root, "rev-parse", "--is-shallow-repository") == b"true\n"
+        source = ("origin", f"+refs/heads/develop:refs/remotes/{BASE_REF}")
+        git(root, *FETCH, "--filter=blob:none", *(["--unshallow"] if shallow else []), *source)
+        found = git(root, "merge-base", BASE_REF, "HEAD")
+    return found.decode().strip() if found else None
+
+
+def blobs(root: Path, commit: str) -> dict[str, str]:
+    """The files of `commit` the scan reads, each with the ID of its contents."""
+    listing = git(root, "ls-tree", "-r", "-z", commit, "--", "contracts", *ROOTS) or b""
+    rows = (row.split("\t", 1) for row in listing.decode().split("\0") if row)
+    return {name: meta.split()[2] for meta, name in rows if PurePosixPath(name).suffix in SUFFIXES}
+
+
+def read_commit(root: Path, commit: str) -> dict[str, bytes] | None:
+    """`read_tree` of a commit. A partial clone fetches the contents HEAD does not have in one batch first, never one
+    by one; None when it cannot."""
+    wanted = blobs(root, commit)
+    absent = sorted(set(wanted.values()) - set(blobs(root, "HEAD").values()))
+    if absent and git(root, "config", "--get", "remote.origin.promisor") == b"true\n":
+        # names no commit this clone has, or the server leaves the contents out (`scripts/runner_raises.py`)
+        fetch = ("-c", "fetch.negotiationAlgorithm=noop", *FETCH, "--no-write-fetch-head", "origin")
+        git(root, *fetch, *absent)
+    contents = git(root, "cat-file", "--batch", stdin="".join(f"{blob}\n" for blob in wanted.values()).encode())
+    if contents is None:
+        return None
+    data = io.BytesIO(contents)
+    found: dict[str, bytes] = {}
+    for name in wanted:
+        found[name] = data.read(int(data.readline().split()[2]))
+        data.readline()
+    return found
+
+
+def base_counts(root: Path, registry: Registry) -> dict[str, Counter[str]] | None:
+    """The places of the merge base with develop, found by this scan with the registry of the base (`registry` before
+    there was one), so a kind the branch registers makes the lists that leave it out its own findings. A renamed file
+    counts under its new name. None without a merge base."""
+    base = merge_base(root)
+    files = read_commit(root, base) if base else None
+    if base is None or files is None:
+        return None
+    counts = counted(scan(registry_of(files[REGISTRY]) if REGISTRY in files else registry, chosen(files)))
+    renamed = git(root, "diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *ROOTS) or b""
+    parts = renamed.decode().split("\0")  # R<likeness>, old name, new name, ...
+    for old, new in zip(parts[1::3], parts[2::3], strict=True):
+        counts[new] = counts.get(old, Counter())
+    return counts
+
+
 def main(argv: Sequence[str], root: Path = ROOT) -> int:
     if len(argv) > 1 or not set(argv) <= {"--all", "--shrink"}:
         print(__doc__)
         return 2
-    places = scan(load_registry(root), sources(root))
+    registry = load_registry(root)
+    places = scan(registry, sources(root))
     if "--all" in argv:
         for place in places:
             print(place)
@@ -918,13 +1055,32 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
         return 1
     for source, shape, count, there in more(listed(entries), found):
         print(f"hint: {source}: {there} places of the shape {shape}, {count} listed; shorten the list with {SHRINK}")
-    new = more(found, listed(entries))
-    for source, shape, count, allowed in new:
-        print(f"{source}: {count} places of the shape {shape}, {allowed} allowed:")
+    above = more(found, listed(entries))
+    return 1 if above and added(above, base_counts(root, registry), places) else 0
+
+
+def added(
+    above: Iterable[tuple[str, str, int, int]], base: Mapping[str, Counter[str]] | None, places: Sequence[Found]
+) -> bool:
+    """Report what stands above the allow-list, and whether this branch added any of it: only that fails. `base` holds
+    the counts of the merge base, None when there is none; then the list alone decides."""
+    if base is None:
+        print(f"no merge base with {BASE_REF} found: compared with the allow-list alone")
+    failed = False
+    for source, shape, count, allowed in above:
+        before = None if base is None else base.get(source, Counter())[shape]
+        figures = f"{source}: {count} places of the shape {shape}, {allowed} allowed"
+        if before is not None:
+            figures += f", {before} at the merge base with {BASE_REF}"
+            if count <= before:
+                print(f"hint: {figures}: not added by this branch, still to be repaired")
+                continue
+        failed = True
+        print(f"{figures}:")
         for place in places:
             if (place.source, place.shape) == (source, shape):
                 print(f"  {place}")
-    return 1 if new else 0
+    return failed
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 from collections.abc import Mapping
 from importlib import resources
@@ -270,6 +271,66 @@ def use(kind: str, connection: object) -> object:
     ]
 
 
+def test_a_lookup_in_a_constant_table_is_followed(tmp_path: Path) -> None:
+    names = """
+CLAUDE, OPENAI = "claude", "openai"
+TABLE = {
+    CLAUDE: {"api_key": "anthropic_api_key", "subscription": "claude_subscription"},
+    OPENAI: {"api_key": "openai_api_key", "subscription": "openai_subscription"},
+}
+PART = {"one": "claude_subscription", "none": 1}
+CYCLE = CYCLE["x"]
+"""
+    code = """
+from agent_hub import names
+from agent_hub.names import CYCLE, OPENAI, PART, TABLE
+from elsewhere import THING
+
+KIND = TABLE[OPENAI]["subscription"]
+
+
+def use(kind: str, family: str) -> object:
+    if kind == names.TABLE[names.CLAUDE]["subscription"] or kind == KIND:
+        return PART["one"], TABLE[family]["subscription"], TABLE["google"], CYCLE["x"], THING["x"], kind[0], kind.x.y[0]
+    TABLE[OPENAI] = {}
+    return TABLE, ACCESS, OWNED
+
+
+ROW = {"a": "openai_subscription"}
+ACCESS = frozenset({**ROW, "b": "claude_subscription"})
+OWNED = dict(ROW)
+"""
+    assert python(tmp_path, code, names=names) == [
+        "KIND | alias | TABLE[OPENAI]",
+        "use | alias | names.TABLE[names.CLAUDE]",
+        "use | alias | KIND",
+        "use | alias | PART",
+        "use | alias | OWNED",
+        "ROW | kind | openai_subscription",
+        "ACCESS | alias | ROW",
+        "ACCESS | kind | claude_subscription",
+        "OWNED | alias | ROW",
+    ]
+
+
+def test_a_condition_joined_from_the_kinds_is_no_single_kind(tmp_path: Path) -> None:
+    names = """
+FAMILIES = {"openai_subscription": "openai"}
+FIRST = "c.kind = 'claude_subscription'"
+FURTHER = f"c.kind IN ({', '.join(repr(kind) for kind in sorted(FAMILIES))})"
+SERVING = f"({FIRST} OR {FURTHER})"
+WHOLE = " OR ".join((FIRST, FURTHER))
+"""
+    code = """
+from agent_hub.names import FIRST, FURTHER, SERVING, WHOLE
+
+
+def use() -> list[str]:
+    return [FIRST, FURTHER, SERVING, WHOLE]
+"""
+    assert python(tmp_path, code, names=names) == ["use | alias | FIRST", "use | alias | FURTHER"]
+
+
 def test_a_comparison_with_one_provider_is_found(tmp_path: Path) -> None:
     code = """
 FAMILY = "openai"
@@ -502,6 +563,7 @@ RULE = "src/agent_hub/rule.py"
 PLACE = "use | kind | claude_subscription"
 CODE = 'def use(kind: str) -> bool:\n    return kind in ("claude_subscription", "claude_subscription")\n'
 HALF = CODE.replace('"claude_subscription")', "kind)")
+BASELESS = "no merge base with origin/develop found: compared with the allow-list alone\n"
 
 
 def entry(root: Path, **found: int) -> Path:
@@ -518,9 +580,10 @@ def check(root: Path, capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[i
 def test_more_places_than_listed_fail_and_are_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tree(tmp_path, {RULE: CODE})
     places = f"  {RULE}:2: {PLACE}\n" * 2
-    assert check(tmp_path, capsys) == (1, f"{RULE}: 2 places of the shape kind, 0 allowed:\n{places}")
+    # a tree without git has no merge base: the list alone decides, and the output says so
+    assert check(tmp_path, capsys) == (1, f"{BASELESS}{RULE}: 2 places of the shape kind, 0 allowed:\n{places}")
     entry(tmp_path, kind=1)
-    assert check(tmp_path, capsys) == (1, f"{RULE}: 2 places of the shape kind, 1 allowed:\n{places}")
+    assert check(tmp_path, capsys) == (1, f"{BASELESS}{RULE}: 2 places of the shape kind, 1 allowed:\n{places}")
     # another shape has room of its own only
     entry(tmp_path, kind=1, alias=5)
     assert check(tmp_path, capsys)[0] == 1
@@ -592,6 +655,123 @@ def test_the_form_of_the_allow_list() -> None:
     assert TOOL.list_problems({f"part-a/{name}": good, f"part-b/{name}": good}) == [
         f"part-b/{name}: {RULE} stands in part-a/{name} as well"
     ]
+
+
+# --- the merge base with develop --------------------------------------------------------------------------------------
+
+
+def git(root: Path, *args: str) -> None:
+    identity = ("-c", "user.email=guard@example.invalid", "-c", "user.name=guard")
+    subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
+
+
+def commit(root: Path) -> None:
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "a state")
+
+
+def develop(root: Path, files: Mapping[str, str]) -> Path:
+    """A repository of `tree` whose HEAD is develop as origin has it."""
+    tree(root, files)
+    git(root, "init", "-q", "-b", "develop")
+    commit(root)
+    git(root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    return root
+
+
+def figures(source: str, places: int, allowed: int, base: int) -> str:
+    return (
+        f"{source}: {places} places of the shape kind, {allowed} allowed, {base} at the merge base with origin/develop"
+    )
+
+
+INHERITED = ": not added by this branch, still to be repaired\n"
+
+
+def test_a_place_the_branch_adds_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    develop(tmp_path, {RULE: HALF})
+    entry(tmp_path, kind=1)
+    write(tmp_path, {RULE: CODE})
+    red = (1, f"{figures(RULE, 2, 1, 1)}:\n" + f"  {RULE}:2: {PLACE}\n" * 2)
+    assert check(tmp_path, capsys) == red
+    commit(tmp_path)
+    assert check(tmp_path, capsys) == red
+    # a new file, and a new shape in a file that is listed
+    write(tmp_path, {RULE: HALF, "src/agent_hub/new.py": HALF})
+    code, output = check(tmp_path, capsys)
+    assert (code, output.splitlines()[0]) == (1, f"{figures('src/agent_hub/new.py', 1, 0, 0)}:")
+    write(tmp_path, {RULE: HALF + '\n\nREASON = "first_program_only"\n', "src/agent_hub/new.py": ""})
+    code, output = check(tmp_path, capsys)
+    assert (code, output.splitlines()[0]) == (1, f"{figures(RULE, 1, 0, 0).replace('shape kind', 'shape term')}:")
+
+
+def test_a_place_develop_brought_is_a_hint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Two pull requests that pass one by one never turn develop or the branch of somebody else red together."""
+    develop(tmp_path, {RULE: CODE})
+    hint = f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}"
+    assert check(tmp_path, capsys) == (0, hint)
+    entry(tmp_path, kind=1)
+    commit(tmp_path)
+    assert check(tmp_path, capsys) == (0, f"hint: {figures(RULE, 2, 1, 2)}{INHERITED}")
+    # one more of the branch beside those develop brought
+    write(tmp_path, {RULE: CODE + "\n\n" + HALF.replace("use", "other")})
+    code, output = check(tmp_path, capsys)
+    assert (code, output.splitlines()[0]) == (1, f"{figures(RULE, 3, 1, 2)}:")
+
+
+def test_a_renamed_file_keeps_the_places_of_the_base(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    develop(tmp_path, {RULE: CODE, "src/agent_hub/plain.py": "PLAIN = [\n    1,\n    2,\n    3,\n]\n"})
+    moved = "src/agent_hub/moved.py"
+    git(tmp_path, "mv", RULE, moved)
+    git(tmp_path, "mv", "src/agent_hub/plain.py", "src/agent_hub/other.py")
+    assert check(tmp_path, capsys) == (0, f"hint: {figures(moved, 2, 0, 2)}{INHERITED}")
+    write(tmp_path, {moved: CODE + "\n\n" + HALF.replace("use", "other")})
+    code, output = check(tmp_path, capsys)
+    assert (code, output.splitlines()[0]) == (1, f"{figures(moved, 3, 0, 2)}:")
+
+
+def test_a_kind_the_branch_registers_makes_the_lists_without_it_its_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = 'FAMILIES = ("claude", "openai")\n\n\ndef use(family: str) -> bool:\n    return family in FAMILIES\n'
+    develop(tmp_path, {RULE: code})
+    assert check(tmp_path, capsys) == (0, "")
+    tree(tmp_path, {}, FIRST, SECOND, THIRD)
+    result, output = check(tmp_path, capsys)
+    assert result == 1
+    assert output.startswith(f"{RULE}: 1 places of the shape provider, 0 allowed, 0 at the merge base")
+    # a base from before the registry is read with the one of the branch
+    git(tmp_path, "rm", "-q", "--cached", TOOL.REGISTRY)
+    git(tmp_path, "commit", "-q", "-m", "no registry")
+    git(tmp_path, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    result, output = check(tmp_path, capsys)
+    assert (result, output.count("hint: ")) == (0, 1)
+
+
+def test_a_shallow_checkout_fetches_the_base_only_in_ci(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = develop(tmp_path / "origin", {RULE: CODE})
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "checkout", "-q", "-b", "change")
+    write(origin, {RULE: CODE + "\n\nOTHER = 1\n"})
+    commit(origin)
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--depth", "1", "--branch", "change", origin.as_uri(), str(clone))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    code, output = check(clone, capsys)
+    assert (code, output.startswith(BASELESS)) == (1, True)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert TOOL.merge_base(clone) is not None
+    # the history came without file contents: they are fetched next, and without them there is no base to compare with
+    git(clone, "remote", "set-url", "origin", (tmp_path / "gone").as_uri())
+    code, output = check(clone, capsys)
+    assert (code, output.startswith(BASELESS)) == (1, True)
+    git(clone, "remote", "set-url", "origin", origin.as_uri())
+    assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
+    # a complete history that knows no develop is fetched as well
+    git(clone, "update-ref", "-d", "refs/remotes/origin/develop")
+    assert TOOL.merge_base(clone) is not None
 
 
 # --- a third provider -------------------------------------------------------------------------------------------------

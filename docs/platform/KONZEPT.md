@@ -4604,6 +4604,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Extends the amendment of 2026-12-14 to [E-81](#e-81) from the agent program to its subscriptions.
   Keeps [E-31](#e-31) and [E-95](#e-95) (every subscription signs in centrally, and only the central executor measures and renews it), for all of them alike.
 - **Umsetzung:** offen – [ADR-3383](adr/3383-one-registry-names-the-subscription-kinds.md), pull request #3383: one registry names the kinds of subscriptions, and a check finds every place that treats one apart.
+  The check fails only on a place the branch itself added against its merge base with develop; one that develop already has is a hint, so two pull requests that pass one by one never turn develop red together.
   What is still to be repaired stands in `tests/platform/subscription_kinds/`; the rule is built when that list is empty.
 
 <a id="regel-pull-request-records"></a>

@@ -3,6 +3,7 @@
   "why": "Fields and the injection of a credential are written out for each kind.",
   "found": {
     "kind": 5,
+    "alias": 3,
     "provider": 2,
     "value": 3
   }

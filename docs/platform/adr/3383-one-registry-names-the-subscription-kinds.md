@@ -5,7 +5,7 @@ Status: Accepted (2026-12-27).
 - [KONZEPT](../KONZEPT.md): [E-100](../KONZEPT.md#e-100)
 - Deviates from DESIGN.md: no
 - Summary: `contracts/subscriptions/kinds.json` is the only place that names a kind of subscription, and hub, runner, agent tool and web read it.
-  `scripts/subscription_kinds.py` fails on every other place that names or singles out a kind; what is still to be repaired stands in an allow-list that only shrinks, and the subscription suites run for every registered kind.
+  `scripts/subscription_kinds.py` finds every other place that names or singles out a kind and fails on one a branch adds; what is still to be repaired stands in an allow-list that only shrinks, and the subscription suites run for every registered kind.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -29,28 +29,35 @@ Status: Accepted (2026-12-27).
    A table written by hand elsewhere, keyed by kind, stays a finding even when it is complete today: a third kind would be missing in it.
 3. **The check.**
    `scripts/subscription_kinds.py` scans `src/agent_hub`, `src/agent_runner`, `src/agent_platform`, `src/agent_guest` and `web/src`.
-   It finds a kind in a string, in SQL text, in a catalog key or as an object key; a kind put together from its parts; a constant or alias that holds some but not all kinds, through imports; and a comparison with the family, program or agent name of some kinds.
+   It finds a kind in a string, in SQL text, in a catalog key or as an object key; a kind put together from its parts; a constant or alias that holds some but not all kinds, through imports, and a lookup in a constant table with constant keys (`CREDENTIAL_KINDS[OPENAI]["subscription"]`); and a comparison with the family, program or agent name of some kinds.
    It also finds the codes `first_program…`, `second_program…`, `program_record…` and `org_program…`, and the texts "first program", "second program" and "program record" in English and German.
    It finds the name of one provider as a fixed value as well: in a list of allowed values (`Literal`, a union of texts, the choices of a command), as a default (of an argument, a class field, an option, a lookup, `or`, a conditional expression) and, in the web, as a field (`provider: 'claude'`).
    An object of the web whose keys are all providers is a table of providers, with or without quotes; the colour `claude` of a theme is none.
    A constant, a list or a table keyed by provider names that holds every kind is no finding, and becomes one as soon as the registry grows.
+   A condition joined from the conditions of every kind (`SERVING_KIND` of `agent_hub/subscriptions/shared.py`) holds every kind as well.
 4. **Excluded by rule, never by an entry.**
    Applied SQL migrations, raise files and records of contract changes are immutable history; generated files follow their source; `contracts/` and its shipped copies have to list the values of a schema.
    Comments and docstrings decide nothing.
    The legacy packages know no subscription record, and `agent_doubles` imitates the providers.
 5. **The allow-list only shrinks, and a repair never breaks the check.**
    `tests/platform/subscription_kinds/<owner>/` has one small file per source file with the reason and the number of places of each shape of a finding.
-   The check fails on more places in a file than its entry allows and on a place in a file without an entry.
+   The check fails only on what the branch itself added: more places of a shape in a file than its entry allows (none without an entry) and also more than the merge base with `origin/develop` has there.
+   What stands above the list but not above the merge base is a hint with the file and the figures.
+   The reason: develop moves every few minutes, and with the list alone two pull requests that pass one by one would turn develop, and with it every other branch, red as soon as one adds a place another one's list does not know.
+   On develop itself the merge base is the head, so nothing of this fails there; the pull request that added a place failed before its merge.
+   The base is read by the scan of the branch with the registry of the base, so a finer scan adds no finding of the branch, and a newly registered kind makes the lists that leave it out findings of the branch that registers it.
+   A renamed file is compared with its old name.
+   In GitHub Actions the checkout is shallow, so the script fetches develop's history there first, without file contents, as `scripts/runner_raises.py` does; when no merge base can be found, the list alone decides and the output says so.
    It counts per file and shape and not per function or constant: with names in the key, a pull request of somebody else that moved or renamed a listed place turned develop red without a conflict and without a new difference.
    Fewer places than listed are no failure but a hint with the command that shortens the list (`--shrink`, which never adds a place): two pull requests that are each green would otherwise turn develop red together when one repairs a place the other lists.
    The price is that a new place in a file with a repaired one stays unseen until the list is shortened, and that a new place that replaces another of the same shape is not told apart; the review sees both.
-   `test_subscription_kinds_ceiling.py` compares the list with the one of the merge base: no entry may be raised.
+   `test_subscription_kinds_ceiling.py` compares the list with the one of the merge base: no entry may be raised, so a new place cannot be made green by listing it.
    A file the base does not list takes only what other entries give up, so a renamed or split file keeps its places and anything beyond fails even though it is listed.
    There is no total in the list, so two repairs of different files never change the same line.
    The list is empty when the order is carried out, and from then on every new exception fails; only a base without the check, where the list begins, is not compared.
 6. **It runs in `make platform-lint`.**
    The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
-   A run takes about 10 s on one core.
+   A run takes about 10 s on one core, and about twice that when a place stands above the list, because only then the merge base is read.
 7. **The suites run for every kind.**
    A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.
    Where the code does not treat every kind alike yet, the other kinds are strict expected failures that name who repairs it; the repair makes them pass, which fails the run until the exception is deleted.
@@ -75,6 +82,8 @@ The review looks for these:
 
 - a difference behind a flag or a parameter (`program=True`), a value of a column that means one kind without its name (`source = 'program'`), or a missing value that means the first program;
 - a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
+- a lookup by a call (`CREDENTIAL_KINDS.get(family)`) and one in a table of the web (`KINDS['claude']`);
+- a constant that names every kind and still treats them differently (`OWN_RECORD` asks one kind alone for `is_primary`): the check finds the parts in its declaration and not its uses;
 - a query without a condition on the kind that serves one kind only through its joins, and what applied migrations left in the database;
 - a neutral name for one kind (`FIRST_PROGRAM_API = 6`), and an import re-exported under another name;
 - the name of one provider that a constant only declares (`FIRST_FAMILY = 'claude'`): a provider's own module has to state its name, so the check finds the uses of the constant and not its declaration;

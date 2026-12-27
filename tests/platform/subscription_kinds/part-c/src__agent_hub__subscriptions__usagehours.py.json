@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/subscriptions/usagehours.py",
-  "why": "The use per hour is read with the condition that one kind needs; #3385 repairs the chart.",
-  "found": {
-    "alias": 2
-  }
-}
