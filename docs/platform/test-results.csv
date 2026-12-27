@@ -175,7 +175,7 @@ hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
 hub/organizations,2026-12-27T00:30:42Z,162.845,2,fail,2027-01-10T00:00:00Z
 
-hub/outbox,2026-12-27T04:11:01Z,287.715,2,fail,2027-01-10T00:00:00Z
+hub/outbox,2026-12-27T04:59:41Z,302.791,2,fail,2027-01-10T00:00:00Z
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
@@ -201,7 +201,7 @@ hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
-hub/sessions,2026-12-27T04:34:24Z,126.016,2,fail,2027-01-10T00:00:00Z
+hub/sessions,2026-12-27T05:03:51Z,103.116,2,pass,
 
 hub/sessions: device state and recovery,2026-12-26T20:36:02Z,167.158,4,pass,
 
