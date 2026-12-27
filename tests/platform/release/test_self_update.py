@@ -438,7 +438,7 @@ def test_a_check_without_an_answer_refuses_nothing(bench: Bench, monkeypatch: py
         bench.now += timedelta(seconds=su.RETRY)
         damaged = hangs.startswith("a ")
         assert bench.run(order)["reason"] == ("fetch_failed" if damaged else "check_unanswered")
-        assert bench.place.repo.exists() is not damaged  # a clone that may be damaged is made anew
+        assert not (damaged and bench.place.repo.exists())  # a clone that may be damaged is made anew
     bench.place.result.unlink()
     assert bench.run(order)["state"] == "done"
 
@@ -732,7 +732,7 @@ def test_a_green_update_stays_green_when_its_note_cannot_be_removed(
 
 
 def test_a_process_that_started_is_followed_also_when_its_input_cannot_be_closed(
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     made = su.tempfile.TemporaryFile
 

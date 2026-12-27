@@ -614,7 +614,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | `fetch_failed` | the Mac did not reach GitHub in several tries over six minutes: check its network, then use the release command of §1 |
 | `check_unanswered` | `git` or `ssh-keygen` gave no answer for six minutes: check the Mac's load and disk, then use the release command of §1 |
 | `start_failed` | the update's process could not start for six minutes: check the Mac's load and memory, then as above |
-| `busy` | another release run held the Mac for 20 tries a minute apart, or installed another release meanwhile: wait until it ended, then compare the commits |
+| `busy` | another release run held the Mac for 20 minutes or installed another release: once it ended, compare the commits |
 | `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
 | `update_timeout` | the update hung for two hours and was ended: check that the runner runs, see below |
 | another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |

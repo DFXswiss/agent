@@ -43,8 +43,8 @@ not called interrupted (`interrupted`).
 
 **What was checked may have changed since** (`ready`, `still`): right before every start of the update, after the last
 file was written for it, the order, the approval's time and the service's own configuration are looked at again, and
-one that changed starts nothing. While another release
-run works on the device, the update waits for it (`install`) and goes through every check anew before each further try.
+one that changed starts nothing. While another release run works on the device, the update waits for it (`install`) and
+goes through every check anew before each further try.
 
 An order counts only while the runner confirms it with the hub (`FRESH`), so one the hub gave up changes nothing. The
 runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote
@@ -110,10 +110,11 @@ TAKE_BACK_TRIES = 60
 """How often a start that never happened is taken back (`take_back`), five minutes in all: a start that stays written
 down ends the order as interrupted, although nothing ran."""
 INSTALL_S = 2 * 60 * 60
-"""The longest an update may take with every wait and try (`Place.began`), well after the hub (`agent_hub.release.update.END_MAX`) and the rollout gave it up:
-it is killed then, so a step that hangs never keeps the service from every later order. `runner_update.py` begins no
-switch in the second half of that time (`SWITCH_BY_S` after `--began`) and bounds every command of one (`STEP_S`); a runner that is
-stopped all the same is started again (`start_runner`)."""
+"""The longest an update may take with every wait and try (`Place.began`), well after the hub
+(`agent_hub.release.update.END_MAX`) and the rollout gave it up: it is killed then, so a step that hangs never keeps the
+service from every later order. `runner_update.py` begins no switch in the second half of that time (`SWITCH_BY_S` after
+`--began`) and bounds every command of one (`STEP_S`); a runner that is stopped all the same is started again
+(`start_runner`)."""
 KILLED_S = 10
 TIMED_OUT = 124
 """The return code of a command that hung or could not start (`command`)."""
