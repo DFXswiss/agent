@@ -58,6 +58,17 @@
             "stop",
             "resume"
           ]
+        },
+        "resumed_at": {
+          "description": "The newest resume the source knows, from the last answer; absent or null before the first one. A request with an older value changes nothing and answers the placement as it is.",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

@@ -1856,8 +1856,10 @@ Example, two parts and their combination:
 - **A stop keeps the disk, as for a VM on the session's own device (§7)**: the hub holds the placement as `stopped` with `kept_until` (`agent_hub.workplace.store`, 03-api.md, `POST /v1/device/work-placements/cancel` with `action`); no device sends or carries that out yet.
   - The disk stays on the target, sealed with the task's key as before, for the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default) since the stop; a resume that fails does not renew that time.
   - A stopped placement takes disk on its target, no RAM and no CPU, and no lease ends it: a target that goes offline keeps it.
-  - A resume starts that disk on that device, after the device's physical check, or it says why not: the target is offline (`device_offline`), it refused, or it fell silent.
+  - A resume starts that disk on that device, after the device's physical check, or it says why not: the target is offline (`device_offline`), its runner may get no work VM (`device_outdated`), it refused, it fell silent, or the VM did not run within 5 minutes (`start_timeout`).
     The placement stays `stopped` then, and the session's call fails as one of a stopped VM whose disk is out of reach (`workvm_unavailable`); a new empty disk never takes its place.
+  - Every resume is an attempt of its own, named by `resumed_at`: a report or a request of an older one changes nothing.
+  - A resume never moves to another device, although a start may take any ([E-92](../KONZEPT.md#e-92)): the disk is on this one.
   - The hub ends the placement, and the target deletes the disk, once the time passed, the session ended, the task closed, the source no longer names the placement, or `work_vm_anywhere` went off.
     A target that was offline then deletes it when its desired state no longer lists the placement.
 

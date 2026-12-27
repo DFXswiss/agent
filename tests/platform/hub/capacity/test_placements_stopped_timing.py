@@ -8,7 +8,8 @@ which `OWN` belong to the caller; those get a live session and one target that i
 Every call of `PATHS` is measured at the hub around the whole request (`HubTime`), `TRIES` times without a held lock and
 `TRIES` times while another connection holds the audit lock and the placement lock, there each as the write log's first
 row of its key; each single one is asserted below `BOUND`. Then every live placement is stopped and its time over: each
-step of the job with its `COMMIT` stays below `BOUND`, and the plan of `KEPT` scans neither table sequentially.
+step of the job with its `COMMIT` stays below `BOUND`, and the plan of `KEPT` scans neither table sequentially. A
+second pass over as many resumes whose time is over stops them again within the same bound.
 """
 
 from __future__ import annotations
@@ -57,6 +58,14 @@ _RUNS = "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, exp
 _ALL_STOPPED = (
     "UPDATE hub.work_placement SET state = 'stopped', kept_until = %(now)s WHERE state IN ('placed', 'running')"
 )
+_ALL_RESUMED = (
+    "UPDATE hub.work_placement SET state = 'placed', kept_until = %(kept)s, resumed_at = %(began)s,"
+    " expires_at = %(kept)s, ended_at = NULL, reason = NULL, session_id = %(session)s,"
+    " task_id = (SELECT task_id FROM hub.session WHERE id = %(session)s)"
+    " WHERE state = 'cancelled' AND kept_until IS NOT NULL"
+)
+"""Every placement the first pass ended is a resume of a session that lives; its time is over, its lease and its disk's
+time are not."""
 PATHS = ("stop", "stop again", "resume", "resume again", "stop of a resume")
 
 
@@ -91,6 +100,7 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
     figures: dict[str, list[float]] = {}
     client: dict[str, list[float]] = {}
     answers: dict[str, list[str]] = {}
+    attempts: dict[str, str | None] = {}
 
     def measured(name: str, action: str, placement: str, expected: str, *, locked: bool) -> None:
         requests = len(hub_time.seconds)
@@ -101,9 +111,11 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
                 occupancy.lock(holder)
                 _first_rows(hub.app.state.hub.read_log)
             started = time.perf_counter()
-            response = source.post(CANCEL, json={"placement_id": placement, "action": action})
+            body = {"placement_id": placement, "action": action, "resumed_at": attempts.get(placement)}
+            response = source.post(CANCEL, json=body)
             seconds = time.perf_counter() - started
         assert response.status_code == 200, (name, response.text)
+        attempts[placement] = response.json()["resumed_at"]
         state = str(response.json()["state"])
         assert state == expected, (name, response.text)
         assert len(hub_time.seconds) == requests + 1, name
@@ -125,19 +137,18 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
     assert set(figures) == {name + suffix for name in PATHS for suffix in ("", HELD)}
     assert {len(found) for found in figures.values()} == {TRIES}
     assert all(max(found) < BOUND for found in figures.values()), figures
-    _job(hub, migrated_db, monkeypatch)
+    _job(hub, migrated_db, monkeypatch, session)
 
 
-def _job(hub: Any, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
-    """One pass of `workplace.kept` ends every kept disk in short steps."""
+def _job(hub: Any, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, session: str) -> None:
+    """One pass of `workplace.kept` ends every kept disk in short steps, another stops every resume that is over."""
     with seeding(hub.pool) as connection:
         connection.execute(_ALL_STOPPED, {"now": hub.clock() - timedelta(seconds=1)})
         connection.execute("ANALYZE hub.work_placement")
     quiet(migrated_db, "hub.work_placement")
-    now = hub.clock()
-    values = {"now": now, "lapsed": now, "over": list(store.SESSION_ENDED), "expired": store.EXPIRED, "step": jobs.STEP}
     with hub.pool.connection() as connection:
-        plan = "\n".join(str(found[0]) for found in connection.execute("EXPLAIN " + jobs.KEPT, values))
+        rows = connection.execute("EXPLAIN " + jobs.KEPT, jobs.kept_values(hub.clock()))
+        plan = "\n".join(str(found[0]) for found in rows)
     print(f"ML-18 kept: plan\n{plan}")
     assert "Seq Scan on work_placement" not in plan, plan
     assert "Seq Scan on work_start" not in plan, plan
@@ -153,8 +164,16 @@ def _job(hub: Any, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(jobs, "transaction", timed)
     features = feature_switches.without(WORK_VM_ONE_CORE_ALL)
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features))
-    ended = jobs.kept(context)
-    print(f"ML-18 kept job: {ended} ended; every step ms {[round(value * 1000, 1) for value in steps]}")
-    assert ended == RUNNING
-    assert len(steps) == RUNNING // jobs.STEP + 1  # the last one finds nothing left
-    assert max(steps) < BOUND, steps
+    for what in ("ended", "stopped again"):
+        steps.clear()
+        changed = jobs.kept(context)
+        print(f"ML-18 kept job: {changed} {what}; every step ms {[round(value * 1000, 1) for value in steps]}")
+        assert changed == RUNNING, what
+        assert len(steps) == RUNNING // jobs.STEP + 1  # the last one finds nothing left
+        assert max(steps) < BOUND, (what, steps)
+        if what == "ended":
+            times = {"kept": hub.clock() + timedelta(hours=1), "began": hub.clock() - store.RESUME_WITHIN}
+            with seeding(hub.pool) as connection:
+                connection.execute(_ALL_RESUMED, {**times, "session": session})
+                connection.execute("ANALYZE hub.work_placement")
+            quiet(migrated_db, "hub.work_placement")

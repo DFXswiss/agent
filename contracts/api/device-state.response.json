@@ -2165,6 +2165,10 @@
               "kept_until": {
                 "$ref": "../common.json#/$defs/time",
                 "description": "Only while the disk of the VM is kept (contracts/changes/ML-18-STOPPED-PLACEMENTS.md): in the state stopped the device ends the VM and keeps its disk until the placement leaves the list; in placed and accepted it starts that disk and never makes a new one"
+              },
+              "resumed_at": {
+                "$ref": "../common.json#/$defs/time",
+                "description": "Only once the VM was resumed (contracts/changes/ML-18-STOPPED-PLACEMENTS.md): the newest resume, which the device names in its reports of the VM it started for it"
               }
             },
             "required": [

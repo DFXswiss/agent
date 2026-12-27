@@ -8,9 +8,11 @@
 
 `cancel` takes three bodies: `{placement_id, reason}` ends one placement; `{placement_id, action}` stops its VM and
 keeps the disk (`stop`, `store.stop`) or starts the kept disk again on the same device (`resume`, `store.resume`), and
-answers `{state, kept_until, reason}`; and `{held}` is the source's list of every placement it still holds, sent once a
-minute per device; the hub ends those with a VM or a kept disk that two reports in a row did not name (`store.held`) and
-answers them in `ended`. The list is judged against the caller's own placements alone.
+answers `{state, kept_until, reason, resumed_at}`; and `{held}` is the source's list of every placement it still holds,
+sent once a minute per device; the hub ends those with a VM or a kept disk that two reports in a row did not name
+(`store.held`) and answers them in `ended`. The list is judged against the caller's own placements alone. A report, a
+stop and a resume name in `resumed_at` the resume they belong to, so a late one of an older attempt changes nothing
+(`store`, "A stopped VM keeps its disk").
 
 The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), not these routes: a
 placement made while it was on is reported and ended after it went off as before. While the switch is off the job
@@ -58,6 +60,7 @@ router = HubRouter()
 
 UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 REASON_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+TIME_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 
 
 class Closed(BaseModel):
@@ -70,6 +73,7 @@ class ReportRequest(Closed):
     placement_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     event: Literal["accepted", "refused", "alive", "started", "ended"]
     reason: Annotated[StrictStr, Field(pattern=REASON_PATTERN)] | None = None
+    resumed_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)] | None = None
 
 
 class KeepRequest(Closed):
@@ -77,6 +81,7 @@ class KeepRequest(Closed):
 
     placement_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     action: Literal["stop", "resume"]
+    resumed_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)] | None = None
 
 
 class CancelRequest(Closed):
@@ -114,7 +119,13 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
 
     def work(connection: Any) -> tuple[dict[str, Any], UUID]:
         answer = store.report(
-            connection, device, placement_id=UUID(body.placement_id), event=body.event, now=now, reason=body.reason
+            connection,
+            device,
+            placement_id=UUID(body.placement_id),
+            event=body.event,
+            now=now,
+            reason=body.reason,
+            resumed_at=body.resumed_at,
         )
         return answer, store.source_of(connection, UUID(body.placement_id))
 
@@ -144,7 +155,7 @@ async def post_cancel(
         if isinstance(body, CancelRequest):
             return store.cancel(connection, device, placement_id=placement_id, reason=body.reason, now=now)
         if body.action == "stop":
-            return store.stop(connection, device, placement_id=placement_id, now=now)
+            return store.stop(connection, device, placement_id=placement_id, now=now, resumed_at=body.resumed_at)
         return store.resume(
             connection,
             device,
@@ -152,6 +163,7 @@ async def post_cancel(
             now=now,
             online=context.config.device_online_seconds,
             switched_on=context.config.features.enabled(WORK_VM_ANYWHERE),
+            resumed_at=body.resumed_at,
         )
 
     answer = await _write(context, work)

@@ -43,7 +43,7 @@
       "additionalProperties": false
     },
     {
-      "description": "The placement after a stop or a resume. stopped: the target keeps the disk until kept_until; after a resume the reason says why the VM does not run (device_offline: the target is not reachable now). placed or accepted with kept_until: the target starts the kept disk, and the poll of the work start answers running or stopped. Every other state is an end: the disk is gone.",
+      "description": "The placement after a stop or a resume. stopped: the target keeps the disk until kept_until; after a resume the reason says why the VM does not run (device_offline: the target is not reachable now, device_outdated: it may get no work VM now, device_lost: it fell silent, start_timeout: the VM did not run in time). placed or accepted with kept_until: the target starts the kept disk, and the poll of the work start answers running or stopped. Every other state is an end: the disk is gone.",
       "type": "object",
       "properties": {
         "state": {
@@ -79,12 +79,24 @@
               "type": "null"
             }
           ]
+        },
+        "resumed_at": {
+          "description": "The newest resume, null before the first one; the source names it in its next stop or resume.",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "state",
         "kept_until",
-        "reason"
+        "reason",
+        "resumed_at"
       ],
       "additionalProperties": false
     }

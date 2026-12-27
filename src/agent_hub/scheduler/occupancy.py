@@ -23,7 +23,9 @@ transaction (`counts`):
   `agent_hub.ciplace`).
 - every work VM the hub placed on the device whose VM it holds while its lease lives (`hub.work_placement` `accepted`
   or `running`, ML-18, `agent_hub.workplace.store`), as a placed test run: until the target accepts it its ticket's
-  open grant counts it there, which the ticket gives back with `accepted` (`workplace.store.ACCEPTED`).
+  open grant counts it there, which the ticket gives back with `accepted` (`workplace.store.ACCEPTED`). A stopped one
+  counts nothing, and its resume counts from `placed` on (`kept_until` set): its ticket closed at the first start, so no
+  grant counts it.
 - every VM of a measuring run the hub placed on the device that has not ended (`hub.measuring_job`, `placed`, ADR-2852,
   `agent_hub.measuring.place`).
 - only while the switch `central_images` is on (`bind`): every build of an image of the VMs the hub placed on the
@@ -155,7 +157,8 @@ COUNTS = (
     " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
     " AND p.state IN ('accepted', 'running') AND p.expires_at > transaction_timestamp()"
     " UNION ALL SELECT p.target FROM hub.work_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
-    " AND p.state IN ('accepted', 'running') AND p.expires_at > transaction_timestamp()"
+    " AND (p.state IN ('accepted', 'running') OR p.state = 'placed' AND p.kept_until IS NOT NULL)"
+    " AND p.expires_at > transaction_timestamp()"
     " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
     f" AND b.state IN ({_literals(BUILD_STATES)})"
     " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"

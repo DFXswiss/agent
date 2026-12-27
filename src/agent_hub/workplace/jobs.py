@@ -11,9 +11,10 @@ switch is on (no statement):
 
 - every running placement, and every one whose disk is kept (stopped, or being resumed), ends `cancelled` with the
   reason `switched_off`. The source's next poll of the closed ticket answers it (`store.closed_answer`), so the source
-  ends its record of the VM; the target's orders no longer list it and its next report answers `cancelled`, so the
-  target deletes the VM and its disk. A placement that ended before the job came to it (`lost`, `ended`, or `cancelled`
-  for another reason) keeps its state and reason, and the poll answers those;
+  ends its record of the VM; the target gets the hint `reconcile`, since a stopped VM sends no report, its orders no
+  longer list the placement and a report answers `cancelled`, so it deletes the VM and its disk. A placement that
+  ended before the job came to it (`lost`, `ended`, or `cancelled` for another reason) keeps its state and reason, and
+  the poll answers those;
 - a placement whose VM never ran ends the same way only once its source fell silent: its ticket's time
   (`hub.work_start.expires_at`, which every poll of the open ticket sets anew) lapsed `SILENT` ago or longer. The
   ticket's grant goes back and the ticket stays open, as on the target's report of a source that is gone
@@ -25,10 +26,12 @@ switch is on (no statement):
 **`workplace.kept`.** Every `INTERVAL_SECONDS` while the switch is on (while it is off the other job ends them all) it
 ends the stopped placements whose disk is kept no longer (`store`, "A stopped VM keeps its disk"): its task closed, its
 session ended (`store.SESSION_ENDED`), or `kept_until` passed - `cancelled` with that reason. No report comes for a
-stopped VM, so nothing else would end it. A resume counts as stopped once its lease ran out a whole lease ago (a job is
-no sign of a device, so it cannot ask `runplace.store.lapsed`): a target that is starting the disk is never cut off by
-the time alone. Each target gets the hint `reconcile`; one that is offline deletes the disk when it comes back and its
-orders no longer list the placement.
+stopped VM, so nothing else would end it. A resume that is over without a VM, of which neither device says anything
+more, is `stopped` again with its reason, or ends when its disk is kept no longer: its lease ran out a whole lease ago
+(`device_lost`; a job is no sign of a device, so it cannot ask `runplace.store.lapsed`), or it began
+`store.RESUME_WITHIN` ago (`start_timeout`). So a target that comes back later boots no VM nobody waits for, and one
+that is starting the disk is not cut off by `kept_until` alone. Each target gets the hint `reconcile`; one that is
+offline deletes the disk when it comes back and its orders no longer list the placement.
 
 The hub, not a device, ends them (rule E-76).
 
@@ -45,6 +48,7 @@ placements of the step's tickets, `GIVE_BACK` only those tickets by primary key.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -78,42 +82,56 @@ ran with a silent source."""
 END_PLACEMENTS = (
     "UPDATE hub.work_placement SET state = 'cancelled', reason = %(reason)s, ended_at = %(now)s"
     " WHERE work_start = ANY(%(tickets)s::bigint[]) AND state IN ('placed', 'accepted', 'running', 'stopped')"
+    " RETURNING target"
 )
-"""End the live placements of the locked tickets (at most one each, `work_placement_live`)."""
+"""End the live and stopped placements of the locked tickets (at most one each, `work_placement_live`); returns their
+targets."""
 GIVE_BACK = (
     "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %(now)s"
     " WHERE seq = ANY(%(tickets)s::bigint[]) AND closed_at IS NULL"
 )
 """The grant of the locked tickets that are still open goes back; a running placement's ticket closed at its start."""
 KEPT = (
-    "SELECT p.id, p.target, CASE WHEN t.state = 'closed' THEN 'task_closed'"
-    " WHEN s.state = ANY(%(over)s) THEN 'session_ended' ELSE %(expired)s END"
+    "SELECT p.id, CASE WHEN t.state = 'closed' THEN 'task_closed' WHEN s.state = ANY(%(over)s) THEN 'session_ended'"
+    " WHEN p.kept_until <= %(now)s THEN %(expired)s END,"
+    " CASE WHEN p.expires_at <= %(lapsed)s THEN %(lost)s ELSE %(timeout)s END"
     " FROM hub.work_placement p JOIN hub.work_start w ON w.seq = p.work_start"
     " JOIN hub.session s ON s.id = p.session_id JOIN hub.task t ON t.id = p.task_id"
     " WHERE p.state IN ('placed', 'accepted', 'stopped') AND p.kept_until IS NOT NULL"
-    " AND (p.state = 'stopped' OR p.expires_at <= %(lapsed)s)"
-    " AND (t.state = 'closed' OR s.state = ANY(%(over)s) OR p.kept_until <= %(now)s)"
+    " AND CASE WHEN p.state = 'stopped'"
+    " THEN t.state = 'closed' OR s.state = ANY(%(over)s) OR p.kept_until <= %(now)s"
+    " ELSE p.expires_at <= %(lapsed)s OR p.resumed_at <= %(began)s END"
     " ORDER BY w.seq LIMIT %(step)s FOR UPDATE OF w SKIP LOCKED"
 )
-"""The placements of one step whose disk is kept no longer, with their target and reason, their tickets locked."""
+"""The placements of one step, their tickets locked: the stopped ones whose disk is kept no longer and the resumes that
+are over. Each with the reason its disk is kept no longer, NULL while it is, and the reason its resume is over."""
 END_KEPT = (
-    "UPDATE hub.work_placement p SET state = 'cancelled', reason = e.reason, ended_at = %(now)s"
-    " FROM unnest(%(ids)s::uuid[], %(reasons)s::text[]) e (id, reason) WHERE p.id = e.id"
-    " AND (p.state = 'stopped' OR p.state IN ('placed', 'accepted') AND p.expires_at <= %(lapsed)s)"
-    " AND p.kept_until IS NOT NULL RETURNING p.target"
+    "UPDATE hub.work_placement p SET state = e.state, reason = e.reason,"
+    " ended_at = CASE WHEN e.state = 'cancelled' THEN %(now)s::timestamptz END"
+    " FROM unnest(%(ids)s::uuid[], %(states)s::text[], %(reasons)s::text[]) e (id, state, reason) WHERE p.id = e.id"
+    " AND (p.state = 'stopped' OR p.state IN ('placed', 'accepted')"
+    " AND (p.expires_at <= %(lapsed)s OR p.resumed_at <= %(began)s))"
+    " AND p.kept_until IS NOT NULL RETURNING p.target, p.state"
 )
-"""End them, unless a request changed one between the read and its lock (the state is asked again)."""
+"""End them or stop them again, unless a request changed one between the read and its lock (the state is asked
+again)."""
 
 
-def step(connection: Any, now: datetime) -> tuple[int, int]:
-    """One step (module docstring): the tickets taken and the placements ended."""
+def _hint(targets: Iterable[UUID]) -> None:
+    """Each target learns at once, after the commit, that its orders changed."""
+    for target in set(targets):
+        hint(target, "reconcile")
+
+
+def step(connection: Any, now: datetime) -> tuple[int, list[UUID]]:
+    """One step (module docstring): the tickets taken and the targets of the placements ended."""
     tickets = [row[0] for row in connection.execute(TICKETS, {"silent": now - SILENT, "step": STEP}).fetchall()]
     if not tickets:
-        return 0, 0
+        return 0, []
     values = {"tickets": tickets, "now": now, "reason": REASON}
-    ended = connection.execute(END_PLACEMENTS, values).rowcount
+    ended = connection.execute(END_PLACEMENTS, values).fetchall()
     connection.execute(GIVE_BACK, values)
-    return len(tickets), ended
+    return len(tickets), [UUID(str(row[0])) for row in ended]
 
 
 def switched_off(context: Any) -> int:
@@ -124,8 +142,9 @@ def switched_off(context: Any) -> int:
     ended = 0
     for _ in range(PASS_STEPS):
         with transaction(context.pool) as connection:
-            taken, placements = step(connection, context.clock())
-        ended += placements
+            taken, targets = step(connection, context.clock())
+        ended += len(targets)
+        _hint(targets)
         if taken < STEP:
             break
     if ended:
@@ -133,40 +152,53 @@ def switched_off(context: Any) -> int:
     return ended
 
 
-def kept_step(connection: Any, now: datetime) -> tuple[int, list[UUID]]:
-    """One step of `kept`: the placements taken and the targets of those it ended."""
-    values = {
+def kept_values(now: datetime) -> dict[str, Any]:
+    """The parameters of `KEPT` at `now`."""
+    return {
         "now": now,
         "lapsed": now - store.ATTEMPT_LEASE,
+        "began": now - store.RESUME_WITHIN,
         "over": list(store.SESSION_ENDED),
         "expired": store.EXPIRED,
+        "lost": store.REASON_LOST,
+        "timeout": store.START_TIMEOUT,
         "step": STEP,
     }
+
+
+def kept_step(connection: Any, now: datetime) -> tuple[int, list[tuple[UUID, str]]]:
+    """One step of `kept`: the placements taken, and the target and new state of those it changed."""
+    values = kept_values(now)
     due = connection.execute(KEPT, values).fetchall()
     if not due:
         return 0, []
-    named = {"ids": [row[0] for row in due], "reasons": [row[2] for row in due]}
-    ended = connection.execute(END_KEPT, {**named, "now": now, "lapsed": values["lapsed"]}).fetchall()
-    return len(due), [UUID(str(row[0])) for row in ended]
+    named = {
+        "ids": [row[0] for row in due],
+        "states": [store.STOPPED if row[1] is None else "cancelled" for row in due],
+        "reasons": [row[2] if row[1] is None else row[1] for row in due],
+    }
+    times = {name: values[name] for name in ("now", "lapsed", "began")}
+    changed = connection.execute(END_KEPT, {**named, **times}).fetchall()
+    return len(due), [(UUID(str(target)), str(state)) for target, state in changed]
 
 
 def kept(context: Any) -> int:
-    """One pass of `workplace.kept` (module docstring); the number of placements ended, logged when there were some.
-    Nothing while the switch is off."""
+    """One pass of `workplace.kept` (module docstring); the number of placements ended or stopped again, logged when
+    there were some. Nothing while the switch is off."""
     if not context.config.features.enabled(WORK_VM_ANYWHERE):
         return 0
-    ended = 0
+    states: list[str] = []
     for _ in range(PASS_STEPS):
         with transaction(context.pool) as connection:
-            taken, targets = kept_step(connection, context.clock())
-        ended += len(targets)
-        for target in set(targets):
-            hint(target, "reconcile")
+            taken, changed = kept_step(connection, context.clock())
+        states += [state for _target, state in changed]
+        _hint(target for target, _state in changed)
         if taken < STEP:
             break
-    if ended:
-        LOG.info("workplace.kept placements_ended=%d", ended)
-    return ended
+    if states:
+        again = states.count(store.STOPPED)
+        LOG.info("workplace.kept placements_ended=%d resumes_stopped=%d", len(states) - again, again)
+    return len(states)
 
 
 JOBS = (
