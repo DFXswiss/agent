@@ -90,6 +90,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
 - When a repair takes longer than 3 days, the time is set again in a visible change, with a task that is still open.
 - When the named task closes before the merge, the next build of the facts refuses the pull request; the facts are built again after about 5 minutes.
   A merge in between can still pass.
+- A branch that enters a newer red run repeats the time and the task of `develop`; when that task is closed by then, or is the branch's own without the assignment, the hub refuses the row until it names another one.
 - After the merge nothing takes the time back when the task closes: it ends by itself within 3 days.
 - An overrun can stay unrepaired for 30 days, and nobody is assigned to it.
 - The page of ignored tests and measurements reads nothing new.

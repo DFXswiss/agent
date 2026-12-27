@@ -159,8 +159,8 @@ def reasons(texts: Mapping[str, str], rows: Mapping[str, Any]) -> dict[str, str]
 
 def covers(old: Any, before: str, new: Any, why: str) -> bool:
     """Whether a commit with the row `old`, ignored for the reason `before`, already has the time of the row `new`,
-    which is ignored for `why`. A time for an overrun holds that run alone, and only while the row still says so: with another
-    reason in its place it would hold every later failure as well."""
+    which is ignored for `why`. A time for an overrun holds that run alone, and only while the row still says so: with
+    another reason in its place it would hold every later failure as well."""
     if new.ignored_until > old.ignored_until:
         return False
     over = results.entries.overrun

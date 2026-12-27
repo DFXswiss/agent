@@ -360,8 +360,9 @@ BASE_STEP = (
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
 ROWS_STEP = (
-    f"1c. When {HEAVY_ROWS} is the only red check, no job failed and nothing is to be fixed: every light check of this"
-    " head is green, so its heavy test runs may start now, once Review 1 of this head has no defect. The status names"
+    f"1c. When {HEAVY_ROWS} is the only red check, no job failed and the hub refused no ignored test run (step 1):"
+    " every light check of this head is green, so its heavy test runs may start now, once Review 1 of"
+    " this head has no defect. The status names"
     " the runs; start each once with test.run, enter its row and commit all rows in one push. The new head starts with"
     " Review 1 again."
 )
