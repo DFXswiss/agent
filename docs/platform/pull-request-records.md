@@ -1130,7 +1130,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   Built: with records deciding the reviewed head is the newest clean Review 1 record on another head (`carry.RECORD_CANDIDATES`, `src/agent_hub/coordinator/carry.py`) and the findings are the review records with merge blockers since it, Review 2 included (`scope.RECORD_FINDINGS`, `src/agent_hub/coordinator/scope.py`); no comment is read or named.
   Built: a scope kept in the driver state from the other source, of comments while the switch is on or of records after the way back, goes into no job, which then reviews the whole diff (`State.scoped`, `src/agent_hub/coordinator/machine.py`).
   The scope keeps the record and each finding's record with its run, head and count of merge blockers (`machine.Found`); the findings' texts stay sealed, and with the switch off the scope reads and names the comments as before.
-  Since #3099 no job carries a scope while the switch is on, also none ordered before it and handed or offered again later (`machine.under_records`, [ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+  Since #3099 no job carries a scope while the switch is on ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+  A review job ordered before the switch is handed to no session and not offered again; the next pass orders anew from the records, Review 1 first (`machine.outdated`).
 - `src/agent_hub/prflow/plan.py:34`: the hub's flow dispatches the light checks of a head after a clean Review 1, read from `hub.core_pull`.
   It is already the replacement of the CI gate workflow; its input becomes the record.
   Precondition: the switch `records_decide`.

@@ -726,6 +726,14 @@ def _named(ops: Ops, task: str, now: datetime, switches: Switches = RECORDS_ON) 
     return found[0].reviewed
 
 
+def _waits(ops: Ops, task: str, now: datetime) -> bool:
+    """Whether a new review job waits for what the earlier head still lacks (`machine.Facts.reviewed_unread`)."""
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), RECORDS_ON, now)
+    assert found is not None
+    return found[0].reviewed_unread
+
+
 @pytest.mark.usefixtures("model_a")
 def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
     """ADR-3099 (`store.reviewed_of`): per run the newest record on another head, each run for itself; a run without a
@@ -918,14 +926,22 @@ def test_a_base_whose_tip_is_not_proved_names_no_reviewed_head(
     ops: Ops, owner: psycopg.Connection[Any], pushed: str | None, kept: str | None
 ) -> None:
     """ADR-3099 point 3: the newest delivered push and the head the reader keeps must be known and the same: else a
-    push, perhaps a forced one, is late or lost. Once both agree again the job names the new tip."""
+    push, perhaps a forced one, is late or lost. Once both agree again the job names the new tip. While both are known
+    and differ only the tip is not proved, and a new job waits for it; a head the hub never had is no wait."""
     task, repo, now, named = _clean(ops)
     _proved(ops, repo, now)
     assert _named(ops, task, now) == named
     change = "UPDATE hub.core_branch SET pushed_sha = %s, head_sha = %s WHERE repo_id = %s"
     owner.execute(change, (pushed, kept, repo))
     assert _named(ops, task, now) == (None, None)
+    differ = pushed is not None and kept is not None
+    assert _waits(ops, task, now) is differ
+    since = "UPDATE hub.core_branch SET linear_since = %s WHERE repo_id = %s"
+    owner.execute(since, (now, repo))
+    assert not _waits(ops, task, now)  # rewritten since the reviewed head came: more than the tip is not proved
+    owner.execute(since, (now - timedelta(days=1), repo))
     owner.execute(change, ("8" * 40, "8" * 40, repo))
+    assert not _waits(ops, task, now)
     assert _named(ops, task, now) == tuple((*found[:3], "8" * 40) for found in named)
 
 

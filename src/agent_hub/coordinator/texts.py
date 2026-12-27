@@ -181,16 +181,13 @@ def text(
     classes: bool = False,
     outside: bool = False,
     hub: bool = False,
-    records: bool = False,
 ) -> str:
     """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
     (`hand_back`). `classes` is the switch `finding_classes` (ADR-2294): the review prompts then name the classes of
     finding (`CLASSES_PROMPT`). `outside` is `agent_hub.records.outside.on`: a hand-back then asks for the records of
     a pull request outside the core repositories (`HAND_BACK_OUTSIDE`). `hub` is `agent_hub.records.outside_read.acting`
     (switch `pull_records_outside_hub`): that step then names the hub's own light checks, Ready and merge there
-    (`HAND_BACK_OUTSIDE_HUB`); off, the text is that of before, word for word. `records` is the switch `records_decide`:
-    a review job ordered before it was on is handed as one of the records (`machine.under_records`)."""
-    order = machine.under_records(order) if records else order
+    (`HAND_BACK_OUTSIDE_HUB`); off, the text is that of before, word for word."""
     if order.kind == machine.HAND_BACK:
         return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)

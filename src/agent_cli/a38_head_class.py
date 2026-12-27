@@ -356,11 +356,14 @@ def scope_of(
     reduced review never misses a merge without saying so. With ``records`` a merge is ``full`` as well unless
     ``reviewed_base`` and ``base_tip`` prove the same base (``_same_base``)."""
     head_class = classify(GitReader(repo), reviewed=reviewed, head=head, base=base, records=records)
-    if records and head_class == MERGE:
-        if not _same_base(
+    if (
+        records
+        and head_class == MERGE
+        and not _same_base(
             repo, reviewed=reviewed, head=head, base=base, reviewed_base=reviewed_base, base_tip=base_tip
-        ):
-            return Scope(FULL, reviewed, head)
+        )
+    ):
+        return Scope(FULL, reviewed, head)
     scope = Scope(head_class, reviewed, head, base=base, reviewed_base=reviewed_base, base_tip=base_tip)
     if head_class == MARKDOWN:
         scope.files = GitReader(repo).compare(reviewed, head)[1] or []
@@ -538,8 +541,8 @@ def _resolved(scope: Scope, lines: list[str], pull: str, run: int) -> str:
             else ""
         )
         + f". The command found both in {scope.base}, which must be the newest commit of the pull request's base"
-        " branch; a commit computed from today's base proves nothing. A pull request moved to another base, or a base rewritten"
-        " since, holds code that review never read.",
+        " branch; a commit computed from today's base proves nothing. A pull request moved to another base, or a base"
+        " rewritten since, holds code that review never read.",
         f"Then check the earlier reviews of both runs. The list of verdicts is not truncated, {scope.reviewed} has a"
         " passed verdict, and every rejected verdict on an earlier head is older than every passed verdict on"
         f" {scope.reviewed}. The list names no run, so the clean record of Review {run} is shown by one of two facts:"
@@ -701,8 +704,8 @@ def add_scope_parser(sub: Any) -> None:
         "--reviewed-base",
         dest="reviewed_base",
         help="With --records: the full SHA of the base commit the hub's job names for --reviewed, or else that review"
-        " as the one it read its diff against, never one computed now; without it, or when --base-tip does not contain it,"
-        " the class is full",
+        " as the one it read its diff against, never one computed now; without it, or when --base-tip does not contain"
+        " it, the class is full",
     )
     scope_p.add_argument(
         "--base-tip",

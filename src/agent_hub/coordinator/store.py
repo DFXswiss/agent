@@ -788,8 +788,8 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
 
     GitHub's review decision is empty also where the repository asks for no review, so a person's change request is
     read from `kept` as well, the usable facts of the present head: only `changes_requested` false proves that nobody
-    requests changes. The second value says that an earlier head would be named but for facts that are not there yet
-    (`machine.Facts.reviewed_unread`)."""
+    requests changes. The second value says that an earlier head would be named but for facts that are not there yet, or
+    for the tip of the base alone, whose two heads the hub keeps differ (`machine.Facts.reviewed_unread`)."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - as `review2_fallback_of`
     from agent_hub.merging import is_release  # noqa: PLC0415 - as `carry`
 
@@ -812,10 +812,10 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
     }
     heads = {reviewed[0] for reviewed in found.values()}
     same = basehold.held(connection, pull[10], int(pull[2]), heads, head=str(pull[4]), base=str(pull[23]))
+    if kept is None or any(tip is None for _started, tip in same.values()):
+        return none, bool(same)
     named = {run: (head, record, *same[head]) for run, (head, record) in found.items() if head in same}
-    if kept is None:
-        return none, bool(named)
-    return (named.get(1), named.get(2)), False
+    return cast(Named, (named.get(1), named.get(2))), False
 
 
 def _facts_of(

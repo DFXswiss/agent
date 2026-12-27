@@ -1744,46 +1744,101 @@ def test_a_job_stored_without_the_base_commit_or_the_tip_offers_no_reduced_revie
 @pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
 def test_a_job_kept_from_before_carries_no_scope_while_the_records_decide(given: bool, kept_records: bool) -> None:
     """Review 2 of #3099: a job written before the deployment or before the records decided is read from the stored
-    state with its interdiff scope, which no proof of the base stands behind. Handed or offered again it is the full
-    review and asks for the record."""
+    state with its interdiff scope, which no proof of the base stands behind. It is dropped, handed or not, and the
+    head gets the full review as a new job that asks for the record."""
     scope = replace(scoped(), comment_id=None, record_id=RECORD) if kept_records else scoped()
     order = _order("review_1", run=1, scope=scope, records=kept_records, labels=None if kept_records else ("ci",))
     before = replace(observed(), step=machine.REVIEW_1, order=order, tries=1)
     stored = State.of((delivered(before) if given else before).json(NOW))
     assert stored.order is not None
     assert stored.order.scope == scope
+    assert machine.outdated(stored.order)  # so no session gets it before the next pass (`notices.coordinator`)
     job = step(facts(records=True, scope_on=True, scopable=True, gone=given), stored, timedelta(minutes=2)).order
     assert job is not None
-    assert (job.kind, job.records, job.scope, job.labels, job.reoffered) == ("review_1", True, None, None, int(given))
-    # a job read between the switch and the machine's next pass is handed in the same form (`notices.coordinator`)
-    for text in (texts.text(job, REPO, 7), texts.text(stored.order, REPO, 7, records=True)):
-        assert "Review the interdiff" not in text
-        assert "the hub scoped this Review 1" not in text
-        assert texts.RECORD_FIRST_STEP in text
-        assert texts.run_prompt(1, REPO, 7, HEAD, None, records=True) in text
-    assert machine.under_records(_order("closing")) == _order("closing")
+    assert job.id != order.id
+    assert (job.kind, job.records, job.scope, job.labels, job.reoffered) == ("review_1", True, None, None, 0)
+    text = texts.text(job, REPO, 7)
+    assert "Review the interdiff" not in text
+    assert "the hub scoped this Review 1" not in text
+    assert texts.RECORD_FIRST_STEP in text
+    assert texts.run_prompt(1, REPO, 7, HEAD, None, records=True) in text
 
 
 @pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
-def test_a_kept_job_names_the_earlier_head_only_while_it_is_still_proved(given: bool) -> None:
+def test_a_review_2_job_of_a_comment_gives_way_to_what_the_records_ask_for(given: bool) -> None:
+    """Review 2 of #3194: a Review 2 job a review comment allowed proves no Review 1 record of the head. It is dropped,
+    and the head gets Review 1, or Review 2 only with its clean Review 1 record; while the turn runs it gets nothing."""
+    order = _order("review_2", run=2, comments=(101,), labels=("ci",))
+    before = replace(observed(), step=machine.REVIEW_2, order=order, tries=1)
+    stored = State.of((delivered(before) if given else before).json(NOW))
+    late = timedelta(minutes=2)
+    found = facts(records=True, gone=given)
+    for review1, kind in ((None, "review_1"), (clean(1), "review_2")):
+        job = step(replace(found, review1=review1), stored, late).order
+        assert job is not None
+        assert job.id != order.id
+        assert (job.kind, job.records, job.labels, job.reoffered) == (kind, True, None, 0)
+    running = step(replace(found, turn_ended=False), stored, late)
+    assert (running.step, running.order) == (machine.OBSERVE, None)
+    # while the comments decide, the same job stays, or comes again
+    kept = step(replace(found, records=False, review1=clean(1)), stored, late).order
+    assert kept is not None
+    assert (kept.kind, kept.records, kept.comments, kept.reoffered) == ("review_2", False, (101,), int(given))
+
+
+def test_only_a_review_job_of_a_comment_or_with_a_scope_is_outdated() -> None:
+    assert not machine.outdated(_order("closing"))
+    assert not machine.outdated(_order("review_2", run=2, records=True))
+    assert machine.outdated(_order("review_2", run=2))
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
+def test_a_kept_job_names_the_earlier_head_the_facts_prove_now(given: bool) -> None:
     """ADR-3099 point 5: between the order and its delivery, or before it is offered again, the base may have changed or
-    a person may have requested changes: the job then loses the head it named. A newer proved tip changes nothing."""
+    a person may have requested changes: the job then names what the facts prove in that pass, or no head."""
     named = (OTHER, "record", BASE_SHA, TIP)
     found = facts(records=True, base="develop", reviewed=(named, None))
     first = step(found, observed())
     state = delivered(first) if given else first
     late = timedelta(minutes=2)
-    for present, kept in (
-        (named, named),
-        ((*named[:3], "8" * 40), named),
-        (None, None),
-        ((OTHER, "record", "8" * 40, TIP), None),
-        ((OTHER, "another record", BASE_SHA, TIP), None),
+    for present in (
+        named,
+        (*named[:3], "8" * 40),
+        None,
+        (OTHER, "record", "8" * 40, TIP),
+        ("d" * 40, "another record", BASE_SHA, TIP),
     ):
         job = step(replace(found, gone=given, reviewed=(present, None)), state, late).order
         assert job is not None
-        assert (job.run, job.reviewed) == (1, kept)
-        assert ("--base-tip" in texts.text(job, REPO, 7)) is (kept is not None)
+        assert (job.run, job.reviewed) == (1, present)
+        assert ("--base-tip" in texts.text(job, REPO, 7)) is (present is not None)
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_an_undelivered_job_names_the_earlier_head_again_once_it_is_proved_again(run: int) -> None:
+    """Review 1 of #3194: named, unread for a pass, named again. The same job is the full review only while the head is
+    not proved, also when it was ordered without one; once a session has it, nothing changes it any more."""
+    named = (OTHER, "record", BASE_SHA, TIP)
+    proved = facts(records=True, base="develop", reviewed=(named, named), review1=clean(1) if run == 2 else None)
+    unread = replace(proved, reviewed=(None, None), reviewed_unread=True)
+    unproved = replace(unread, reviewed_unread=False)
+    passes = ((unread, None), (proved, named), (unproved, None), (proved, named))
+    for first in (proved, unproved):
+        state = step(first, observed())
+        order = state.order
+        assert order is not None
+        assert (order.run, order.reviewed) == (run, first.reviewed[run - 1])
+        for minute, (found, expected) in enumerate(passes, 1):
+            state = step(found, state, timedelta(minutes=minute))
+            job = state.order
+            assert job is not None
+            assert (job.id, job.reviewed) == (order.id, expected)
+            assert ("its base branch is still develop;" in texts.text(job, REPO, 7)) is (expected is not None)
+        given = delivered(state)
+        for found in (unread, unproved):
+            assert step(found, given, timedelta(minutes=6)).order == given.order
+        full = delivered(step(unread, state, timedelta(minutes=6)))
+        assert step(proved, full, timedelta(minutes=7)).order == full.order
 
 
 def test_while_the_records_decide_a_review_1_waits_for_no_scope() -> None:

@@ -128,10 +128,12 @@ last head with a clean record of that run (`Facts.reviewed`, `Order.reviewed`). 
 resolutions; every other head, and one whose class cannot be told, gets the job's own prompt, which is always the one
 of the whole diff. The head is named, with the base commit it was reviewed against and the proved tip of the base, only
 while the base is that one, was not rewritten since and nobody requests changes. A job no session has yet and one
-offered again are judged anew (`_renewed`): what the facts no longer prove leaves the job, and a scope or a request for
-a comment from before the records decided leaves it too (`under_records`). While the hub has not read a change request
-(`Facts.reviewed_unread`), the job of a run waits at most `CARRY_WAIT` for it - Review 1 from the observation of the
-head, Review 2 from its Review 1 - and is the full review after that.
+offered again name in each pass what the facts prove then (`_renewed`): one that is not proved at its delivery is the
+full review, and a delivered job never changes. Such a review job from before the records decided is dropped instead
+(`outdated`): no session gets it, and the head's steps start again with Review 1. While the hub has not read a change
+request, or only the tip of the base is not proved (`Facts.reviewed_unread`), the job of a run waits at most
+`CARRY_WAIT` for it - Review 1 from the observation of the head, Review 2 from its Review 1 - and is the full review
+after that.
 
 **The hub's own writes** (owner decision of 2026-12-21, ADR-1316 D-1 as extended, ADR-1417 section 6): while the hub's
 writer can write for the task's organization (`Facts.hub_writes`, `writes.writes_for`), the label `ci` of a draft before
@@ -566,7 +568,8 @@ class Facts:
     where the head only merged the base since. None without one, or where no reduced review may be given."""
     reviewed_unread: bool = False
     """An earlier head would be named in `reviewed`, but the hub has no usable facts of the present head yet that say
-    whether a person requests changes: the job of the run waits at most `CARRY_WAIT` for them (`_awaits_reviewed`)."""
+    whether a person requests changes, or its two heads of the base differ, so only the tip of the base is not proved:
+    the job of the run waits at most `CARRY_WAIT` for it (`_awaits_reviewed`)."""
     review2_unread: bool = False
     """The head has no Review 2 of the policy's model, but a valid Review 2 row whose model the reader has not read yet
     (`store.review2_unread`): the machine holds the decision of Review 2 until the reader read it."""
@@ -1119,7 +1122,9 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if not facts.open:
         return _closed(state, now)
     state = _observed(facts, state, now)
-    if state.waiting:
+    if state.waiting and facts.records and outdated(cast(Order, state.order)):
+        state = _anew(_withdrawn(state), now)
+    elif state.waiting:
         state = replace(state, order=_renewed(facts, cast(Order, state.order)))
         state = _unconfirmed(facts, state, now)
     elif facts.gone:
@@ -1323,6 +1328,8 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
     if _answered(facts, order):
         return state
+    if facts.records and outdated(order):
+        return _anew(state, now)
     again = replace(
         _renewed(facts, order),
         id=make_id(),
@@ -1337,24 +1344,27 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
 
 
-def under_records(order: Order) -> Order:
-    """The job as it is handed while the review records decide: a review job ordered before asks for the record as well
-    and carries no scope of ADR-1476 (the module docstring, "Scoped Review 1") and no label, which starts nothing then;
-    every other job is unchanged."""
-    if order.kind not in (REVIEW_1, REVIEW_2):
-        return order
-    return replace(order, records=True, scope=None, labels=None, hub=False)
+def outdated(order: Order) -> bool:
+    """Whether `order` is a review job from before the review records decided, for the time they do: it asks for a
+    review comment, or carries a scope of ADR-1476. A comment and not a record may have allowed it, so it is handed to
+    no session (`agent_hub.notices.coordinator.listed`), and the next pass orders what the records ask for."""
+    return order.kind in (REVIEW_1, REVIEW_2) and (not order.records or order.scope is not None)
+
+
+def _anew(state: State, now: datetime) -> State:
+    """The state without its `outdated` job: the head is observed again, so its steps start with Review 1."""
+    return _waiting(replace(state, step=OBSERVE, order=None, since=now, tries=0), NO_WHY)
 
 
 def _renewed(facts: Facts, order: Order) -> Order:
-    """A job no session has yet, or one offered again, while the records decide (`under_records`): it keeps the earlier
-    head it names only while the facts still name the same one with the same record and base commit, so a job kept over
-    a change of the base, a change request or a new record becomes the full review (ADR-3099)."""
+    """A job no session has yet, or one offered again, while the records decide: it names the earlier head the facts
+    prove in this pass, and none while they prove none, which is the full review; a later pass that proves one again
+    names it again (ADR-3099). A delivered job never changes."""
     if not facts.records or order.kind not in (REVIEW_1, REVIEW_2):
         return order
-    named, kept = facts.reviewed[cast(int, order.run) - 1], order.reviewed
-    same = named is not None and kept is not None and named[:3] == kept[:3]
-    return replace(under_records(order), reviewed=kept if same else None)
+    named = facts.reviewed[cast(int, order.run) - 1]
+    # the step of an earlier head names the base branch (`_review_facts`)
+    return replace(order, reviewed=named, base=order.base if named is None else facts.base or None)
 
 
 def _answered(facts: Facts, order: Order) -> bool:
