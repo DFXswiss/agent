@@ -16,10 +16,11 @@ go had taken it, whatever changes of the configuration come before the job (`age
 
 from __future__ import annotations
 
+import itertools
 import threading
 from random import Random
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -154,6 +155,32 @@ def test_a_topic_given_another_workflow_twice_ends_where_both_mappings_lead(desk
     assert mapping[s1] == s3
     _drain(desk)
     assert _held(desk, tasks) == [s3, s3, s3]
+
+
+def test_the_answer_for_many_statuses_carries_the_topics_mapping_once(desk: Desk, one: None) -> None:
+    """The stored mapping names every status of the topic's changes so far: with each status of the answer, a change
+    of the topic's workflow took over 100 ms after 15 to 20 changes (`store.final_statuses`, V-PR2190-b)."""
+    flows = [_flow(desk, 2) for _ in range(4)]
+    subject = topic(desk)
+    assert assign(desk, subject, flows[0][0].id).status_code == 200
+    _tasks(desk, subject, flows[0][1][0], 1)
+    for (_old, sources), (new, targets) in itertools.pairwise(flows):
+        assert assign(desk, subject, new.id, dict(zip(sources, targets, strict=True))).status_code == 200
+    known = [UUID(found) for _flow_, own in flows for found in own]
+    answers: list[list[Any]] = []
+
+    def execute(*args: Any) -> Any:
+        rows = connection.execute(*args).fetchall()
+        answers.append(rows)
+        return SimpleNamespace(fetchall=lambda: rows)
+
+    with desk.hub.pool.connection() as connection:
+        found = store.final_statuses(cast(Any, SimpleNamespace(execute=execute)), UUID(desk.org), UUID(subject), known)
+    last = [UUID(status_id) for status_id in flows[-1][1]]
+    assert found == dict(zip(known, last * len(flows), strict=True))
+    (rows,) = answers
+    assert len(rows) == len(known)
+    assert sum(isinstance(value, dict) for row in rows for value in row) == 1
 
 
 def test_an_archive_of_a_workflow_a_topic_has_left_leaves_its_waiting_tasks_to_the_topic(desk: Desk, one: None) -> None:
@@ -329,6 +356,10 @@ def test_every_sequence_ends_where_a_move_in_one_go_ends(desk: Desk, one: None, 
                 assert (None if found is None else str(found)) == wanted, (seed, _step, action, task)
             # the board's status of every task (the map `m` of `agent_hub.boards.view`) is the function's
             for subject in subjects:
+                # and the answer for many statuses in one statement is the one per status
+                place, known = (UUID(desk.org), UUID(subject)), [UUID(found) for _flow_, own in flows for found in own]
+                each = {found: store.final_status(connection, *place, found) for found in known}
+                assert store.final_statuses(connection, *place, known) == each, (seed, _step, action)
                 keyed = connection.execute(
                     f"WITH {view.MAP_CTE} SELECT t.id, hub.board_status_key(t.topic_id, t.status_id, t.status),"
                     f" {view.STATUS_KEY} FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id"

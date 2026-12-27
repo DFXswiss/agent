@@ -77,7 +77,7 @@ from agent_platform import sessions, tasks, terminal, weblinks, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
-from agent_platform.diagnose import REASONS, start_stuck, task_next
+from agent_platform.diagnose import REASONS, resume_stuck, start_stuck, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
@@ -944,8 +944,11 @@ def situation(answer: dict[str, Any]) -> str:
     said = None if state == "closed" else _record(row, answer.get("attention"))
     if said is not None:
         return said
-    if start_stuck(answer, datetime.now(UTC)):
+    now = datetime.now(UTC)
+    if start_stuck(answer, now):
         return f"The session's start is stuck: {REASONS['session_start_stuck']}"
+    if resume_stuck(answer, now):
+        return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
     return STATES.get(str(state), WORKS)
 
 
