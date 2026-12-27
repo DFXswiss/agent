@@ -286,7 +286,8 @@ def list_sql(state: str | None, *, later: bool) -> str:
             f" AND {STATE} = %(state)s{after(changed, 'mine.task_id')}"
         )
     return (
-        f"{ON_SQL} SELECT f.states, f.numbers, q.* FROM"
+        f"{ON_SQL} SELECT f.states, f.numbers,"
+        " q.at, q.id, q.org_id, q.wg_id, q.owner_id, q.state, q.state_reason, q.active FROM"
         f" (SELECT array_agg(n.state) AS states, array_agg(n.number) AS numbers FROM ({COUNTS_SQL}) AS n) AS f"
         " LEFT JOIN (SELECT p.at, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason,"
         f" ({store.ACTIVE}) AS active"
