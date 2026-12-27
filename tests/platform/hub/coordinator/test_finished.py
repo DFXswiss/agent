@@ -242,6 +242,8 @@ def test_facts_that_name_no_hold_change_nothing(ops: Ops) -> None:
     build(ops, repo, draft=True, draft_hold="held")
     _sweep(ops, now + MINUTE)
     assert _state(ops, task).wait_reason == "person_merge"
-    ops.desk.execute("UPDATE hub.core_pull_facts SET facts = facts - 'wording'")
-    _sweep(ops, now + 2 * MINUTE)
-    assert _state(ops, task).wait_reason == "ready_pending"
+    for minute, name in enumerate(("wording", "head_release", "merge_methods"), start=2):
+        build(ops, repo, draft=True)
+        ops.desk.execute("UPDATE hub.core_pull_facts SET facts = facts - %s::text", name)
+        _sweep(ops, now + minute * MINUTE)
+        assert _state(ops, task).wait_reason == "ready_pending"

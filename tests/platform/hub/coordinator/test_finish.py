@@ -130,7 +130,7 @@ def test_an_unanswered_request_for_changes_ends_at_the_person() -> None:
 
 
 def test_without_the_switch_or_the_facts_a_finished_head_waits_as_before() -> None:
-    for found in (ended("pr_text", leads=False), ended("pr_text", hold_read=False)):
+    for found in (replace(ended("pr_text"), leads=False), ended("pr_text", hold_read=False)):
         assert step(found, DONE, 10 * HOUR).order is None
 
 
