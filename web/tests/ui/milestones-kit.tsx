@@ -58,9 +58,10 @@ export const onePath = (t: TaskWorld, id: string) => `${listPath(t)}/${id}`;
 
 /** An answer of `showAnswer`, also with other rows, texts or profiles. */
 export type ShowAnswer = Pick<Awaited<ReturnType<typeof showAnswer>>, 'milestone'> & {
-  readonly prs: readonly { readonly state: string }[];
+  readonly prs: readonly unknown[];
   readonly tasks: readonly unknown[];
-  readonly items: readonly { readonly done: boolean }[];
+  readonly items: readonly unknown[];
+  readonly missing_items?: readonly unknown[];
   readonly item_texts?: unknown;
 };
 
@@ -68,14 +69,7 @@ export type ShowAnswer = Pick<Awaited<ReturnType<typeof showAnswer>>, 'milestone
 export function serve(t: TaskWorld, id: string, answer: ShowAnswer) {
   t.client.on(`GET ${onePath(t, id)}`, () => answer);
   const { prs, tasks, items, item_texts } = answer;
-  const missing = (target: string) => target.includes('missing=true');
-  t.client.on(`GET ${onePath(t, id)}/prs`, (_body, target) => {
-    const rows = missing(target) ? prs.filter((row) => row.state !== 'merged') : prs;
-    return { prs: rows, next_cursor: null, total: rows.length };
-  });
+  t.client.on(`GET ${onePath(t, id)}/prs`, () => ({ prs, next_cursor: null, total: prs.length }));
   t.client.on(`GET ${onePath(t, id)}/tasks`, () => ({ tasks, next_cursor: null, total: tasks.length }));
-  t.client.on(`GET ${onePath(t, id)}/items`, (_body, target) => {
-    const rows = missing(target) ? items.filter((row) => !row.done) : items;
-    return { items: rows, next_cursor: null, total: rows.length, item_texts };
-  });
+  t.client.on(`GET ${onePath(t, id)}/items`, () => ({ items, next_cursor: null, total: items.length, item_texts }));
 }

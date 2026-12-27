@@ -474,7 +474,7 @@ describe('what a milestone shows besides', () => {
       prs: [legacy],
       items: ids.slice(0, 10).map((id, index) => itemRow(t, id, index + 1, false)),
       item_texts: {},
-      total: { prs: 12, tasks: 1, items: 14, missing_prs: 2, missing_items: 11 },
+      totals: { prs: 12, tasks: 1, items: 14, missing_prs: 2, missing_items: 11 },
     });
     const lines = screen.getAllByTestId('milestone.missing.item');
     expect(lines).toHaveLength(10);
@@ -676,17 +676,17 @@ describe('the full lists of a milestone', () => {
   });
 
   it.each([
-    ['prs', 'milestone.pr', 'No pull request is missing.'],
-    ['items', 'milestone.checklist-item', 'No checklist item is open.'],
-  ] as const)('asks the hub for only the missing ones of %s', async (part, row, none) => {
+    ['prs', 'milestone.pr', 'No pull request is missing.', '/prs?limit=50'],
+    ['items', 'milestone.checklist-item', 'No checklist item is open.', '?limit=50'],
+  ] as const)('lists only the missing ones of %s', async (part, row, none, read) => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
     await page(t, answer, `/o/${t.org}/milestones/${M1}/${part}?missing=1`, row);
     expect(screen.getAllByTestId(row)).toHaveLength(1);
-    expect(t.client.calls.map((call) => call.target)).toContain(`${onePath(t, M1)}/${part}?missing=true&limit=50`);
+    expect(t.client.calls.map((call) => call.target)).toContain(`${onePath(t, M1)}${read}`);
     cleanup();
     const u = await milestoneWorld();
-    serve(u, M1, { ...(await showAnswer(u)), prs: [], items: [] });
+    serve(u, M1, { ...(await showAnswer(u)), prs: [], items: [], missing_items: [] });
     open(u, `/o/${u.org}/milestones/${M1}/${part}?missing=1`);
     expect(await screen.findByTestId(`milestone.${part}.page.empty`)).toHaveTextContent(none);
   });

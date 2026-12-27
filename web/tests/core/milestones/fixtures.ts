@@ -99,7 +99,7 @@ export async function showAnswer(t: TaskWorld, overrides: Record<string, unknown
     hidden: { prs: 0, tasks: 0 },
     missing: { prs: [PR2], items: [ITEM2] },
     missing_items: [itemRow(t, ITEM2, 2, false)],
-    total: { prs: 2, tasks: 1, items: 2, missing_prs: 1, missing_items: 1 },
+    totals: { prs: 2, tasks: 1, items: 2, missing_prs: 1, missing_items: 1 },
     profiles: { [milestone.id]: await profileEvent(t, milestone.id, 'Staff login', 'Hardware keys only') },
     item_texts: {
       [ITEM1]: await itemEvent(t, ITEM1, 'Rotate the keys'),

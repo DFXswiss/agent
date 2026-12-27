@@ -8,10 +8,11 @@
 // - `showMilestone`: `GET /v1/orgs/{org}/milestones/{milestone}?limit=` - one milestone with the first of its pull
 //   requests (each link row opened like the "Pull requests" view opens it, `openLink`), of its tasks and of its
 //   checklist items with their texts, the first of what is missing (`missing`), the hub's number of each of them
-//   (`total`) and of the rows the reader may not see (`hidden`).
-// - `listPrs`, `listTasks`, `listItems`: `GET …/{milestone}/prs|tasks|items?missing=&limit=&cursor=` - one page of the
-//   whole list, `missing=true` only what is missing of it; `readEveryPr`: every page of the pull requests, for the one
-//   comparison the hub cannot make (an address is sealed).
+//   (`totals`) and of the rows the reader may not see (`hidden`).
+// - `listPrs`, `listTasks`, `listItems`: `GET …/{milestone}/prs|tasks|items?limit=&cursor=` - one page of the whole
+//   list; `readEveryPr`: every page of the pull requests, for the one comparison the hub cannot make (an address is
+//   sealed). Only what is missing needs no route of its own: unmerged pull requests come first in the hub's order,
+//   and one answer of `showMilestone` holds every open item (`missing_items`, at most `PAGE_LIMIT` per milestone).
 // - an edit is `PUT …/{milestone}` with the parts that change; a target replaces the whole target (`time: null`: the
 //   end of the day).
 // - the writes of people: create (with the sealed profile), edit, cancel, link and unlink a pull request or a task, add,
@@ -219,12 +220,12 @@ export async function showMilestone(
     !isMissing(body.missing) ||
     !Array.isArray(body.missing_items) ||
     !body.missing_items.every(isMilestoneItem) ||
-    !isRecord(body.total)
+    !isRecord(body.totals)
   ) {
     throw new HubError('unavailable', 200);
   }
   const found = body.milestone;
-  const { missing, total } = body;
+  const { missing, totals } = body;
   const scope = textScope(org, found.wg_id);
   const texts = sealedMap(body.item_texts);
   const [profile, prs, items, missingItems] = await Promise.all([
@@ -243,11 +244,11 @@ export async function showMilestone(
     // the pull requests not merged come first in the hub's order: the first missing ones are among `prs`
     missing: { prs: missing.prs.flatMap((id) => prs.filter((row) => row.pr.id === id)), items: missingItems },
     total: {
-      prs: countedTotal(total.prs),
-      tasks: countedTotal(total.tasks),
-      items: countedTotal(total.items),
-      missingPrs: countedTotal(total.missing_prs),
-      missingItems: countedTotal(total.missing_items),
+      prs: countedTotal(totals.prs),
+      tasks: countedTotal(totals.tasks),
+      items: countedTotal(totals.items),
+      missingPrs: countedTotal(totals.missing_prs),
+      missingItems: countedTotal(totals.missing_items),
     },
   };
 }
@@ -261,7 +262,6 @@ async function readPart<T>(
   query: PartQuery,
 ): Promise<{ readonly rows: T[]; readonly next: string | null; readonly body: Record<string, unknown> }> {
   const params = new URLSearchParams({
-    ...(query.missing === true && { missing: 'true' }),
     limit: String(PAGE_LIMIT),
     ...(typeof query.cursor === 'string' && { cursor: query.cursor }),
   });
@@ -278,7 +278,8 @@ async function readPart<T>(
 
 const partPage = <T>(rows: T[], next: string | null): PartPage<T> => ({ rows, nextBefore: next, truncated: false });
 
-/** One page of the pull requests of a milestone, in the hub's order (not merged first). */
+/** One page of the pull requests of a milestone, in the hub's order: not merged first, so the list of the missing ones
+ *  ends at the first merged one. */
 export async function listPrs(
   context: TasksContext,
   org: string,
@@ -286,7 +287,9 @@ export async function listPrs(
   query: PartQuery = {},
 ): Promise<PartPage<PrRow>> {
   const { rows, next } = await readPart(context, one(org, milestone), 'prs', isMilestonePr, query);
-  return partPage(await Promise.all(rows.map((pr) => prRow(context, org, pr))), next);
+  const shown = query.missing === true ? rows.filter((pr) => pr.state !== 'merged') : rows;
+  const end = shown.length < rows.length;
+  return partPage(await Promise.all(shown.map((pr) => prRow(context, org, pr))), end ? null : next);
 }
 
 /** Every pull request of a milestone, page after page (the hub bounds them to 100 of a milestone). */
@@ -312,13 +315,17 @@ export async function listTasks(
   return partPage(rows, next);
 }
 
-/** One page of the checklist of a milestone with their texts, by position. */
+/** One page of the checklist of a milestone with their texts, by position; the open items are one page. */
 export async function listItems(
   context: TasksContext,
   org: string,
   milestone: Pick<Milestone, 'id' | 'wg_id'>,
   query: PartQuery = {},
 ): Promise<PartPage<ItemRow>> {
+  if (query.missing === true) {
+    const { missing } = await showMilestone(context, org, milestone.id, PAGE_LIMIT);
+    return partPage([...missing.items], null);
+  }
   const { rows, next, body } = await readPart(context, one(org, milestone.id), 'items', isMilestoneItem, query);
   const scope = textScope(org, milestone.wg_id);
   return partPage(await itemRows(context, org, scope, rows, sealedMap(body.item_texts)), next);

@@ -155,7 +155,7 @@ describe('one milestone', () => {
       { ...good, missing: { prs: ['x'], items: [] } },
       { ...good, missing_items: undefined },
       { ...good, missing_items: [{}] },
-      { ...good, total: undefined },
+      { ...good, totals: undefined },
       { ...good, prs: [{ ...good.prs[0]!, link: { task_id: 'x' } }] },
     ];
     for (const answer of wrong) {
@@ -166,7 +166,7 @@ describe('one milestone', () => {
 });
 
 describe('the lists of one milestone', () => {
-  it('reads a page of each, the missing ones when asked, with the rows opened', async () => {
+  it('reads a page of each with the rows opened', async () => {
     const t = await taskWorld();
     const answer = await showAnswer(t);
     t.client.on(`GET ${one(t)}/prs`, () => ({ prs: answer.prs, next_cursor: 'c1', total: 2 }));
@@ -177,17 +177,35 @@ describe('the lists of one milestone', () => {
       total: 2,
       item_texts: answer.item_texts,
     }));
-    const prs = await listPrs(t.context, t.org, M1, { missing: true });
+    const prs = await listPrs(t.context, t.org, M1);
     expect(prs.rows.map((row) => row.link?.pull?.number)).toEqual([8, 7]);
     expect(prs.nextBefore).toBe('c1');
     expect((await listTasks(t.context, t.org, M1)).rows.map((row) => row.task_id)).toEqual([TASK]);
     const items = await listItems(t.context, t.org, { id: M1, wg_id: null }, { cursor: 'c 2' });
     expect(items.rows.map((row) => row.text)).toEqual(['Rotate the keys', 'Tell the team']);
     expect(t.client.calls.map((call) => call.target)).toEqual([
-      `${one(t)}/prs?missing=true&limit=${PAGE_LIMIT}`,
+      `${one(t)}/prs?limit=${PAGE_LIMIT}`,
       `${one(t)}/tasks?limit=${PAGE_LIMIT}`,
       `${one(t)}/items?limit=${PAGE_LIMIT}&cursor=c+2`,
     ]);
+  });
+
+  it('ends the missing pull requests at the first merged one, and reads every open item at once', async () => {
+    const t = await taskWorld();
+    const answer = await showAnswer(t);
+    t.client.on(`GET ${one(t)}/prs`, (_body, target) =>
+      target.includes('cursor=c1')
+        ? { prs: answer.prs, next_cursor: 'c2', total: 3 }
+        : { prs: [answer.prs[0]], next_cursor: 'c1', total: 3 },
+    );
+    const first = await listPrs(t.context, t.org, M1, { missing: true });
+    expect([first.rows.length, first.nextBefore]).toEqual([1, 'c1']);
+    const last = await listPrs(t.context, t.org, M1, { missing: true, cursor: 'c1' });
+    expect([last.rows.map((row) => row.pr.id), last.nextBefore]).toEqual([[PR2], null]);
+    t.client.on(`GET ${one(t)}`, () => answer);
+    const items = await listItems(t.context, t.org, { id: M1, wg_id: null }, { missing: true });
+    expect([items.rows.map((row) => row.text), items.nextBefore]).toEqual([['Tell the team'], null]);
+    expect(t.client.calls.at(-1)!.target).toBe(`${one(t)}?limit=${PAGE_LIMIT}`);
   });
 
   it('reads every pull request page after page', async () => {
