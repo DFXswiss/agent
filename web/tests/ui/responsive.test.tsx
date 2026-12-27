@@ -207,7 +207,8 @@ describe('bottom navigation', () => {
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(await screen.findByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('shell.more.watch')).not.toHaveAttribute('aria-current');
-    expect(screen.getByTestId('shell.settings')).not.toHaveAttribute('aria-current');
+    // the account entry loads with the first signed-in screen, after the bar
+    expect(await screen.findByTestId('shell.settings')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByTestId('shell.more.close'));
     // the account entry of the header is current on each page of the account
     await act(async () => harness.router.navigate('/settings/connections'));

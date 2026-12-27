@@ -325,6 +325,16 @@ def test_a_pass_waits_holds_back_and_takes_every_task_in_turn(
     )
 
 
+def test_while_the_records_decide_the_pass_reads_no_scope(ops: Ops, app: GitHubApp, github: GitHub) -> None:
+    """ADR-3099 point 5: no job would carry it, so the pass asks GitHub nothing."""
+    task, session, repo, now = _observed(ops)
+    _record(ops, (task, session, repo), 1, OLD, blockers=0, at=now)
+    records = Switches("local", ON.on | {RECORDS_DECIDE})
+    assert asyncio.run(scope.judge_due(_context(ops, now, records), app)) == 0
+    assert github.paths() == []
+    assert _state(ops, task).scope is None
+
+
 def test_a_scope_is_kept_only_at_its_head_and_once(ops: Ops) -> None:
     task, _session_id, _repo, now = _observed(ops)
     found = machine.Scope("full", OLD, 301, store.in_ms(now), reason="wide")

@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
+from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import history, stepcourse, steps, summary
@@ -62,7 +63,7 @@ def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None 
     """The course from every sample (module docstring) over the span the prepared rows hold for `params`
     (`stepcourse.held`): per own record the caller's samples as owner, per record of another owner every sample of any
     owner, per token file every sample of the devices whose current snapshot lists it; with `count` the course of the
-    first `count` rows that verify only (the pages of the course so far, `test_subscription_course_pages.py`)."""
+    first `count` rows that verify only."""
     now = keys.hub.clock()
     query = summary.checked(params, now)
     assert query.span is not None
@@ -100,39 +101,50 @@ def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None 
                 files.setdefault(label, []).extend(labelled[label])
         files = {label: sorted(samples, key=lambda sample: sample.at) for label, samples in files.items()}
     at = summary.ms_of(now)
-    return course_charts(Course(records, files), countable, summary.lines_of(rows, at), span, at)
+    lines = summary.lines_of(rows)
+    assert lines == list(summary.line_totals([row for row in rows if not summary.unverifiable(row)], at))
+    return course_charts(Course(records, files), countable, lines, span, at)
 
 
 def _from_steps(keys: Keys, user: str, params: dict[str, str]) -> dict[bool, Any]:
-    """The course of `params` as the request reads it from the prepared rows, page by page to the last
-    one (SUB-COURSE-PAGED), whose course is the course of every subscription."""
+    """The course of `params` as the hub reads it from the prepared rows."""
     now = keys.hub.clock()
-    cursor: str | None = None
-    while True:
-        query = summary.checked(params if cursor is None else {**params, "cursor": cursor}, now)
-        with keys.hub.pool.connection() as connection:
-            platform = platform_state(connection, keys.hub.config.platform_root_key)
-            inputs = summary.read(connection, UUID(user), query, platform, now)
-        assert inputs.steps is not None, params
-        answer = summary.compute(inputs, query, now)
-        page = answer["history_page"]
-        assert not page["restarted"], params
-        if page["next"] is None:
-            assert page["counted"] == page["total"]
-            return {False: answer["general"]["history"], True: answer["fable"]["history"]}
-        cursor = page["next"]
+    query = summary.checked(params, now)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        inputs = summary.read(connection, UUID(user), query, platform, now)
+    assert inputs.course is not None, params
+    answer = summary.compute(inputs, query, now)
+    return {False: answer["general"]["history"], True: answer["fable"]["history"]}
 
 
-def _last_page(actor: Any, params: dict[str, str]) -> dict[str, Any]:
-    """The answer of the route to `params` after following `history_page.next` to the last page."""
+def _answer(actor: Any, params: dict[str, str]) -> dict[str, Any]:
+    """The answer of the route to `params`."""
     answer = actor.browser.get(SUMMARY, params=params)
     assert answer.status_code == 200, answer.text
-    while answer.json()["history_page"]["next"] is not None:
-        answer = actor.browser.get(SUMMARY, params={**params, "cursor": answer.json()["history_page"]["next"]})
-        assert answer.status_code == 200, answer.text
-        assert not answer.json()["history_page"]["restarted"]
     found: dict[str, Any] = answer.json()
     return found
+
+
+def test_an_answer_reads_the_limits_of_its_rows_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-2721 point 11: the records of an answer - the caller's own and those of other owners - share one read of the
+    limits, also with a course; the token files, whose names their own read finds, are the only other one."""
+    scene = _Scene(keys, 7)
+    asked: list[list[str]] = []
+    real = limits.active
+
+    def counted(connection: Any, found: Any, now: datetime) -> Any:
+        asked.append(list(found))
+        return real(connection, asked[-1], now)
+
+    monkeypatch.setattr(limits, "active", counted)
+    for params in ({}, _window(keys.hub.clock(), *RANGES[-1])):
+        asked.clear()
+        answer = scene.writer.browser.get(SUMMARY, params=params)
+        assert answer.status_code == 200, answer.text
+        of_records = [found for found in asked if not all(key.startswith(limits.OPERATOR) for key in found)]
+        assert len(of_records) == 1
+        assert {limits.own_key(UUID(scene.writer.id)), *scene.own, scene.shared} <= set(of_records[0])
 
 
 class _Scene:
@@ -301,10 +313,10 @@ def test_the_route_answers_the_course_from_the_steps(keys: Keys) -> None:
     filled(keys.hub)
     params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
     expected = _reference(keys, scene.writer.id, params)
-    answer = _last_page(scene.writer, params)
+    answer = _answer(scene.writer, params)
     assert answer["general"]["history"] == expected[False]
     assert answer["fable"]["history"] == expected[True]
-    one = _last_page(scene.writer, {**params, "variant": "fable"})
+    one = _answer(scene.writer, {**params, "variant": "fable"})
     assert one["fable"]["history"] == expected[True]
     assert one["general"] is None
 
@@ -326,7 +338,7 @@ def test_a_span_the_tables_do_not_hold_as_asked_is_answered_on_the_one_they_hold
         ({**names, **_window(now, 80 * 86_400, 86_400)}, 21_600),
     ]
     for params, step in spans:
-        answer = _last_page(scene.writer, params)
+        answer = _answer(scene.writer, params)
         expected = _reference(keys, scene.writer.id, params)
         assert {False: answer["general"]["history"], True: answer["fable"]["history"]} == expected, params
         course = answer["general"]["history"]
@@ -351,18 +363,18 @@ def test_the_course_says_that_the_backfill_is_not_done(keys: Keys) -> None:
     )
     keys.bill.meter.execute(insert, old, scene.writer.id, bucket_start(moment), moment, *(Jsonb(v) for v in values))
     params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
-    before = _last_page(scene.writer, params)
+    before = _answer(scene.writer, params)
     assert before["history_page"]["prepared"] is False
     filled(keys.hub)
-    after = _last_page(scene.writer, params)
+    after = _answer(scene.writer, params)
     assert after["history_page"]["prepared"] is True
     assert after["general"]["history"] == _reference(keys, scene.writer.id, params)[False]
 
 
-def test_a_backfill_that_ends_while_a_page_is_read_leaves_the_page_not_prepared(
+def test_a_backfill_that_ends_while_the_course_is_read_leaves_it_not_prepared(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #2721: the page read its rows before the backfill's last step committed, so its answer may miss
+    """Review 2 of #2721: the answer read its rows before the backfill's last step committed, so its answer may miss
     values and says so; the next course is prepared."""
     scene = _Scene(keys, 23)
     scene.first()
@@ -381,7 +393,7 @@ def test_a_backfill_that_ends_while_a_page_is_read_leaves_the_page_not_prepared(
     first = scene.writer.browser.get(SUMMARY, params=params).json()
     assert ended == [True]
     assert first["history_page"]["prepared"] is False
-    assert _last_page(scene.writer, params)["history_page"]["prepared"] is True
+    assert _answer(scene.writer, params)["history_page"]["prepared"] is True
 
 
 def test_a_former_owners_samples_count_only_where_the_rule_says(keys: Keys) -> None:
