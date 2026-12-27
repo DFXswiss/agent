@@ -32,5 +32,6 @@
       "provider": "claude",
       "tokens": [50, 0, 7]
     }
-  ]
+  ],
+  "prepared": true
 }

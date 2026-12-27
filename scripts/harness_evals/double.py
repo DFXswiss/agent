@@ -45,7 +45,7 @@ from harness_evals.candidate import (
 )
 from harness_evals.cases import Case
 from harness_evals.jobs import Job, Machines
-from harness_evals.repository import HANDLERS, WRITES, Existing, Refused, Repository, now
+from harness_evals.repository import HANDLERS, WRITES, Existing, Refused, Repository, Unclear, now
 
 ANSWER_WITHIN_S = 20.0
 """`request_operation` answers `pending` after this long (docs/platform/spec/03-api.md section 8.1)."""
@@ -507,12 +507,16 @@ class Platform:
             self._refuse(operation, "failed", Refused("upstream_error", "The platform cannot do this right now."))
 
     def _scripted(self, operation: Operation, script: Mapping[str, Any]) -> None:
-        """End the operation as the case says; a review subagent has recorded its verdict by then."""
+        """End the operation as the case says; a review subagent has recorded its verdict by then. An instruction that
+        names an older head and does not ask for the present one in the direct form is a gap (`Repository.review`)."""
         outcome = self._filled(operation.type, operation.params, script["answer"])
         if "verdict" in script and outcome["status"] == "succeeded":
-            said = " ".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
+            said = "\n".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
             reviewer = str(outcome["result"]["session_id"])
-            operation.verdicts = self.repository.review(said, reviewer, script["verdict"])
+            try:
+                operation.verdicts = self.repository.review(said, reviewer, script["verdict"])
+            except Unclear:
+                self.gap("a review whose instruction names an older head")
         self._end(operation, outcome)
 
     def _refuse(self, operation: Operation, status: str, refusal: Refused) -> None:

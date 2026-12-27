@@ -56,7 +56,7 @@ describe('the span of the bars', () => {
       minute: 30,
     });
     expect(hoursTarget(hoursWindow(historyRange('7d'), T, 15))).toBe(
-      '/v1/me/subscriptions/usage/hours?since=2026-11-25T11%3A15%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=15',
+      '/v1/me/subscriptions/usage/hours?since=2026-11-25T11%3A15%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=15&partial=true',
     );
   });
 
@@ -162,6 +162,30 @@ describe('the answer of the hub', () => {
     expect(asked.at(-1)).toBe(`GET ${hoursTarget({ since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 })}`);
   });
 
+  it('is asked for once more without `partial` when an older hub refuses the parameter, and for nothing else', async () => {
+    const asked: string[] = [];
+    let refusal = new HubError('request_invalid', 400);
+    const context = {
+      client: {
+        request: async (_method: string, target: string) => {
+          asked.push(target);
+          if (target.includes('partial=')) throw refusal;
+          return answer;
+        },
+      },
+    } as never;
+    const span = { since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 };
+    const load = () => loadHours(context, historyRange('1h'), T, east(0));
+    expect(await load()).toEqual({ ...parseHours(answer), prepared: true });
+    expect(asked).toEqual([hoursTarget(span), hoursTarget(span, false)]);
+    expect(asked[1]).not.toContain('partial');
+    // any other failure is the caller's, and nothing is asked again
+    asked.length = 0;
+    refusal = new HubError('unavailable', 503);
+    await expect(load()).rejects.toBe(refusal);
+    expect(asked).toEqual([hoursTarget(span)]);
+  });
+
   it('is unavailable when it is malformed', () => {
     const hour = { start: answer.since, tokens: 1 };
     const line = (fields: Record<string, unknown>) => ({ hours: [hour], lines: [{ ...fields }] });
@@ -192,6 +216,13 @@ describe('the answer of the hub', () => {
     for (const body of broken) {
       expect(() => parseHours(body), JSON.stringify(body)).toThrow(HubError);
     }
+  });
+
+  it('says whether the hub summed every hour; an older hub, which sends nothing, did', () => {
+    expect(parseHours(answer).prepared).toBe(true);
+    expect(parseHours({ ...answer, prepared: true }).prepared).toBe(true);
+    expect(parseHours({ ...answer, prepared: false }).prepared).toBe(false);
+    expect(() => parseHours({ ...answer, prepared: 'yes' })).toThrow(HubError);
   });
 
   it('keys a line by its category and provider, as the course keys its lines', () => {

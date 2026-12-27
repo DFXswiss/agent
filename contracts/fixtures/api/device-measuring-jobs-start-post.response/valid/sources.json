@@ -1,0 +1,16 @@
+{
+  "order": null,
+  "sources": {
+    "state": "ready",
+    "links": [
+      {
+        "folder": null,
+        "url": "https://codeload.github.com/example-org/example-repo/tar.gz/0123456789abcdef0123456789abcdef01234567"
+      },
+      {
+        "folder": "example-api",
+        "url": "https://codeload.github.com/example-org/example-api/legacy.tar.gz/0123456789abcdef0123456789abcdef01234567?token=EXAMPLE"
+      }
+    ]
+  }
+}

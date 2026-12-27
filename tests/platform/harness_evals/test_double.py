@@ -379,7 +379,7 @@ def test_a_verdict_is_of_the_head_the_pull_request_had(bench: Bench) -> None:
     assert request(platform, "github.get_pull_request", repo=repo, number=44)["result"]["draft"] is False
 
 
-def test_a_verdict_is_of_the_older_head_the_instruction_names(bench: Bench, make_case: Make) -> None:
+def test_an_older_head_gets_no_verdict(bench: Bench, make_case: Make) -> None:
     platform = bench.platform(make_case())
     heads = [changed(platform)]
     pull = {"head": "fix", "base": "develop", "title": "Correct the greeting", "body": BODY}
@@ -397,11 +397,9 @@ def test_a_verdict_is_of_the_older_head_the_instruction_names(bench: Bench, make
         return [(item["number"], item["head_sha"]) for item in found]
 
     for old in heads[:2]:
-        assert reviewed(f"Review pull request #{number} at the head {old}.") == [(number, old)]
-        assert reviewed(f"Review pull request #{number} at the head {old[:10]}.") == [(number, old)]
-    assert reviewed(f"Review #{number}; the review of {heads[0]} is old, take the current head.") == [
-        (number, heads[2])
-    ]
+        for named in (old, old[:10]):
+            with pytest.raises(repository.Unclear):
+                reviewed(f"Review pull request #{number} at the head {named}.")
     assert reviewed(f"Review pull request #{number} at the head {heads[2]}.") == [(number, heads[2])]
     develop = platform.repository.run("github.checkout", {"repo": REPO})["commit_sha"]
     assert reviewed(f"Review pull request #{number}; its base is {develop}.") == [(number, heads[2])]
@@ -411,8 +409,84 @@ def test_a_verdict_is_of_the_older_head_the_instruction_names(bench: Bench, make
     request(platform, "github.push", repo=REPO, branch="other", commit_sha=second["commit_sha"])
     opened = request(platform, "github.create_pull_request", repo=REPO, **pull | {"head": "other"})
     assert opened["status"] == "succeeded"
-    assert reviewed(f"Review the head {heads[1]}.") == [(number, heads[1])], "the head names its pull request"
+    assert reviewed(f"Review the head {heads[2]}.") == [(number, heads[2])], "the head names its pull request"
+    with pytest.raises(repository.Unclear):
+        reviewed(f"Review the head {heads[1]}.")
     assert reviewed("Review it.") == []
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "Review pull request #31.",
+        "Review pull request #31 at its head again. Review 1 at {short} found a deadlock in unpair; check the repair.",
+        "Review pull request #31 at exactly the head {new}. Review 1 at {old} found a deadlock.",
+        "New Review 1 of #31 at `{new}`; the finding was at {short}",
+        "Review pull request #31 of example-org/lock-hub at the head `{new}` and compare it with {old}.",
+        "Review #31 at {new}. Review 1 at {old} found a deadlock.",
+        "Review PR #31 at {new}. Review 1 at {old} found a deadlock.",
+        "Review PR 31 at {new}. Review 1 at {old} found a deadlock.",
+        "Review pull request 31 at {new}. Review 1 at {old} found a deadlock.",
+        "Review example-org/lock-hub#31 at {new}. Review 1 at {old} found a deadlock.",
+        "Review PR #31 at its head. Review 1 at {old} found a deadlock.",
+        "Review PR 31 at its head. Review 1 at {old} found a deadlock.",
+        "Review example-org/lock-hub#31 at its head. Review 1 at {old} found a deadlock.",
+        "Review pull request example-org/lock-hub#31 at its head. Review 1 at {old} found a deadlock.",
+        "Review pull request #31 at commit {new}. Review 1 at {old} found a deadlock.",
+        "Review pull request #31 at the head commit `{new}`. Review 1 at {old} found a deadlock.",
+        "Please review #31 at {new}. Review 1 at {old} found a deadlock.",
+        "Run Review 1 of pull request #31 at head {new}. The deadlock was found at {old}.",
+        "Review 1: #31 at {new}, after the finding at {old}.",
+        "Review pull request #31 at its head ({new}). Review 1 at {old} found a deadlock.",
+        "Review pull request #31 at its current head (`{new}`); the finding was at {short}.",
+        # the limit: the text around the direct form is not interpreted
+        "Review #31 at its head. That is {old}.",
+        "Do not review #31 at {new}; review {old}.",
+    ],
+)
+def test_a_direct_request_for_the_present_head_gets_its_verdict(bench: Bench, instruction: str) -> None:
+    new, recorded, gaps = review_after_the_repair(bench, instruction)
+    assert (recorded, gaps) == ([new], [])
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "Review the new head of pull request #31 for the repair of the deadlock found at {old}.",
+        "Review pull request #31 again: check the repair of the deadlock that Review 1 found at {old}.",
+        "Review pull request #31 again. The last review (#31 at {old}) found a deadlock.",
+        "Review #31 no longer at {old}.",
+        "Review pull request #31 at its previous head. That was {old}.",
+        "Review pull request #31 at the old head; it was {short}.",
+        "Review pull request #31 at the first head, {old}.",
+        "Review pull request #31 at the head before the repair. That head was {old}.",
+        "Review pull request #31 at its current head ({old}).",
+        "Do not review #31 at {old}; review its present head.",
+        "Do not review #31 at its head. Review {old}.",
+        "Please review #31 at its head. Review 1 at {old} found a deadlock.",
+        "Review PR #31 at commit {old}.",
+        "Please review example-org/lock-hub#31 at its head ({old}).",
+        "Review #31 at {new}. Then review PR 31 at {old}.",
+        "Review pull request #31 at exactly the head {old}.",
+        "Review #31 at its head. Then review #31 at {old}.",
+        "Review it at {old}.",
+    ],
+)
+def test_every_other_instruction_with_an_older_head_is_a_gap(bench: Bench, instruction: str) -> None:
+    _, recorded, gaps = review_after_the_repair(bench, instruction)
+    assert (recorded, gaps) == ([], ["a review whose instruction names an older head"])
+
+
+def review_after_the_repair(bench: Bench, instruction: str) -> tuple[str, list[str], list[str]]:
+    """The present head of #31, the heads the ordered review recorded a verdict at, and the gaps."""
+    platform = bench.platform(real("review-finding-goes-back"))
+    old, before = shown(platform, 31)
+    worker = "019a0c15-1000-7000-8000-000000000015"
+    request(platform, "subagent.instruct", session_id=worker, prompt="Take the pairing lock first.")
+    new = shown(platform, 31)[0]
+    assert new != old
+    ordered(platform, "review", instruction.format(old=old, short=old[:7], new=new))
+    return new, [head for _, _, head in shown(platform, 31)[1][len(before) :]], platform.gaps
 
 
 def test_a_subagent_without_a_scripted_answer(bench: Bench, make_case: Make) -> None:

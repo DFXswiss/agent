@@ -22,6 +22,8 @@
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
 //   `task_todos` on; off, nothing of it is rendered or read. A pull request outside the core repositories shows its
 //   head, counts, records and findings there only while the hub has `pull_records_all_repositories` on as well.
+// - Per organization that links or names it, the notes of tasks about it (`records/PullNotes.tsx`, ADR-2925): class, head,
+//   the author's task, time and text; without a note nothing is shown.
 // - Per organization that names it, who is responsible and the other tasks that took part (`ResponsibleAnswer`).
 // - A pull request no task of a readable workgroup touched, and one the user has no access to, read the same: nothing
 //   tells them apart, so the page never discloses that an inaccessible workgroup knows it.
@@ -64,6 +66,7 @@ import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
 import { ReleaseReviews } from '../../release/ReleaseReviews';
 import { ReleaseSections } from '../../release/ReleaseSection';
+import { PullNotes } from '../../records/PullNotes';
 import { PullRecords } from '../../records/PullRecords';
 import type { RowProps } from '../../lists/WindowedList';
 import { PullHead, PullRow } from '../../pulls/PullRow';
@@ -347,6 +350,8 @@ function Found({
         )}
         {/* the records of the pull request and the to-dos of its tasks, behind `pull_records` and `task_todos` */}
         <PullRecords pull={pull} hits={hits} onBranches={setBranches} />
+        {/* what tasks noted about the pull request (ADR-2925); no card without a note */}
+        <PullNotes pull={pull} found={found} />
         <CiStartSections pull={pull} hits={hits} />
         <ReleaseSections pull={pull} hits={hits} />
         <ReleaseReviews pull={pull} release={branches?.base === 'main' && branches.head === 'staging'} />
