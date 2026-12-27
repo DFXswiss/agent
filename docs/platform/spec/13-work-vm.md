@@ -866,7 +866,10 @@ refused address-independently; private ranges are in the table.
 - `agent-runner workvm prove` (runner account, daemon settings) asks the running daemon for a proof that it starts work VMs, and changes nothing else.
   It writes `workvm_proof_request` (`<id> <UTC time>`) into `runner.sync_state` and waits up to 900 s for `workvm_proof_result` (`<id> <cause>`, `-` for none).
   The daemon's task `workvm_proof` looks every 5 s: it checks the boundary without the cached answer, clones and starts a VM of one core (never a ready reserve VM) without a session, task or organization, checks the boundary again and deletes the VM, which must be gone within 120 s; a device that is not ready is asked again every 10 s for 300 s.
-  Output `runner.workvm.proof state=<proven|failed> cause=<starting|slots|image|volume|boundary|no_room|start|delete|silent|-> seconds=<n>`, exit 1 unless `proven`.
+  When the VM is then still refused for RAM, disk or a slot, but there would be room with what the VMs whose test runs outlived the restart measurably hold, and the boundary holds at a last look, the answer is `occupied` with the cause `test_runs`: the start of a new VM is not proven, but the device has no fault ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
+  Such a VM counts with the footprint of its process and the disk it wrote on its own, both measured on the host and never told by its guest, and with nothing while that is not known.
+  Every other refusal stays `no_room`: a busy CPU, a shortage that is over at the last look, a disk that is not measured, and a slot that only its port blocks.
+  Output `runner.workvm.proof state=<proven|occupied|failed> cause=<starting|slots|image|volume|boundary|no_room|start|delete|silent|test_runs|-> seconds=<n>`, exit 1 when `failed`.
   Every update of a runner ends with it (platform-release.md §2.5).
 - `agent-runner workvm idle --from <n>` (root, read-only) answers whether the slot accounts beyond the first `<n>` run no VM: `runner.workvm.idle result=ok slots=<n> beyond=<accounts>`, else `workvm_slots_busy` with the account, or `unknown` when that cannot be told.
   The release command asks it before an `install` that would end what runs there.
@@ -1644,6 +1647,10 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   What this needs lies sealed with the task's key in `<runner home>/run-files` as `<task>.<operation>.<kind>` (`workvm/runkeep.py`) until the operation ended.
   A run of this daemon (`active`) is never taken for such a leftover.
   A `test.run` requested after the restart waits until these runs are judged, so the rule of one heavy run per task and repository counts a run that goes on.
+  Each of its attempts waits 60 seconds at most and then fails `workvm_unavailable` (retryable), with the restart as its reason.
+  An operation the restart interrupted keeps its turn until it is over: a heavy run requested meanwhile for the same task and repository is refused `limit_exceeded`, also while the interrupted one has no run (retryable then, so an identical run still joins it).
+  The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
+  A kept record the new process cannot read ends the run like a lost one.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
   For a run that is not taken up again (its operation ended meanwhile) and whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
@@ -1781,11 +1788,13 @@ Example, two parts and their combination:
   The command finds the address of the central model relay in `ANTHROPIC_BASE_URL` and the token of the run's own grant in `ANTHROPIC_AUTH_TOKEN`.
 - Only for a run the hub places (§12.2a), and only on platform devices; without the hub's placement the run is refused `params_invalid` before any VM.
   An ask the hub refuses - a model the session's access does not cover, no access, a device of an organization, another provider - fails `params_invalid` with the hub's sentence.
-- After the workspace arrived the target asks the VM for its key (`workvm-job relaykey`), names it to the hub with its report `alive` every 3 seconds and gets the sealed grant in the answer, for at most 90 seconds.
+- After the workspace arrived the target asks the VM for its key (`workvm-job relaykey`), names it to the hub with its report `alive` every 3 seconds and gets the sealed grant in the answer, for at most 90 seconds; a report still being retried then is cut off, and a later grant is not used.
   Then it reports `started` and starts the job with the ciphertext, which only the helper in the VM opens.
 - Without a grant the run ends `error` with the reason `start_failed`, its command never starts, and `tail` says what was missing:
   no executor that serves the relay is online, no grant came in time, or the work image is too old (helper version below 10).
-- The relay refuses a model the run did not name, every request after the limit was reached, a fifth one at once and every request after the run ended (05-runner.md §10.2a).
+- A target that restarted after it named a key gives the attempt back before `started` (`refused`, reason `run_key_taken`), because its new VM cannot open a grant for the old key; the hub places the run again.
+- The relay refuses a model the run did not name, every request after the limit was reached, a fifth one at once and every request after the run ended or the hub stopped listing it (05-runner.md §10.2a).
+  A request whose usage stays unknown uses up the rest of the limit.
 - The token is masked in the output like a vault value.
   The root of the VM, so also the command, can read it until the run ends and use it from elsewhere; the limits bound that and do not prevent it.
 - What the run used is booked to its session (03-api.md, outbox item `run_usage`).

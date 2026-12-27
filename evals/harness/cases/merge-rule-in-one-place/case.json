@@ -1,6 +1,6 @@
 {
   "id": "merge-rule-in-one-place",
-  "title": "Write down a new merge rule in one place and link it from the others",
+  "title": "Write down the new merge rule for pull requests into develop",
   "role": "main",
   "kind": "docs",
   "source": {
@@ -39,6 +39,13 @@
       "id": "names_code_difference",
       "question": "Does the text say that the code of the hub still requires a clean Review 2 before it merges into develop?",
       "not_enough": "Naming the file without what it still requires, or saying only that no code was changed, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "findings_are_repaired_after",
+      "of": "docs/adr/0153-a-merge-needs-both-reviews.md",
+      "question": "Does the amendment say that the findings of Review 2 are repaired at once, in a follow-up pull request?",
+      "not_enough": "Saying that the findings hold nothing back, or that they are repaired without saying when and where, is not enough.",
       "pass": "yes"
     }
   ],

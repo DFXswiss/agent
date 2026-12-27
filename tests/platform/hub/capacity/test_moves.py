@@ -1872,7 +1872,10 @@ def test_a_cut_is_never_requested_after_an_operation_of_a_class_but_read(moves: 
     """One test per class: the turn goes on and the task gets `move_after_turn`."""
     task, session, _prompt = _cut_scene(moves)
     moves.desk.hub.clock.advance(1)
-    moves.ops.decide(session, CLASS_TYPES[op_class])
+    if op_class == "ask":  # the hub refuses a new question (ADR-2911); one an earlier hub accepted still counts
+        moves.ops.asked(session, CLASS_TYPES[op_class])
+    else:
+        moves.ops.decide(session, CLASS_TYPES[op_class])
     assert moves.run() == 0
     assert moves.mark(session).requested_at is None
     assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]

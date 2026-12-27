@@ -10,7 +10,7 @@ Its points 4 to 9 are amended by [ADR-2663](2663-one-row-per-heavy-test-run.md):
 Amended by [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md): a row that is ignored until a time holds no release back until then.
 Its points 1 and 2 are amended by [ADR-2852](2852-the-hub-measures-develop-every-night.md): the hub's measuring run starts the heavy test runs of `develop` by itself, in test VMs.
 Its point 2 is amended by [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md): a person may also order exactly the heavy test runs a branch touches, on one GitHub runner.
-Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
+Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone, and the sentences of this decision that restated or contradicted it are replaced.
 Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
@@ -18,7 +18,7 @@ Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-pr
 - Summary: No heavy suite starts by itself, and no release needs one on its head.
   The results of the heavy tests stand in `docs/platform/test-results.csv`; the heavy results check only reads that file and starts no test.
   Into `main` the release gate makes the check by itself; before `staging` a person may start it, and no merge waits for it.
-  What a pull request tests and measures and what the release into `main` needs says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
+  What a pull request tests and measures and what the release into `main` needs says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
   Point 14 names the gap that remains until the merge.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -156,7 +156,7 @@ Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-pr
 The owner's rule, in the owner's words: «ein feature pr nach develop muss immer alles abdecken was er anfasst, also zu allen endpoints die er mit seinem pr berührt müssen messzeiten aktualisiert werden und die tests laufen gelassen und aktualisiert werden.
 staging to main verlangt dass alle tests und endpoints innert der letzten 72h erneuert gemessen und dokumentiert wurden»
 
-What a pull request tests and measures, what it touches, how the runs go and what the release into `main` needs is defined in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
+What a pull request tests and measures, what it touches, how the runs go and what the release into `main` needs is defined in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
 This decision keeps what was decided for this repository and why:
 
 1. A pull request answers for what it touches, and the release `staging` -> `main` for every row of both lists.
