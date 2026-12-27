@@ -885,9 +885,10 @@ def test_a_poll_of_an_ended_session_never_gets_what_its_held_ticket_still_has(sc
     scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", found.session)
     context, device = scene.desk.hub.app.state.hub, uuid.UUID(scene.short.id)
     with row_held(scene, found):
-        with scene.desk.hub.pool.connection() as db, pytest.raises(starts.Held), db.transaction():
+        with scene.desk.hub.pool.connection() as db, db.transaction(force_rollback=True):
             occupancy.lock_alone(db)
-            later.judge(db, device, found.request(), scene.now(), context=context, effects=Effects())
+            with pytest.raises(starts.Held):
+                later.judge(db, device, found.request(), scene.now(), context=context, effects=Effects())
         assert found.post().json() == left(kind)
         assert found.row("closed_at") == (None,)
     later.wait()
@@ -945,7 +946,7 @@ def test_a_held_run_ticket_answers_no_other_operation(scene: Moves) -> None:
     with row_held(scene, found):
         answer = found.post()
         assert (answer.status_code, answer.json()["error"]) == (409, "id_conflict")
-    scene.desk.execute("UPDATE hub.work_start SET closed_at = %s", scene.now())
+    scene.desk.execute("UPDATE hub.work_start SET target = NULL, closed_at = %s", scene.now())
     with row_held(scene, found):
         assert found.post().status_code == 409
 
