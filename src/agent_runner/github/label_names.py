@@ -324,6 +324,20 @@ def _person_graphql(text: str, query: str) -> bool:
     return bool(_MUTATION.search(found) and _LABEL_NAMED.search(found)) and PERSON_PREFIX in found.casefold()
 
 
+def _person_body(text: str) -> bool:
+    """The body of a request on a label path, JSON or a form, sends such a label; JSON that does not read to the end
+    counts when `waits-for:` stands anywhere in it."""
+    try:
+        body = load(text) if text else None
+    except json.JSONDecodeError:
+        return _person_pairs(text)
+    except (ValueError, RecursionError):
+        return PERSON_PREFIX in text.casefold()
+    if too_deep(body):
+        return PERSON_PREFIX in text.casefold()
+    return _person_nested(body) or (not isinstance(body, Mapping) and _person_label(body))
+
+
 def person_text(method: str, path: str, text: str, query: str = "") -> bool:
     """Whether a write request sends a label `waits-for:<login>` (module docstring). Only what the request sends as a
     label or as a label's name counts, so a comment, a text or a search that mentions `waits-for:` is none."""
@@ -332,16 +346,4 @@ def person_text(method: str, path: str, text: str, query: str = "") -> bool:
     paths = readings(path)[0]
     if any(GRAPHQL.search(reading) for reading in paths):
         return _person_graphql(text, query)
-    if not any(_TARGETS.search(reading) for reading in paths):
-        return False
-    if _person_pairs(query):
-        return True
-    try:
-        body = load(text) if text else None
-    except json.JSONDecodeError:
-        return _person_pairs(text)  # no JSON: a form
-    except (ValueError, RecursionError):
-        return PERSON_PREFIX in text.casefold()  # JSON that does not read to the end
-    if too_deep(body):
-        return PERSON_PREFIX in text.casefold()
-    return _person_nested(body) or (not isinstance(body, Mapping) and _person_label(body))
+    return any(_TARGETS.search(reading) for reading in paths) and (_person_pairs(query) or _person_body(text))

@@ -1028,8 +1028,7 @@ def test_a_label_that_names_a_person_is_named_for_the_hub(store_dsn: str, name: 
             {
                 "url": GRAPHQL_URL,
                 "method": "POST",
-                "body": '{"query":"mutation($n:String!){updateLabel(input:{name:$n}){clientMutationId}}",'
-                '"variables":{"n":"waits-for:a"}}',
+                "body": '{"query":"mutation($n:ID!){updateLabel(name:$n){id}}","variables":{"n":"waits-for:a"}}',
             },
             True,
         ),
