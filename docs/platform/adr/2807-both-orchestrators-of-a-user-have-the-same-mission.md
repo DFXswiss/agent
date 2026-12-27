@@ -70,7 +70,7 @@ With write rights such a text could do harm, so the bound does not rest on the m
 
 ### 5. When the platform starts passes
 
-- The platform starts the passes of the hosted orchestrator by a schedule and by the events of watched tasks, while that orchestrator holds the claim ([contract](../../../contracts/changes/ORCHESTRATOR-PASSES.md)).
+- The platform starts the passes of the hosted orchestrator by a schedule and by the events of watched tasks, while that orchestrator holds the claim (`contracts/changes/ORCHESTRATOR-PASSES.md`).
 - Both begin only once the user watches at least one task (`mission watch add`).
   Without one no timed pass and no event wake runs, an open pass is cancelled, and `mission passes show` names the reason `no_watched_task`.
 - Opening the page "Orchestrator" creates the hosted orchestrator, and every pass costs a turn of its session.
