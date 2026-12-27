@@ -129,6 +129,12 @@ describe('the subscriptions of both providers in the texts', () => {
     // exactly the listed ones: a new text has to be decided, and a changed one leaves the list
     expect(found.sort()).toEqual(ONE_PROVIDER);
   });
+
+  it.each(LOCALES)('%s names no program in the failures the sessions of both report', (locale) => {
+    const texts = textsOf(locale).filter(([key]) => /^errors\.agent_(exited|start_failed)\./.test(key));
+    expect(texts).toHaveLength(6);
+    expect(texts.filter(([, text]) => CLAUDE.test(text) || CHATGPT.test(text))).toEqual([]);
+  });
 });
 
 describe('error catalog', () => {

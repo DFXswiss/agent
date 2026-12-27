@@ -48,6 +48,6 @@
   "unavailable.owner_decision_open": "This combination awaits an owner decision and cannot be chosen yet; choose an API key access meanwhile.",
   "unavailable.feature_off": "Further agent programs are switched off on this platform; this task's agent cannot run.",
   "unavailable.subagents": "This agent program cannot start subagents yet. The task's own session keeps running.",
-  "unavailable.profile": "This agent program cannot run with a rights profile yet. Remove the profile or pin the task to Claude Code.",
+  "unavailable.profile": "This agent program cannot run with a rights profile yet. Remove the profile or pin the task to Claude Code or Codex.",
   "unavailable.restore": "This agent program cannot yet continue a session from its saved state, as after a device failure or a move to another device. Nothing is tried with another agent."
 }
