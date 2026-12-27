@@ -23,6 +23,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.db.kept import Read, rows
+
 Connection = psycopg.Connection[Any]
 
 READ = (
@@ -49,9 +51,14 @@ class DeviceRow:
 _KEPT: ContextVar[DeviceRow | None] = ContextVar("agent_hub_device_row", default=None)
 
 
+def row_read(device_id: UUID) -> Read:
+    """The read of `read`."""
+    return Read(READ, (device_id,))
+
+
 def read(connection: Connection, device_id: UUID) -> DeviceRow | None:
     """The device's row, None without one."""
-    return _row(connection.execute(READ, (device_id,)).fetchone())
+    return _row(next(iter(rows(connection, row_read(device_id))), None))
 
 
 def _row(row: Any) -> DeviceRow | None:

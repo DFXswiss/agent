@@ -58,6 +58,8 @@ from uuid import UUID
 
 from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import RUN_PLACED
 from agent_hub.errors import HubError
 
@@ -728,19 +730,24 @@ def cancel(connection: Connection, device: UUID, *, attempt_id: UUID, reason: st
     return {"state": found.state, "target": str(found.target)}
 
 
+def orders_read(device: UUID) -> Read:
+    """The read of `announced_orders`."""
+    return Read(
+        "SELECT p.id, p.operation_id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state,"
+        " p.expires_at FROM hub.device d LEFT JOIN (hub.run_placement p JOIN hub.task t ON t.id = p.task_id)"
+        " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"  # the predicate of the partial index
+        " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id",
+        (device, RUN_PLACED),
+    )
+
+
 def announced_orders(connection: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`run_placements` of the device's desired state, None for a device that did not announce `run.placed`: its live
     attempts with what it needs to carry one out - the source to fetch from and seal to, the session and task the VM is
     billed to, the cores; never the command, the workspace or a credential (those come sealed from the source). One
     statement: the device by its primary key, its live attempts by `run_placement_target`
     (`agent_hub.runplace.device_state`)."""
-    rows = connection.execute(
-        "SELECT p.id, p.operation_id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state,"
-        " p.expires_at FROM hub.device d LEFT JOIN (hub.run_placement p JOIN hub.task t ON t.id = p.task_id)"
-        " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"  # the predicate of the partial index
-        " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id",
-        (device, RUN_PLACED),
-    ).fetchall()
+    rows = kept.rows(connection, orders_read(device))
     if not rows:
         return None
     return [_order(row) for row in rows if row[0] is not None]

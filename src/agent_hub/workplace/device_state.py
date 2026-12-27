@@ -30,4 +30,4 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"work_placements": OMIT if orders is None else orders}
 
 
-SECTION = Section(fields=("work_placements",), provide=provide)
+SECTION = Section(fields=("work_placements",), provide=provide, lists=lambda r: (store.orders_read(r.device_id),))
