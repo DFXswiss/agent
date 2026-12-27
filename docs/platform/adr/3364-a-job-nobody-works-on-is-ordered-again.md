@@ -24,21 +24,27 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 
 1. **Nobody works on it** means: the session's turn ended, and no subagent, operation or check run of this pull request runs.
    Only a push tells the hub which pull request a session writes, so until then it ties a running fix to an earlier one, or to none.
-   Other work of the task therefore holds the job too, while it goes on and for 15 minutes after its end: a subagent without the profile `review`, an operation begun after the job's delivery (not one of such a review), and the last turn of the session while the job is the newest one the task got.
+   Other work of the task therefore holds the job too, while it goes on and for 15 minutes after its end: a subagent without the profile `review`, an operation, whenever it began (not one of a subagent with that profile), and the last turn of the session while the job is the newest one the task got.
    It holds only this repeat; a review or the first job of another pull request does not wait for it.
 2. A delivered job `conflict`, `fix_review`, `fix_checks` or `ask` whose head did not change is then ordered again as a new job.
-   It comes 15 minutes after its delivery or after the last of that work ended, whichever is later, then after 30, 60 and from there on every 120 minutes.
+   It comes 15 minutes after its delivery, then after 30, 60 and from there on every 120 minutes.
+   This growing time starts again with the last turn of a session or subagent the hub ties to this pull request, and with the end of its last check run.
+   An operation and the other work of decision 1 do not start it again: they hold the job only until 15 minutes after their end.
    It counts no round, and it does not count as an interrupted job, whose session is gone and which still comes again at once.
    A conflict or fix job never becomes the job `ask` for a missing head while the hub leads.
    Only the job of the current step comes again, not one from before auto-fix took the conflict.
 3. Such a job is ordered again at the latest 6 hours after its delivery (`CHECKS_WAIT`), also while something still counts as work, so an operation that never ends holds it no longer.
-   The one exception is an open turn of the session: a session gets a job only after its turn, so the job is ordered when that turn ends.
+   Three things hold it longer:
+   - an open turn of the session: a session gets a job only after its turn, so the job is ordered when that turn ends;
+   - the label `waits-for:<login>`: such a pull request gets no job until the label is gone;
+   - another job of the task whose turn may still run: a task has one job at a time (`store._one_job`), so the repeat waits behind it.
 4. When what the job `ask` came for is there by now - the checks ended, or the review run has a valid result - the head's steps go on without a new head.
 5. The job says that it came before.
    The job `ask` no longer tells the session to stop at the second time: it takes another way.
    An open step for a person is left for a right only a person has, and it ends no work of the hub.
 6. A review subagent counts for the pull request of the job it was started for, whatever else it reads.
    One without such a job counts for every pull request it read or reviewed: a device registers only a session's first read of each, so the newest read does not tell which one it reviews.
+   The limit of this: a review that read only another pull request so far does not count for the one it reviews until it reads or reviews that one.
    Only one that read none yet counts for every pull request of the task, as before.
 
 There is no feature switch of its own: the rule holds wherever the hub leads the pull requests.

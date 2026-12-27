@@ -529,7 +529,8 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
   Auto-fix (ADR-1088) leaves a pull request the machine leads to it.
   It takes the place of the head's own job that no session got yet; when the conflict ends without a new head, that job comes again (`machine._overtakes`, `_withdrawn`).
 - **One conflict is ordered once.**
-  A head whose conflict got its job gets no second one, neither from the machine nor from auto-fix, whatever its label, GitHub's merge state in between or the machine's question to the person say since (`State.conflict_given`, `store.leading`).
+  A head whose conflict got its job gets no second one beside it, neither from the machine nor from auto-fix, whatever its label, GitHub's merge state in between or the machine's question to the person say since (`State.conflict_given`, `store.leading`).
+  Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the job itself comes again when nobody works on it.
   An order auto-fix gave before the hub led is waited for with the reason `auto_fix`, at most `FIX_WAIT`; then the machine asks the person with `no_push` (`machine._repaired`).
   Both sides read the other's order under the pull request's advisory lock (`autofix.store.repairing`).
   A clean merge state or a new head ends that conflict; a later one is a new conflict.

@@ -642,7 +642,8 @@ class Touches:
     def every(self, session: UUID, at: datetime | None) -> list[str | None]:
         """The pull requests the work of `session` at `at` counts for: the one of `on`, or, for a review no job ties to
         one, each it read or reviewed (ADR-3364). A device registers only the first read of each pull request, so the
-        newest read does not tell which one it reviews. [None]: the hub cannot tell."""
+        newest read does not tell which one it reviews; one it has not read yet does not count. [None]: the hub cannot
+        tell."""
         pull = self.on(session, at)
         if pull is None and session in self._subagents:
             return [*sorted(self._read.get(session, ()))] or [None]
@@ -767,10 +768,10 @@ def _may_work(working: Working, pull: str, main: Newest) -> bool:
     earlier one. It counts while it goes on and `DELIVERY_BOUND` after its end:
 
     - a subagent without the profile `review`, whenever its turn began: it may get the job while that turn runs;
-    - an operation that began after the job's delivery, but not one of such a review;
+    - an operation, whenever it began, but not one of a subagent with that profile: the session may have started it for
+      this pull request before the job, or before the job's repeat;
     - the last turn of the main session, while the job is the newest one the task got."""
-    given = max((touch.at for touch in working.touches.jobs if touch.pull == pull), default=None)
-    if given is None:
+    if all(touch.pull != pull for touch in working.touches.jobs):
         return False
     recent = working.now - DELIVERY_BOUND
     if working.touches.jobs[-1].pull == pull and main is not None and main[3] is not None and main[3] >= recent:
@@ -780,7 +781,7 @@ def _may_work(working: Working, pull: str, main: Newest) -> bool:
         if helper is not None and helper.reviews:
             continue
         if item.began is not None:
-            if item.began >= given and (item.ended is None or item.ended >= recent):
+            if item.ended is None or item.ended >= recent:
                 return True
         elif helper is not None and (helper.runs or (helper.moved is not None and helper.moved >= recent)):
             return True

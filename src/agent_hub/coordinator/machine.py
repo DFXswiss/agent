@@ -96,9 +96,10 @@ that job within the driver's interval, instead of the next job the facts would g
 head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or
 check run of it runs, nor other work of the task that may be for the job (`_idle`, `Facts.may_work`) - is ordered again,
 first after `REVIEW_IDLE`, then after twice the time, at most `FIX_WAIT`, without an end (`_rested`), and at the latest
-`CHECKS_WAIT` after its delivery, whatever still counts as work, or at the end of the turn the session is in then. So
-none of them ends in the job `ask` for a missing head, and `asked` is no last step: when what its job came for is there
-by now the head's steps go on (`_cause_over`).
+`CHECKS_WAIT` after its delivery, whatever still counts as work. Only a job whose session's turn runs, whose pull
+request is held by its label (`Facts.held`) or that stands behind another job of the task (`store._one_job`) waits
+longer. So none of them ends in the job `ask` for a missing head, and `asked` is no last step: when what its job
+came for is there by now the head's steps go on (`_cause_over`).
 
 Auto-fix (ADR-1088) has `AUTO_FIX_WAIT` for a conflict; then the session gets the conflict job (point 4).
 
@@ -188,10 +189,10 @@ decision is the one above):
   got a job of last, and before its first push only a subagent with the profile `review` holds a job (`store.Touches`).
   A head pushed out of the quick checks counts a round, so they never repeat
   without a bound: past `ROUNDS` the machine asks the person.
-- One conflict is ordered once: a head whose conflict got its job gets no second one, neither here nor from auto-fix
-  (`State.conflict_given`, `conflict_ordered`), whatever its label, its merge state in between or the machine's question
-  say since; and while an order auto-fix gave before still stands (`Facts.fix_open`) the machine waits for it
-  (`_repaired`).
+- One conflict is ordered once: a head whose conflict got its job gets no second one beside it, neither here nor from
+  auto-fix (`State.conflict_given`, `conflict_ordered`), whatever its label, its merge state in between or the machine's
+  question say since; only the job itself comes again when nobody works on it ("A job nobody works on"). And while an
+  order auto-fix gave before still stands (`Facts.fix_open`) the machine waits for it (`_repaired`).
 - A conflict takes the place of the head's own job no session got yet (`_overtakes`, `_withdrawn`).
 - A conflict is ordered as soon as it is known: without the wait for auto-fix or for the list of files, also while the
   session's turn runs and after the machine asked the person for a reason a new head settles (`_urgent`, `_asked_out`);
@@ -1044,7 +1045,8 @@ class State:
     """Since when the machine waits without a job and without a named reason, while the hub leads (`_named`)."""
     conflict_given: bool = False
     """The conflict of the head was ordered while the hub leads, by the machine or by an order of auto-fix the machine
-    waited for: nobody orders it again (`conflict_ordered`). A new head or a clean merge state clears it."""
+    waited for: nobody orders a second job of it (`conflict_ordered`); only the job itself may come again (`_rested`,
+    `_interrupted`). A new head or a clean merge state clears it."""
     late_since: datetime | None = None
     """Since when the head waits for its review job only for the hub's own knowledge (`LATE_WAITS`), whichever of these
     waits it is; None outside them. Kept only while the hub leads (`_lateness`)."""
@@ -1300,9 +1302,11 @@ def _overtakes(facts: Facts, state: State) -> bool:
 
 def _withdrawn(state: State) -> State:
     """The state without its job no session got (`_overtakes`), and without what the head remembers of that job: when
-    the conflict ends without a new head, the job comes again."""
+    the conflict ends without a new head, the job comes again. A fix job offered again keeps its round: a session got it
+    before."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     back = order.kind == WRITE_BACK
+    unused = order.kind in (FIX_REVIEW, FIX_CHECKS) and order.rested == 0 and order.reoffered == 0
     writes = tuple(replace(item, back=False) if back and item.kind == order.reason else item for item in state.writes)
     return replace(
         state,
@@ -1311,7 +1315,7 @@ def _withdrawn(state: State) -> State:
         lit=state.lit and not order.light,
         closed_head=state.closed_head and order.kind != CLOSING,
         reran=() if order.kind == RERUN else state.reran,
-        rounds=state.rounds - (order.kind in (FIX_REVIEW, FIX_CHECKS)),
+        rounds=state.rounds - unused,
         writes=writes,
     )
 

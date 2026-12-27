@@ -342,16 +342,19 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
 
 
-@pytest.mark.parametrize("case", ["no_push", "pushed_another", "its_test_run", "own_test_run"])
+@pytest.mark.parametrize("case", ["no_push", "pushed_another", "its_test_run", "own_test_run", "own_earlier_run"])
 def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case: str) -> None:
     """The hub ties a fix to its pull request only by its push: a fixer without one counted for none, and one that had
     pushed another pull request of the task for that one, as did their test runs and those of the main session. So the
-    same conflict was ordered a second time after 15 minutes. `CHECKS_WAIT` stays the bound."""
+    same conflict was ordered a second time after 15 minutes. A run the main session started for uncommitted work before
+    the job came counts as well. `CHECKS_WAIT` stays the bound."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
     ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE number = %s", NUMBER)
+    if case == "own_earlier_run":
+        _test_run(ops, session, now - timedelta(minutes=1))  # after its push of the other one
     _sweep(ops, now)
     [job] = _jobs(ops)
     assert _post(ops, job["id"], session).status_code == 200
@@ -360,7 +363,7 @@ def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case
     if case == "own_test_run":
         _wrote(ops, task, session, repo, number=NUMBER + 1, at=later)
         _test_run(ops, session, later + timedelta(seconds=1))
-    else:
+    elif case != "own_earlier_run":
         began = later if case == "no_push" else now - timedelta(minutes=30)
         state = "idle" if case == "its_test_run" else "working"
         fixer = _helper(ops, session, began, state=state, profile="development")
@@ -419,7 +422,8 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
         (operation(-30, by=subagent(False)), True),
         (operation(-30, ended=-15), True),
         (operation(-30, ended=-16), False),
-        (operation(-61), False),  # it began before the job
+        (operation(-61), True),  # it began before the job, or before the job's repeat
+        (operation(-61, ended=-15), True),
         (operation(-30, by=review), False),
     ):
         assert may([item], job, pushed) is expected, item

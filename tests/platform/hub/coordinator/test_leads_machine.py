@@ -523,6 +523,21 @@ def test_a_conflict_takes_the_place_of_a_job_no_session_got(found: Facts) -> Non
     assert order_of(again).kind == order_of(waiting).kind
 
 
+@pytest.mark.parametrize("kind", ["fix_checks", "fix_review"])
+def test_a_conflict_gives_back_the_round_only_of_a_fix_no_session_got(kind: str) -> None:
+    """A repeated or interrupted fix job waits for its delivery again, but a session got it before: its round counts."""
+    found = FIXES[kind]
+    conflict = replace(found, mergeable="conflict")
+    first = step(found, State())
+    rested = step(found, delivered(first), 16 * MINUTE)
+    interrupted = step(replace(found, gone=True), delivered(first), 16 * MINUTE)
+    assert (order_of(rested).rested, order_of(interrupted).reoffered) == (1, 1)
+    for waiting, rounds in ((first, 1), (rested, 2), (interrupted, 2)):
+        assert (waiting.waiting, waiting.rounds) == (True, 1)
+        ordered = step(conflict, waiting, 17 * MINUTE)
+        assert (order_of(ordered).kind, ordered.rounds) == ("conflict", rounds)
+
+
 def test_a_conflict_leaves_a_job_it_gives_no_job_for() -> None:
     waiting = step(led(), State())
     for changes in ({"held": True}, {"fix_open": True}, {"unchanged": True}):
