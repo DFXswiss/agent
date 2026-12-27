@@ -2,7 +2,7 @@
 
 Every requirement has at least one E2E or gate test; every test it names exists (an E2E/PERF/LIVE tag in a spec
 title, or the evidence of a gate) or belongs to a later milestone; no spec names an unknown test or requirement;
-`traceability.json` mirrors `01-requirements.md` row by row (153 requirements).
+`traceability.json` mirrors `01-requirements.md` entry by entry (156 requirements).
 
     python e2e/platform/test_traceability.py [--milestone N] [--agent <agent checkout>]
 

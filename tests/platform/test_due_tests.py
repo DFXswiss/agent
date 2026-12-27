@@ -571,6 +571,65 @@ def test_a_row_entered_in_a_merge_is_one_of_the_branch(
     assert set(due.renewed(repository.root, base, develop)) == {UNITS}  # not the row of develop
 
 
+def test_a_run_entered_in_a_folder_of_entries_is_one_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A list with a folder beside it (ADR-3245): the branch renewed what it added, whatever develop entered, and
+    whether it is committed or superseded meanwhile."""
+    folder = RESULTS.removesuffix(".csv")
+    repository.write(f"{folder}/README.md", "What these files are.\n")
+    repository.commit()
+    repository.git("branch", "topic")
+
+    def ran(at: str, result: str, name: str = UNITS) -> None:
+        run = due.results.Run(at, "1.000", "4", result)
+        held = due.results.held(repository.root / RESULTS)
+        due.results.save(repository.root / RESULTS, held | {name: run}, NOW)
+
+    def judged(base: str) -> tuple[int, str]:
+        capfd.readouterr()
+        code = call(repository, "check", "--base", base, now=NOW)
+        return code, capfd.readouterr().out.splitlines()[1]
+
+    ran("2026-12-24T10:00:00Z", "pass")
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    assert judged(develop) == (1, f"- {UNITS}: not renewed ({PAGE})")
+    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)  # that is no run
+    assert judged(develop)[1] == f"- {UNITS}: not renewed, ignored until 2026-12-25T00:00:00Z ({PAGE})"
+    ran("2026-12-24T09:00:00Z", "fail")
+    assert judged(develop) == (1, f"- {UNITS}: fail ({PAGE})")  # not committed yet
+    repository.commit()
+    ran("2026-12-24T09:30:00Z", "pass")
+    assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")
+    repository.commit()
+    assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")
+    # a file of another form holds the branch only until it is removed
+    wrong = f"{folder}/20261224T093000Z-0011aabb.csv"
+    repository.write(wrong, "of another form\n")
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 2
+    (repository.root / wrong).unlink()
+    repository.commit()
+    assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")
+    repository.git("merge", "--quiet", "--message", "take develop", develop)
+    assert rows(repository)[UNITS].last_run == "2026-12-24T10:00:00Z"
+    assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")
+    ran("2026-12-24T11:00:00Z", "fail")
+    repository.commit()
+    assert judged(develop) == (1, f"- {UNITS}: fail ({PAGE})")
+    # a merge brings the entry of develop, and that alone is no run of the branch
+    repository.git("checkout", "--quiet", "-b", "other", f"{develop}~1")
+    repository.write(PAGE, "it('adds', () => {});\n\n\n")
+    repository.git("commit", "--quiet", "--all", "--message", "a change without a run")
+    repository.git("merge", "--quiet", "--message", "take develop", develop)
+    assert judged(develop) == (1, f"- {UNITS}: not renewed ({PAGE})")
+    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)  # repeats the run of develop
+    repository.commit()
+    assert "not renewed, ignored until" in judged(develop)[1]
+
+
 def test_a_row_that_cannot_be_compared_is_not_taken_as_renewed(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
