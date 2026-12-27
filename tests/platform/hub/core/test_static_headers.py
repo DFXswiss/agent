@@ -362,9 +362,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     pull = "/github/{owner}/{repo}/pull/{number}"
     assert {pull, f"{pull}/all", f"{pull}/ci-starts/{{wg}}", f"{pull}/notes/{{org}}"} <= set(SPA_ROUTES)
-    owner = "/github/{owner}"
-    assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
-    assert f"{owner}/ignored/repositories" in SPA_ROUTES
+    lists = ("", "/tests", "/endpoints", "/ignored", "/ignored/repositories")
+    assert {f"/github/{{owner}}{name}" for name in lists} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/open-pulls",
         "/o/{org}/open-pulls/all",

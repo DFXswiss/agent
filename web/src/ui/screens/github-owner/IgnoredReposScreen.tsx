@@ -10,7 +10,7 @@ import { FullListPage } from '../../calm/FullListPage';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { Failed, Ignoring, NoOwner, RepoName, useOrgs, useOwner } from './OwnerScreen';
+import { Failures, Ignoring, NoOwner, RepoName, useOrgs, useOwner } from './OwnerScreen';
 import { bareName, ownerPath } from './parts';
 
 interface Item {
@@ -21,23 +21,29 @@ interface Item {
 const keyOf = (item: Item): string => item.row.repo;
 const textOf = (item: Item): string => bareName(item.row.repo);
 
-function RepoLine({ item }: RowProps<Item>) {
+/** One of the two numbers of a repository, with its name. */
+function Kind({ item, kind }: { readonly item: Item; readonly kind: 'measurements' | 'tests' }) {
   const { t } = useI18n();
   const { page, row } = item;
   return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+      <dt className="text-gray-600">{t(`github-owner.by-repo.${kind}`)}</dt>
+      <dd className="min-w-0">
+        <Ignoring page={page} row={row} kind={kind} now={Date.parse(page.now)} />
+      </dd>
+    </div>
+  );
+}
+
+function RepoLine({ item }: RowProps<Item>) {
+  return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="github-owner.ignored-repo">
       <span className="font-medium">
-        <RepoName org={page.org} repo={row.repo} />
+        <RepoName org={item.page.org} repo={item.row.repo} />
       </span>
       <dl className="flex min-w-0 flex-wrap gap-x-6 gap-y-1 text-sm">
-        {(['measurements', 'tests'] as const).map((kind) => (
-          <div key={kind} className="flex min-w-0 flex-wrap items-center gap-x-2">
-            <dt className="text-gray-600">{t(`github-owner.by-repo.${kind}`)}</dt>
-            <dd className="min-w-0">
-              <Ignoring page={page} row={row} kind={kind} now={Date.parse(page.now)} />
-            </dd>
-          </div>
-        ))}
+        <Kind item={item} kind="measurements" />
+        <Kind item={item} kind="tests" />
       </dl>
     </div>
   );
@@ -70,7 +76,7 @@ function Repos({ owner, orgs }: { readonly owner: string; readonly orgs: string 
       Row={RepoLine}
       text={textOf}
       ready={page !== null}
-      intro={failed.length > 0 && failed.map((item) => <Failed key={item.org} {...item} retry={retry} />)}
+      intro={failed.length > 0 && <Failures failed={failed} retry={retry} />}
       empty={
         found === null && (
           <p role="status" className="text-sm text-gray-600" data-testid="github-owner.loading">

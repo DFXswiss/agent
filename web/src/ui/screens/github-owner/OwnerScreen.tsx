@@ -658,7 +658,7 @@ function useSection(orgs: readonly string[]): void {
 
 /** That the newest read of an organization failed, by its name; it stands above the figures of that organization, which
  *  are then those of an older read (`kept`), or above every other one while there are none. */
-export function Failed(props: { org: string; code: string; kept: boolean; retry: () => void }) {
+function Failed(props: { org: string; code: string; kept: boolean; retry: () => void }) {
   const { org, code, kept, retry } = props;
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -681,6 +681,11 @@ export function Failed(props: { org: string; code: string; kept: boolean; retry:
       </button>
     </div>
   );
+}
+
+/** The failed reads of several organizations, one below the other. */
+export function Failures({ failed, retry }: { readonly failed: Shown['failed']; readonly retry: () => void }) {
+  return failed.map((item) => <Failed key={item.org} {...item} retry={retry} />);
 }
 
 /** An owner this user sees nothing of, in the frame of the error pages (module comment). */
@@ -745,11 +750,7 @@ function Visit({ owner, orgs }: { readonly owner: string; readonly orgs: string 
           {t('github-owner.loading')}
         </p>
       )}
-      {found?.failed
-        .filter((item) => !item.kept)
-        .map((item) => (
-          <Failed key={item.org} {...item} retry={retry} />
-        ))}
+      <Failures failed={found?.failed.filter((item) => !item.kept) ?? []} retry={retry} />
       {found?.pages.map((page) => {
         const failed = found.failed.find((item) => item.org === page.org);
         return (
