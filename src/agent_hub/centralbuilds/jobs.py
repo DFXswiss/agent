@@ -70,17 +70,17 @@ class Heads:
         if self.app is None:
             return store.Read(None, NOT_CONFIGURED)
         path = f"/repos/{rule.field('repo')}/branches/{quote(str(rule.field('branch')), safe='')}"
-        app = self.app
+        repo, guard = str(rule.field("repo")), self.app.guard
         try:
-            found = self._reader(str(rule.field("repo")), org)
+            found = self._reader(repo, org)
             if found is None:
                 # the rule's own organization (its task's) must hold this installation and list the repository: a
                 # rule of another organization reads exactly what a repository outside the scope reads (ADR-1778)
                 raise GitHubAppError(github_access.NOT_FOUND, 404)
-            app = found
-            answer = await app.rest(path)
+            guard = found.guard_on(repo)  # the quota of the installation that reads it, never another one's
+            answer = await found.rest(path)
         except GitHubAppError as error:
-            reading = app.guard.tightest(time.time())
+            reading = guard.tightest(time.time())
             return store.Read(
                 None,
                 error.code,
