@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-27T00:14:23Z,110.984,2,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-27T08:40:57Z,315.895,2,pass,
+hub/capacity,2026-12-27T12:48:04Z,316.762,2,fail,2027-01-10T00:00:00Z
 
 hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
 
@@ -197,7 +197,7 @@ hub/requests,2026-12-27T09:31:32Z,76.261,4,pass,
 
 hub/scheduler,2026-12-27T11:07:14Z,350.651,2,pass,
 
-hub/scheduler: occupancy,2026-12-27T04:09:41Z,73.224,4,pass,
+hub/scheduler: occupancy,2026-12-27T12:51:16Z,81.471,2,pass,
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
