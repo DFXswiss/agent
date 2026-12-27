@@ -481,13 +481,25 @@ def test_of_two_measurements_none_stands_beside_a_time_of_another_form(fraction:
 
 
 @pytest.mark.parametrize(("duration", "day"), [("20", "2026-11-04"), ("5", "2026-12-01"), ("20", "2099-01-01")])
-def test_the_only_side_that_measured_wins_as_in_the_merge_of_the_platform(duration: str, day: str) -> None:
-    """Also with an older time: `_time_wins` of `merge_lists`, not the script, decides it (ADR-2930)."""
+def test_a_measurement_set_back_stands_as_the_platform_or_the_script_merges_it(duration: str, day: str) -> None:
+    """The platform's merge keeps the only side that measured, the script the newer row (ADR-2930)."""
+    module = script("response_times")
     old, own = measured("20", "2026-12-01"), measured(duration, day)
     new = measured("20", "2026-12-01", "2027-01-02T00:00:00Z")
     for mine, theirs in ((own, new), (new, own)):
+        head = module.text_of(module.resolved(conflict(mine, old, theirs), ("GET /v1/a",)))
         assert own_change.rows_kept(old, mine, theirs, own)
-        assert not any(own_change.rows_kept(old, mine, theirs, head) for head in (old, new))
+        assert own_change.rows_kept(old, mine, theirs, head)
+        assert not own_change.rows_kept(old, mine, theirs, old)
+
+
+def test_a_time_only_written_with_milliseconds_hides_no_slower_measurement() -> None:
+    """The platform merges no list with a time without them, so the script decides: the slower one of the same time."""
+    old = measured("150", "2026-12-01").replace(".000Z", "Z")
+    own, new = measured("150", "2026-12-01"), measured("20", "2026-12-01")
+    for mine, theirs in ((own, new), (new, own)):
+        assert own_change.rows_kept(old, mine, theirs, own)
+        assert not own_change.rows_kept(old, mine, theirs, new)
 
 
 def test_only_a_list_the_scripts_write_may_leave_the_last_value_out_or_have_it_more() -> None:

@@ -423,8 +423,8 @@ def _time(row: Row, column: int, form: re.Pattern[str] | None = MOMENT) -> datet
 
 
 def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) -> tuple[Row | None, ...]:
-    """The row that stands at the new head for one name (a tuple of it; None in it: no row), an empty tuple where nobody
-    can tell: `old` the row of the old merge base, `own` of the reviewed head, `new` of the new merge base."""
+    """The rows that may stand at the new head for one name (None: no row), an empty tuple where nobody can tell: `old`
+    the row of the old merge base, `own` of the reviewed head, `new` of the new merge base."""
     if own is None or new is None:
         if own == old:
             return (new,)
@@ -433,8 +433,11 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
     mine, theirs, before = own[:-1], new[:-1], None if old is None else old[:-1]
     ahead, ahead_now = _ahead(own, header), _ahead(new, header)
     won: Row | None
-    if own not in (new, old) and new != old and None in _times(own, new, header):
+    both = own not in (new, old) and new != old
+    if both and None in _times(own, new, header):
         return ((),)  # a script may still read the time, so neither row is known to be the newer one: none may stand
+    if both and header[:-1] == TIMES:
+        return _measurements(old, own, new, header)
     if ahead != ahead_now and NEVER not in _times(own, new, header):  # a wrong clock gives way to a real run
         won = new if ahead else own
     elif theirs in (mine, before):
@@ -442,6 +445,19 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
     else:
         won = new if mine == before else _newer(own, new, header)
     return () if won is None else ((*won[:-1], _until(old, own, new, won, header)),)
+
+
+def _measurements(old: Row | None, own: Row, new: Row, header: Row) -> tuple[Row, ...]:
+    """The rows of a measurement both sides changed: the newer one as the script keeps it, and of a list the platform
+    merges by itself, whose times all have milliseconds, the one of the only side that measured (`_time_wins` of
+    `merge_lists`)."""
+    before, mine, theirs = _written(old, header), _written(own, header), _written(new, header)
+    assert mine is not None
+    assert theirs is not None
+    kept = [_newer(mine, theirs, header)]
+    if before is not None and (before, mine, theirs) == (old, own, new) and before[:-1] in (mine[:-1], theirs[:-1]):
+        kept.append(mine if theirs[:-1] == before[:-1] else theirs)
+    return tuple((*row[:-1], _until(before, mine, theirs, row, header)) for row in kept if row is not None)
 
 
 def _times(own: Row, new: Row, header: Row) -> tuple[datetime | None, datetime | None]:
@@ -520,18 +536,19 @@ def _good(row: Row, header: Row) -> bool:
 
 def _full(rows: Sequence[Row], header: Row) -> dict[Row, Row] | None:
     """The rows of a list of results by their name, each with a last value for `ignored_until`, which a row of a list
-    that has the column may leave out, and the time of a measurement as its script writes it (`_written`); None for a
-    name twice and for a row of another width."""
+    that has the column may leave out; None for a name twice and for a row of another width."""
     width = len(header) - 1
     widths = (width, len(header)) if _dated(header) else (width,)
     whole = [(*row[:width], row[width] if len(row) > width else "") for row in rows if len(row) in widths]
-    found = {row[:1]: _written(row) if header[:-1] == TIMES else row for row in whole}
+    found = {row[:1]: row for row in whole}
     return found if len(found) == len(rows) else None
 
 
-def _written(row: Row) -> Row:
-    """A measurement with its time as `written` in `scripts/response_times.py` writes it, with milliseconds; a time of
-    another form stays as it is."""
+def _written(row: Row | None, header: Row | None) -> Row | None:
+    """A row as its script writes it: the time of a measurement with milliseconds. A time of another form and every
+    other row stay as they are."""
+    if not row or header is None or header[:-1] != TIMES:
+        return row
     at = _time(row, 2)
     if at is None or at == NEVER:
         return row
@@ -610,7 +627,8 @@ def _each(tables: list[dict[Row, Row]], header: Row | None) -> bool:
         rows = _merged_row(before, mine, theirs, header) if header is not None else _one_side(before, mine, theirs)
         # a row one side changed and the other took out while it put others in: one of those may be this row renamed
         renamed = not rows and ((mine is None and added) or (theirs is None and added_now))
-        if found.get(name) not in ((None,) if renamed else rows or (mine, theirs)):
+        kept = (None,) if renamed else rows or (mine, theirs)
+        if _written(found.get(name), header) not in [_written(row, header) for row in kept]:
             return False
     return True
 
