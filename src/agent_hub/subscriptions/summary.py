@@ -115,7 +115,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, orgowned
+from agent_hub.subscriptions import coursepages, history, orgowned, outcomes
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -314,6 +314,8 @@ class Row:
     """The second agent program's own subscription login (`program_rows`): what the client shows of it besides the
     figures - its `need` (`store.need_of`), as `GET /v1/me/subscriptions` names it for a record of the first
     program; None for every other row."""
+    failure: dict[str, Any] | None = None
+    """Why its measurement gave no reading (`{cause, at}`, `agent_hub.subscriptions.outcomes`); None with a reading."""
 
 
 @lru_cache(maxsize=4096)
@@ -399,6 +401,7 @@ def file_row(entry: dict[str, Any]) -> Row:
         blocked=state == limits.BLOCKED,
         deferred_until=until if state == limits.DEFERRED else None,
         asks=not entry["readable"],
+        failure=None if fetched is not None else {"cause": "unopened" if state == "ignored" else "provider_error", "at": None},
     )
 
 
@@ -589,7 +592,7 @@ def _part(row: Row, now: int) -> tuple[str | None, float | None, int | None]:
     if unverifiable(row):
         return "unverifiable", None, None
     if row.reading is None:
-        return "unmeasured", None, None
+        return "failed", None, None
     if row.reading.unreadable:
         return "unreadable", None, None
     figure = account_free(row, now)
@@ -761,7 +764,7 @@ def _due(at: int, now: int) -> int:
 
 
 def outlook(row: Row, now: int) -> Outlook | None:
-    """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: unmeasured,
+    """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: failed,
     unreadable, not verifiable, no figure).
 
     - refused by the provider (`blocked`): held (`HELD_BLOCKED`), whatever its state and windows say - also a record
@@ -1114,6 +1117,7 @@ def _records(
                 entry=None,
                 blocked=_blocked(held.get(own if item["primary"] else record)),
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
+                failure=item["failure"],
             )
         )
     return rows
@@ -1180,6 +1184,7 @@ def program_rows(
                 asks=wanted is not None and wanted["blocker"] is not None,
                 provider=item.family,
                 program={"need": wanted},
+                failure=item.failure,
             )
         )
     return rows
@@ -1220,8 +1225,12 @@ def shared_rows(
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
+    failed = outcomes.failures(connection, [shared.id for shared in usable if shared.id not in readings])
     return [
-        shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now)
+        replace(
+            shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now),
+            failure=failed.get(shared.id),
+        )
         for shared in usable
     ]
 
@@ -1298,6 +1307,7 @@ def subscription_rows(
                 by_file=True,
                 blocked=records[index].blocked or file.blocked,
                 deferred_until=file.deferred_until,
+                failure=file.failure,
             )
     return [*records, *programs, *listed, *shared]
 
@@ -1319,6 +1329,7 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
         "measured_at": None if row.reading is None else when(row.reading.at),
         "by_file": row.by_file,
         "unreadable": row.reading is not None and row.reading.unreadable,
+        "failure": row.failure,
         "state": None if row.usage is None else row.usage.state,
         "release": None if row.usage is None else when(row.usage.release),
         "figure": None

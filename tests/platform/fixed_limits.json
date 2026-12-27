@@ -6510,6 +6510,17 @@
    "/properties/job/properties/marked/maximum": "answer",
    "/properties/workgroups/maxItems": "answer"
   },
+  "contracts/api/device-subscription-addresses.request.json": {
+   "/properties/addresses/maxItems": "answer",
+   "/properties/version/maximum": "integer"
+  },
+  "contracts/api/device-subscription-addresses.response.json": {
+   "/properties/unchanged/maximum": "answer",
+   "/properties/written/maximum": "answer"
+  },
+  "contracts/api/device-subscription-addresses-list.response.json": {
+   "/properties/addresses/maxItems": "answer"
+  },
   "contracts/api/subscription-addresses.request.json": {
    "/properties/addresses/maxItems": "answer",
    "/properties/version/maximum": "integer"

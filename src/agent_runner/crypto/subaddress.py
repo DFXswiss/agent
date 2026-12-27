@@ -24,7 +24,10 @@ epoch. `open_address` refuses another length or malformed b64u (`header_invalid`
 
 from __future__ import annotations
 
+import base64
+import json
 import re
+from typing import Any
 
 from agent_runner.crypto import aead, fields
 from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode, canonical, parse_json, require_bytes, require_int
@@ -97,3 +100,36 @@ def open_address(org_key: bytes, *, org_id: str, epoch: int, record_id: str, sea
     if address_text(email) != text:
         fail("header_invalid")
     return str(email)
+
+
+PROFILE_CLAIM = "https://api.openai.com/profile"
+"""The claim of the second program's access token that names the account's profile."""
+TOKEN_PART_MAX = 16384
+
+
+def token_claims(token: object) -> dict[str, Any] | None:
+    """The claims in the payload of a JWT, only read; None for a token that is no JWT or whose payload cannot be
+    decoded."""
+    if not isinstance(token, str):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3 or len(parts[1]) > TOKEN_PART_MAX:
+        return None
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return claims if isinstance(claims, dict) else None
+
+
+def token_address(token: object) -> str | None:
+    """The address the access token of the second program's login names: the payload of a JWT, only read - the record
+    holding it was verified and opened before -, its `PROFILE_CLAIM`.`email`, else a plain `email` claim; None for a
+    token that is no JWT or names no address in the form of the record."""
+    claims = token_claims(token)
+    if claims is None:
+        return None
+    profile = claims.get(PROFILE_CLAIM)
+    named = profile.get("email") if isinstance(profile, dict) else None
+    email = named if is_address(named) else claims.get("email")
+    return str(email) if is_address(email) else None

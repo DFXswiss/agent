@@ -1,0 +1,116 @@
+"""The outcome of a subscription's measurement: a reading, or a failure with its cause (ADR-1892 section 6d;
+`hub.subscription_failure`, migration `20261227143500_subscription_failure`).
+
+**The rule**: a subscription record of either program is listed, counted, shown and offered to sessions only once its
+measurement has an outcome. The device that measures the owner reads a new record at once (`agent_runner.quota.
+after_login`), outside every request, and reports a reading or why there is none. No answer of the hub knows a third
+state.
+
+- `HAS_OUTCOME`: the rule as an SQL condition over a record `c`, for the statements that select records themselves.
+- `pending(connection, records)`: those of the given records without an outcome, in one statement.
+- `fail(connection, ...)`: a device's report of a measurement that gave no reading. The newer report wins, and a report
+  older than the record's reading is dropped. A record that has a reading keeps showing it: the failure of a later
+  round takes nothing away, and the reading's own time says how old it is.
+- `ended(connection, ...)`: a reading ends the failures reported before it.
+- `failures(connection, records)`: the failures of the given records without a reading's place taken, by record.
+- `expire(connection, now)`: the job `subscriptions.outcomes`. A record whose measurement no device reported within
+  `WAIT` of its last change gets the failure `no_device`, so none stays out of the lists for longer than that.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from typing import Any, Literal, get_args
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+
+Connection = psycopg.Connection[Any]
+KINDS = ("claude_subscription", "openai_subscription")
+"""The kinds of subscription records (`hub.credential.kind`)."""
+Cause = Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
+"""Why a device's measurement gave no reading: the provider's `429`, no connection or a timeout, another status, a
+document out of form, a document without a window, a record that does not open on the device, a record without a
+login."""
+CAUSES: tuple[str, ...] = get_args(Cause)
+NO_DEVICE = "no_device"
+"""The hub's own cause: no device reported an outcome within `WAIT`."""
+WAIT = timedelta(minutes=2)
+"""How long a changed record waits for its first outcome before the hub names `NO_DEVICE`."""
+EXPIRED_AT_ONCE = 200
+"""The most records one statement of `expire` ends; the job repeats it while it is full."""
+
+HAS_OUTCOME = (
+    "(EXISTS (SELECT 1 FROM hub.subscription_quota oq WHERE oq.credential_id = c.id)"
+    " OR EXISTS (SELECT 1 FROM hub.subscription_failure ox WHERE ox.credential_id = c.id)"
+    " OR (c.is_primary AND c.kind = 'claude_subscription' AND ("
+    "EXISTS (SELECT 1 FROM hub.quota_snapshot os WHERE os.owner_id = c.owner_id)"
+    " OR EXISTS (SELECT 1 FROM hub.quota_unreadable ou WHERE ou.owner_id = c.owner_id))))"
+)
+"""Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key (the
+readings of a person's own first-program record are kept by owner)."""
+PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
+PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + HAS_OUTCOME
+FAIL = (
+    "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at, device_id)"
+    " SELECT c.id, c.owner_id, %(cause)s, %(at)s, %(device)s FROM hub.credential c"
+    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = ANY(%(kinds)s::text[])"
+    " AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q WHERE q.credential_id = c.id AND q.fetched_at > %(at)s)"
+    " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, failed_at = EXCLUDED.failed_at,"
+    " device_id = EXCLUDED.device_id WHERE hub.subscription_failure.failed_at <= EXCLUDED.failed_at"
+)
+END = "DELETE FROM hub.subscription_failure WHERE credential_id = %s AND owner_id = %s AND failed_at <= %s"
+FAILURES = "SELECT credential_id, cause, failed_at FROM hub.subscription_failure WHERE credential_id = ANY(%s::uuid[])"
+EXPIRE = (
+    "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
+    " SELECT c.id, c.owner_id, '" + NO_DEVICE + "', %(now)s FROM hub.credential c"
+    " WHERE c.kind = ANY(%(kinds)s::text[]) AND c.updated_at <= %(before)s AND NOT "
+    + HAS_OUTCOME
+    + " ORDER BY c.id LIMIT %(most)s ON CONFLICT (credential_id) DO NOTHING RETURNING credential_id, owner_id"
+)
+
+
+def pending(connection: Connection, records: Iterable[UUID | str]) -> set[UUID]:
+    """The records of `records` whose measurement has no outcome yet (module docstring); no statement without one."""
+    asked = sorted({str(record) for record in records})
+    if not asked:
+        return set()
+    return {UUID(str(row[0])) for row in connection.execute(PENDING, (asked,)).fetchall()}
+
+
+def primary(connection: Connection, owner: UUID, kind: str) -> UUID | None:
+    """The record a report without a record ID is about: the owner's one of `kind` an older runner reads."""
+    row = connection.execute(PRIMARY, (owner, kind)).fetchone()
+    return None if row is None else UUID(str(row[0]))
+
+
+def fail(connection: Connection, *, record: UUID, owner: UUID, cause: str, at: datetime, device: UUID) -> None:
+    """Keep the failure a device reported (module docstring); dropped without an error when the owner holds no such
+    subscription record (it may have been deleted meanwhile)."""
+    names = {"id": record, "owner": owner, "cause": cause, "at": at, "device": device, "kinds": list(KINDS)}
+    connection.execute(FAIL, names)
+
+
+def ended(connection: Connection, *, record: UUID, owner: UUID, at: datetime) -> None:
+    """End the failure of a record that was read at `at` (module docstring)."""
+    connection.execute(END, (record, owner, at))
+
+
+def failures(connection: Connection, records: Iterable[UUID | str]) -> dict[UUID, dict[str, Any]]:
+    """Record ID -> `{cause, at}` of the given records that have a failure; a caller shows it only where the record has
+    no reading (module docstring)."""
+    asked = sorted({str(record) for record in records})
+    if not asked:
+        return {}
+    rows = connection.execute(FAILURES, (asked,)).fetchall()
+    return {UUID(str(record)): {"cause": str(cause), "at": format_time(at)} for record, cause, at in rows}
+
+
+def expire(connection: Connection, now: datetime) -> list[tuple[UUID, UUID]]:
+    """Name `NO_DEVICE` for at most `EXPIRED_AT_ONCE` records that waited longer than `WAIT` (module docstring); the
+    records with their owners."""
+    names = {"now": now, "before": now - WAIT, "kinds": list(KINDS), "most": EXPIRED_AT_ONCE}
+    return [(UUID(str(record)), UUID(str(owner))) for record, owner in connection.execute(EXPIRE, names).fetchall()]

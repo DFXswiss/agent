@@ -30,7 +30,9 @@ key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscr
 `at_start`: it begins behind the first 5 s of the hub (`OFFSET_WINDOW_MIN_SECONDS`), and the hub serves meanwhile.
 `subscriptions.check_newest` goes once after each start over the rows of the newest samples
 (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release that ran once more on this database, a
-rollback, stored samples without them, and deleted samples without their rows."""
+rollback, stored samples without them, and deleted samples without their rows.
+`subscriptions.outcomes` gives every subscription whose measurement no device reported in time the failure `no_device`
+(`agent_hub.subscriptions.outcomes`, ADR-1892 section 6d), so none stays out of the lists."""
 
 from __future__ import annotations
 
@@ -42,8 +44,15 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
-from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
+from agent_hub.subscriptions import orgowned, outcomes, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
+
+OUTCOME_SECONDS = 15.0
+"""The time between two passes of `subscriptions.outcomes`: how much longer than `outcomes.WAIT` a subscription no
+device measures stays out of the lists at most."""
+OUTCOME_START_SECONDS = 120.0
+"""The first pass after a start of the hub: the devices connect again and measure what has no outcome before the hub
+names `no_device` for a record that waited over the restart."""
 
 WARM_SECONDS = 3600.0
 """How often the signature checks are made again after the start: a changed writer key or a check the full cache let go
@@ -284,7 +293,20 @@ def prune_rotations(context: Any) -> int:
             return removed
 
 
+def expire_outcomes(context: Any) -> int:
+    """Name the failure `no_device` for every subscription no device reported an outcome of in time
+    (`outcomes.expire`), one bounded statement per transaction; the number of records."""
+    ended = 0
+    while True:
+        with transaction(context.pool) as connection:
+            found = outcomes.expire(connection, context.clock())
+        ended += len(found)
+        if len(found) < outcomes.EXPIRED_AT_ONCE:
+            return ended
+
+
 JOBS = (
+    Job("subscriptions.outcomes", OUTCOME_SECONDS, expire_outcomes, initial_delay_seconds=OUTCOME_START_SECONDS),
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS),

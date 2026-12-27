@@ -22,7 +22,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
 - **result**: `quota {owner_id, subscription_id, windows, fetched_at}` for a valid document with windows,
-  `quota {owner_id, subscription_id, unavailable: true, fetched_at}` for `401`/`403`; nothing else is sent. The
+  `quota {owner_id, subscription_id, unavailable: true, fetched_at}` for `401`/`403`, and for every other read without
+  a reading its cause (`quota.outcome`), a record that does not open once per version. The
   readings mark no limit: further subscriptions serve no session of the owner.
 - **renewal** (KOR-71, ADR-092 section 2; `renewal.Renewer`): on every tick, first every renewal this device stored
   but the hub has not confirmed is written again (`renewal.flush`, also for owners this device no longer measures);
@@ -63,7 +64,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, renewal
+from agent_runner.quota import account, need, outcome, renewal
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import (
@@ -333,7 +334,7 @@ class FurtherPoller:
                 return
         await self.poll(item, state, now)
 
-    async def _token(self, item: subscriptions.Subscription) -> str | None:
+    async def _token(self, item: subscriptions.Subscription, now: float) -> str | None:
         """The record's token, None without one; the version counts as measured once the record opened (a new version
         that does not open yet, e.g. its key not synced, is tried again at the next tick and logged once)."""
         try:
@@ -342,12 +343,14 @@ class FurtherPoller:
         except CredentialUnavailable as exc:
             if self.unopened.get(item.id) != item.version:
                 self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
+                await self.gave_none(item, outcome.UNOPENED, now)
             self.unopened[item.id] = item.version
             return None
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
             self.early.pop(item.id, None)  # settled: a record without token is not read
             self.line(f"subscription_logged_out id={item.id}")
+            await self.gave_none(item, outcome.NO_LOGIN, now)
             return None
         return token
 
@@ -371,7 +374,7 @@ class FurtherPoller:
         state.unavailable_version = None
         if self.polled.get(item.id) != item.version:
             self.early[item.id] = (item.version, 0)  # the early reading of a new version (module docstring)
-        token = await self._token(item)
+        token = await self._token(item, now)
         if token is None:
             return
         headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}
@@ -380,6 +383,7 @@ class FurtherPoller:
                 response = await client.get(self.url, headers=headers)
         except httpx.HTTPError as exc:
             self.line(f"poll_failed id={item.id} error={type(exc).__name__}")
+            await self.gave_none(item, outcome.UNREACHABLE, now)
             self.again(item, state, now)
             return
         finally:
@@ -420,9 +424,11 @@ class FurtherPoller:
             state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
             self.limited[item.id] = state.limited_until = state.next_at
             self.line(f"rate_limited id={item.id}")
+            await self.gave_none(item, outcome.RATE_LIMITED, now)
             return
         if status != 200:
             self.line(f"poll_failed id={item.id} status={status}")
+            await self.gave_none(item, outcome.PROVIDER_ERROR, now)
             self.again(item, state, now)
             return
         try:
@@ -430,10 +436,12 @@ class FurtherPoller:
         except (UsageInvalid, ValueError) as exc:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"usage_invalid id={item.id} field={detail}")
+            await self.gave_none(item, outcome.INVALID_ANSWER, now)
             self.again(item, state, now)
             return
         if not windows:
             self.line(f"no_windows id={item.id}")
+            await self.gave_none(item, outcome.NO_WINDOWS, now)
             self.again(item, state, now)
             return
         self.early.pop(item.id, None)  # settled: a reading
@@ -444,6 +452,12 @@ class FurtherPoller:
             reading["account_ref"] = known[1]
         await self.enqueue(await self.with_need(item, reading, now, refused=False))
         self.line(f"reported id={item.id} windows={len(windows)}")
+
+    async def gave_none(self, item: subscriptions.Subscription, cause: str, now: float) -> None:
+        """Tell a hub that takes it why this read of the record gave no reading (`quota.outcome`)."""
+        if outcome.accepted(self.desired):
+            base = {"owner_id": item.owner, "subscription_id": item.id}
+            await self.enqueue(outcome.failure(base, cause, now))
 
     async def with_need(
         self, item: subscriptions.Subscription, reading: dict[str, Any], now: float, *, refused: bool

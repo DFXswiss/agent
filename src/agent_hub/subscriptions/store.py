@@ -70,7 +70,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, own_usage
-from agent_hub.subscriptions import need
+from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.usage.routes import quota_rows
@@ -259,23 +259,31 @@ def rows_for(
     keys = {identity.id: access_keys(identity) for identity in records}
     asked = [own, *(key for found in keys.values() for key in found)]
     active = limits.active(connection, asked, now) if held is None else held
+    own_reading = (
+        _primary_reading(connection, user) if any(i.primary and i.kind == SUBSCRIPTION for i in records) else None
+    )
+    read = {i.id: own_reading if i.primary and i.kind == SUBSCRIPTION else readings.get(i.id) for i in records}
+    # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, else its failure
+    failed = outcomes.failures(connection, [record for record, reading in read.items() if reading is None])
     found = []
     for identity in records:
+        reading = read[identity.id]
+        if reading is None and identity.id not in failed:
+            continue
         its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
         blocked = blocked_since(its)
         if identity.primary and identity.kind == SUBSCRIPTION:
-            reading = _primary_reading(connection, user)
             state, fable = (
                 None if reading is None else own_usage(connection, user, reading["windows"], now, fable=f, held=its)
                 for f in (False, True)
             )
         else:
-            reading = readings.get(identity.id)
             # the state everybody reads, with the limit the hub keeps centrally (ADR-818 section 6)
             windows, limit = None if reading is None else reading["windows"], limits.state(its)
             state = further_state(windows, now, limit)
             fable = further_state(windows, now, limit, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
+        row["failure"] = failed.get(identity.id)
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": duplicate and identity.primary, "need": wanted})
     return found
@@ -395,13 +403,16 @@ class FamilyRecord:
     family: str
     identity: Identity
     reading: dict[str, Any] | None
+    failure: dict[str, Any] | None = None
+    """Why its measurement gave no reading (`outcomes.failures`), None with a reading."""
 
 
 FAMILY_RECORDS = (
     "SELECT "
     + ", ".join(f"c.{column.strip()}" for column in IDENTITY_COLUMNS.split(","))
-    + ", q.windows, q.unreadable, q.fetched_at, q.device_id FROM hub.credential c"
+    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, x.cause, x.failed_at FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
+    " LEFT JOIN hub.subscription_failure x ON x.credential_id = c.id"
     " WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary ORDER BY c.kind"
 )
 """Every own subscription login of a further program's family of the owner with its newest reading, in one read
@@ -416,7 +427,9 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     found = []
     for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
         identity = identity_of(row[:width])
-        windows, unreadable, fetched, device = row[width:]
+        windows, unreadable, fetched, device, cause, failed_at = row[width:]
+        if fetched is None and cause is None:
+            continue  # not listed before its measurement has an outcome (ADR-1892 section 6d)
         reading = (
             None
             if fetched is None
@@ -427,7 +440,8 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
                 "windows": [] if windows is None else list(windows),
             }
         )
-        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading))
+        failure = None if fetched is not None else {"cause": str(cause), "at": format_time(failed_at)}
+        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading, failure))
     return found
 
 

@@ -241,6 +241,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "subscription_use": (Kept(OWNER, ("credential_id",)),),
         "subscription_account": (Kept(OWNER, ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(OWNER, ("credential_id",), watched=("cause", "blocker", "device_id")),),
+        "subscription_failure": (Kept(OWNER, ("credential_id",), watched=("cause", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
         "subscription_usage": (
             Kept(OWNER, ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),

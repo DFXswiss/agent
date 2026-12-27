@@ -102,7 +102,7 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import further_state as state_of
 from agent_hub.models.quotas import unopened
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import addresses
+from agent_hub.subscriptions import addresses, outcomes
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
 from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
@@ -646,6 +646,7 @@ def shared_rows(
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
+    failed = outcomes.failures(connection, [shared.id for shared in usable if shared.id not in readings])
     # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
     # none (ADR-1892 section 6c): three statements for every row
     sealed = addresses.annotate(
@@ -666,6 +667,7 @@ def shared_rows(
                 "via": shared.via(),
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
+                "failure": failed.get(shared.id),
                 "state": state,
                 "fable_state": fable_state,
                 "address": address,

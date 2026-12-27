@@ -76,6 +76,10 @@ the further subscription or, without `subscription_id`, for the owner's primary 
 the next measurement.
 A measurement of the account an upload named already leaves that naming as it is (`accounts.NAME`).
 
+With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.api >= 11`) the measurement gave no reading:
+its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
+the next reading, or `unavailable: true`, ends it.
+
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
 (`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit).
@@ -99,8 +103,8 @@ from agent_hub.costs.periods import hour_of
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
-from agent_hub.subscriptions import accounts, history, need
-from agent_hub.subscriptions.store import store_family_reading, store_reading
+from agent_hub.subscriptions import accounts, history, need, outcomes
+from agent_hub.subscriptions.store import FAMILY_KINDS, store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.polling import polls_for, reads_family, subscription_kinds
@@ -284,6 +288,17 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
+    owner = UUID(body.owner_id)
+    kind = "claude_subscription" if body.family is None else FAMILY_KINDS[body.family]
+    record = subscription or outcomes.primary(item.connection, owner, kind)
+    if body.failure is not None:
+        if record is not None:
+            outcomes.fail(
+                item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device
+            )
+        return  # the stored reading, limit and need stay as they are
+    if record is not None:
+        outcomes.ended(item.connection, record=record, owner=owner, at=fetched)
     if body.family is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_family_reading(

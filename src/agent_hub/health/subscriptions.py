@@ -130,9 +130,9 @@ def scope_waiting(
         return []
     verdicts = verdict_rule.verdicts(connection, org, held, platform)
     found = []
-    for identity, row in zip(held, rows_for(connection, org, now, held), strict=True):
+    for row in rows_for(connection, org, now, held):
         wanted = row["need"]
-        if verdicts.get(identity.id) != verdict_rule.VERIFIED or wanted is None or wanted["blocker"] is None:
+        if verdicts.get(UUID(row["id"])) != verdict_rule.VERIFIED or wanted is None or wanted["blocker"] is None:
             continue
         found.append(Waiting(str(wanted["cause"]), str(wanted["blocker"]), _since(wanted.get("since"))))
     return found

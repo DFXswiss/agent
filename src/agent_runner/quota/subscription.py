@@ -20,7 +20,9 @@ owner that is due:
   available" instead of an old snapshot (KOR-05). A new version of the credential (a new login) is polled at once;
 - **result**: `200` with a valid document -> `parsers.windows_snapshot` -> one outbox item `quota {owner_id, windows,
   fetched_at}` (none when the document reports no window); a malformed document, another status or a transport
-  error is logged (status or error type only) and polled again after the interval.
+  error is logged (status or error type only) and polled again after the interval;
+- **failure** (`quota.outcome`): every read without a reading tells the hub its cause, so the subscription is listed
+  with it and never as one nobody measured.
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device and an item carries no
   `limited` any more - the hub derives the state of the subscription from the windows it is sent and keeps the
   limits itself (`hub.access_limit`).
@@ -46,7 +48,7 @@ from agent_runner.credentials import cache
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need
+from agent_runner.quota import account, need, outcome
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import (
     MAX_RETRY_AFTER_S,
@@ -205,14 +207,19 @@ class SubscriptionPoller:
                 return owner_secret(KIND, body)
         except cache.CredentialUnavailable as exc:
             self.line(f"credential_unusable owner={owner} reason={exc.reason}")
-            return None
+            raise
 
     async def poll(self, owner: str, state: OwnerState, now: float, version: int) -> None:
         state.next_at = now + POLL_S
         state.polled_version = version
         state.unavailable_version = None
-        token = await self._token(owner)
+        try:
+            token = await self._token(owner)
+        except cache.CredentialUnavailable:
+            await self.failed(owner, outcome.UNOPENED, now)
+            return
         if token is None:
+            await self.failed(owner, outcome.NO_LOGIN, now)
             return
         headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}
         try:
@@ -220,6 +227,7 @@ class SubscriptionPoller:
                 response = await client.get(self.url, headers=headers)
         except httpx.HTTPError as exc:
             self.line(f"poll_failed owner={owner} error={type(exc).__name__}")
+            await self.failed(owner, outcome.UNREACHABLE, now)
             return
         if response.status_code == 200 and account.api(self.desired):
             await self.learn(owner, version, token)
@@ -254,21 +262,30 @@ class SubscriptionPoller:
         if status == 429:
             state.next_at = state.limited_until = now + backoff(response, now)
             self.line(f"rate_limited owner={owner}")
+            await self.failed(owner, outcome.RATE_LIMITED, now)
             return
         if status != 200:
             self.line(f"poll_failed owner={owner} status={status}")
+            await self.failed(owner, outcome.PROVIDER_ERROR, now)
             return
         try:
             windows = windows_snapshot(response.json())
         except (UsageInvalid, ValueError) as exc:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"usage_invalid owner={owner} field={detail}")
+            await self.failed(owner, outcome.INVALID_ANSWER, now)
             return
         state.settled_at = now
         if not windows:
             self.line(f"no_windows owner={owner}")
+            await self.failed(owner, outcome.NO_WINDOWS, now)
             return
         await self.report(owner, windows, now, self.ref(owner, version), version)
+
+    async def failed(self, owner: str, cause: str, now: float) -> None:
+        """Tell a hub that takes it why this read gave no reading (`quota.outcome`)."""
+        if outcome.accepted(self.desired):
+            await self.enqueue(outcome.failure({"owner_id": owner}, cause, now))
 
     async def report(
         self,

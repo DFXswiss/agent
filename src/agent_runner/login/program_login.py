@@ -64,6 +64,7 @@ from typing import Any
 from agent_runner import config as runner_config
 from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.crypto.subaddress import token_address
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, login_env, options, resolve
@@ -166,12 +167,14 @@ def login_body(stored: object, now: float) -> dict[str, Any] | None:
     expiry = claims(token).get("exp")
     if isinstance(expiry, bool) or not isinstance(expiry, (int, float)) or expiry <= now:
         expiry = now + PROGRAM_REFRESH_AGE
+    address = token_address(token)  # the record names its account from its first login on (ADR-1892 section 6c)
     return {
         "token": token,
         "refresh_token": refresh,
         ACCOUNT_FIELD: account,
         "expires_at": time_text(float(expiry)),
         "kind": RECORD_KIND,
+        **({} if address is None else {"email": address}),
     }
 
 

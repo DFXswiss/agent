@@ -1365,6 +1365,11 @@
               "minItems": 0,
               "maxItems": 10000
             },
+            "outcomes": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1892 sections 6c and 6d: the hub takes a failed measurement with its cause (outbox item quota, failure) and the addresses of the records this device measures (GET /v1/device/subscription-addresses, PUT /v1/device/subscriptions/{id}/addresses); absent from an older hub, to which a runner sends neither"
+            },
             "admin_private": {
               "type": "boolean",
               "const": true,

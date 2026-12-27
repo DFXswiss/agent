@@ -5948,6 +5948,17 @@
             }
           ]
         },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_failure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6d: set exactly when the subscription has no reading (every listed subscription has a reading or a failure), else null; absent from an older hub"
+        },
         "state": {
           "anyOf": [
             {
@@ -5995,7 +6006,7 @@
         "reading"
       ],
       "additionalProperties": false,
-      "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
+      "description": "a subscription of the caller with its newest reading (null when its measurement gave none: then failure names why; a subscription is listed only once its measurement has an outcome), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
     },
     "shared_subscription_reading": {
       "type": "object",
@@ -6192,6 +6203,17 @@
             }
           ]
         },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_failure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6d: set exactly when the subscription has no reading (every listed subscription has a reading or a failure), else null; absent from an older hub"
+        },
         "state": {
           "anyOf": [
             {
@@ -6336,7 +6358,7 @@
       "additionalProperties": false
     },
     "subscription_address": {
-      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, also after the owner left it, Limit 2), absent (the writer's verified record names no address); exactly one of sealed and missing is set",
+      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login cleared it and the measuring device has not sealed the new one yet), outside (a record of a person who is no member of the reader's organization, without a stored address), absent (the writer's verified record names no address); exactly one of sealed and missing is set",
       "oneOf": [
         {
           "type": "object",
@@ -6423,6 +6445,40 @@
         "version",
         "sealed",
         "due"
+      ],
+      "additionalProperties": false
+    },
+    "subscription_failure": {
+      "type": "object",
+      "description": "ADR-1892 section 6d: why the measurement of a subscription gave no reading - rate_limited (the provider's 429), unreachable (no connection or a timeout), provider_error (another status), invalid_answer (a document out of form), no_windows (a document without a window), unopened (the record does not open on the measuring device), no_login (the record holds no login), no_device (no device reported an outcome); at: when, null for a token file, whose device names no time",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": [
+            "rate_limited",
+            "unreachable",
+            "provider_error",
+            "invalid_answer",
+            "no_windows",
+            "unopened",
+            "no_login",
+            "no_device"
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cause",
+        "at"
       ],
       "additionalProperties": false
     },

@@ -28,33 +28,40 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   pair stores nothing (`_same`, `unchanged` of the answer).
   A sealed item equals the current row only with the same sealed text; a new sealing of the same version and epoch
   (the repair of a stored text that does not open or names another address) is written.
-- **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
-  platform device that holds no member key, so the device cannot seal the new address. The hub clears the current
-  addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and the owner's client -
-  for an organization's record an admin's client - writes new ones with its next visit of "My subscriptions", one
-  request for every organization. Until then the row names the reason (`admins_login`, `owner_login`).
+- **The platform writes them itself** (`PUT /v1/device/subscriptions/{id}/addresses`, `write_measured`; the owner's
+  order of 2026-12-27: every subscription shows its address): the device that measures the owner's subscriptions opened
+  each record to read its quota and, as an assigned device of an organization, holds its scope key
+  (`agent_runner.quota.addresses`). It asks for what is due (`measured_addresses`) when it reads a new version of a
+  record and with every round, so an address stands within seconds of a login and needs no visit of a person.
+  Its targets are those above and, for a person's record in the operator's pool, every organization the pool reaches
+  (`reach`). Where a record names no address it asks the provider for the account's one, so for the device an `absent`
+  row is due too, and a client never ends an address written for the version it opened (`_same`).
+- **A login** (`clear_for_login`) may name a new account (`claude.login` with `request_id`), so the hub clears the
+  current addresses of the record in the same transaction (a row without `sealed`, `reason` `login`); the measuring
+  device - or the owner's client, for an organization's record an admin's client - writes the new ones. Until then the
+  row names the reason (`admins_login`, `owner_login`).
   Only a login that stored a new version clears; an idempotent repeat of stored bytes clears nothing.
   The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears the same way when
   it names another account or none.
   The owner's upload of a new version of the second program's record (`PUT /v1/me/credentials/openai_subscription`),
   which names no account, clears them every time.
-- **Limit 2**: the operator's pool reaches organizations the operator is no member of; no writer of such an
-  organization exists, so its rows stay without an address and name the reason (`outside`).
+- **Limit**: the measuring device seals only for an organization whose scope key it holds. An organization with devices
+  of its own keeps the platform out (ADR-538), so there a client of the owner or of an admin stores the address.
 - **Reads** (`annotate`, `own_addresses`): one statement each for every row of an answer (`CURRENT`, `MEMBERS`,
   `EPOCHS`), each a probe of a primary key per record and organization (`hub.subscription_address_head`, which the
   history's insert trigger keeps, `hub.org_member` and `hub.scope_epoch`), never a request per row (ADR-1191).
 
 The missing reasons the hub names (`MISSING`): `admins` - an organization's record no admin stored an address of yet;
 `owner` - a person's record its owner stored none of yet in the row's organization; `admins_login`, `owner_login` - the
-same after a login with a new account cleared it (Limit 1); `outside` - a record of the operator's pool whose owner is
-no member of the row's organization (Limit 2), also when the owner left after storing one: only that owner can store
-it; `absent` - the writer's verified record names no address (a setup token). A client adds the reasons it finds
+same after a login with a new account cleared it; `outside` - a record of a person who is no member of the row's
+organization (the operator's pool, or an owner who left it) without a stored address; `absent` - the writer's verified
+record names no address (a setup token). A client adds the reasons it finds
 itself (an address that does not open, records it has not loaded).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -65,6 +72,7 @@ import psycopg
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.subaddress import check_sealed
 from agent_hub.errors import HubError
+from agent_hub.log.platform import PlatformState
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 
@@ -96,9 +104,15 @@ EPOCHS = (
 """The current epoch of each asked organization's scope key: probes of the primary key (`scope`, `scope_id`,
 `epoch`)."""
 OWN_RECORDS = (
-    "SELECT id, kind, version FROM hub.credential WHERE owner_id = %(owner)s AND kind = ANY(%(kinds)s::text[])"
+    "SELECT c.id, c.kind, c.version, c.owner_kind, COALESCE(u.pool, false) FROM hub.credential c"
+    " LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
+    " WHERE c.owner_id = %(owner)s AND c.kind = ANY(%(kinds)s::text[])"
 )
-"""The subscription records of one owner with their versions, by the index (`owner_id`, `kind`)."""
+"""The subscription records of one owner with their versions, the owner's kind and whether the operator's pool uses them,
+by the index (`owner_id`, `kind`) and the primary key of the uses."""
+POOLED = "SELECT pool FROM hub.subscription_use WHERE credential_id = %s"
+OPERATOR = "operator"
+"""The platform role whose holders' records the operator's pool uses (`agent_hub.subscriptions.shared.OPERATOR`)."""
 LOCK_ORGS = "SELECT id FROM hub.org WHERE id = ANY(%(orgs)s::uuid[]) ORDER BY id FOR SHARE"
 """The rows of the organizations a write names, in one order (`write`): an append to an organization's log - a member
 who leaves, an admin who loses the right, a new epoch of its scope key - holds the row `FOR UPDATE`
@@ -128,7 +142,7 @@ CLEAR = (
     " SELECT record_id, org_id, 'login', %(now)s FROM hub.subscription_address_head"
     " WHERE record_id = %(record)s AND reason <> 'login' ORDER BY org_id"
 )
-"""Limit 1 (module docstring): a cleared row for every organization whose current address of the record is sealed or
+"""A login (module docstring): a cleared row for every organization whose current address of the record is sealed or
 ended as `absent`, in one statement over the record's rows of `hub.subscription_address_head` (a range of its primary
 key), by organization as `INSERT`, so its trigger locks the rows of the head in the same order as a write.
 A row a login already cleared is left, so a repeated clear appends nothing.
@@ -190,10 +204,7 @@ class Wanted:
 
 def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str, Any]]:
     """The object `address` of each row (module docstring): `sealed` the current address sealed for the first of the
-    row's organizations that holds one and where its writer still is - the owning organization itself, or one the owning
-    person is an active member of -, else `missing` the reason. An address stored while a pool's owner was a member of
-    an organization the owner left is never shown: nobody there could replace it. Three statements for every row at
-    once."""
+    row's organizations that holds one, else `missing` the reason. Three statements for every row at once."""
     orgs = {org for item in wanted for org in item.orgs}
     held = current(connection, (item.record for item in wanted), orgs)
     members = _members(connection, (item.owner for item in wanted), orgs)
@@ -203,7 +214,7 @@ def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str,
         # the organizations of the row whose address the record's writer can keep current
         writable = [org for org in item.orgs if org == owner or (org, owner) in members]
         stored = held.get(str(item.record), {})
-        sealed = next((stored[org] for org in writable if org in stored and stored[org].sealed is not None), None)
+        sealed = next((stored[org] for org in item.orgs if org in stored and stored[org].sealed is not None), None)
         if sealed is not None:
             found.append({"sealed": sealed.body(), "missing": None})
             continue
@@ -227,19 +238,20 @@ def _epochs(connection: Connection, orgs: Iterable[str]) -> dict[str, int]:
     return {str(org): int(epoch) for org, epoch in connection.execute(EPOCHS, {"orgs": asked}).fetchall()}
 
 
-def _due(stored: Current | None, epoch: int, version: int) -> bool:
+def _due(stored: Current | None, epoch: int, version: int, *, measured: bool = False) -> bool:
     """Whether a writer has to write the address of a record of `version` in an organization of the current `epoch`:
     none stored, a login cleared it, sealed under an older epoch, or ended as `absent` for another version of the
-    record (a later version may name one again)."""
+    record (a later version may name one again) - for the measuring device (`measured`) for any version, because it can
+    ask the provider for the address the record does not name."""
     if stored is None or stored.reason == "login":
         return True
     if stored.reason == "absent":
-        return stored.version != version
+        return measured or stored.version != version
     return stored.epoch != epoch
 
 
 def addresses_of(
-    connection: Connection, records: Sequence[tuple[str, str, int]], orgs: Sequence[str]
+    connection: Connection, records: Sequence[tuple[str, str, int]], orgs: Sequence[str], *, measured: bool = False
 ) -> list[dict[str, Any]]:
     """The writer's view of its records `(ID, kind, version)` in their target organizations `orgs`: per record the
     version the hub observed when it read the row (`version`, for information only: the records of the same answer are
@@ -252,14 +264,14 @@ def addresses_of(
     for record, kind, version in records:
         stored = held.get(record, {})
         sealed = [stored[org].body() for org in sorted(orgs) if org in stored and stored[org].sealed is not None]
-        due = [org for org in sorted(orgs) if org in epochs and _due(stored.get(org), epochs[org], version)]
+        due = [org for org in sorted(orgs) if org in epochs and _due(stored.get(org), epochs[org], version, measured=measured)]
         found.append({"id": record, "kind": kind, "version": version, "sealed": sealed, "due": due})
     return found
 
 
 def _records(connection: Connection, owner: UUID) -> list[tuple[str, str, int]]:
     rows = connection.execute(OWN_RECORDS, {"owner": owner, "kinds": list(KINDS)}).fetchall()
-    return sorted((str(record), str(kind), int(version)) for record, kind, version in rows)
+    return sorted((str(row[0]), str(row[1]), int(row[2])) for row in rows)
 
 
 def own_addresses(connection: Connection, user: UUID) -> list[dict[str, Any]]:
@@ -275,6 +287,34 @@ def org_addresses(connection: Connection, org: UUID) -> list[dict[str, Any]]:
     """`addresses` of `GET /v1/orgs/{org}/subscriptions?records=sealed`: the organization's records, also its login of
     a further program (named by its `kind`), in the organization (`addresses_of`)."""
     return addresses_of(connection, _records(connection, org), [str(org)])
+
+
+def reach(connection: Connection, owner: UUID, *, org: bool, pooled: bool, platform: PlatformState | None) -> list[str]:
+    """The organizations whose members may see a row of a record of `owner` (module docstring): the owning organization;
+    for a person the organizations the person is an active member of and, for a record in the operator's pool (`pooled`)
+    of a person who holds the platform role, every organization the verified platform log grants the pool."""
+    if org:
+        return [str(owner)]
+    found = {str(item.id) for item in member_orgs(connection, owner)}
+    if pooled and platform is not None and platform.has_role(str(owner), OPERATOR):
+        found |= {granted for granted, on in platform.operator_subscriptions.items() if on}
+    return sorted(found)
+
+
+def measured_addresses(connection: Connection, owner: UUID, platform: PlatformState | None) -> list[dict[str, Any]]:
+    """The measuring device's view of the owner's records (`addresses_of`, each in the organizations of `reach`)."""
+    rows = connection.execute(OWN_RECORDS, {"owner": owner, "kinds": list(KINDS)}).fetchall()
+    found: list[dict[str, Any]] = []
+    for pooled in (False, True):
+        records = sorted((str(row[0]), str(row[1]), int(row[2])) for row in rows if bool(row[4]) is pooled)
+        if records:
+            orgs = reach(connection, owner, org=rows[0][3] == "org", pooled=pooled, platform=platform)
+            found += addresses_of(connection, records, orgs, measured=True)
+    return sorted(found, key=lambda item: str(item["id"]))
+
+
+Rights = Callable[[tuple[Any, ...] | None], list[str]]
+"""The organizations a writer may write an address of the record `row` (`RECORD`) in; `HubError` for no right."""
 
 
 def _targets(connection: Connection, row: tuple[Any, ...] | None, user: UUID) -> list[str]:
@@ -322,7 +362,7 @@ class Written:
         return {"written": self.written, "unchanged": self.unchanged}
 
 
-def _locked(connection: Connection, record: UUID, user: UUID, opened: Opened, orgs: Iterable[str]) -> list[str]:
+def _locked(connection: Connection, record: UUID, rights_of: Rights, opened: Opened, orgs: Iterable[str]) -> list[str]:
     """Hold the rows of the named organizations (`LOCK_ORGS`) and of the record (`LOCK_RECORD`) and read the targets
     again under them; `409 version_conflict` with the stored version (`expected`) when the stored record is not the
     one the writer opened (another version, or the same version of a record created again)."""
@@ -330,7 +370,7 @@ def _locked(connection: Connection, record: UUID, user: UUID, opened: Opened, or
     row = connection.execute(LOCK_RECORD, {"id": record, "kinds": list(KINDS)}).fetchone()
     if row is None:
         raise HubError("not_found")
-    allowed = _targets(connection, row, user)
+    allowed = rights_of(row)
     if int(row[2]) != opened.version or bytes(row[3]) != opened.sig:
         raise HubError("version_conflict", detail={"expected": int(row[2])})
     return allowed
@@ -365,13 +405,15 @@ def _check(connection: Connection, allowed: list[str], addresses: Sequence[tuple
 
 def _same(stored: Current | None, version: int, epoch: int, sealed: str | None) -> bool:
     """A write of the organization would repeat its current row: the same record version and the same sealed text under
-    the same epoch, or ended as `absent` for the same version.
+    the same epoch, or the end (`sealed` None) of a version that has ended as `absent` or whose address the measuring
+    device had from the provider (module docstring).
     A different sealed text of the same version and epoch is no repeat: it repairs a stored text that does not open or
     names another address, which the hub cannot read."""
     if stored is None or stored.version != version:
         return False
     if sealed is None:
-        return stored.reason == "absent"
+        # also an address of this very version: the measuring device had it from the provider, the record names none
+        return stored.reason in ("absent", "written")
     return stored.reason == "written" and stored.epoch == epoch and stored.sealed == sealed
 
 
@@ -394,8 +436,47 @@ def write(
     (`_check`, in the order of the request, whose pointers name its items). An item that repeats the organization's
     current row (`_same`) is left; the others are appended in one statement, sorted by organization (`INSERT`), so two
     writes of the record that name the same organizations in another order never deadlock."""
-    targets(connection, record, user)
-    allowed = _locked(connection, record, user, opened, (org for org, _epoch, _sealed in addresses))
+    return _write(connection, record, user, lambda row: _targets(connection, row, user), opened, addresses, now)
+
+
+def write_measured(
+    connection: Connection,
+    record: UUID,
+    device: UUID,
+    opened: Opened,
+    addresses: Sequence[tuple[str, int, str | None]],
+    *,
+    now: datetime,
+    platform: PlatformState | None,
+    measures: Callable[[UUID], bool],
+) -> Written:
+    """`write` by the device that measures the record's owner (`measures`; any other device `403 forbidden`), in the
+    organizations of `reach` (module docstring)."""
+
+    def rights_of(row: tuple[Any, ...] | None) -> list[str]:
+        if row is None:
+            raise HubError("not_found")
+        if not measures(row[0]):
+            raise HubError("forbidden")
+        used = connection.execute(POOLED, (record,)).fetchone()
+        pooled = used is not None and bool(used[0])
+        return reach(connection, row[0], org=row[1] == "org", pooled=pooled, platform=platform)
+
+    return _write(connection, record, device, rights_of, opened, addresses, now)
+
+
+def _write(
+    connection: Connection,
+    record: UUID,
+    author: UUID,
+    rights_of: Rights,
+    opened: Opened,
+    addresses: Sequence[tuple[str, int, str | None]],
+    now: datetime,
+) -> Written:
+    """The one write (`write`, `write_measured`): `rights_of` is asked before the locks and again under them."""
+    rights_of(connection.execute(RECORD, {"id": record, "kinds": list(KINDS)}).fetchone())
+    allowed = _locked(connection, record, rights_of, opened, (org for org, _epoch, _sealed in addresses))
     _check(connection, allowed, addresses)
     held = current(connection, [record], (org for org, _epoch, _sealed in addresses)).get(str(record), {})
     fresh = sorted(
@@ -407,7 +488,7 @@ def write(
             INSERT,
             {
                 "record": record,
-                "author": user,
+                "author": author,
                 "now": now,
                 "version": opened.version,
                 "orgs": [org for org, _epoch, _sealed in fresh],
@@ -419,5 +500,5 @@ def write(
 
 
 def clear_for_login(connection: Connection, record: UUID, now: datetime) -> None:
-    """Limit 1 (module docstring): clear the record's current addresses in the login's transaction (`CLEAR`)."""
+    """A login (module docstring): clear the record's current addresses in the login's transaction (`CLEAR`)."""
     connection.execute(CLEAR, {"record": record, "now": now})

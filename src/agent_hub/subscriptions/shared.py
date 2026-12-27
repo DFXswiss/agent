@@ -73,7 +73,8 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   reads no count: it admits only what the hub orders, and the hub orders nothing of a withheld organization's admin
   organizations.
 
-This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
+This module imports nothing of the subscriptions area but `outcomes`, which imports nothing of it: `summary`, `usage`,
+`store` and `accounts` use it.
 """
 
 from __future__ import annotations
@@ -94,6 +95,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions import outcomes
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 RELAY_RUNNER = "model.relay"
@@ -309,6 +311,10 @@ def usable_by(
             )
             for record, org, kind, primary in held
         ]
+    # a subscription is listed and counted only once its measurement has an outcome (ADR-1892 section 6d)
+    waiting = outcomes.pending(connection, [item.id for item in found])
+    if waiting:
+        found = [item for item in found if item.id not in waiting]
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found

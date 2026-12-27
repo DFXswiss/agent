@@ -194,6 +194,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -233,6 +234,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       }
     ]
@@ -431,6 +433,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -470,6 +473,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       }
     ]

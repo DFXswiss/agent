@@ -613,6 +613,14 @@ class QuotaBody(Strict):
     """A further subscription of the owner (KOR-69, ADR-090 section 4); absent: the owner's primary record."""
     windows: list[QuotaWindow] = Field(default_factory=list, max_length=16)
     unavailable: Literal[True] | None = None
+    failure: (
+        Literal[
+            "rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"
+        ]
+        | None
+    ) = None
+    """Why the measurement gave no reading (ADR-1892 section 6d, only towards `subscriptions.api >= 11`), the third form
+    beside windows and `unavailable`: it replaces no reading the hub holds (`agent_hub.subscriptions.outcomes`)."""
     fetched_at: Time
     limited: QuotaLimited | None = None
     account_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
@@ -626,7 +634,12 @@ class QuotaBody(Strict):
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need", "family"))
+        _absent_not_null(self, ("subscription_id", "unavailable", "failure", "limited", "account_ref", "need", "family"))
+        if self.failure is not None:
+            others = (self.account_ref, self.limited, self.need, self.unavailable)
+            if "windows" in self.model_fields_set or any(value is not None for value in others):
+                raise ValueError("a failed measurement names only its cause")
+            return self
         if self.account_ref is not None and self.unavailable is not None:
             raise ValueError("an unavailable quota names no account")
         if self.family is not None and any(value is not None for value in (self.account_ref, self.limited, self.need)):

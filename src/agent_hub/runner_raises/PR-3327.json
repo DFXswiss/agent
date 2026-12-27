@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner tells the hub nothing when a measurement fails and seals no address; this one reports the cause of every failed measurement and seals the addresses of the subscriptions it measures."}

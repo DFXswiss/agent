@@ -40,7 +40,7 @@ record that is due - every `openai_subscription` record of an owner is measured 
   subscription_id, unavailable: true, fetched_at}`; a `403` with any other body (a page of an edge in front of the
   endpoint, a challenge) says nothing about the login and is a failed read like a malformed document, another status
   or a transport error: logged (status or error type only) and read again after the interval (the first reading of a
-  version earlier, above).
+  version earlier, above), and its cause is told to the hub (`quota.outcome`).
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
   under each record's own keys (`agent_hub.subscriptions.store.record_keys`) and decides from them.
 """
@@ -61,6 +61,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
+from agent_runner.quota import outcome
 from agent_runner.quota.further import EARLY_RETRY_S, owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
@@ -230,6 +231,8 @@ class ProgramQuotaPoller:
     """Record ID -> its schedule."""
     named: bool = False
     """The hub takes the reading of a record by its ID (`by_id` of the last `tick`)."""
+    told: bool = False
+    """The hub takes the cause of a read without a reading (`outcome.accepted` of the last `tick`)."""
     fetched: dict[str, float] = field(default_factory=dict)
     """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
     central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
@@ -256,7 +259,7 @@ class ProgramQuotaPoller:
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
             return
-        self.named = by_id(desired)
+        self.named, self.told = by_id(desired), outcome.accepted(desired)
         polled = owners(desired)
         for owner in [name for name in self.fetched if name not in polled]:
             del self.fetched[owner]
@@ -315,7 +318,7 @@ class ProgramQuotaPoller:
             return
         await self.poll(item, state, now)
 
-    async def _login(self, item: Subscription, state: RecordState) -> Login | None:
+    async def _login(self, item: Subscription, state: RecordState, now: float) -> Login | None:
         """The record's access token and account, opened for this read only; None when the record does not open (tried
         again at the next tick, logged once per version) or is no login that can be read (no token or no account)."""
         try:
@@ -325,6 +328,7 @@ class ProgramQuotaPoller:
         except cache.CredentialUnavailable as exc:
             if state.unopened != item.version:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
+                await self.gave_none(item, outcome.UNOPENED, now)
             state.unopened = item.version
             return None
         if state.read != item.version:
@@ -332,6 +336,7 @@ class ProgramQuotaPoller:
         if token is None or account is None:
             state.failures = None  # settled: such a login is not read
             self.line(f"program_login_unreadable owner={item.owner} id={item.id}")
+            await self.gave_none(item, outcome.NO_LOGIN, now)
             return None
         return Login(token, account)
 
@@ -352,7 +357,7 @@ class ProgramQuotaPoller:
     async def poll(self, item: Subscription, state: RecordState, now: float) -> None:
         state.next_at = now + POLL_S
         state.unavailable_version = None
-        login = await self._login(item, state)
+        login = await self._login(item, state, now)
         if login is None:
             return
         try:
@@ -360,6 +365,7 @@ class ProgramQuotaPoller:
                 response = await client.get(self.url, headers=login.headers())
         except httpx.HTTPError as exc:
             self.line(f"program_poll_failed owner={item.owner} error={type(exc).__name__} id={item.id}")
+            await self.gave_none(item, outcome.UNREACHABLE, now)
             self._again(item, state, now)
             return
         await self.answer(item, state, response, now)
@@ -381,9 +387,11 @@ class ProgramQuotaPoller:
             state.next_at = state.limited_until = now + backoff(response, now)
             state.failures = None  # settled: the wait decides the next reading
             self.line(f"program_rate_limited owner={owner} id={item.id}")
+            await self.gave_none(item, outcome.RATE_LIMITED, now)
             return
         if status != 200:
             self.line(f"program_poll_failed owner={owner} status={status} id={item.id}")
+            await self.gave_none(item, outcome.PROVIDER_ERROR, now)
             self._again(item, state, now)
             return
         try:
@@ -391,15 +399,25 @@ class ProgramQuotaPoller:
         except (UsageInvalid, ValueError) as exc:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"program_usage_invalid owner={owner} field={detail} id={item.id}")
+            await self.gave_none(item, outcome.INVALID_ANSWER, now)
             self._again(item, state, now)
             return
         if not windows:
             self.line(f"program_no_windows owner={owner} id={item.id}")
+            await self.gave_none(item, outcome.NO_WINDOWS, now)
             self._again(item, state, now)
             return
         state.settled_at, state.failures = now, None
         if await self.enqueue({**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
+
+    async def gave_none(self, item: Subscription, cause: str, now: float) -> None:
+        """Tell a hub that takes it why this read of the record gave no reading (`quota.outcome`)."""
+        if self.told:
+            base: dict[str, Any] = {"owner_id": item.owner, "family": FAMILY}
+            if self.named:
+                base["subscription_id"] = item.id
+            await self.enqueue(outcome.failure(base, cause, now))
 
     async def enqueue(self, item: dict[str, Any]) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled)."""

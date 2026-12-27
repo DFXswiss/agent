@@ -64,6 +64,7 @@ MIRRORS = (
     "hub.subscription_use",
     "hub.subscription_account",
     "hub.subscription_need",
+    "hub.subscription_failure",
     "hub.mailbox_write",
 )
 """The tables that keep the current owner of a subscription next to its record ID, one row per record; a transfer
@@ -128,10 +129,13 @@ def program_rows(
     """The rows of `store.rows_for` of the records `found` (`org_records`) apart: those of the first program as they
     are, and those of the second program as `program_records` lists them - `{kind, record}` with the sealed record,
     which a client from before reads alone, and the same metadata, reading, state and need as a first-program row. The
-    two fields that judge a first-program account (`fable_state`, `duplicate`) are left out."""
+    two fields that judge a first-program account (`fable_state`, `duplicate`) are left out. A record without a row is
+    not listed yet (its measurement has no outcome, `agent_hub.subscriptions.outcomes`)."""
     first: list[Mapping[str, Any]] = []
     second: list[dict[str, Any]] = []
-    for identity, row in zip(found, rows, strict=True):
+    identities = {str(identity.id): identity for identity in found}
+    for row in rows:
+        identity = identities[str(row["id"])]
         if identity.kind == KIND:
             first.append(row)
             continue

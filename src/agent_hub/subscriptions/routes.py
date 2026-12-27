@@ -14,6 +14,8 @@
 | `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses for members (`addresses`, ADR-1892 §6c) |
 | `GET /v1/device/subscriptions?owner_id=&kind=` | `device_eligible`: the metadata of the owner's subscriptions |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
+| `GET /v1/device/subscription-addresses?owner_id=` | `device_eligible`: the addresses the measuring device writes |
+| `PUT /v1/device/subscriptions/{id}/addresses` | `device_eligible`: the same, written by the measuring device |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
 
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
@@ -573,6 +575,63 @@ async def get_device_subscription(context: Context, principal: ActiveDevice, id:
     return await _in_transaction(context, work)
 
 
+@router.get(
+    "/v1/device/subscription-addresses",
+    auth="device",
+    right="device_eligible",
+    read_resource="device.subscription_addresses",
+)
+async def list_device_addresses(
+    context: Context, principal: ActiveDevice, *, owner_id: str | None = None
+) -> dict[str, Any]:
+    """Per subscription record of the owner the sealed addresses the hub holds and the organizations one is due in
+    (`addresses.measured_addresses`, ADR-1892 section 6c), for the device that measures the owner; any other device
+    `404 not_found`."""
+    device, owner, now = device_id(principal), _path(owner_id or ""), context.clock()
+    root = context.config.platform_root_key
+
+    def work(connection: Any) -> dict[str, Any]:
+        if not holds(connection, device, owner, root) or not renewal.measures_owner(
+            connection, owner=owner, device=device, now=now, root_key=root
+        ):
+            raise HubError("not_found")
+        return {"addresses": addresses.measured_addresses(connection, owner, platform_state(connection, root))}
+
+    return await _in_transaction(context, work)
+
+
+@router.put("/v1/device/subscriptions/{id}/addresses", auth="device", right="device_eligible")
+async def put_device_subscription_addresses(
+    context: Context, principal: ActiveDevice, id: str, body: AddressesBody
+) -> dict[str, Any]:
+    """The addresses of a record sealed by the device that measures its owner (`addresses.write_measured`)."""
+    device, record_id, now, root = (
+        device_id(principal),
+        _path(id, write=True),
+        context.clock(),
+        context.config.platform_root_key,
+    )
+    items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
+    opened = addresses.Opened(body.version, b64u_decode(body.sig))
+
+    def work(connection: Any) -> addresses.Written:
+        return addresses.write_measured(
+            connection,
+            record_id,
+            device,
+            opened,
+            items,
+            now=now,
+            platform=platform_state(connection, root),
+            measures=lambda owner: (
+                holds(connection, device, owner, root)
+                and renewal.measures_owner(connection, owner=owner, device=device, now=now, root_key=root)
+            ),
+        )
+
+    return (await _in_transaction(context, work)).body()
+
+
 def _device_write_allowed(
     connection: Any, found: records.Identity | None, device: UUID, now: datetime, *, root_key: bytes
 ) -> bool:
@@ -665,9 +724,9 @@ async def put_device_subscription(
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if body.request_id is not None and change.stored:
-            # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
-            # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
-            # idempotent repeat of a login whose version is stored already (an address written since stays)
+            # ADR-1892 section 6c: a login may name a new account, so the stored addresses are cleared with the
+            # record's write until the measuring device seals the new one; renewals and re-seals keep them, and so does
+            # an idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
         return change
