@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, server
 
@@ -196,7 +197,7 @@ def test_the_answer_names_the_subscription_record_that_served_the_request(
     first, second = "01a269d0-0000-7000-8000-0000000000a1", "01a269d0-0000-7000-8000-0000000000b2"
     double, upstream = provider
     held = {grants.digest(TOKEN): (GRANT, SESSION)}
-    send = json_answer(200, {"id": "msg_1"}, {server.SUBSCRIPTION_HEADER: "the-providers-word"})
+    send = json_answer(200, {"id": "msg_1"}, {SUBSCRIPTION_HEADER: "the-providers-word"})
 
     def moved_meanwhile(handler: BaseHTTPRequestHandler) -> None:
         rig.book.replace(held, {SESSION: served(upstream, record_id=second)})
@@ -204,11 +205,11 @@ def test_the_answer_names_the_subscription_record_that_served_the_request(
 
     rig.book.replace(held, {SESSION: served(upstream, record_id=first)})
     double.answer = moved_meanwhile
-    names = [rig.post(MESSAGES, BODY)[1][server.SUBSCRIPTION_HEADER] for _request in range(2)]
+    names = [rig.post(MESSAGES, BODY)[1][SUBSCRIPTION_HEADER] for _request in range(2)]
     assert names == [first, second]
     rig.book.replace(held, {SESSION: served(upstream)})
     double.answer = send
-    assert server.SUBSCRIPTION_HEADER not in rig.post(MESSAGES, BODY)[1]
+    assert SUBSCRIPTION_HEADER not in rig.post(MESSAGES, BODY)[1]
 
 
 def test_server_sent_events_stream_through_as_they_arrive(rig: Rig, provider: tuple[Provider, str]) -> None:

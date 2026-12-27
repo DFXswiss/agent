@@ -819,8 +819,8 @@ class Starter:
         vm_id: str,
     ) -> None:
         """Put the session's credential to its guest on `vm_id`, with the subscription record it was opened from for
-        the usage of its requests (`model.served.marked`); the relay form (ADR-538 section 3a, `model.relay`) waits for the
-        hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
+        the usage of its requests (`model.served.marked`); the relay form (ADR-538 section 3a, `model.relay`) waits for
+        the hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
         `model_access_unavailable` without one.
 
         The stamp `model.ordered._resolved` proposed (`access.Provisions.proposed`) is taken here: without one nothing
