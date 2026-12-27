@@ -698,8 +698,10 @@ Three rules prevent that:
   A rollout of §1.3 orders one device after the other and stops, because `update` answers 1.
   The release command of §1 switches the first device alone, so its proof holds back all others; it switches those side by side, so a red one of them ends the release but not the switches that already run.
   A release whose commit is from before this proof answers `release.proof workvm=unsupported`.
+  When test runs that outlived the restart hold the RAM, the disk or the slot the VM lacks, the answer after five minutes is `release.proof workvm=occupied` and the update goes on: the boundary holds, but the start of a new VM is not proven, so the proof stays owed.
+  Run `agent-runner workvm prove` once those runs ended (at most 90 minutes) to see it; only the next update or `switch` of the device ends the owed proof.
 
-Run by hand as the runner account it changes nothing: `agent-runner workvm prove` prints `runner.workvm.proof state=<proven|failed> cause=<cause|-> seconds=<n>` and ends with exit 1 unless it is `proven`.
+Run by hand as the runner account it changes nothing: `agent-runner workvm prove` prints `runner.workvm.proof state=<proven|occupied|failed> cause=<cause|-> seconds=<n>` and ends with exit 1 when it is `failed`.
 It takes about a minute, and waits up to five minutes for a device that is not ready yet and two for a VM that could not be deleted.
 
 ## 3. The hub's side

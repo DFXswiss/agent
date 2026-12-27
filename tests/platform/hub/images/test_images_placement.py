@@ -13,8 +13,8 @@ workgroup and a certified, online central executor that serves images; doubles o
   every admission of RAM until a heartbeat after its start, and a start granted since the last heartbeat keeps a build
   off its device, both without a heartbeat between and with the build going to the other device; a build's cores count
   on its device's free CPU for the same time as its RAM; the number of a device's live builds decides nothing, no
-  executor gets more than `store.LISTED_BUILDS`, and the executors are taken by their fewest live builds. A device
-  without measured disk figures (none, or only the legacy room) takes none, and the build shows the reason
+  more than `store.LISTED_BUILDS` live in the whole hub, and the executors are taken by their fewest live builds. A
+  device without measured disk figures (none, or only the legacy room) takes none, and the build shows the reason
   `unmeasured_disk` and is logged - written once, kept behind a refusal, cleared by a measured pass while the build
   waits -; the disk promised to a build counts whole until it started, also over several measured heartbeats, and then
   until a measurement after its start holds it, also when only unchanged heartbeats come beyond `diskroom.WINDOW`, and
@@ -684,7 +684,7 @@ def test_a_move_picked_after_a_build_placed_between_plan_and_pick_counts_the_bui
     assert placing.row(build_id)[2] == second.id
     with placing.hub.pool.connection() as connection, connection.transaction():
         [read] = room.with_image_memory(connection, [target])
-        assert read.reserved.image_memory_mib == need
+        assert (read.reserved.image_memory_mib, read.reserved.image_cpus) == (need, 4)
         assert room.pick(connection, plan, now) is None  # the build's RAM leaves no room for the task
     monkeypatch.setitem(occupancy._bound, "central_images", False)
     with placing.hub.pool.connection() as connection, connection.transaction():
@@ -1416,21 +1416,33 @@ def test_the_number_of_live_builds_on_a_device_decides_nothing(placing: Placing)
         assert len(placing.client(first).get(IMAGES).json()["builds"]) == count
 
 
-def test_no_executor_keeps_more_than_its_visible_builds_and_the_one_with_the_fewest_is_taken(placing: Placing) -> None:
+def test_no_more_builds_live_than_one_read_names_whatever_device_and_executor_hold_them(placing: Placing) -> None:
+    """Review 2 of #3098: with a bound per executor a device could hold more builds than its read names, and more builds
+    than one order supersedes could return to waiting."""
     roomy = {**MEASURED, "vm_memory_used_mib": 0}
     for device in placing.devices:
         placing.desk.online(device, roomy)
-    gone = str(uuid.UUID(uuid7()))  # a device elsewhere: its builds count only for their executor
-    for _ in range(store.LISTED_BUILDS):
+    gone = str(uuid.UUID(uuid7()))  # a device elsewhere, which holds all but one of them
+    held = [
         _row(placing, states.PLACED, cpus=1, device=gone, executor=placing.executor.id)
-    build_id = _row(placing, store.WAITING, cpus=1)
-    assert placing.place() == 0  # the only serving executor keeps its visible builds already
-    assert placing.row(build_id)[0] == "waiting"
+        for _ in range(store.LISTED_BUILDS - 1)
+    ]
     other = _other_executor(placing)
+    last = _row(placing, store.WAITING, cpus=1)
     assert placing.place() == 1
-    assert placing.row(build_id)[3] == other.id
-    assert len(placing.client(other).get(IMAGES).json()["stores"]) == 1
-    assert len(placing.client(placing.executor).get(IMAGES).json()["stores"]) == store.LISTED_BUILDS
+    assert placing.row(last)[3] == other.id  # the executor with the fewest
+    waiting = _row(placing, store.WAITING, cpus=1)
+    assert placing.place() == 0  # an executor with one build serves and both devices have room, but as many builds live
+    assert placing.row(waiting)[0] == "waiting"
+    assert len(placing.client(placing.executor).get(IMAGES).json()["stores"]) == store.LISTED_BUILDS - 1
+    holder = next(actor for actor in placing.devices if actor.id == placing.row(last)[2])
+    moved = "UPDATE hub.vm_image_build SET device_id = %s WHERE id = ANY(%s::uuid[]) RETURNING id"
+    placing.world.rows(moved, holder.id, held)
+    assert len(placing.client(holder).get(IMAGES).json()["builds"]) == store.LISTED_BUILDS  # one device: all named
+    ended = "UPDATE hub.vm_image_build SET state = 'failed', reason = 'exit', ended_at = placed_at WHERE id = %s"
+    placing.world.rows(ended + " RETURNING id", held[0])
+    assert placing.place() == 1  # one ended: the next lives
+    assert placing.row(waiting)[0] == "placed"
 
 
 def test_builds_spread_over_the_serving_executors(placing: Placing) -> None:

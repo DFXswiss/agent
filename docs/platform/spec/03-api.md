@@ -3750,6 +3750,7 @@ task waits `platform_access_required`, every user with the platform role `operat
 level, `org_id` null, `ref` = `<reason>:<org id>`; once per organization and occasion, not while an earlier request of
 the same reason is unread); while a task waits `no_device`, every admin of the organization except the task owner gets
 `device.needed` (`ref` = the workgroup; once per workgroup while unread).
+The same requests, and `task.attention` to the task owner with the reason `credit_empty`, `device_missing` or `quota_choice`, come when an agent on an open step starts to wait for one of them, although the record stays `needs_decision/assigned` (ADR-2911 decision 5).
 A stored model credential of a user lets the
 user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
@@ -4007,6 +4008,12 @@ Follow-up requests
     `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names;
     `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`); `cpu_state` (CPU-HEALTH: `ok`, `tight`, `full` or null) as in 08-monitoring.md §6;
     the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
+  - One page of the unassigned entries: `?org=&part=unassigned&before=&limit=` → `{devices:[],vms,sessions,workvms,truncated,total,next_before}`.
+    Its entries are the VMs of an unlisted device, newest first, then the sessions without a listed VM, the most recently active first; `limit` (default 50, max 200) counts them.
+    `total` is the number of all of them, the same as `summary.unassigned`; it does not depend on the cursor, but may change between two requests.
+    `sessions` also holds the visible sessions on the page's VMs (`vm_id` names the VM), the most recently active first and at most 200, `truncated` when that cut them; `workvms` holds the work VMs of the page's sessions.
+    The order follows live values, so between two pages an entry that moves up (a session that becomes active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both: a client keeps one row per ID and reads the first page again for the present order.
+    `summary`, `sessions_total` and `devices_truncated` are left out; `before` or `limit` without `part`, and another `part`, are `400 request_invalid`.
   - Monitoring scope: `summary.memory_alarms` (here and in `GET /v1/platform/fleet`) counts VMs and is no figure of a device, and every device figure is a value of its physical host only (08-monitoring.md §1.2).
 - Endpoint: `GET /v1/monitoring/series`
   - Right: as overview for the entity
@@ -4042,6 +4049,8 @@ Follow-up requests
     `mean_cores` is `core_seconds` over the window's length in seconds, `share` the person's `core_seconds` over the total's (0 when the total is 0).
     People by `core_seconds` (descending), then `user_id`; only persons with a measured CPU value; `total.core_seconds` and `total.mean_cores` null when nothing was measured.
     Numbers and IDs only: the clients name the people by the organization's member list.
+    With `before` or `limit` (default 50, max 200) `people` holds one page in the same order and the answer adds `next_before`; `total` stays the total of everybody, `total.people` their number.
+    The figures are measured anew with every request, so between two pages a person whose use grew can move up and be on neither page, and one whose use fell can move down and be on both: a client keeps one row per person and reads the first page again for the present order.
     Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_usage`.
 - While the hub switch `device_capacity_charts` (`src/agent_hub/features.json`) is off, both routes do not exist and answer like any unknown path; the clients read the switch in `features` of `GET /v1/config`.
 - Endpoint: `GET /v1/monitoring/runner-hours` **(feature `start_device_capacity`, ADR-1291)**
@@ -4090,6 +4099,7 @@ row a reader does not see.
     Since the ADR-063 amendment of 2026-12-25 it also includes those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`).
     Since ADR-1191 V23 and V66 it also includes those of the write log for a work start and for a placed test run's report and cancel (`readwait.WORK_START_ROUTES`).
     Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
+    Since ADR-1191 V52 it also includes those of `PUT /v1/github-identities/{id}/installation` (its `github.installation` and the same two of its write log).
     `readwait.ROUTES` names every write route whose rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
@@ -5109,10 +5119,17 @@ While the feature is off the routes do not exist.
   - Answer: `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` → `{milestone}`: `event` the sealed `milestone.profile` (`ref` = `id`, scope of the milestone), stored in the same transaction; the due time is computed from the target (a local time that does not exist `400` at `/target/time`);
     the same ID with the same content answers the stored milestone, other content `409 id_conflict`; 500 open milestones of the organization `413 quota_exceeded` (scope `org`); audit `milestone.create`
 - Method and path: `GET /v1/orgs/{org}/milestones`
-  - Answer: `?state=open|ended&wg=&task=&limit=1..50&cursor=` → `{items:[milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles}` (`counts` within the filters, the same for both states and every page: the open ones by state, `live` all open ones, `ended` the reached and cancelled ones, `all` both; ADR-1049 §7);
-    open ones by due time, ended ones by their last change, newest first; read log `read.milestones`
+  - Answer: `?state=open|ended&status=open|at_risk|overdue&wg=&task=&limit=1..50&cursor=` → `{items:[milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles}` (`counts` within the filters, the same for both states and every page: the open ones by state, `live` all open ones, `ended` the reached and cancelled ones, `all` both; ADR-1049 §7);
+    open ones by due time, ended ones by their last change, newest first; read log `read.milestones`.
+    `status` lists only the open ones whose state now is that one, whose number is `counts.<status>`; with `state=ended` it is `400` at `/status`.
+    `status`, `wg` and `task` combine, and `counts` stays the total of each state within `wg` and `task`.
+    A search over the titles and an order by title stay in the client, because the titles are sealed and the hub cannot read them
 - Method and path: `GET /v1/orgs/{org}/milestones/{milestone}`
-  - Answer: → `{milestone, prs, tasks, items, hidden {prs, tasks}, missing {prs, items}, profiles, item_texts}`; pull requests not merged first; what the caller cannot read only counted in `hidden`; read log `read.milestone`
+  - Answer: → `{milestone, prs, tasks, items, hidden {prs, tasks}, missing {prs, items}, profiles, item_texts}`; pull requests not merged first; what the caller cannot read only counted in `hidden`; read log `read.milestone`.
+    With `?limit=1..50` only the first rows of each part and of each list of `missing`, `totals {prs, tasks, items, missing_prs, missing_items}` with the number of rows of each, and `missing_items`, the rows of `missing.items` (their texts in `item_texts` as well)
+- Method and path: `GET /v1/orgs/{org}/milestones/{milestone}/prs`, `GET .../{milestone}/tasks`, `GET .../{milestone}/items`
+  - Answer: `?limit=1..50&cursor=` (default 20) → `{prs, total, next_cursor}`, `{tasks, total, next_cursor}`, `{items, item_texts, total, next_cursor}`: one page of a part, in the order and with the rights of the milestone's own answer; `total` the rows of the part the caller reads.
+    A pull request whose state changes meanwhile moves in the order, so a reader that pages keeps one entry per `id`; read logs `read.milestone.prs`, `read.milestone.tasks`, `read.milestone.items`
 - Method and path: `PUT /v1/orgs/{org}/milestones/{milestone}`
   - Answer: `{target?, responsible_id?, event?}` (at least one) → `{milestone}`; a manager; a reached or cancelled milestone takes only a new profile (`409 conflict`, reason `milestone_ended`); audit `milestone.edit`
 - Method and path: `POST .../{milestone}/cancel`
@@ -6032,7 +6049,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds` are the live builds placed on the calling device (at most 256), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
     A build that has not started is among them only while the device announces `vm.image_build` and its runner meets the minimum runner version; otherwise the job places it anew, while a started build stays named and runs on.
     `stores` are the builds whose image the calling central executor keeps (at most 256, each with its attempt), only while that executor serves images.
-    A device gets builds as long as its CPU, RAM and disk hold them and holds at most 250 work VMs, and an executor gets no more than 256 live builds, so both lists name every assignment.
+    A device gets builds as long as its CPU, RAM and disk hold them; no more than 256 live in the whole hub, so both lists name every assignment and an order supersedes every waiting build of its kind.
     A build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
     An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a usable channel reported, by the four conditions of `agent_hub.images.store.usable_channel` listed in `contracts/changes/ML-05.md`), else null.
@@ -6105,7 +6122,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
   - Right: device:session
   - Request → Response: `{items:[{session_id,grant_id,boot_key,sealed}]}` (1-500) → `{stored:[grant_id], refused:[{grant_id,reason}]}`: the session grants a central executor issued for the central model relay, each sealed to the session's boot key (`04-crypto.md` §4.15d; the hub cannot open it).
-    Stored (`hub.relay_grant`, appended) only from a valid central executor that announced `central.relay` (else `not_central`), for a session the hub lists to it in `central.relay` (else `not_listed`) and for the session's current boot key (else `stale_key`); the device of each session that got a grant receives the hint `reconcile {}` and finds it in `sessions[].relay` (`agent_hub.central.relay`)
+    Stored (`hub.relay_grant`, appended) only from a valid central executor that announced `central.relay` (else `not_central`), for a session the hub lists to it in `central.relay` (else `not_listed`) and for the session's current boot key (else `stale_key`).
+    A `sealed` that is no canonical base64url is `400 request_invalid`, and nothing of the call is stored.
+    The device of each session that got a grant receives the hint `reconcile {}` and finds it in `sessions[].relay` (`agent_hub.central.relay`)
 - Endpoint: `POST /v1/device/run-relay-grants` **(ADR-2970)**
   - Right: device:session
   - Request → Response: `{items:[{placement_id,grant_id,run_key,sealed}]}` (1-100) → `{stored:[grant_id], refused:[{grant_id,reason}]}`: the grants a central executor issued for the test runs the hub lists to it, each sealed to the key of the run's VM (`04-crypto.md` §4.15d).
