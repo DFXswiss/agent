@@ -44,6 +44,8 @@ NUMBER = ENDED + 1
 SEEDED = (
     "hub.core_repo",
     "hub.core_pull",
+    "hub.core_pull_facts",
+    "hub.measuring_run",
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
     "hub.core_pull_change",
@@ -102,6 +104,18 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             " 'draft', true, false, false, %s, 'reconcile' FROM generate_series(1, %s::integer) n",
             (ORG, repo, ENDED, now, now, ENDED, ENDED - RECENT, now, now, now, ENDED + OPEN),
         )
+        run(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            f" built_at, source_read_at) SELECT %s, n, %s, {_sha('n')}, 'develop', '{{\"fork\": false}}', true, %s, %s"
+            " FROM generate_series(1, %s::integer) n",
+            (repo, ORG, now, now, ENDED + OPEN),
+        )
+        run(
+            "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, started_by, state, commit_sha, number,"
+            f" created_at, ended_at) SELECT gen_random_uuid(), %s, %s, {_sha('n')}, gen_random_uuid(), 'done',"
+            f" {_sha('n')}, n, %s, %s FROM generate_series(1, %s::integer) n",
+            (ORG, repo, now, now, ENDED + OPEN),
+        )
         # the hub's own intents (each with its claim and its outcome) and, beside them, as many statuses
         run(
             "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
@@ -129,7 +143,8 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         run(
             "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
             " SELECT gen_random_uuid(), %s, %s, %s, %s::timestamptz - n * interval '1 second',"
-            " CASE WHEN n %% 2 = 0 THEN 'ci' WHEN n %% 4 = 1 THEN 'head' ELSE 'draft' END,"
+            " CASE WHEN n %% 2 = 0 THEN 'ci' WHEN n %% 8 = 3 THEN 'mergeable' WHEN n %% 4 = 1"
+            " THEN 'head' ELSE 'draft' END,"
             f" CASE WHEN n %% 4 = 1 THEN {_sha('n %% %s')} ELSE 'true' END,"
             f" CASE WHEN n %% 4 = 1 THEN {_sha('(n + 1) %% %s')} ELSE 'false' END, 'reconcile'"
             " FROM generate_series(1, %s::integer) n",
@@ -246,7 +261,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("ended pull requests", parity_store.ENDED, (back, repo, 0, repo, now, page), page),
         ("pull request", parity_store.PULL, pull, 1),
         ("intents", parity_store.INTENTS, (*pull, most), ROWS),
-        ("statuses", parity_store.STATUSES, (*pull, back, now, most), ROWS),
+        ("statuses", parity_store.STATUSES, (*pull, most), ROWS),
         ("changes", parity_store.CHANGES, (*pull, most), ROWS),
         ("reviews", parity_store.REVIEWS, (*pull, most), ROWS),
         ("tasks", parity_store.TASKS, (*pull, most), ROWS - ROWS // 50 + 1),
