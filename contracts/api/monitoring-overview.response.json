@@ -50,6 +50,16 @@
           },
           "name_hint": {
             "$ref": "../common.json#/$defs/device_name_hint"
+          },
+          "vms_total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "every listed VM on the device"
+          },
+          "sessions_total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "every visible session on the VMs of the device, counted without the cap of `sessions`"
           }
         },
         "required": [
@@ -116,6 +126,11 @@
           },
           "cpu_state": {
             "$ref": "objects.json#/$defs/cpu_state"
+          },
+          "sessions_total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "every visible session on the VM, counted without the cap of `sessions`"
           }
         },
         "required": [

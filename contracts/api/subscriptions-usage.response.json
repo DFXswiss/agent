@@ -30,9 +30,35 @@
       "minItems": 0,
       "maxItems": 10000
     },
-    "people_total": { "$ref": "#/$defs/people_total" }
+    "people_total": {
+      "$ref": "#/$defs/people_total"
+    },
+    "subscriptions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `subscriptions`, exact"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "people"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
+    }
   },
-  "required": ["period", "subscriptions", "people", "people_total"],
+  "required": [
+    "period"
+  ],
   "additionalProperties": false,
   "$defs": {
     "quota_percent": {
@@ -75,6 +101,11 @@
           "items": { "$ref": "#/$defs/person_subscription" },
           "minItems": 1,
           "maxItems": 6200
+        },
+        "subscriptions_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "with `limit` or `part`: every subscription the person used, whatever `subscriptions` holds"
         }
       },
       "required": [
@@ -273,6 +304,11 @@
           "items": { "$ref": "#/$defs/person" },
           "minItems": 0,
           "maxItems": 10000
+        },
+        "people_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "with `limit` or `part`: every person of the entry, whatever `people` holds"
         }
       },
       "required": [
@@ -289,5 +325,72 @@
       ],
       "additionalProperties": false
     }
-  }
+  },
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "period": {},
+        "since": {},
+        "until": {},
+        "subscriptions": {},
+        "people": {},
+        "people_total": {},
+        "subscriptions_total": {}
+      },
+      "required": [
+        "subscriptions",
+        "people",
+        "people_total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions, without the other lists and figures",
+      "properties": {
+        "subscriptions": {},
+        "period": {},
+        "since": {},
+        "until": {},
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part people, without the other lists and figures",
+      "properties": {
+        "people": {},
+        "period": {},
+        "since": {},
+        "until": {},
+        "part": {
+          "type": "string",
+          "const": "people"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "people",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

@@ -58,6 +58,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -72,7 +73,7 @@ from agent_hub import collector
 from agent_hub.db import advisory
 from agent_hub.errors import HubError
 from agent_hub.http import timing
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, fleet_pages
 
 LOG = logging.getLogger("agent_hub.platform")
 
@@ -185,6 +186,16 @@ class Copies:
     def __init__(self) -> None:
         self.copy: Copy | None = None
         self._marked: tuple[Copy, fleet.Marks, bytes] | None = None
+        self._index: fleet_pages.Index | None = None
+        self._lock = threading.Lock()
+
+    def index(self, answer: bytes) -> fleet_pages.Index:
+        """`answer` (`Stored.answer`) read from its JSON for the pages, once per answer: requests that come together
+        wait for the one that reads it instead of reading it as well."""
+        with self._lock:
+            if self._index is None or self._index.answer is not answer:
+                self._index = fleet_pages.Index(answer)
+            return self._index
 
     def marked(self, copy: Copy, marks: fleet.Marks) -> bytes:
         """The answer of `copy` laid over with `marks` (`fleet.marked`), encoded once per copy and `marks`."""

@@ -330,6 +330,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.me.orchestration_passes',
   'read.me.orchestrator',
   'read.me.personal_rules',
+  'read.me.passkeys',
   'read.me.pr_involvement',
   'read.me.push_subscriptions',
   'read.me.quotas',

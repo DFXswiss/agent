@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-passkeys.request.json",
+  "title": "GET /v1/me/passkeys request",
+  "description": "query parameters (03-api.md section 4.1, LISTS-ADMIN): `limit` (1 to 200, default 50) and `before`",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
+  "additionalProperties": false
+}

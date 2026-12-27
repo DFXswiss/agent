@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-list.request.json",
   "title": "GET /v1/me/subscriptions request",
-  "description": "query parameters: `shared` (optional, SUB-SHARED-BRIEF): `brief` leaves `mine`, `tasks` and `tasks_truncated` out of every row of `shared` (the web page \"My subscriptions\" reads none of them); without it every row carries them.",
+  "description": "query parameters: `shared` (optional, SUB-SHARED-BRIEF): `brief` leaves `mine`, `tasks` and `tasks_truncated` out of every row of `shared` (the web page \"My subscriptions\" reads none of them); without it every row carries them. `limit` (1 to 200) at most that many rows of `subscriptions` and `shared` with their totals, `own_addresses` stays whole; `part` with `before` and `limit` one page of that list (LISTS-ADMIN)",
   "type": "object",
   "properties": {
     "shared": {
@@ -10,6 +10,20 @@
       "enum": [
         "brief"
       ]
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "shared"
+      ],
+      "description": "query parameter text: the list to read page by page"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
     }
   },
   "required": [],

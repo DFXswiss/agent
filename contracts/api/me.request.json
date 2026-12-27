@@ -2,8 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me.request.json",
   "title": "GET /v1/me request",
-  "description": "query parameters",
+  "description": "query parameters: `passkeys` (1 to 200) asks for at most that many passkeys, the newest, with `passkeys_total` (LISTS-ADMIN); `GET /v1/me/passkeys` reads the others",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "passkeys": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

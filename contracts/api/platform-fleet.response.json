@@ -359,6 +359,11 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "vms_total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "with `limit` or `part=devices`: every listed VM of the device, whatever `vms` holds"
           }
         },
         "required": [
@@ -1062,14 +1067,35 @@
     "outdated": {
       "type": "boolean",
       "description": "FLEET-BUILT-AT: true when the build of this answer began more than 5 seconds ago (the hub logs it as well), as for the first read after a pause in reading, which asks for a build at once: a read a second later gets the current answer; never hidden. Absent from an older hub"
+    },
+    "devices_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `devices`, exact"
+    },
+    "vms_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `vms`, exact"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "devices",
+        "vms"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
     }
   },
-  "required": [
-    "devices",
-    "vms",
-    "orgs",
-    "summary"
-  ],
   "additionalProperties": false,
   "$defs": {
     "test_counts": {
@@ -1181,5 +1207,89 @@
       ],
       "additionalProperties": false
     }
-  }
+  },
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "devices": {},
+        "vms": {},
+        "orgs": {},
+        "devices_truncated": {},
+        "vms_truncated": {},
+        "orgs_truncated": {},
+        "summary": {},
+        "hardware_total": {},
+        "work_state": {},
+        "ci_pulls": {},
+        "images": {},
+        "assignment_cap": {},
+        "hub_starts": {},
+        "built_at": {},
+        "outdated": {},
+        "devices_total": {},
+        "vms_total": {}
+      },
+      "required": [
+        "devices",
+        "vms",
+        "orgs",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the devices and the first VMs of each, without the figures",
+      "properties": {
+        "devices": {},
+        "orgs": {},
+        "ci_pulls": {},
+        "images": {},
+        "built_at": {},
+        "outdated": {},
+        "part": {
+          "type": "string",
+          "const": "devices"
+        },
+        "next_before": {},
+        "total": {},
+        "vms": {}
+      },
+      "required": [
+        "part",
+        "devices",
+        "vms",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part vms, without the other lists and figures",
+      "properties": {
+        "vms": {},
+        "orgs": {},
+        "ci_pulls": {},
+        "images": {},
+        "built_at": {},
+        "outdated": {},
+        "part": {
+          "type": "string",
+          "const": "vms"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "vms",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

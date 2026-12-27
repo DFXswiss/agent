@@ -30,10 +30,91 @@
       },
       "minItems": 0,
       "maxItems": 201
+    },
+    "subscriptions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `subscriptions`, exact"
+    },
+    "shared_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `shared`, exact"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "shared"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
     }
   },
-  "required": [
-    "subscriptions"
-  ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "subscriptions": {},
+        "shared": {},
+        "own_addresses": {},
+        "subscriptions_total": {},
+        "shared_total": {}
+      },
+      "required": [
+        "subscriptions"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions, without the other lists and figures",
+      "properties": {
+        "subscriptions": {},
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part shared, without the other lists and figures",
+      "properties": {
+        "shared": {},
+        "part": {
+          "type": "string",
+          "const": "shared"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "shared",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

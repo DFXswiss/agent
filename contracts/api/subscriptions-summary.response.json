@@ -178,6 +178,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "orgs_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "only for a page: every such organization, exact"
         }
       },
       "required": [
@@ -671,7 +676,7 @@
       "additionalProperties": false
     },
     "variant": {
-      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course",
+      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course; for a page (`limit`, `sort` or `before`) `subscriptions`, `orders` and `sections` hold only the entries of the listed subscriptions, with the ranks and figures of all",
       "type": "object",
       "properties": {
         "subscriptions": {
@@ -823,6 +828,15 @@
               "type": "null"
             }
           ]
+        },
+        "subscriptions_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "only for a page: every subscription of the variant, exact"
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before",
+          "description": "the `before` of the next page, null at the end; only in an answer to a page"
         }
       },
       "required": [
