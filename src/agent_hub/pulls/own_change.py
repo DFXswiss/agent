@@ -513,9 +513,9 @@ def _counted(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> 
     it."""
     before, mine, theirs, found = (Counter(table) for table in (old, own, new, now))
     for row in before.keys() | mine.keys() | theirs.keys() | found.keys():
-        kept = (theirs[row],) if mine[row] == before[row] else (mine[row],)
+        kept = {theirs[row]} if mine[row] == before[row] else {mine[row]}
         if mine[row] != before[row] != theirs[row]:
-            kept = (mine[row], theirs[row])
+            kept = {mine[row], theirs[row]}
         if found[row] not in kept:
             return False
     return True

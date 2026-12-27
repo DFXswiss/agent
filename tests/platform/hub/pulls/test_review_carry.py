@@ -292,7 +292,7 @@ def test_the_rule_holds_in_every_repository_the_hub_coordinates(
     take_in(app, OTHER, HEAD)
     assert asyncio.run(review_carry.judge(app, replace(found, repo=app.repo))).proof == "lists"  # type: ignore[arg-type]
     for module in (own_change, review_carry):
-        assert name.lower() not in Path(module.__file__).read_text(encoding="utf-8").lower()
+        assert name.lower() not in Path(str(module.__file__)).read_text(encoding="utf-8").lower()
 
 
 def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:

@@ -484,8 +484,9 @@ def test_the_hub_keeps_every_list_the_platform_merges_as_it_merges_it() -> None:
             if head is None:
                 continue
             merges += 1
-            assert own_change.rows_kept(*texts, head.decode()), triple
-            assert not own_change.rows_kept(*texts, head.decode().replace("\nb,", "\nc,")), triple
+            old, own, new = texts
+            assert own_change.rows_kept(old, own, new, head.decode()), triple
+            assert not own_change.rows_kept(old, own, new, head.decode().replace("\nb,", "\nc,")), triple
         assert merges > 20
 
 
