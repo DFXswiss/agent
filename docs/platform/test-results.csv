@@ -3,7 +3,7 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-26T21:20:38Z,72.445,2,pass,
+guest/basics,2026-12-27T02:28:25Z,105.046,4,fail,2027-01-10T00:00:00Z
 
 guest/gateway and capture,2026-12-26T17:07:38Z,59.591,4,pass,
 
@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-27T00:28:03Z,1169.683,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
+hub/agents,2026-12-27T02:34:18Z,425.638,4,fail,2027-01-10T00:00:00Z
 
 hub/analysis and attachments,2026-12-26T20:43:18Z,173.928,2,fail,2027-01-10T00:00:00Z
 
@@ -203,7 +203,7 @@ hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
 hub/sessions,2026-12-26T22:24:55Z,83.993,4,pass,
 
-hub/sessions: device state and recovery,2026-12-26T20:36:02Z,167.158,4,pass,
+hub/sessions: device state and recovery,2026-12-27T02:29:55Z,295.787,4,fail,2027-01-10T00:00:00Z
 
 hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 

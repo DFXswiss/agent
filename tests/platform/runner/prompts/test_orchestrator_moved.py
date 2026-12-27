@@ -19,6 +19,7 @@ doubles: the VM manager (`FakeVms`) and a guest that takes prompts and the orche
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 from dataclasses import dataclass, field
 from typing import Any
@@ -337,6 +338,23 @@ def test_a_pause_starts_the_time_of_the_hold_anew(rig: Rig) -> None:
         senv.wall = lambda: start + 11 * HOLD
         await pk.advance(sid)
         assert pk.guest.sent() == [first]
+
+    run(rig, body)
+
+
+def test_a_resume_for_a_prompt_that_waited_for_another_one_keeps_the_hold(rig: Rig) -> None:
+    """Two callers read the moved session `suspended` and resume it for a prompt at the same moment: the guest gets one
+    request, and the caller that waited is told to try again instead of handing its prompt over without the tools."""
+
+    async def body(env: Any) -> None:
+        pk, _orch, sid = await _switched(env)
+        stale = await pk.session(sid)
+        resumer = pk.deliverer.resumer
+        assert await asyncio.gather(resumer.resume(stale), resumer.resume(stale)) == ["resumed", "retry"]
+        assert pk.guest.names().count("create_session") == 1
+        session = await pk.session(sid)
+        assert (session.state, session.resume_reason) == ("resuming", records.PLATFORM_WAKE)
+        await _back(pk, sid)
 
     run(rig, body)
 
