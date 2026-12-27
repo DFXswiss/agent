@@ -87,7 +87,7 @@ _CLOSER = re.compile(rb"[ \t]*[)\]}]")
 _STRING = rb"(?:\\.)++|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"'
 _COMMENT = rb"|(?<!\S)(?P<comment>/\*[^*]*+(?:\*(?!/)[^*]*+)*+)(?P<comment_end>\*/)?"
 _REGEX = (
-    rb"|(?P<regex>(?:[(,=:\[!&|?{;]|=>|\breturn\b)\s*+/(?![/*])"
+    rb"|(?P<regex>(?:[(,=:\[!&|?{;]|=>|(?<![\w$.])return\b)\s*+/(?![/*])"
     rb"(?:[^/\\\[\n]++|\\[^\n]|\[[^\]\\\n]*+(?:\\[^\n][^\]\\\n]*+)*+\])*+)(?P<regex_end>/(?![/*]))?"
 )
 """A regular expression behind one of these signs. A `/` in its brackets does not close it, and neither does one that
