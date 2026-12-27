@@ -1,9 +1,10 @@
 // The notification center (06-web.md section 6.2): the user's notifications newest first with client-side, content-free
 // texts and the time; unread rows are marked; a click marks the row read and navigates to its target; "Mark all read";
-// older rows load as the list is scrolled. New rows of the active org arrive live.
+// older rows load as the list is scrolled. New rows of the active org arrive live. The page is a list page
+// (`FullListPage`): nothing but its one list stands on it, with "Mark all read" as the action on that list.
 //
-// Volume (ADR-086 section 1): the rows are a `WindowedList` newest first (`WINDOW` rows at first, `PAGE` per move or
-// loaded page, at most `MAX_ROWS` rendered), memoized on the row and its names; the names of all rows come from one
+// Volume (ADR-086 section 1): the rows are a windowed list newest first (`PAGE` more per move or loaded page, at most
+// `MAX_ROWS` rendered), memoized on the row and its names; the names of all rows come from one
 // selector of the list, never one per row.
 import '../../../core/i18n/lazy/notifications';
 import { useEffect, useMemo, useState } from 'react';
@@ -17,18 +18,17 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { shallowSame } from '../audit/select';
 import { NotificationMessage, namesSelector, useNames } from './text';
 import { useOpen } from './useOpen';
-import { PAGE as PAGE_FRAME, PageHead } from '../../calm/Page';
-import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, QUIET } from '../task/look';
+import { FullListPage } from '../../calm/FullListPage';
+import { BUTTON, COUNT, QUIET } from '../task/look';
 import { selectUnread } from '../../../core/store/slices/notifications';
 import { formatNumber } from '../../../core/i18n';
 
-/** Rows rendered at first, rows added by a move or a loaded page, the cap. */
-export const WINDOW = 100;
+/** Rows added by a move or a loaded page, the cap. */
 export const PAGE = 50;
 export const MAX_ROWS = 200;
 
@@ -58,10 +58,10 @@ function Row({ item }: RowProps<Item>) {
   const at = timeOf(row);
   return (
     // a row of the design's card table: the text (an unread one in bold, with the word for screen readers), the time
-    // in mono at the right; on a phone the time is the second line
+    // in mono at the right; on a phone the time is the second line. It fills its row of the list to the edges
     <button
       type="button"
-      className={`flex min-h-11 w-full min-w-0 flex-col items-start gap-x-4 gap-y-1 px-4 py-3 text-left text-sm hover:bg-gray-50 md:flex-row md:items-center ${unread ? 'font-semibold text-gray-900' : 'text-gray-700'}`}
+      className={`-mx-4 -my-2 flex min-h-11 w-[calc(100%+2rem)] min-w-0 flex-col items-start gap-x-4 gap-y-1 px-4 py-3 text-left text-sm hover:bg-gray-50 md:flex-row md:items-center ${unread ? 'font-semibold text-gray-900' : 'text-gray-700'}`}
       onClick={() => void open(row)}
       data-testid="notifications.item"
       data-kind={row.kind}
@@ -117,12 +117,15 @@ export function NotificationsScreen() {
   // the hub's unread count, as the bell shows it
   const unreadCount = useStore(selectUnread, app.store);
   return (
-    <main className={PAGE_FRAME} data-testid="notifications.screen">
-      <PageHead
-        title={t('notifications.title')}
-        testId="notifications.head"
-        tools={
-          unread ? (
+    <FullListPage<Item>
+      listId="notifications"
+      title={t('notifications.title')}
+      tools={
+        <>
+          <span className={COUNT} data-testid="notifications.unread">
+            {`${t('notifications.unread')}: ${formatNumber(unreadCount, locale)}`}
+          </span>
+          {unread && (
             <button
               type="button"
               className={BUTTON}
@@ -131,41 +134,48 @@ export function NotificationsScreen() {
             >
               {t('notifications.mark-all')}
             </button>
-          ) : undefined
-        }
-      />
-      {code !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="notifications.mark-all.error">
-          {error(code).title}
-        </p>
-      )}
-      {list.status === 'error' && (
-        <div role="alert" className="flex items-center gap-2 text-sm text-red-800" data-testid="notifications.error">
-          <span>{error(list.code!).title}</span>
-          <button type="button" className={QUIET} onClick={() => void loadNotifications(app.tasks)}>
-            {t('notifications.reload')}
-          </button>
-        </div>
-      )}
-      {rows.length === 0 && list.status === 'ready' && (
-        <p className="text-sm text-gray-600" data-testid="notifications.empty">
-          {t('notifications.empty')}
-        </p>
-      )}
-      {/* the rows in one card, the design's card table "Notifications" with the hub's unread count in its head */}
-      <section
-        className={`${CARD} overflow-hidden ${rows.length === 0 && list.nextBefore === null ? 'hidden' : ''}`}
-        aria-labelledby="notifications-card-title"
-      >
-        <div className={CARD_HEAD}>
-          <h2 id="notifications-card-title" className={CARD_TITLE}>
-            {t('notifications.title')}
-          </h2>
-          <span className={COUNT} data-testid="notifications.count">
-            {formatNumber(unreadCount, locale)}
-          </span>
-        </div>
-        {/* the head of the card table: the columns Notification and When (from `md`; a phone shows two lines) */}
+          )}
+        </>
+      }
+      {...((code !== null || list.status === 'error') && {
+        intro: (
+          <>
+            {code !== null && (
+              <p role="alert" className="text-sm text-red-800" data-testid="notifications.mark-all.error">
+                {error(code).title}
+              </p>
+            )}
+            {list.status === 'error' && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 text-sm text-red-800"
+                data-testid="notifications.error"
+              >
+                <span>{error(list.code!).title}</span>
+                <button type="button" className={QUIET} onClick={() => void loadNotifications(app.tasks)}>
+                  {t('notifications.reload')}
+                </button>
+              </div>
+            )}
+          </>
+        ),
+      })}
+      items={items}
+      getKey={keyOf}
+      Row={Row}
+      same={same}
+      page={PAGE}
+      maxRows={MAX_ROWS}
+      ready={items.length > 0 || list.nextBefore !== null}
+      empty={
+        list.status === 'ready' && (
+          <p className="text-sm text-gray-600" data-testid="notifications.empty">
+            {t('notifications.empty')}
+          </p>
+        )
+      }
+      tableHead={
+        // the head of the card table: the columns Notification and When (from `md`; a phone shows two lines)
         <div
           className="hidden border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:flex md:gap-4"
           aria-hidden="true"
@@ -174,24 +184,12 @@ export function NotificationsScreen() {
           <span className="flex-1">{t('notifications.col.text')}</span>
           <span className="w-40 text-right">{t('notifications.col.when')}</span>
         </div>
-        <WindowedList
-          listId="notifications"
-          items={items}
-          getKey={keyOf}
-          Row={Row}
-          same={same}
-          newest="start"
-          size={WINDOW}
-          page={PAGE}
-          maxRows={MAX_ROWS}
-          className="flex flex-col divide-y divide-gray-200"
-          testId="notifications.list"
-          hasMore={list.nextBefore !== null}
-          loading={list.status === 'loading'}
-          failed={list.status === 'error'}
-          onLoadMore={() => void loadNotifications(app.tasks, true)}
-        />
-      </section>
-    </main>
+      }
+      hasMore={list.nextBefore !== null}
+      loading={list.status === 'loading'}
+      failed={list.status === 'error'}
+      onLoadMore={() => void loadNotifications(app.tasks, true)}
+      testId="notifications"
+    />
   );
 }

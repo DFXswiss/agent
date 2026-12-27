@@ -277,10 +277,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'filter and, in board mode, the ' +
       "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
   },
-  AuditView: {
-    modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
-    reason: 'the audit of the organization and, on the task page, the rows of that task only',
-  },
   Board: {
     modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
     reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
@@ -723,7 +719,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
-  '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
+  // and the newest rows of a task lead to every one of them
+  '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
@@ -788,6 +785,15 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
  *  page without a tile is linked from everywhere. */
 const SHOWN = '/o/:org?show=';
 
+/** The pages of a menu entry, or named pages outside the main navigation, that are nothing but one list: the list page
+ *  itself, in the shared shell without a way back (06-web.md section 12.3c). */
+const LIST_ROUTES: Readonly<Record<string, string>> = {
+  '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
+  '/notifications': 'src/ui/screens/notifications/NotificationsScreen.tsx',
+  '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+  '/o/:org/github': 'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
+};
+
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
  *  `own` names why the page keeps a presentation of its own. `view` names the module of a second full list at the same
@@ -832,6 +838,11 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // the outdated VMs of one workgroup, from its row and the confirmation of "Switch now"
+  '/o/:org/workgroups/:wg/vms': {
+    landing: '/o/:org/workgroups',
+    module: 'src/ui/screens/workgroups/OutdatedVmsScreen.tsx',
   },
   // the list pages of the devices of an organization (06-web.md section 7.3)
   '/o/:org/devices/all': {
@@ -1222,14 +1233,18 @@ describe('the navigation tree', () => {
       expect(module, page.module).toBeDefined();
       if (page.own === undefined) expect(shell.test(module!.text), page.module).toBe(true);
     }
-    // the shell is rendered by the modules of sub-pages only: a full list never stands on a landing page
+    for (const [path, module] of Object.entries(LIST_ROUTES)) {
+      expect(routes, path).toContain(path);
+      expect(FILES.find((file) => file.path === module)?.text, module).toMatch(shell);
+    }
+    // the shell is rendered by the modules of these pages only: a full list never stands on a page with anything else
     const shells = FILES.filter((file) => shell.test(file.text) && !file.path.startsWith('src/ui/calm/')).map(
       (file) => file.path,
     );
     const modules = Object.values(SUB_PAGES)
       .filter((page) => page.own === undefined)
       .flatMap((page) => (page.view === undefined ? [page.module] : [page.module, page.view]));
-    expect(shells.sort()).toEqual([...new Set(modules)].sort());
+    expect(shells.sort()).toEqual([...new Set([...modules, ...Object.values(LIST_ROUTES)])].sort());
   });
 
   it('names known categories only, and every category of the menu has pages', () => {

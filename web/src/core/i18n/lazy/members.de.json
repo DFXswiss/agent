@@ -76,7 +76,6 @@
   "invites.for-unnamed": "Einladung ohne Namen",
   "invites.status.settled": "{name} ist inzwischen Mitglied – diese Einladung wird nicht mehr gebraucht",
   "invites.close": "Einladung schließen",
-  "access.more": "{count} weitere – anzeigen",
   "list.more": "{count} weitere Mitglieder – anzeigen",
   "list.above": "{count} Mitglieder darüber – anzeigen",
   "invites.truncated": "Der Hub hat nur die neuesten Einladungen einer längeren Liste gesendet.",

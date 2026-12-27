@@ -35,15 +35,15 @@ describe('a long notification list', () => {
       return { notifications: page, next_before: from + page.length < rows.length ? String(from + page.length) : null };
     });
     mount(w, ROUTES, '/notifications');
-    await screen.findByTestId('notifications.list.older');
+    await screen.findByTestId('notifications.rows.older');
     const reads = () => w.client.of('GET /v1/notifications').length;
     const moves: string[] = [];
     let live = 0;
     for (let step = 0; step < 60; step += 1) {
-      if (screen.queryByTestId('notifications.list.older') === null) break;
+      if (screen.queryByTestId('notifications.rows.older') === null) break;
       const before = reads();
       await act(async () => {
-        readOn('notifications.list');
+        readOn('notifications.rows');
         // a live row arrives while the page loads
         live += 1;
         receive(
@@ -57,8 +57,8 @@ describe('a long notification list', () => {
       });
       moves.push(reads() > before ? 'read' : 'move');
       // the page arrived
-      await waitFor(() => expect(screen.queryByTestId('notifications.list.older')?.textContent ?? '').toBe(''));
-      expect(screen.getByTestId('notifications.screen')).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTestId('notifications.rows.older')?.textContent ?? '').toBe(''));
+      expect(screen.getByTestId('notifications')).toBeInTheDocument();
       const shown = screen.getAllByTestId('notifications.item');
       expect(shown.length).toBeGreaterThan(0);
       expect(shown.length).toBeLessThanOrEqual(MAX_ROWS);

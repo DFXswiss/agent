@@ -20,6 +20,7 @@ import { MEMBER_MAX_ROWS, MemberList } from '../../src/ui/screens/members/Member
 import { usePagedList } from '../../src/ui/screens/members/usePagedList';
 import { PlatformInviteRows } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { WorkgroupList } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
+import { toEnd } from './reach';
 import { I18nProvider } from '../../src/ui/i18n';
 
 // the default device line of a workgroup row reads the workgroup from the hub (KOR-41): counted, not sent
@@ -178,16 +179,14 @@ describe('organization lists at volume', () => {
       devices: [],
     }));
     show(<WorkgroupList org="o" rows={rows} admin writable={() => false} version={0} onOpen={() => undefined} />);
-    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
-    for (let i = 0; i < 20 && screen.queryByTestId('workgroups.list.below') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('workgroups.list.below'));
-    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
-    expect(screen.getByTestId('workgroups.list.above')).toHaveTextContent(
-      `${COUNT - MAX_ROWS} workgroups above – show`,
-    );
+    // the list page: two pages at first, further ones as it is scrolled, never more than its window
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(50);
+    expect(screen.getByTestId('workgroups.screen.count')).toHaveTextContent('600');
+    toEnd('workgroups.screen.rows');
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(200);
     // only rendered rows read their default device (never one read per workgroup of the org)
     expect(placementReads.count).toBeGreaterThan(0);
-    expect(new Set(screen.getAllByTestId('workgroups.item').map((row) => row.dataset.wg)).size).toBe(MAX_ROWS);
+    expect(new Set(screen.getAllByTestId('workgroups.item').map((row) => row.dataset.wg)).size).toBe(200);
   });
 
   it('windows 600 platform invitations and pages them', () => {

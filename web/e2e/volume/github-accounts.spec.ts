@@ -5,13 +5,14 @@
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
-export const COVERS = ['route:/o/:org/github'];
+export const COVERS = ['route:/o/:org/github', 'list:github.accounts'];
 
 test('route:/o/:org/github', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/github',
     path: orgPath(volume.data, '/github'),
-    ready: (page) => page.getByTestId('company-github.empty').or(page.getByTestId('company-github.list')),
-    primary: (page) => page.getByTestId('company-github.register.command'),
+    ready: (page) => page.getByTestId('company-github.empty').or(page.getByTestId('company-github.screen.rows')),
+    primary: (page) => page.getByTestId('company-github.register.open'),
+    also: ['list:github.accounts'],
   });
 });

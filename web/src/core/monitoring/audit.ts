@@ -755,10 +755,11 @@ export function filterQuery(filters: AuditFilters): string {
   return query.toString();
 }
 
-/** `GET /v1/orgs/{org}/audit` for a page with every filter (`before`: the cursor of the previous page). */
-export function auditTarget(org: string, filters: AuditFilters, before: string | null): string {
+/** `GET /v1/orgs/{org}/audit` for a page with every filter (`before`: the cursor of the previous page), at most
+ *  `limit` rows. */
+export function auditTarget(org: string, filters: AuditFilters, before: string | null, limit = AUDIT_PAGE): string {
   const query = new URLSearchParams(filterQuery(filters));
-  query.set('limit', String(AUDIT_PAGE));
+  query.set('limit', String(limit));
   if (before !== null) query.set('before', before);
   return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
 }

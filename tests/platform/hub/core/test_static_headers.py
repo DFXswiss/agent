@@ -318,7 +318,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below a
     # workgroup's pull requests page (ADR-1821); and every device of an organization, its open device invitations and
     # one device with its VMs (06-web.md section 7.3)
-    assert len(SPA_ROUTES) == 145
+    assert len(SPA_ROUTES) == 146
     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {

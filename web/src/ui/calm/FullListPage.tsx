@@ -1,4 +1,5 @@
-// The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
+// The shell of a list page (ADR-796): the whole list a landing page shows only the first rows of, or a list that is
+// the page of a menu entry itself (the audit log, the notifications), which has no way back. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
 // in the shared windowed list (a window that brings further rows by itself), or the empty state. Search, order and filters
@@ -21,6 +22,7 @@ import { activeKeys, type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } 
 import { formatNumber } from '../../core/i18n';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
 import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
 import { PAGE, PAGE_TITLE } from './Page';
@@ -57,8 +59,10 @@ interface ShellProps {
   readonly title: string;
   /** The (i) of the heading (`calm/Info.tsx`), beside it: how the list works, never a sentence in `intro`. */
   readonly info?: ReactNode;
-  /** The landing page this list belongs to. */
-  readonly back: { readonly to: string; readonly label: string };
+  /** The controls at the right of the heading that act on the list as a whole ("Mark all read"). */
+  readonly tools?: ReactNode;
+  /** The landing page this list belongs to; none for a list that is the page of a menu entry itself. */
+  readonly back?: { readonly to: string; readonly label: string };
   /** The accessible name of the search field (default "Search"). */
   readonly searchLabel?: string;
   /** What the empty search field says it searches (default "Search"). */
@@ -248,9 +252,12 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           }
           info={props.info}
         />
-        <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
-          {back.label}
-        </Link>
+        {props.tools}
+        {back !== undefined && (
+          <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
+            {back.label}
+          </Link>
+        )}
       </header>
       {props.intro !== undefined && (
         <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
@@ -277,7 +284,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   );
 }
 
-export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey'> {
+export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey' | 'tools'> {
   /** The id of the section's element: the fragment of an address that leads to it (`#<id>`). */
   readonly id: string;
   /** Controls at the right of the section's heading. */
@@ -332,19 +339,15 @@ function SortSelect({ sorts, testId }: { readonly sorts: readonly SortChoice[] |
   return (
     <span className="flex min-h-11 min-w-0 items-center gap-2 text-sm">
       <label htmlFor={sortId}>{t('calm.list.sort')}</label>
-      <select
+      <PickerSelect
         id={sortId}
         className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+        options={sorts.map((found) => ({ value: found.id, label: found.label }))}
         value={sort.id}
-        onChange={(event) => setSort(event.target.value === sorts[0]!.id ? null : event.target.value)}
-        data-testid={`${testId}.sort`}
-      >
-        {sorts.map((found) => (
-          <option key={found.id} value={found.id}>
-            {found.label}
-          </option>
-        ))}
-      </select>
+        onChange={(id) => setSort(id === sorts[0]!.id ? null : id)}
+        testId={`${testId}.sort`}
+        overlay
+      />
     </span>
   );
 }

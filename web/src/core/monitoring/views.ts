@@ -32,7 +32,7 @@ export const VIEW_PATTERNS = {
   members: ['/o/:org/members'],
   devices: ['/o/:org/devices', '/o/:org/devices/all', '/o/:org/devices/invites', '/o/:org/devices/:device'],
   github: ['/o/:org/github'],
-  workgroups: ['/o/:org/workgroups'],
+  workgroups: ['/o/:org/workgroups', '/o/:org/workgroups/:wg/vms'],
   pulls: [
     '/o/:org/pulls',
     '/o/:org/pulls/repos',

@@ -12,7 +12,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { type NotificationRow, receive } from '../../src/core/store/slices/notifications';
 import { setActiveOrg } from '../../src/core/store/slices/session';
-import { MAX_ROWS, NotificationsScreen, PAGE, WINDOW } from '../../src/ui/screens/notifications/NotificationsScreen';
+import { MAX_ROWS, NotificationsScreen, PAGE } from '../../src/ui/screens/notifications/NotificationsScreen';
 import { Bell, TOAST_MS } from '../../src/ui/shell/bell/Bell';
 import { headerItem } from '../../src/ui/shell/header/bell';
 import { boardWorld } from '../core/whiteboards/world';
@@ -39,6 +39,9 @@ async function world() {
   w.client.on('POST /v1/notifications/read', () => ({ unread: 0 }));
   return w;
 }
+
+/** The rows the list page shows at first: two pages. */
+const WINDOW = 2 * PAGE;
 
 describe('notification center', () => {
   it('retries a failed load, then shows the empty list', async () => {
@@ -85,9 +88,9 @@ describe('notification center', () => {
     );
     expect(within(items()[2]!).queryByTestId('notifications.item.time')).toBeNull();
     expect(within(items()[0]!).getByTestId('notifications.item.time')).toBeInTheDocument();
-    readOn('notifications.list');
+    readOn('notifications.rows');
     await waitFor(() => expect(items()).toHaveLength(4));
-    expect(screen.queryByTestId('notifications.list.older')).toBeNull();
+    expect(screen.queryByTestId('notifications.rows.older')).toBeNull();
     // mark all: a failure, then success
     w.client.on('POST /v1/notifications/read', () => {
       throw new HubError('rate_limited', 429);
@@ -121,19 +124,19 @@ describe('notification center', () => {
     mount(w, ROUTES, '/notifications');
     const items = () => screen.getAllByTestId('notifications.item');
     await waitFor(() => expect(items()).toHaveLength(WINDOW));
-    const list = screen.getByTestId('notifications.list');
+    const list = screen.getByTestId('notifications.rows');
     expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'notifications');
     // newest first, and only the window is rendered
     expect(within(list).getAllByRole('listitem')).toHaveLength(WINDOW);
     expect(items()[0]!.closest('li')).toHaveAttribute('data-key', 'n0250');
-    readOn('notifications.list');
+    readOn('notifications.rows');
     expect(items()).toHaveLength(150);
-    readOn('notifications.list');
+    readOn('notifications.rows');
     await waitFor(() => expect(items()).toHaveLength(150 + PAGE));
-    readOn('notifications.list');
+    readOn('notifications.rows');
     expect(items()).toHaveLength(MAX_ROWS);
     expect(items()[0]!.closest('li')).toHaveAttribute('data-key', 'n0200');
-    expect(screen.queryByTestId('notifications.list.older')).toBeNull();
+    expect(screen.queryByTestId('notifications.rows.older')).toBeNull();
   });
 
   it('opens a support row in the organization for its members, in the support area for everybody else', async () => {

@@ -330,6 +330,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/w/:wg/settings`
   - Screen: workgroup settings: repositories, protected branches, PR draft default (§8.1)
   - Right: wg:read (edit: wg:write)
+- Route: `/o/:org/workgroups/:wg/vms`
+  - Screen: every outdated VM of a workgroup with what holds it, `?vm=` one VM, `?kind=` its holds, the sessions that move along or the ones that continue without its state (§7.2)
+  - Right: wg:read
 - Route: `/o/:org/devices`
   - Screen: devices (§7.3)
   - Right: org:member (edit: admin / private-org writer)
@@ -2144,7 +2147,7 @@ table (`TableView`) or the board as further modes of the same view:
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
   the dashboard's GitHub filters; the title column the dashboard's search (a view's `search`; the search field above is
   hidden while the column is shown, one control per job); text fields a text, labels, choice fields and the
-  workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
+  workgroup one or more options (the shared searchable picker: at most ten at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
   fields yes, no or empty – in the browser over the opened values with the bounded search.
   While the hub has work management on (WM-25a), the ranges of the number, the creation and the last activity are
@@ -2272,7 +2275,7 @@ someone else).
 A view of another member is never changed: an event of another author on its `ref` is ignored (an
 agent of the owner writes for the owner).
 The views are the shared searchable picker (`views.option`, "No saved view" first; at
-most 20 at a time, a search narrows them, ADR-086).
+most ten at a time, a search narrows them, ADR-086).
 Whenever a view is applied, one line above the picker names it
 ("Applied view:" and its name with its shared mark, `views.applied`, `aria-current`) and the picker leaves it out, so
 its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on; a form
@@ -2830,7 +2833,7 @@ The task list links here
   a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
   label has already, in any case, is refused, and a new name is refused unchecked, never checked on part of the labels,
   when the read of every label of the organization stopped before the start: `names_unchecked`);
-  the labels of both are a searchable list of at most 20 at a time.
+  the labels of both are a searchable list of at most ten at a time.
   "Fields of this topic" and "Manage labels" are the
   modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
   being saved).
@@ -3735,7 +3738,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; calm pages WP-6:
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
   `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
-  `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
+  `pulls.link.close`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
   `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
   (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
   `pulls.person.saved`, `pulls.person.error`; PR-STALE-BY-PERSON: `pulls.stale.people`
@@ -3976,7 +3979,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   (`task.attention`: to the situation view entry); only a support person who is no member of the row's organization
   (membership as the client verified it from the signed log) opens the support area instead – the one check that stays
   in the client; "Mark all read".
-  The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per move or loaded page, at most 200
+  The page is a list page (§12.3c): the rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per move or loaded page, at most 200
   rendered; older pages come from the hub (`before` cursor) while scrolling, when the window reaches the
   loaded end.
   The names of all rows come from one selector of the list.
@@ -4125,8 +4128,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
 
 ### 7.2 Workgroups (`/o/:org/workgroups`)
 
-List (windowed, §7.1; default workgroup first, archived last) with names (decrypted `wg.profile`), my access,
-devices, archived flag.
+The page is the list page of the workgroups itself (§12.3c): a search by name, an order (default workgroup first and archived last, name, access, devices) and every workgroup with its name (decrypted `wg.profile`), my access,
+devices, archived flag and where its tasks run, which a row reads once it comes near the viewport.
 Admin: create (new `WK_1`, one batch with `wg_create` (the creating admin gets write), `grant` entries for chosen
 members, self-wrap + wraps for those members, every other admin and chosen devices (`device_assign`), `wg.profile`
 event); the note says "Every admin of the organization can read it.
@@ -4166,6 +4169,7 @@ The VM stays on its version until you switch it by hand; the session then contin
 Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht dann ohne den Stand dieser VM weiter."), and the confirmation lists those sessions – the hub's
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
+A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
 
 ### 7.3 Devices (`/o/:org/devices`)
 
@@ -4240,7 +4244,7 @@ The measured values open by themselves only for the warnings of the host beside 
   offered ("You can add a device as soon as a workgroup is unlocked for you").
 - **Assign platform device** / **assign to a further workgroup** (admin; any writer in a private org): every
   workgroup that is not archived; candidate list (`GET /v1/workgroups/{wg}/device-candidates`, pages of 100 in the
-  hub's order, read while scrolling, §7.1), platform-log verification, batch.
+  hub's order, the next one read while the search finds fewer than the field shows, §12.4), platform-log verification, batch.
   The batch wraps the keys the admin holds; the transition rule of ADR-058 §2 (`compatSkip`)
   withholds a workgroup key the admin reads only by inheritance and did not create, which the key holders deliver by
   catch-up.
@@ -4311,8 +4315,8 @@ list open/used/revoked/expired (windowed, newest first, further pages while scro
 
 ### 7.5 Org switcher
 
-Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
-reconnects the stream.
+Header control listing the orgs from `GET /v1/me` with decrypted names (more than ten are searched, §12.4); switching
+changes the SSE `org` parameter and reconnects the stream.
 "Create organization" (non-private genesis with a new default workgroup) is available to
 every user; such an org cannot use platform devices until DFX grants platform access (ADR-026); the device
 screen says so.
@@ -4602,8 +4606,9 @@ its company accounts by metadata only – no browser opens them (key model KM-35
 connected <date>" (a GitHub App: below, ADR-681).
 A company account is a GitHub App of the organization's GitHub
 organization (ADR-681); a person's token is none, and the browser connects or reconnects no company account.
+The page is the list page of these accounts itself (§12.3c), with their search, order and rows.
 Admins
-see instead how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
+see instead, in the dialog of "Register a GitHub App", how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
 --private-key <file>` and a link to the setup guide (`docs/github-app-company-identity.md` on GitHub) – remove an
 account and set or clear the organization's default.
 One whose newest version a revoked agent wrote (its header's
@@ -5316,15 +5321,15 @@ the client shows nothing of this section and sends no `handling`.
   When `proof` is `from_anchor` (ADR-063 §6), it says that the chain is provable without a gap from the signed anchor (its `seq` and `published_at`) on and before it only up to the anchor.
   Its re-check line then names the anchor's row as where re-checks start instead of row 1, next to the newest complete re-check as stored (which may have started before the anchor).
   An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
-- Task tab Audit: same view filtered by task.
-- The audit page with "Verify chain" and the task tab show the first ten rows each, and "Show all" leads to the list page (§12.3c C3), which keeps the filters.
-- Volume (ADR-086 §1): on the list page the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
+- The page is the list page of the audit: its filters, "Verify chain" (an action on its own list) and every row the hub finds.
+- Task tab Audit: the newest ten rows of the task under the same filters, and "Show all" to `/o/:org/audit?task=…`, which keeps the filters; the hub's answer names no number of these rows, so the link has none.
+- Volume (ADR-086 §1): on the list page the rows are a windowed list (list `audit`): 100 rows at first, 50 more per
   move or loaded page, at most 100 rendered; the next page (hub cursor) is read while scrolling, when the window reaches
   the loaded end.
   An audit row is a heavy row (about 30 elements: the result's ring, the time with its exact-time control, the actor,
   the target with its short ID and copy control, the task, the device, the workgroup and "Details"), so the window is
   two pages of 50 (`MAX_ROWS` of `AuditView.tsx`, ADR-086 §1 "Weight, not only rows"): with 200 rendered the volume gate
-  measured 6 718 to 7 133 elements on `/o/:org/audit` and the task's tab "Audit", over the page budget of 6 000 (KOR-35).
+  measured 6 718 to 7 133 elements on `/o/:org/audit` and the task's former full tab "Audit", over the page budget of 6 000 (KOR-35).
   Task titles are pulled once per distinct task of
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
@@ -7159,6 +7164,21 @@ A large single text shows 20 000 characters at
 a time ("Show more"); "Download the full text" saves it as a file made in the browser (`blob:` URL of a download
 link; the CSP of §10.2 restricts fetches and embedded content, not downloads); JSON is pretty-printed before it is
 clipped.
+
+A choice that can grow with the organization is no list but a searched field, one building block in three forms (`ui/lists`):
+
+- `Picker`: rows of its caller's own (radios, links, an access per workgroup); at most `PICKER_LIMIT` (ten) of them, a search field beyond that.
+- `CheckPicker`: several names to tick, on the `Picker`.
+- `PickerSelect`: the one choice of a form field; the native select up to ten options, beyond that a combobox whose choices open below it.
+  Opened, it marks the chosen option where that is among the ten shown and none otherwise, so Enter alone never changes a choice; a search marks its first match, and the marked option is kept in the window while the arrow keys move it.
+  A live update never moves the mark to another option: when the marked one is gone, none is marked.
+  A text that reaches the closed field without a key (pasted, from a phone's keyboard) takes the place of the shown name and is searched alone.
+  The choices stand in the flow of a form or dialog, so nothing cuts them off, and lie over the page in a row of filters, so the fields beside it stay in place.
+  Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
+
+Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
+The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, reads the next page by itself while its search finds no more rows than the `Picker` shows; until the list is whole the note says that there are more and names no number.
+Enter in the search never sends the form around it, and Escape closes the choices of a `PickerSelect` before the dialog it stands in.
 
 Time is shown for people, never with milliseconds (rule [E-70](../KONZEPT.md#e-70), §12.3c C7,
 [ADR-796](../adr/796-calm-pages.md); until 2026-12-08 event times were `HH:MM:SS.mmm` and a relative label was only

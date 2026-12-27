@@ -31,12 +31,6 @@
     "what": "deploy.keys.rest",
     "count": 2
   },
-  {
-    "file": "src/ui/screens/github-accounts/CompanyAccountsScreen.tsx",
-    "kind": "limit",
-    "what": "sorted.rows.length",
-    "count": 1
-  },
   { "file": "src/ui/screens/home/AttentionGroup.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   {
     "file": "src/ui/screens/home/DeployApprovals.tsx",

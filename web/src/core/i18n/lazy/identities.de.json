@@ -72,12 +72,12 @@
   "task.save": "Speichern",
   "company.column.account": "Konto",
   "company.column.status": "Status",
-  "company.column.actions": "Aktionen",
   "company.status.default": "Standard",
   "company.status.connected": "Verbunden",
   "company.status.unverifiable": "Nicht prüfbar",
   "company.app.key.open": "Neuer Schlüssel",
   "company.close": "Schliessen",
   "company.copy-command": "Befehl kopieren",
-  "company.copied": "Kopiert"
+  "company.copied": "Kopiert",
+  "company.sort.connected": "Wie verbunden"
 }

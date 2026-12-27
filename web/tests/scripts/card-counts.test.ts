@@ -10,7 +10,7 @@ import { WEB_DIR } from '../helpers';
 
 /** The cards without a number: the file, a marker inside the card's opening tag, and why the list is not complete. */
 const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])[] = [
-  ['src/ui/screens/audit/AuditView.tsx', 'testId="audit.log"', 'the audit log is read in pages'],
+  ['src/ui/task-tabs/audit/AuditTab.tsx', 'testId="audit.log"', 'the newest audit rows only'],
   ['src/ui/screens/members/InviteSection.tsx', 'testId="members.invites"', 'the invitations are read in pages'],
   ['src/ui/screens/members/OpenInvites.tsx', 'testId={PREFIX}', 'the invitations are read in pages'],
   ['src/ui/screens/platform-invites/PlatformInvitesScreen.tsx', 'testId="platform-invites.list"', 'read in pages'],

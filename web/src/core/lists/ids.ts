@@ -25,7 +25,11 @@ export const LIST_IDS = [
   'devices.invites',
   // the VMs of the user's workgroups on one device with their sessions and work VMs, the page of the device
   'devices.vms',
+  // the company GitHub accounts of an organization
+  'github.accounts',
   'workgroups',
+  // the outdated VMs of one workgroup with what holds each, and the sessions a switch concerns
+  'workgroups.vms',
   'platform-invites',
   'platform.fleet',
   // every device with central work starts (WORK-DISK, the sub-page of the section "Scheduling")

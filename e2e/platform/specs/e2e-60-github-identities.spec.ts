@@ -381,7 +381,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
     await test.step('no company account in the private organization; a team organization', async () => {
       await navigate(page, `/o/${privateOrg}/github`);
       await expect(page.getByTestId('company-github.private')).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByTestId('company-github.register')).toHaveCount(0);
+      await expect(page.getByTestId('company-github.register.open')).toHaveCount(0);
       await page.getByTestId('org-switcher.current').click();
       await page.getByTestId('org-switcher.create.open').click();
       await page.getByTestId('org-switcher.create.name').fill('Team kz53-org-team-z4m8');
@@ -416,6 +416,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
     // the web connects no company account (ADR-681): it shows the registration through the agent tool
     await navigate(page, `/o/${org}/github`);
     await expect(page.getByTestId('company-github.empty')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('company-github.register.open').click();
     await expect(page.getByTestId('company-github.register.command')).toHaveText(
       `agent-platform github connect --org ${org} --app-id <app_id> --private-key <file>`,
     );
@@ -499,7 +500,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
     await navigate(bob.page, `/o/${org}/github`);
     await expect(bob.page.getByTestId('company-github.item')).toHaveCount(1, { timeout: 30_000 });
     await expect(bob.page.getByTestId('company-github.label')).toContainText(`GitHub App ${BOT}`);
-    await expect(bob.page.getByTestId('company-github.register')).toHaveCount(0);
+    await expect(bob.page.getByTestId('company-github.register.open')).toHaveCount(0);
     await expect(bob.page.getByTestId('company-github.workgroups.edit')).toHaveCount(0);
     return id;
   });

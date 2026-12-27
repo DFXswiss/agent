@@ -47,8 +47,10 @@ declare module '../store' {
 
 export const slice: Slice<'audit'> = { name: 'audit', initial: () => ({ views: {}, verify: {} }) };
 
-/** The store key of the view of `org` with the filters of `filters`. */
-export const viewKey = (org: string, filters: AuditFilters): string => `${org}?${filterQuery(filters)}`;
+/** The store key of the view of `org` with the filters of `filters`; the first `limit` rows on a page that shows
+ *  anything else as well are a view of their own. */
+export const viewKey = (org: string, filters: AuditFilters, limit?: number): string =>
+  `${org}?${filterQuery(filters)}${limit === undefined ? '' : `#${limit}`}`;
 
 const EMPTY: AuditView = { status: 'loading', code: null, rows: [], next: null, actors: {} };
 
@@ -58,21 +60,24 @@ function put(store: Store, key: string, view: AuditView): void {
   store.update('audit', (state) => ({ ...state, views: { ...state.views, [key]: view } }));
 }
 
-/** Loads the first page of a view (`more` false: the view starts again) or the next one (`more` true). */
+/** Loads the first page of a view (`more` false: the view starts again) or the next one (`more` true); `limit`: the
+ *  view of the first rows alone (`viewKey`). */
 export async function loadAudit(
   context: MonitoringContext,
   org: string,
   filters: AuditFilters,
   more = false,
+  limit?: number,
 ): Promise<void> {
   const { store } = context;
   const generation = store.generation;
-  const key = viewKey(org, filters);
+  const key = viewKey(org, filters, limit);
   const start = more ? auditView(store.getState().audit, key) : EMPTY;
   if (more && start.next === null) return;
   put(store, key, { ...start, status: 'loading', code: null });
   try {
-    const found = parseAuditPage(await context.client.request('GET', auditTarget(org, filters, start.next)));
+    const target = auditTarget(org, filters, start.next, limit);
+    const found = parseAuditPage(await context.client.request('GET', target));
     const view = {
       status: 'ready' as const,
       code: null,
