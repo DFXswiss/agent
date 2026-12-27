@@ -9,7 +9,11 @@ export const choices = (field: HTMLElement): HTMLElement[] =>
 /** Chooses the option named exactly `name` of `field`. */
 export function choose(field: HTMLElement, name: string): void {
   const search = field.tagName !== 'SELECT';
-  if (search) fireEvent.change(field, { target: { value: name } });
+  if (search) {
+    // opened first: the closed field shows the chosen name, and typing that very name into it would change nothing
+    fireEvent.click(field);
+    fireEvent.change(field, { target: { value: name } });
+  }
   const options = search ? choices(field) : within(field).getAllByRole('option');
   const option = options.find((item) => item.textContent === name);
   if (option === undefined) throw new Error(`no option "${name}"`);
