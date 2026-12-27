@@ -141,6 +141,7 @@ def held(scene: Moves) -> Iterator[Any]:
 
 
 TRY = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+BOUND = "SELECT pg_catalog.current_setting('lock_timeout')"
 
 
 def free(scene: Moves, key: int) -> bool:
@@ -152,9 +153,13 @@ def free(scene: Moves, key: int) -> bool:
 def test_a_judgement_takes_the_placement_lock_alone_and_bounds_its_other_waits(scene: Moves) -> None:
     with scene.desk.hub.pool.connection() as db, db.transaction():
         occupancy.lock_alone(db)
-        assert occupancy.try_alone(db)  # again at once by its holder
+        assert db.execute(BOUND).fetchone() == ("50ms",)  # read before `try_alone`, which sets it as well
         assert (free(scene, occupancy.LOCK), free(scene, AUDIT_LOCK)) == (False, True)
-        assert db.execute("SELECT current_setting('lock_timeout')").fetchone() == (f"{occupancy.TRY_WAIT_MS}ms",)
+    with scene.desk.hub.pool.connection() as db, db.transaction():
+        assert occupancy.try_alone(db)
+        assert occupancy.try_alone(db)  # again at once by its holder
+        assert db.execute(BOUND).fetchone() == ("50ms",)
+        assert (free(scene, occupancy.LOCK), free(scene, AUDIT_LOCK)) == (False, True)
 
 
 def test_every_other_placement_takes_both_locks(scene: Moves) -> None:
@@ -174,7 +179,8 @@ def test_a_held_placement_lock_is_only_tried_or_waited_for_briefly(scene: Moves)
         begun = time.monotonic()
         with pytest.raises(occupancy.PlacementHeld), db.transaction():
             occupancy.lock_alone(db)
-        assert time.monotonic() - begun >= occupancy.TRY_WAIT_MS / 1000
+        # it waited; how long at most is the setting the test above reads, since a clock here also counts the load
+        assert time.monotonic() - begun >= 0.05
         with pytest.raises(AuditHeld), db.transaction():
             occupancy.tried(db)
 
@@ -1961,6 +1967,78 @@ def test_a_drain_that_fails_is_followed_by_one_new_drain_after_a_pause(
     assert len(drains) == 1
     assert not later._pending
     assert "drain" not in later._drain
+
+
+@pytest.mark.parametrize("asked_again", [False, True])
+@pytest.mark.parametrize(
+    ("broken", "met"), [("_tell", None), ("_tell", "late"), ("_tell", "lock"), ("_tell", "row"), ("_over", None)]
+)
+def test_a_failure_after_a_try_leaves_no_wait_of_a_ticket_with_nothing_pending(
+    monkeypatch: pytest.MonkeyPatch, broken: str, met: str | None, asked_again: bool
+) -> None:
+    """A wait stays exactly while something of its ticket is pending - an entry put back, or a request that came during
+    the try -, and keeps its beginning then; nothing would ever take away another one."""
+    ask = asks_of_an_idle_worker(monkeypatch)
+
+    def judged(_entry: later.Entry) -> str | None:
+        if asked_again:
+            ask("0")
+        return met
+
+    def fails(*_: Any) -> None:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(later, "_judged", judged)
+    key = ask("0")
+    begun = later._waiting[key]
+    with monkeypatch.context() as patched:
+        patched.setattr(later, broken, fails)
+        with pytest.raises(RuntimeError, match="broken"):
+            later._drain_pending()
+    stays = asked_again or met in {"lock", "row"}
+    assert list(later._pending) == ([key] if stays else [])
+    assert later._waiting == ({key: begun} if stays else {})
+    monkeypatch.setattr(later, "_judged", lambda _entry: None)
+    later._drain_pending()
+    assert not later._waiting
+
+
+def test_a_wait_for_the_worker_does_not_end_between_a_failed_drain_and_its_successor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`later.wait` begun right after the failed drain was taken out, before the next one is entered."""
+    ask = asks_of_an_idle_worker(monkeypatch)
+    waiting = threading.Thread(target=later.wait, daemon=True)
+    judged: list[str] = []
+    original = later._start
+    ended_early: list[bool] = []
+
+    def start_late() -> None:
+        assert "drain" not in later._drain
+        waiting.start()
+        waiting.join(0.3)
+        ended_early.append(not waiting.is_alive())
+        original()
+
+    def judge(entry: later.Entry) -> None:
+        judged.append(entry.req.ticket[0])
+
+    def fails_once(*_: Any) -> None:
+        if len(judged) == 1:
+            raise RuntimeError("broken")
+
+    monkeypatch.setattr(later, "FAILED_PAUSE_S", 0.0)
+    monkeypatch.setattr(later, "_judged", judge)
+    monkeypatch.setattr(later, "_tell", fails_once)
+    monkeypatch.setattr(later, "_start", start_late)
+    ask("0")
+    ask("1")
+    later._drained()
+    waiting.join(30)
+    assert not waiting.is_alive()
+    assert ended_early == [False]
+    assert judged == ["0", "1"]
+    assert not later._drain
 
 
 def test_a_refusal_overtaken_by_a_judgement_voids_no_newer_grant(scene: Moves) -> None:

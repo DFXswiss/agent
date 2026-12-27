@@ -196,7 +196,9 @@ registration runs in one transaction:
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
    device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
    no child is created and none is placed on another device (ADR-641 section 2 as amended). The
-   hub decides the model access of the child in the same transaction, for the model the registration names
+   hub decides the model access of the child in the same transaction - of a child it places on another device right
+   after the answer (`children.create_child`), of one that waits without a device once it is placed
+   (`agent_hub.sessions.child_retry.place`) -, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
    while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model the hub decided that

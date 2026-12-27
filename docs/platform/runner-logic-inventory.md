@@ -996,7 +996,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
-  - Where: `src/agent_runner/model/access.py` `owner_status` (212), `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
+  - Where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
   - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record with the body of a further subscription counts as missing.
   - Package: WP-21
 - ID: MQ-24
@@ -2518,8 +2518,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: estimate, fallback
-  - Where: `src/agent_runner/model/served.py` `subscription` (113), `keep` (94), `_own_access` (72); `src/agent_runner/model/usage.py` `handle` (198-256)
-  - Decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
+  - Where: `src/agent_runner/model/served.py` `record_of`, `marked`, `note`, `attributed`, `of_request`; `src/agent_runner/model/usage.py` `handle`
+  - Decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item: the record the request's own usage record names.
+    For an older guest, which names none, the only record the session ever held (`runner.session.held_records`), else none.
   - Package: WP-21
 - ID: MQ-47
   - Risk: medium
