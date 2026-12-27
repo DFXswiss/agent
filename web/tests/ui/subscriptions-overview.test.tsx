@@ -1176,7 +1176,8 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     openMenu(PROGRAM);
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('settings')).toBeInTheDocument();
-    expect(address(router)).toBe('/subscriptions/access');
+    // the mark that opens this login there at once (`credentials.test.tsx`)
+    expect(address(router)).toBe('/subscriptions/access?renew=openai');
   });
 
   it('names it in German', async () => {

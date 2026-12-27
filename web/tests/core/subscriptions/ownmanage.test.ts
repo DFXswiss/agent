@@ -1,13 +1,13 @@
 // U-WEB-ui-subscriptions: the own subscriptions of both providers as "Manage subscriptions" lists them
 // (`core/subscriptions/ownmanage.ts`): one list with one shape, the own ChatGPT login beside the Claude records, its
 // need the hub's own word, and no state claimed that nobody checked.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import { programOf } from '../../../src/core/subscriptions/orgmanage';
-import { loadOwnManaged, SUMMARY_MS } from '../../../src/core/subscriptions/ownmanage';
+import { loadOwnManaged, type OwnManaged } from '../../../src/core/subscriptions/ownmanage';
 import { A, B, body, reading, world } from '../credentials/sub-hub';
 import { seed } from '../credentials/world';
 import { actor, TS } from '../log/world';
@@ -42,9 +42,31 @@ async function own(content: unknown = null, options: Parameters<typeof seed>[3] 
       ),
     );
   named(null);
-  const load = () => loadOwnManaged(t.context);
+  const load = async () => (await loadOwnManaged(t.context)).items;
   return { t, hub, named, load };
 }
+
+const LIST = 'GET /v1/me/subscriptions';
+const unavailable = () => {
+  throw new HubError('unavailable', 503);
+};
+
+/** An answer that is given when the test says so. */
+function held(answer: () => unknown) {
+  let release = () => undefined as void;
+  const waited = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { route: () => waited.then(answer), release: () => release() };
+}
+
+/** A read that keeps its parts, each as the IDs and states of its rows. */
+function parts(shown: OwnManaged | null = null) {
+  const seen: OwnManaged[] = [];
+  const reading = { shown, onPart: (part: OwnManaged) => void seen.push(part), live: () => true };
+  return { seen, reading, last: () => states(seen.at(-1)!) };
+}
+const states = (found: OwnManaged) => found.items.map((item) => [item.id, item.status]);
 
 describe('the own subscriptions of both providers in one list', () => {
   it('lists both with one shape, each with its provider, the ones with the most room first', async () => {
@@ -103,14 +125,89 @@ describe('the own subscriptions of both providers in one list', () => {
     expect(none.t.client.of(SUMMARY)).toHaveLength(0);
   });
 
-  it('fails as a whole without an identity, and where the record cannot be read', async () => {
+  it('fails as a whole only without an identity', async () => {
     const { t, load } = await own(LOGIN);
-    t.client.on(RECORD, () => {
-      throw new HubError('unavailable', 503);
-    });
-    await expect(load()).rejects.toMatchObject({ code: 'unavailable' });
     t.store.update('me', (me) => ({ ...me, identity: null }));
     await expect(load()).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+
+  it.each([
+    { broken: 'claude', route: LIST, kept: PROGRAM },
+    { broken: 'openai', route: RECORD, kept: A },
+  ])(
+    'keeps the other rows when it cannot read which subscriptions of $broken there are',
+    async ({ route, kept, broken }) => {
+      const { t, hub } = await own(LOGIN);
+      await hub.add(A, body());
+      const whole = await loadOwnManaged(t.context);
+      expect(whole).toMatchObject({ whole: true, failed: null });
+      expect(whole.items).toHaveLength(2);
+      t.client.on(route, unavailable);
+      const found = await loadOwnManaged(t.context);
+      expect(found).toMatchObject({ whole: false, failed: 'unavailable' });
+      expect(states(found)).toEqual([[kept, 'logged_in']]);
+      // read again after the failure: it is over until the next answer, and the rows shown before stay
+      const again = parts(whole);
+      const next = await loadOwnManaged(t.context, again.reading);
+      expect(again.seen[0]).toEqual({ ...whole, failed: null });
+      expect(next.failed).toBe('unavailable');
+      expect(next.items.map((item) => programOf(item)).sort()).toEqual(['claude', 'openai']);
+      expect(broken).not.toBe(programOf(found.items[0]!));
+    },
+  );
+
+  it('names the first failure when nothing can be read', async () => {
+    const { t } = await own(LOGIN);
+    t.client.on(LIST, unavailable);
+    t.client.on(RECORD, unavailable);
+    expect(await loadOwnManaged(t.context)).toEqual({ items: [], whole: false, failed: 'unavailable' });
+  });
+
+  it.each([
+    { slow: 'claude', route: LIST, first: [[PROGRAM, 'logged_in']] },
+    {
+      slow: 'openai',
+      route: SUMMARY,
+      first: [
+        [A, 'logged_in'],
+        [PROGRAM, 'unchecked'],
+      ],
+    },
+  ])('shows what is read while the answer for $slow is still to come', async ({ slow, route, first }) => {
+    const { t, hub } = await own(LOGIN);
+    await hub.add(A, body());
+    const row = account(PROGRAM, { source: 'program', provider: 'openai', program: { need: null } });
+    const late = held(() => (slow === 'claude' ? hub.list() : answer(AT, variant(AT, [row]))));
+    t.client.on(route, late.route);
+    const { seen, reading, last } = parts();
+    const read = loadOwnManaged(t.context, reading);
+    await vi.waitFor(() => expect(last()).toEqual(first));
+    expect(seen.every((part) => !part.whole && part.failed === null)).toBe(true);
+    late.release();
+    const found = await read;
+    expect(found.whole).toBe(true);
+    expect(states(found)).toEqual([
+      [A, 'logged_in'],
+      [PROGRAM, 'logged_in'],
+    ]);
+  });
+
+  it('keeps the state it shows while the login is read again', async () => {
+    const { t, named } = await own(LOGIN);
+    named({ cause: 'token_refused', blocker: 'manual', since: TS });
+    const shown = await loadOwnManaged(t.context);
+    named(null);
+    const { seen, reading } = parts(shown);
+    expect(states(await loadOwnManaged(t.context, reading))).toEqual([[PROGRAM, 'logged_in']]);
+    expect(seen.flatMap(states).map(([, status]) => status)).not.toContain('unchecked');
+    expect(seen.every((part) => part.whole)).toBe(true);
+  });
+
+  it('asks for the figures no further once nobody waits for them', async () => {
+    const { t } = await own(LOGIN);
+    t.client.on(SUMMARY, () => ({ order: { id: 'order-1' } }));
+    await loadOwnManaged(t.context, { ...parts().reading, live: () => false });
+    expect(t.client.of(SUMMARY)).toHaveLength(1);
   });
 });
 
@@ -153,21 +250,12 @@ describe('the state of the own ChatGPT login', () => {
     });
   });
 
-  it('is "not checked yet", never "logged in", when the summary fails or does not come in time', async () => {
+  it('is "not checked yet", never "logged in", when the summary fails; its record still names it', async () => {
     const { t, load } = await own(LOGIN);
-    t.client.on(SUMMARY, () => {
-      throw new HubError('unavailable', 503);
-    });
-    const unchecked = { status: 'unchecked', code: 'unavailable', name: null, email: null, reading: null };
-    expect(await load()).toMatchObject([unchecked]);
-    // the hub names an order until the figures are there: the list stops asking after `SUMMARY_MS`
-    t.client.on(SUMMARY, () => {
-      t.clock.now += SUMMARY_MS / 2;
-      return { order: { id: 'order-1' } };
-    });
-    const before = t.client.of(SUMMARY).length;
-    expect(await load()).toMatchObject([unchecked]);
-    expect(t.client.of(SUMMARY).length - before).toBe(2);
+    t.client.on(SUMMARY, unavailable);
+    expect(await load()).toMatchObject([
+      { status: 'unchecked', code: 'unavailable', name: null, email: 'own@example.com', reading: null },
+    ]);
   });
 
   it('is "not verifiable" with the code of the record, named by its ID or its kind', async () => {

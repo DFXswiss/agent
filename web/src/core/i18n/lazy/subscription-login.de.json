@@ -15,6 +15,7 @@
   "save-failed": "Speichern fehlgeschlagen: {reason}",
   "loading": "Die Abos werden geladen…",
   "load-failed": "Die Abos konnten nicht geladen werden: {reason}",
+  "load-failed.some": "Nicht alle Abos konnten geladen werden: {reason}",
   "empty": "Noch kein Abo.",
   "state.logged_in": "Angemeldet",
   "state.not_logged_in": "Nicht angemeldet",

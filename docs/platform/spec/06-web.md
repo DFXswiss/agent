@@ -3161,9 +3161,8 @@ The other task of a link row that the browser has not loaded is looked up once (
   The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
 - The composer is one box (`chat.composer.box`): the field, below it a bar with "Ctrl+Enter to send" on the left and on the right "Attach file", the session menu, "Stop" while the session works and "Send" last as the primary action.
 - The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
-- When the main session failed with `model_access_unavailable`, the task's owner sees a card "Connect your Claude
-  subscription – the task continues by itself once it is connected" that leads to the connection (§8.2); others see
-  that the owner was asked.
+- When the main session failed with `model_access_unavailable`, the task's owner sees a card "This task needs access to an AI model. Connect a subscription – the task continues by itself once one its agent can use is connected." with the button "Connect a subscription", which leads to the connection (§8.2).
+  Others see that the owner was asked.
   The hub continues the task when a model credential is stored (ADR-079 §4, E-05).
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
@@ -4726,7 +4725,10 @@ logged-in ones with the most room first); "Show all {n}" leads to the full list 
 `subscriptions.manage`) with a search (name, address, note, mailbox), the orders "needs attention first", name and
 "most room", and the filters provider, use and state.
 The list and every count cover the own subscriptions of both providers (owner order of 2026-12-27): the Claude records and, while the hub has `multi_agent` on, the ChatGPT login of the person (`core/subscriptions/ownmanage.ts`).
-Whether that login has to be renewed is the hub's answer (`need` of `GET /v1/me/subscriptions/summary`); without it within 5 s the row says "Not checked yet", never "Logged in".
+Whether that login has to be renewed is the hub's answer (`need` of `GET /v1/me/subscriptions/summary`); until it is there, and when it cannot be read, the row says "Not checked yet", never "Logged in".
+Each row appears as soon as it is read, so neither provider waits for the other, and a record that cannot be read is a row "Not checked yet" beside the others.
+When it cannot be read which subscriptions of a provider there are, the rows of the other provider stay below "Not all subscriptions could be loaded" with "Try again".
+Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
@@ -4829,7 +4831,7 @@ German addresses the person as "du" and says "Session".
   A `claude_subscription` and an `openai_subscription` record both name the e-mail address of their account, or say that it is unknown.
   An expired token also says why the platform cannot renew it, and the section's one control of the subscription login ("Connect again") then reads "Log in again".
   A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once; the mark is taken once and the section's anchor stays.
-  `?renew=openai` does the same for the own ChatGPT subscription.
+  `?renew=openai` does the same for the own ChatGPT subscription; a login of it that is already running stays.
   A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
   instead of "Delete".
   The link names the section's anchor (`/settings/connections#settings-telegram`, the ID of its

@@ -185,6 +185,12 @@ describe('Manage subscriptions: the landing page', () => {
 });
 
 const PROGRAM_RECORD = 'GET /v1/me/credentials/openai_subscription';
+const PROGRAM_BODY = {
+  token: 'waiting-program-not-real',
+  refresh_token: 'waiting-refresh-not-real',
+  kind: 'oauth_login',
+  email: 'waiting@example.com',
+};
 
 /** The subscription of the own sessions of `provider`, whose login the provider refuses (`refused`) or not, beside a
  *  further one, while the hub has `multi_agent` on. */
@@ -242,6 +248,54 @@ describe.each([
     const further = within(screen.getByTestId(`subcard.${id(1)}`));
     expect(further.queryByTestId('subcard.access')).toBeNull();
     expect(further.getByTestId('subcard.actions')).toBeVisible();
+  });
+
+  it('is there beside the others while the rest is still read, without a number of the list', async () => {
+    const route = provider === 'claude' ? SUMMARY : 'GET /v1/me/subscriptions';
+    const path = '/subscriptions/manage/all';
+    await page(path, async (hub, t) => {
+      await ownSessions(provider, false)(hub, t);
+      if (provider === 'claude') await storeCredential(t, 'openai_subscription', PROGRAM_BODY, { id: id(2) });
+      t.client.on(route, () => new Promise(() => undefined));
+    });
+    const own = within(await screen.findByTestId(`subcard.${id(0)}`));
+    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Logged in'));
+    expect(screen.getByTestId('submanage.loading')).toBeVisible();
+    expect(screen.queryByTestId('submanage.all.count')).toBeNull();
+    if (provider !== 'claude') return;
+    // the login whose need is still read has its address, and no verdict
+    const waiting = within(await screen.findByTestId(`subcard.${id(2)}`));
+    expect(waiting.getByTestId('subcard.title')).toHaveTextContent(/^waiting@example\.com$/);
+    expect(waiting.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+  });
+
+  it('stays when the subscriptions of the other provider cannot be read, with a way to try again', async () => {
+    const other = provider === 'claude' ? PROGRAM_RECORD : 'GET /v1/me/subscriptions';
+    let answer: (() => unknown) | null = null;
+    await page('/subscriptions/manage', async (hub, t) => {
+      await ownSessions(provider, false)(hub, t);
+      t.client.on(other, () => {
+        if (answer !== null) return answer();
+        throw new HubError('unavailable', 503);
+      });
+    });
+    expect(await screen.findByTestId(`subcard.${id(0)}`)).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByTestId('submanage.failed')).toHaveTextContent('Not all subscriptions could be loaded'),
+    );
+    expect(screen.getByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
+    // no number of a list some of which is not read
+    expect(figure('all')).toHaveTextContent(/^Subscriptions–$/);
+    expect(figure('logged_in')).toHaveTextContent(/–$/);
+    answer = () => {
+      if (provider !== 'claude') return { subscriptions: [] };
+      throw new HubError('not_found', 404);
+    };
+    fireEvent.click(screen.getByTestId('submanage.retry'));
+    await waitFor(() => expect(figure('all')).toHaveTextContent(provider === 'claude' ? /2$/ : /1$/));
+    expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    expect(screen.queryByTestId('submanage.loading')).toBeNull();
+    expect(screen.getByTestId(`subcard.${id(0)}`)).toBeVisible();
   });
 
   it('is found by the filter of its provider', async () => {
@@ -344,6 +398,19 @@ describe('Manage subscriptions: the full list', () => {
     fireEvent.click(screen.getByTestId('submanage.retry'));
     expect(await screen.findByTestId('submanage.empty')).toHaveTextContent('No subscription yet.');
     expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^0 entries$/);
+  });
+
+  it('keeps a record that cannot be read to its own row', async () => {
+    await page('/subscriptions/manage/all', async (hub) => {
+      await hub.add(id(0), body({ name: 'Read' }));
+      await hub.add(id(1), body({ name: 'Unread' }));
+      hub.failGet.set(id(1), new HubError('unavailable', 503));
+    });
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 entries$/));
+    const card = within(screen.getByTestId(`subcard.${id(1)}`));
+    expect(card.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+    expect(card.queryByTestId('subcard.actions')).toBeNull();
+    expect(within(screen.getByTestId(`subcard.${id(0)}`)).getByTestId('subcard.actions')).toBeVisible();
   });
 
   it('opens through its lazy route', async () => {

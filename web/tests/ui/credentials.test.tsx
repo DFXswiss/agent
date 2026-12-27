@@ -382,6 +382,70 @@ describe('credentials list', () => {
     },
   );
 
+  it.each([
+    { renew: '1', flow: 'claude.flow', opened: 'claude' },
+    { renew: 'openai', flow: 'openai-login', opened: 'openai-login' },
+  ])(
+    'answers a link that asks for a login once, also over failed loads (`?renew=$renew`)',
+    async ({ renew, flow, opened }) => {
+      const t = await programWorld();
+      t.client.on('PUT /v1/me/credentials/openai_subscription', (body) =>
+        t.hub.put('openai_subscription', body as never),
+      );
+      let fail = true;
+      t.client.on('GET /v1/me/credentials', () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return t.hub.list();
+      });
+      mount(t, [{ path: '/settings', element: <CredentialsSection /> }], `/settings?renew=${renew}`);
+      const retry = async () => {
+        expect(await screen.findByTestId('credentials.load-failed')).toBeVisible();
+        fail = false;
+        fireEvent.click(screen.getByTestId('credentials.reload'));
+        await screen.findByTestId('credentials.section');
+      };
+      // the section could not show the login yet: the request waits for it
+      await retry();
+      expect(await screen.findByTestId(flow)).toBeVisible();
+      fireEvent.click(screen.getByTestId(`${opened}.close`));
+      expect(screen.queryByTestId(flow)).toBeNull();
+      // a later load of the section fails (after a save) and is tried again: the closed login stays closed
+      fail = true;
+      fireEvent.change(screen.getByTestId('openai-subscription.input'), { target: { value: PROGRAM_LOGIN.token } });
+      fireEvent.click(screen.getByTestId('openai-subscription.save'));
+      await retry();
+      expect(screen.getByTestId(`${opened}.connect`)).toBeVisible();
+      expect(screen.queryByTestId(flow)).toBeNull();
+    },
+  );
+
+  it.each([
+    { renew: '1', opened: 'claude', kind: 'claude.login' },
+    { renew: 'openai', opened: 'openai-login', kind: 'program.login' },
+  ])(
+    'keeps a login that is running when a link asks for it again (`?renew=$renew`)',
+    async ({ renew, opened, kind }) => {
+      const t = await programWorld();
+      const d = device(t);
+      const { router } = mount(
+        t,
+        [{ path: '/settings', element: <CredentialsSection /> }],
+        `/settings?renew=${renew}#settings-credentials`,
+      );
+      fireEvent.click(await screen.findByTestId(`${opened}.start`));
+      expect(await screen.findByTestId(`${opened}.waiting`)).toBeVisible();
+      await waitFor(() => expect(router.state.location.search).toBe(''));
+      await act(async () => router.navigate(`/settings?renew=${renew}#settings-credentials`));
+      await waitFor(() => expect(router.state.location.search).toBe(''));
+      expect(screen.getByTestId(`${opened}.waiting`)).toBeVisible();
+      expect(d.sent.map((request) => request.kind)).toEqual([kind]);
+      // the second link was answered by the running login: closing it opens no picker
+      fireEvent.click(screen.getByTestId(`${opened}.close`));
+      expect(screen.getByTestId(`${opened}.connect`)).toBeVisible();
+      expect(screen.queryByTestId(`${opened}.start`)).toBeNull();
+    },
+  );
+
   it('shows a valid login token with its expiry', async () => {
     const t = await world();
     await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2999-01-01T00:00:00.000Z' });

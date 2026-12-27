@@ -7,32 +7,53 @@
 //   the user's own sessions (`primary`), as the primary record of the other provider is. No token leaves this module.
 // - Whether that login has to be renewed by a person is the hub's `need`, never a guess of the browser (owner rule
 //   2026-12-10). The hub names it only in the summary of the subscriptions (source `program`), which is read for a
-//   login that holds a token, for at most `SUMMARY_MS`. A summary that does not come gives no verdict (`unchecked`),
-//   so a refused login never shows as logged in.
+//   login that holds a token. Until it is there, and when it does not come, there is no verdict (`unchecked`), so a
+//   refused login never shows as logged in.
+// - Neither provider waits for the other: every row is handed on as soon as it is read (`Reading.onPart`), and a failure
+//   stays where it is. A listed record or a summary that cannot be read is its row's (`unchecked`); where nobody can say
+//   which subscriptions of a provider there are - its list, its one record or the keys cannot be read -, the rows of the
+//   other one stay and the list says that it is not whole (`failed`).
 import { meOrgs } from '../account/session';
-import { byRoom, loadSubscriptions, type Subscription, type SubscriptionReading } from '../credentials/subscriptions';
+import {
+  byRoom,
+  loadSubscriptions,
+  type Program,
+  type Subscription,
+  type SubscriptionReading,
+} from '../credentials/subscriptions';
 import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
+import type { Identity } from '../crypto/keys';
 import { formatTime } from '../encoding/time';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
 import { multiAgentOn } from '../tasks/combination';
 import { PROGRAM_KIND, programEmail } from './addresses';
+import { programOf } from './orgmanage';
 import { type Account, loadSummary } from './summary';
 
-/** How long the list waits for the summary, in ms. */
-export const SUMMARY_MS = 5000;
+/** One read of a list that is handed on in parts. */
+export interface Reading<T> {
+  /** What the page shows from an earlier read, null at the first one. */
+  readonly shown: T | null;
+  readonly onPart: (part: T) => void;
+  /** False once nobody waits for this read any more. */
+  readonly live: () => boolean;
+}
 
-/** What the summary names of the own login `id`: null when it names none, `unread` when the summary did not come. */
-async function accountOf(context: RequestsContext, id: string): Promise<Account | 'unread' | null> {
-  const until = context.now() + SUMMARY_MS;
-  const live = () => context.now() < until;
-  try {
-    const summary = await loadSummary(context, [], null, context.now(), 'general', undefined, live, false);
-    return summary.general!.accounts.find((item) => item.source === 'program' && item.key === id) ?? null;
-  } catch {
-    return 'unread';
-  }
+export interface OwnManaged {
+  /** The own subscriptions, most room first. */
+  readonly items: readonly Subscription[];
+  /** Whether `items` are all of them: false while the first read runs and after a failure. */
+  readonly whole: boolean;
+  /** Why the subscriptions of a provider could not be read, null without a failure. */
+  readonly failed: string | null;
+}
+
+/** What the summary names of the own login `id`, null when it names none. */
+async function accountOf(context: RequestsContext, id: string, live: () => boolean): Promise<Account | null> {
+  const summary = await loadSummary(context, [], null, context.now(), 'general', undefined, live, false);
+  return summary.general!.accounts.find((item) => item.source === 'program' && item.key === id) ?? null;
 }
 
 /** The reading of a subscription as the list orders by it (`byRoom`), from its windows in the summary. */
@@ -57,12 +78,20 @@ function readingOf(account: Account | null): SubscriptionReading | null {
 
 const textOr = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
-/** The own `openai_subscription` login (module comment), null without one. */
-async function loadOwnProgram(context: RequestsContext): Promise<Subscription | null> {
-  const { userId, identity } = context.store.getState().me;
-  if (userId === null || identity === null) throw new RequestError('unauthorized');
+type Rows = readonly Subscription[];
+
+/** The own `openai_subscription` login (module comment), no row without one. `onPart` gets it before its need is known,
+ *  unless the page shows it already (`shown`). */
+async function loadOwnProgram(
+  context: RequestsContext,
+  userId: string,
+  identity: Identity,
+  onPart: (rows: Rows) => void,
+  shown: Rows,
+  live: () => boolean,
+): Promise<Rows> {
   const record = await fetchRecord(context, PROGRAM_KIND);
-  if (record === null) return null;
+  if (record === null) return [];
   const keys = await ownKeys(context, userId, identity);
   const header = isRecord(record) && isRecord(record.header) ? record.header : {};
   const base = {
@@ -71,8 +100,8 @@ async function loadOwnProgram(context: RequestsContext): Promise<Subscription | 
     primary: true,
     use: null,
     mailbox: null,
+    reading: null,
   };
-  const blank = { name: null, note: null, email: null, reading: null };
   let body: Record<string, unknown>;
   try {
     body = (await openRecord(context, PROGRAM_KIND, record, keys)).body as Record<string, unknown>;
@@ -82,25 +111,59 @@ async function loadOwnProgram(context: RequestsContext): Promise<Subscription | 
     const known = meOrgs(me.profile).map((item) => item.org_id);
     // an author the logs do not name is no verdict while a log is missing (ADR-082 section 9.14)
     const open = code === 'author_not_writer' && logsIncomplete(orgs, known);
-    return { ...base, ...blank, status: open ? 'unchecked' : 'unverifiable', code };
+    return [{ ...base, name: null, note: null, email: null, status: open ? 'unchecked' : 'unverifiable', code }];
   }
-  const words = { name: textOr(body.name), note: textOr(body.note), email: programEmail(body) };
-  if (body.token === undefined) return { ...base, ...words, reading: null, status: 'not_logged_in', code: null };
-  const account = await accountOf(context, base.id);
-  if (account === 'unread') return { ...base, ...blank, status: 'unchecked', code: 'unavailable' };
+  const named = { ...base, name: textOr(body.name), note: textOr(body.note), email: programEmail(body) };
+  if (body.token === undefined) return [{ ...named, status: 'not_logged_in', code: null }];
+  if (shown.length === 0) onPart([{ ...named, status: 'unchecked', code: null }]);
+  let account: Account | null;
+  try {
+    account = await accountOf(context, base.id, live);
+  } catch (error) {
+    return [{ ...named, status: 'unchecked', code: requestErrorCode(error) }];
+  }
   const blocked = (account?.program?.need?.blocker ?? null) !== null;
-  return {
-    ...base,
-    ...words,
-    reading: readingOf(account),
-    status: blocked ? 'login_needed' : 'logged_in',
-    code: null,
-  };
+  return [{ ...named, reading: readingOf(account), status: blocked ? 'login_needed' : 'logged_in', code: null }];
 }
 
-/** Every own subscription of both providers (module comment), most room first. */
-export async function loadOwnManaged(context: RequestsContext): Promise<Subscription[]> {
-  const program = multiAgentOn(context.store.getState()) ? loadOwnProgram(context) : null;
-  const [listed, own] = await Promise.all([loadSubscriptions(context), program]);
-  return own === null ? listed : [...listed, own].sort(byRoom);
+const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: () => true };
+
+/** Every own subscription of both providers (module comment), most room first; `unauthorized` without an identity. */
+export async function loadOwnManaged(
+  context: RequestsContext,
+  { shown, onPart, live }: Reading<OwnManaged> = ONCE,
+): Promise<OwnManaged> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) throw new RequestError('unauthorized');
+  const shownOf = (program: Program): Rows => (shown?.items ?? []).filter((item) => programOf(item) === program);
+  const rows: Record<Program, Rows> = { claude: shownOf('claude'), openai: shownOf('openai') };
+  let failed: string | null = null;
+  const found = (whole: boolean): OwnManaged => ({
+    items: [...rows.claude, ...rows.openai].sort(byRoom),
+    whole: whole && failed === null,
+    failed,
+  });
+  const part = () => onPart(found(shown?.whole === true));
+  const read = async (program: Program, load: (onRows: (next: Rows) => void) => Promise<Rows>) => {
+    const set = (next: Rows) => {
+      rows[program] = next;
+      part();
+    };
+    try {
+      set(await load(set));
+    } catch (error) {
+      failed ??= requestErrorCode(error);
+      part();
+    }
+  };
+  const both = multiAgentOn(context.store.getState());
+  // the failure of the read before is over
+  if (shown !== null) part();
+  await Promise.all([
+    read('claude', (onRows) => loadSubscriptions(context, onRows, rows.claude)),
+    read('openai', (onRows) =>
+      both ? loadOwnProgram(context, userId, identity, onRows, rows.openai, live) : Promise.resolve([]),
+    ),
+  ]);
+  return found(true);
 }

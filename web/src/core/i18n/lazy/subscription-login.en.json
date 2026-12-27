@@ -15,6 +15,7 @@
   "save-failed": "Saving failed: {reason}",
   "loading": "Loading the subscriptions…",
   "load-failed": "The subscriptions could not be loaded: {reason}",
+  "load-failed.some": "Not all subscriptions could be loaded: {reason}",
   "empty": "No subscription yet.",
   "state.logged_in": "Logged in",
   "state.not_logged_in": "Not logged in",

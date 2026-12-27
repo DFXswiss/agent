@@ -79,11 +79,13 @@ export function CredentialsSection() {
   const navigate = useNavigate();
   const wanted = new URLSearchParams(location.search).get(RENEW_PARAM);
   const [taken, setTaken] = useState<string | null>(null);
-  // how often a link asked for the login of the ChatGPT subscription (`RENEW_OPENAI`)
-  const [asked, setAsked] = useState(0);
+  // whether a link asks for the login of the ChatGPT subscription (`RENEW_OPENAI`): kept while the section has nothing
+  // to show it in (a failed load), cleared once that login answered it, so a later load opens nothing again
+  const [asked, setAsked] = useState(false);
+  const answered = useCallback(() => setAsked(false), []);
   if (wanted !== taken) {
     setTaken(wanted);
-    if (wanted === RENEW_OPENAI) setAsked((value) => value + 1);
+    if (wanted === RENEW_OPENAI) setAsked(true);
     else if (wanted !== null) {
       setConnected(null);
       setLogging(true);
@@ -180,7 +182,7 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} asked={asked} />
+          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} asked={asked} onAsked={answered} />
         </>
       )}
       {multiAgent && <ModelAccess />}

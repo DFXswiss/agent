@@ -20,16 +20,19 @@ import '../../../../core/i18n/lazy/subscription-login';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 const TEST_ID = 'openai-subscription';
+const NOTHING = () => undefined;
 
 export function ProgramSubscription({
   stored,
   onSaved,
-  asked = 0,
+  asked = false,
+  onAsked = NOTHING,
 }: {
   readonly stored: boolean;
   readonly onSaved: () => void;
-  /** How often a link asked for the login (`ProgramLogin`). */
-  readonly asked?: number;
+  /** Whether a link asks for the login, and what clears that request once it is answered (`ProgramLogin`). */
+  readonly asked?: boolean;
+  readonly onAsked?: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -57,7 +60,7 @@ export function ProgramSubscription({
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <ProgramLogin stored={stored} onDone={onSaved} asked={asked} />
+      <ProgramLogin stored={stored} onDone={onSaved} asked={asked} onAsked={onAsked} />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
           {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}

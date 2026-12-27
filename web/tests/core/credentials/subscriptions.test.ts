@@ -173,6 +173,39 @@ describe('loadSubscriptions', () => {
     expect(await entry()).toMatchObject({ status: 'unchecked', code: 'author_not_writer', name: null, use: null });
   });
 
+  it('keeps the failure of one record to its row, and hands on every row as soon as it is read', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'First' }), { reading: reading(40) });
+    await hub.add(B, body({ name: 'Second' }), { reading: reading(10) });
+    await hub.add(C, body({ name: 'Third' }), { reading: reading(70) });
+    hub.failGet.set(B, new HubError('unavailable', 503));
+    const parts: string[][] = [];
+    const names = (rows: readonly { id: string; name: string | null }[]) => rows.map((row) => row.name ?? row.id);
+    const found = await loadSubscriptions(t.context, (rows) => parts.push(names(rows)));
+    // the hub lists C, B, A; the rows read so far stand in the order of the list
+    expect(parts).toEqual([['Third'], [B, 'Third'], [B, 'First', 'Third']]);
+    expect(found[0]).toMatchObject({
+      id: B,
+      status: 'unchecked',
+      code: 'unavailable',
+      name: null,
+      email: null,
+      use: null,
+      mailbox: null,
+    });
+    expect(found.slice(1).map((item) => item.status)).toEqual(['logged_in', 'logged_in']);
+    // read again: the rows shown stay until their record is read, one no longer listed goes at once
+    hub.failGet.clear();
+    await hub.add(C, body({ name: 'Renamed' }), { reading: reading(70) });
+    hub.rows.delete(A);
+    parts.length = 0;
+    await loadSubscriptions(t.context, (rows) => parts.push(names(rows)), found);
+    expect(parts).toEqual([
+      [B, 'Renamed'],
+      ['Second', 'Renamed'],
+    ]);
+  });
+
   it('needs the platform log only for a log with a platform device', () => {
     const log = (platformSeq: number | null) => ({ state: { principals: new Map([['d', { platformSeq }]]) } });
     const orgs = (found: unknown, platform: unknown): OrgsState =>

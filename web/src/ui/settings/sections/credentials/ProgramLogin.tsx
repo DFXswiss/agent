@@ -106,26 +106,29 @@ export function ProgramLoginRequest({
   );
 }
 
-/** "Connect subscription" for the ChatGPT subscription: the device picker, then the request. Every further `asked` opens
- *  the picker at once (a link that asks for the login, `RENEW_OPENAI`); a login that is running stays. */
+/** "Connect subscription" for the ChatGPT subscription: the device picker, then the request. `asked` (a link that asks
+ *  for the login, `RENEW_OPENAI`) opens the picker at once; a login that is running stays. Either way the request is
+ *  answered (`onAsked`: its holder clears it), so it opens nothing a second time, also after this control was away. */
 export function ProgramLogin({
   stored,
   onDone,
   asked,
+  onAsked,
 }: {
   readonly stored: boolean;
   readonly onDone: () => void;
-  readonly asked: number;
+  readonly asked: boolean;
+  /** A stable function. */
+  readonly onAsked: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
   const [phase, setPhase] = useState<Phase | null>(null);
-  const [answered, setAnswered] = useState(0);
-  if (asked !== answered) {
-    setAnswered(asked);
-    setPhase((current) => current ?? { kind: 'pick' });
-  }
+  if (asked && phase === null) setPhase({ kind: 'pick' });
+  useEffect(() => {
+    if (asked) onAsked();
+  }, [asked, onAsked]);
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {

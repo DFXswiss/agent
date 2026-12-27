@@ -50,12 +50,13 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
 };
 
 /** A managed subscription as a row of the one naming rule (`subscriptionNames`): an own record that does not verify
- *  says so, one not checked yet says that its address is not loaded (with the reload), every other one names the
- *  address its record holds. */
+ *  says so, one not checked yet whose address nobody read says that it is not loaded (with the reload), every other one
+ *  names the address its record holds. */
 export function cardRow(item: Subscription): SubscriptionRow {
   const own = item.owned === undefined;
   const broken = item.status === 'unverifiable';
-  const unchecked = item.status === 'unchecked';
+  // a login whose need is not read yet is named by the address its record holds, like every other one
+  const unchecked = item.status === 'unchecked' && item.email === null;
   return {
     key: item.id,
     provider: programOf(item),

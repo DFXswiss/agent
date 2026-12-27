@@ -9,8 +9,8 @@
 //   (`isSubscriptionRecord`). Only label, note, address, status, use and the reading leave this module – never the
 //   token. The primary record is `own sessions`; a record that does not open is `unverifiable` with its code - or
 //   `unchecked` when only its author is unknown while a log of the user's orgs, or the platform log one of them needs,
-//   is missing (no verdict yet, ADR-082 section 9.14).
-//   Most room first, unknown last.
+//   is missing (no verdict yet, ADR-082 section 9.14), or when the hub does not answer the read of that one record.
+//   Each row is handed on as soon as it is read. Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
 //   preselected (E-58). `loginDevices`: the same with the cause when none can (`noDeviceCause`: `login_cli_missing`
@@ -57,6 +57,7 @@ import {
   eligibleDevices,
   type PreparedRequest,
   prepareRequest,
+  requestErrorCode,
   RequestError,
   type RequestsContext,
   submitRequest,
@@ -119,8 +120,8 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   EMAIL_RE.test(value.email);
 
 /** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01).
- *  `unchecked`: an author the logs do not name while a log of the user's orgs, or the platform log one of them needs,
- *  is missing - no verdict yet. */
+ *  `unchecked`: no verdict yet - an author the logs do not name while a log of the user's orgs, or the platform log one
+ *  of them needs, is missing; a record that could not be read; or a login whose need is not read yet (`ownmanage.ts`). */
 export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
@@ -138,7 +139,7 @@ export interface Subscription {
   readonly id: string;
   readonly primary: boolean;
   readonly status: SubscriptionStatus;
-  /** The crypto or form code of an `unverifiable` record. */
+  /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict (null: still read). */
   readonly code: string | null;
   readonly name: string | null;
   readonly note: string | null;
@@ -351,15 +352,21 @@ async function entryOf(
   keys: readonly OwnKey[],
   incomplete: boolean,
 ): Promise<Subscription | null> {
-  const answer = await fetchSubscription(context, meta.id);
-  if (answer === null) return null;
   const reading = readingOf(meta.reading);
   const base = { id: meta.id, primary: meta.primary, reading };
+  const blank = { name: null, note: null, email: null, use: null, mailbox: null };
+  let answer: unknown;
+  try {
+    answer = await fetchSubscription(context, meta.id);
+  } catch (error) {
+    // a record that cannot be read is no verdict on it, and no reason to hide the others
+    return { ...base, ...blank, status: 'unchecked', code: requestErrorCode(error) };
+  }
+  if (answer === null) return null;
   let opened: OpenedSubscription;
   try {
     opened = await openSubscription(context, meta.id, answer, keys);
   } catch (error) {
-    const blank = { name: null, note: null, email: null, use: null, mailbox: null };
     const code = errorCode(error);
     // an author the logs do not name is no verdict while a log is missing (`unchecked`, ADR-082 section 9.14)
     const status = code === 'author_not_writer' && incomplete ? 'unchecked' : 'unverifiable';
@@ -385,8 +392,14 @@ async function entryOf(
   };
 }
 
-/** Every own subscription (module comment), most room first. */
-export async function loadSubscriptions(context: RequestsContext): Promise<Subscription[]> {
+/** Every own subscription (module comment), most room first. `onPart` gets the rows read so far after each record, with
+ *  the ones of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row
+ *  of its own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. */
+export async function loadSubscriptions(
+  context: RequestsContext,
+  onPart: (rows: readonly Subscription[]) => void = () => undefined,
+  shown: readonly Subscription[] = [],
+): Promise<Subscription[]> {
   const listed = await listSubscriptions(context);
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -396,12 +409,17 @@ export async function loadSubscriptions(context: RequestsContext): Promise<Subsc
     orgs,
     meOrgs(me.profile).map((item) => item.org_id),
   );
-  const found: Subscription[] = [];
+  const known = new Map(shown.map((item): [string, Subscription | null] => [item.id, item]));
+  const rows = () =>
+    listed
+      .map((meta) => known.get(meta.id) ?? null)
+      .filter((item) => item !== null)
+      .sort(byRoom);
   for (const meta of listed) {
-    const entry = await entryOf(context, meta, keys, incomplete);
-    if (entry !== null) found.push(entry);
+    known.set(meta.id, await entryOf(context, meta, keys, incomplete));
+    onPart(rows());
   }
-  return found.sort(byRoom);
+  return rows();
 }
 
 const room = (item: Subscription): number => item.reading?.weekPercent ?? Number.POSITIVE_INFINITY;
