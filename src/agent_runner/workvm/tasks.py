@@ -30,6 +30,7 @@ from typing import Any
 
 from agent_runner.failplace import guarded
 from agent_runner.registry import TaskSpec
+from agent_runner.workvm import proof
 from agent_runner.workvm.service import browsers_of, runs_of, workvms_for
 
 INTERVAL = 60.0
@@ -147,9 +148,27 @@ async def run_workvm_placed(context: Any) -> None:
             await asyncio.wait_for(context.stopping.wait(), INTERVAL)
 
 
+PROOF_INTERVAL = 5.0
+"""How often `workvm_proof` looks for a request: a release waits for the answer."""
+
+
+async def run_workvm_proof(context: Any) -> None:
+    """Daemon task `workvm_proof`: every `PROOF_INTERVAL` seconds a request of `agent-runner workvm prove` is looked for
+    and answered (`proof.answer`). A task of its own: the start of the proof's work VM never delays the other passes,
+    the boundary guard above all."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "proof_pass", proof.answer(workvms))
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), PROOF_INTERVAL)
+
+
 TASKS = [
     TaskSpec("workvm", run_workvm),
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
     TaskSpec("workvm_placed", run_workvm_placed),
+    TaskSpec("workvm_proof", run_workvm_proof),
 ]

@@ -837,6 +837,9 @@ class Deps:
     boundary_holds: Callable[[], Awaitable[bool]] | None = None
     """The running work VMs may stay (HOT-57: a watcher missing only for a short time, `service.Boundary.holds`);
     None: `boundary_ok`."""
+    boundary_look: Callable[[], Awaitable[bool]] | None = None
+    """A check of the boundary begun after the call, never a cached answer (`service.Boundary.fresh`, for `proof`);
+    None: `boundary_ok`."""
     volume_ok: Callable[[], Awaitable[bool]] = field(default_factory=lambda: _in_place)
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode): the cached answer of the
     service's `VolumeCheck`, at most `service.VOLUME_TTL` old."""
