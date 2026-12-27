@@ -266,7 +266,8 @@ def _count(value: object, low: int, high: int) -> bool:
 def chat_line(body: object) -> str | None:
     """The one line of a `pr.fix_instruction` event (ADR-1088 section 10): "agent.dfx.swiss sent the instruction 'fix
     merge conflicts' (priority 1) for owner/name#n: head abc, base develop at def"; None for a body of another form
-    than the contract's `body_pr_fix_instruction` (instruction v2 or v3, priority 1, full commits), as the web's chat."""
+    than the contract's `body_pr_fix_instruction` (instruction v2 or v3, priority 1, full commits), as the web's
+    chat."""
     if (
         not isinstance(body, dict)
         or set(body) != CHAT_KEYS

@@ -83,8 +83,8 @@ class File:
 @dataclass(frozen=True)
 class Difference:
     """What two own changes leave open (`difference`): the files that changed, the CSV files still to be judged by
-    their rows (`rows_kept`), the files with the same patch whose place is still to be judged (`placed`, else `automatic`) and
-    those with another patch, which may still be an automatic merge (`automatic`)."""
+    their rows (`rows_kept`), the files with the same patch whose place is still to be judged (`placed`, else
+    `automatic`) and those with another patch, which may still be an automatic merge (`automatic`)."""
 
     changed: tuple[str, ...]
     lists: tuple[str, ...]
@@ -174,7 +174,7 @@ def automatic(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
     single = [Counter(text) for text in (old, own, new)]
     sure = {line for line in single[0] if line.strip() and all(count[line] == 1 for count in single)}
     found = _lines(head)
-    return all(_merge(old, own, new, one, two, sure) == found for one in mine for two in theirs)
+    return all(_merge(old, (own, new), (one, two), sure) == found for one in mine for two in theirs)
 
 
 def _lines(text: str) -> list[str]:
@@ -234,9 +234,10 @@ def _back(steps: Sequence[Mapping[int, int]], size: int, size_now: int) -> list[
 
 
 def _merge(
-    old: list[str], own: list[str], new: list[str], mine: list[int], theirs: list[int], sure: set[str]
+    old: list[str], sides: tuple[list[str], list[str]], places: tuple[list[int], list[int]], sure: set[str]
 ) -> list[str] | None:
     """The merge of two sides by the places of the lines of `old` in them, None for a conflict (`automatic`)."""
+    (own, new), (mine, theirs) = sides, places
     out: list[str] = []
     at = at_own = at_new = 0
     for start, end in [*_common(old, mine, theirs, sure), (len(old), len(old))]:
@@ -258,9 +259,8 @@ def _common(old: list[str], mine: list[int], theirs: list[int], sure: set[str]) 
     runs: list[tuple[int, int]] = []
     start = 0
     for at in range(1, len(old) + 1):
-        if at < len(old) and all(places[at] == places[at - 1] + 1 for places in (mine, theirs)) and mine[at - 1] >= 0:
-            if theirs[at - 1] >= 0:
-                continue
+        if at < len(old) and all(0 <= places[at - 1] == places[at] - 1 for places in (mine, theirs)):
+            continue
         if mine[start] >= 0 and theirs[start] >= 0 and any(line in sure for line in old[start:at]):
             runs.append((start, at))
         start = at
@@ -303,8 +303,8 @@ def same_patch(before: File, after: File) -> bool:
 
 def common(before: Sequence[File], after: Sequence[File]) -> tuple[File, ...]:
     """The files whose `Entries` the caller reads for `difference`: those both own changes have with the same status and
-    earlier name, as the later one names them, and a CSV file only one of them modified, because the base branch may have
-    brought all its rows. A file of an added or removed status is absent at the merge bases or at the heads."""
+    earlier name, as the later one names them, and a CSV file only one of them modified, because the base branch may
+    have brought all its rows. A file of an added or removed status is absent at the merge bases or at the heads."""
     first, second = {file.name: file for file in before}, {file.name: file for file in after}
     both = [file for file in after if file.name in first and _alike(first[file.name], file)]
     lone = [file for file in (*before, *after) if (file.name in first) != (file.name in second)]
@@ -509,7 +509,8 @@ def _one_side(old: Row | None, own: Row | None, new: Row | None) -> tuple[Row | 
 
 
 def _counted(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bool:
-    """`_holds` for a file with a row twice: how often each row stands there is the count of the side that changed it."""
+    """`_holds` for a file with a row twice: how often each row stands there is the count of the side that changed
+    it."""
     before, mine, theirs, found = (Counter(table) for table in (old, own, new, now))
     for row in before.keys() | mine.keys() | theirs.keys() | found.keys():
         kept = (theirs[row],) if mine[row] == before[row] else (mine[row],)

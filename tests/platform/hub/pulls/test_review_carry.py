@@ -248,7 +248,9 @@ def take_in(app: App, reviewed: str, head: str, *, code: str = MERGED, rows: tup
     app.compared(reviewed, OLD_BASE, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10"))
     app.compared(head, MAIN, file(patch=PATCH.replace(" a", " base")), file(LIST, "@@ -1 +1 @@\n-a\n+a10\n b12"))
     texts = (CODE, OWN, CODE.replace("four", "four base"), code)
-    for ref, text, (a, b) in zip((OLD_BASE, reviewed, MAIN, head), texts, ((1, 1), (10, 1), (1, 12), rows), strict=True):
+    for ref, text, (a, b) in zip(
+        (OLD_BASE, reviewed, MAIN, head), texts, ((1, 1), (10, 1), (1, 12), rows), strict=True
+    ):
         app.content("src/a.py", ref, text)
         lines = (f"{name},1.0,2026-12-{day:02d}T10:00:00.000Z,\n" for name, day in (("a", a), ("b", b)))
         app.content(LIST, ref, "endpoint,duration_ms,measured_at,ignored_until\n" + "".join(lines))

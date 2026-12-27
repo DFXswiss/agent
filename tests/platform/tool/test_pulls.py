@@ -986,7 +986,7 @@ def test_fix_conflicts_sends_the_instruction(tool: Tool, hub: HubFake, account: 
         task,
         "Octo/Repo",
         text,
-        2,
+        3,
     )
     assert (sent["merge_state"], sent["pull"]["mergeable"], sent["status_error"]) == ("conflict", "conflict", None)
     assert sent["state_line"] == f"state_source: hub, reader: ok (every 60 s), read at {READ_AT}"

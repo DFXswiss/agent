@@ -114,7 +114,9 @@ def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_j
         before = code("@@ -1,2 +1,3 @@\n - one\n+- own\n - end", name)
         after = code("@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end", name)
         assert difference([before], [after], NEW).merged == (name,)
-        assert not own_change.automatic("- one\n- end\n", "- one\n- own\n- end\n", "- one\n- theirs\n- end\n", "- one\n- theirs\n- own\n- end\n")
+        assert not own_change.automatic(
+            "- one\n- end\n", "- one\n- own\n- end\n", "- one\n- theirs\n- end\n", "- one\n- theirs\n- own\n- end\n"
+        )
 
 
 @pytest.mark.parametrize(
@@ -264,7 +266,7 @@ BASE, OWN = rows(run("a", 1), run("b", 1)), rows(run("a", 10), run("b", 1))
         (rows(run("a", 5), run("b", 1)), OWN, True),
         (rows(run("a", 1), run("b", 1), run("c", 3)), rows(run("a", 10), run("b", 1), run("c", 3)), True),
         (rows(run("a", 1), run("b", 1), run("c", 3)), OWN, False),  # develop's new row lost
-        (rows(run("b", 1)), OWN, False),  # develop removed the row the pull request renewed
+        (rows(run("b", 1)), OWN, True),  # develop removed the row the pull request renewed: no script decides it
         (BASE, rows(run("a", 10, "fail"), run("b", 1)), False),  # a row of neither side
         (BASE, rows(run("a", 10), run("a", 10), run("b", 1)), False),  # a row twice
         (BASE.replace("cpu_cores", "cores"), OWN, False),  # another header
@@ -352,7 +354,9 @@ def conflict(mine: str, old: str, base: str) -> str:
 
 def sides(rng: random.Random, header: str, line: Any, names: tuple[str, ...]) -> tuple[str, str, str]:
     """The list of the ancestor, the own side and the base: each side renews a row, sets its time or leaves it."""
-    old = {name: [f"2026-12-{rng.randint(1, 5):02d}T10:00:00Z", rng.random() < 0.5, rng.choice(UNTILS)] for name in names}
+    old = {
+        name: [f"2026-12-{rng.randint(1, 5):02d}T10:00:00Z", rng.random() < 0.5, rng.choice(UNTILS)] for name in names
+    }
     made = [old]
     for _ in range(2):
         side = {name: list(row) for name, row in old.items()}
@@ -389,7 +393,7 @@ def test_a_list_is_kept_exactly_as_its_script_resolves_the_conflict(name: str) -
         assert own_change.rows_kept(old, own, new, head), text
         for side in (own, new):
             kept = own_change.rows_kept(old, own, new, side)
-            assert kept is (own_change._rows(side) == own_change._rows(head)), text
+            assert kept is (own_change._table(side) == own_change._table(head)), text
             seen.add(kept)
         assert not own_change.rows_kept(old, own, new, head.replace(",20.0,", ",21.0,").replace(",1.000,", ",2.000,"))
     assert seen == {True, False}
@@ -403,7 +407,9 @@ def test_counts_of_requests_keep_the_newer_one_and_of_one_time_the_higher() -> N
     for new, head in ((counts(3, 0, 5), counts(3, 0, 5)), (counts(9, 0, 4), own), (counts(3, 2, 4), counts(3, 2, 4))):
         for shown in (own, new):
             assert own_change.rows_kept(old, own, new, shown) is (shown == head)
-    assert not own_change.rows_kept(old, own, counts(3, 0, 4).replace(",0,", ",none,"), own)
+    unread = counts(3, 0, 4).replace(",0,", ",none,")  # nobody can tell the higher one: the row of either side
+    assert own_change.rows_kept(old, own, unread, own)
+    assert not own_change.rows_kept(old, own, unread, old)
 
 
 def test_a_row_one_side_removed_is_gone_only_while_the_other_left_it() -> None:
@@ -467,7 +473,9 @@ def test_the_hub_keeps_every_list_the_platform_merges_as_it_merges_it() -> None:
         merges = 0
         for triple in itertools.product((*made[form.header[0]], None), repeat=3):
             texts = [
-                "\n".join([",".join(form.header), *([] if row is None else [f"a,{row}"]), f"b,{made[form.header[0]][0]}"])
+                "\n".join(
+                    [",".join(form.header), *([] if row is None else [f"a,{row}"]), f"b,{made[form.header[0]][0]}"]
+                )
                 + "\n"
                 for row in triple
             ]

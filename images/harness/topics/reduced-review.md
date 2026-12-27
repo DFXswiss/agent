@@ -10,11 +10,12 @@ review.
   only its green checks, so order no review of it.
 - It does so too when the merge conflicted in nothing but CSV files, the lists of test runs and response times or any
   other: take the rows by the repository's script (`--resolve`), else each row of one side, and edit nothing else.
-- The hub carries nothing over after a commit of the branch's own or when any other file conflicted or was edited by hand.
+- The hub carries nothing over after a commit of the branch's own or when any other file conflicted or was edited by
+  hand.
   Neither does it for a pull request whose base branch was ever changed or rewritten, nor while the newest record of
   either run names a merge blocker.
-- A row of the lists of test runs and response times your branch renewed before it took the base in stays renewed, also when the newer row of the
-  base replaced it: a take-in alone needs no new run and no new measurement.
+- A row of the lists of test runs and response times your branch renewed before it took the base in stays renewed, also
+  when the newer row of the base replaced it: a take-in alone needs no new run and no new measurement.
 - When a later head only merged the pull request's own base branch since the last head with a clean record of a run,
   that run, Review 1 and Review 2 alike, reads the conflict resolution only (topic `reviews`; `docs/a38.md` of
   DFXswiss/agent, "Review records").
