@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,7 +26,7 @@ from agent_runner.model.operator import Entry, Use
 from agent_runner.subagents import guest_features
 
 from ..sessions.kit import ORG, desired
-from .fallback_kit import FKit, fallback_kit, listed, order, session_id, state
+from .fallback_kit import FKit, fallback_kit, listed, on_file, order, session_id, state
 from .kit import (
     ALICE,
     FLASH,
@@ -327,6 +329,80 @@ def test_a_session_from_before_the_set_was_kept_counts_only_on_its_first_order(
         # the next delivery keeps the set, with what is known of the time before
         await served.note(found.kit.session_env, sid, OTHER)
         assert await held(found) == [expected or served.UNKNOWN, OTHER]
+
+    case(store_dsn, tmp_path, body)
+
+
+OLDER, NEWER = "01930050-0000-7000-8000-000000000052", "019a0000-0000-7000-8000-000000000053"
+CREATED = datetime(2025, 1, 1, tzinfo=UTC)
+"""The start of the session: between the times the IDs `OLDER` and `NEWER` begin with."""
+
+
+@pytest.mark.parametrize(
+    ("given", "cached", "change", "expected"),
+    [
+        (order(), OLDER, None, {"subscription_id": OLDER}),
+        # the login was replaced after the start: the record the session began on is not known any more
+        (order(), NEWER, None, {"subscription_id": None, "subscription_unknown": True}),
+        (on_file("a"), OLDER, None, {"subscription_id": None}),  # a token file of the operator has no record
+        (
+            order(),
+            OLDER,
+            "UPDATE runner.session SET credential_owner = NULL",
+            {"subscription_id": None, "subscription_unknown": True},
+        ),
+        (  # a program without a subscription kind of its own
+            order(),
+            OLDER,
+            "UPDATE runner.session SET agent_program = 'no-such-program'",
+            {"subscription_id": None, "subscription_unknown": True},
+        ),
+        (
+            order(),
+            OLDER,
+            "DELETE FROM runner.credential_cache",
+            {"subscription_id": None, "subscription_unknown": True},
+        ),
+    ],
+)
+def test_the_first_record_of_a_session_from_before_the_set_was_kept(
+    store_dsn: str, tmp_path: Path, given: dict[str, Any], cached: str, change: str | None, expected: dict[str, Any]
+) -> None:
+    """A session with NULL `held_records` on its first order, whose guest names no record: the owner's own record counts
+    only when it was made before the session, so it is the one the session began on."""
+
+    async def body(found: FKit) -> None:
+        env, sid = found.kit.session_env, session_id()
+        found.set_desired(state(listed(1, given), subscriptions={"api": 6, "shared": [], "usage_unknown": True}))
+        assert (await found.start(1, access=orders.parse(given))).started
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_records = NULL, created_at = %s", (CREATED,))
+            await conn.execute(
+                "UPDATE runner.credential_cache SET record = jsonb_set(record, '{header,id}', to_jsonb(%s::text))",
+                (cached,),
+            )
+            if change is not None:
+                await conn.execute(change)
+        session = await found.stored(sid)
+        async with found.env.pool.connection() as conn:
+            assert await served.of_request(conn, env.desired, session, {}) == expected
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_session_this_device_does_not_keep_has_no_known_record(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        found.set_desired(state(listed(1, order()), subscriptions={"api": 6, "shared": [], "usage_unknown": True}))
+        assert (await found.start(1, access=orders.parse(order()))).started
+        kept = await held(found)
+        missing = replace(await found.stored(session_id()), id=session_id(9))
+        async with found.env.pool.connection() as conn:
+            fields = await served.of_request(conn, env.desired, missing, {})
+        assert fields == {"subscription_id": None, "subscription_unknown": True}
+        await served.note(env, missing.id, RECORD)  # changes no other session and makes no row
+        assert await held(found) == kept
+        assert await found.env.rows("SELECT count(*) FROM runner.session") == [(1,)]
 
     case(store_dsn, tmp_path, body)
 

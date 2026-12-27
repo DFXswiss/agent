@@ -23,5 +23,6 @@ ADR-027 section 3 (additive).
 - `outbox/objects.json`, `body_usage`: the optional `subscription_unknown`, the constant true, beside `subscription_id` null: a subscription the runner cannot name may have served the request.
   The hub then keeps the access kind `unknown` in `hub.token_usage` instead of the one it derives from `access_origin`, which is what the session runs on when the record is processed.
   The runner sends it only towards a hub with `subscriptions.usage_unknown`; the charge follows `access_origin` as before.
+- The runner version rises by the raise file `runner_raises/PR-3329.json` of both packages (kind `rule`); the minimum runner version stays.
 - Fixtures: `fixtures/outbox/usage/valid/subscription-unknown.json`, `invalid/subscription-unknown-false.json`, `invalid/subscription-unknown-null.json`,
   `fixtures/api/device-state.response/valid/subscriptions-usage-unknown.json`, `invalid/subscriptions-usage-unknown-false.json`.
