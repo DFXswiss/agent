@@ -28,7 +28,6 @@ import {
   pageRefusal,
   type PageRefusal,
 } from '../../../../core/work/transitions';
-import { OVERVIEW_LIMIT } from '../../../calm/Overview';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Picker } from '../../../lists/Picker';
@@ -239,7 +238,7 @@ function ResolutionStep({
             Row={ResolutionRow}
             testId="task.status.resolution.picker"
             label={t('work.page.resolution.legend', { target })}
-            limit={OVERVIEW_LIMIT}
+            chosen={(item) => (item.checked ? item.name : null)}
           />
         )}
       </fieldset>

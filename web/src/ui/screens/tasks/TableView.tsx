@@ -108,6 +108,7 @@ import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import {
@@ -126,7 +127,6 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import { type RowProps, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
 import { useSearchScan } from './scan';
-import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { SortArrow } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
 import {
@@ -352,6 +352,9 @@ interface ColumnChoice {
 const choiceKey = (item: ColumnChoice) => item.column;
 /** Both names of a column: a rename never takes the row out of a search while the person types. */
 const choiceText = ({ column, names }: ColumnChoice) => `${names.column(column)} ${names.base(column)}`;
+/** The name of a column the table shows, for the line of the chosen ones. */
+const choiceShown = ({ column, config, names }: ColumnChoice): string | null =>
+  config.columns.includes(column) ? names.column(column) : null;
 
 function ColumnChoiceRow({ item: { column, config, names, onConfig } }: RowProps<ColumnChoice>) {
   const { t } = useI18n();
@@ -457,7 +460,7 @@ function ColumnChooser({
             Row={ColumnChoiceRow}
             testId="table.columns.picker"
             label={t('ticketing.table.columns')}
-            limit={OVERVIEW_LIMIT}
+            chosen={choiceShown}
           />
         </div>
       )}
@@ -473,6 +476,8 @@ interface FilterChoice {
   readonly testId: string;
   readonly onToggle: (checked: boolean) => void;
 }
+
+const filterChosen = (item: FilterChoice): string | null => (item.checked ? item.label : null);
 
 function FilterChoiceRow({ item }: RowProps<FilterChoice>) {
   return (
@@ -524,7 +529,7 @@ function OptionsFilter({
         Row={FilterChoiceRow}
         testId={`${testId}.picker`}
         label={t('ticketing.table.filter-named', { name: label })}
-        limit={OVERVIEW_LIMIT}
+        chosen={filterChosen}
       />
     </FilterPopup>
   );
@@ -570,7 +575,7 @@ function FilterPopup({
 /**
  * The dashboard's label filter, in the table's header and above the list: the labels' own picker (`LabelPicker`, as
  * a task's labels are chosen: every label not archived and every chosen one – also archived, so it can be cleared –,
- * at most 20 at a time with a search); the button says "All" or "N chosen" (`<testId>.picker.option` its choices).
+ * at most ten at a time with a search); the button says "All" or "N chosen" (`<testId>.picker.option` its choices).
  */
 export function LabelFilter({
   label,
@@ -684,20 +689,14 @@ function ColumnFilterInput({
                 ...topics.map((p) => ({ value: p.id, label: p.name })),
               ];
     return (
-      <select
+      <PickerSelect
         className={INPUT}
-        aria-label={t('ticketing.table.filter-named', { name })}
+        label={t('ticketing.table.filter-named', { name })}
+        options={[{ value: '', label: t('tickets.filter.any') }, ...options]}
         value={tickets[key]}
-        onChange={(event) => onTickets({ ...tickets, [key]: event.target.value })}
-        data-testid={testId}
-      >
-        <option value="">{t('tickets.filter.any')}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        onChange={(next) => onTickets({ ...tickets, [key]: next })}
+        testId={testId}
+      />
     );
   }
   const field = names.field(column);
@@ -960,20 +959,15 @@ function CellEditor({
     );
   } else if (choices !== null) {
     input = (
-      <select
+      <PickerSelect
         id={id}
         className={INPUT}
+        options={choices.map((choice) => ({ value: choice.id, label: choice.label }))}
         value={raw as string}
         disabled={busy}
-        onChange={(event) => setRaw(event.target.value)}
-        data-testid="table.edit.input"
-      >
-        {choices.map((choice) => (
-          <option key={choice.id} value={choice.id}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
+        onChange={setRaw}
+        testId="table.edit.input"
+      />
     );
   } else {
     input = (

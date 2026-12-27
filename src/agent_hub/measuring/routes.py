@@ -185,7 +185,10 @@ async def stop_run(
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        devices = store.stop(connection, run, user, now, org_id=org_id)
+        try:
+            devices = store.stop(connection, run, user, now, org_id=org_id)
+        except store.Publishing as error:
+            raise HubError("conflict") from error
         if devices is None:
             raise HubError("not_found")
         _audit(connection, user=user, action="measuring_run.stop", org=org_id, run=run, now=now)

@@ -22,7 +22,7 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { Info, InfoField } from '../../calm/Info';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
-import { Picker } from '../../lists/Picker';
+import { noneChosen, Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { Dialog } from '../members/Dialog';
@@ -232,7 +232,7 @@ function FieldEditor({ item: { field, stored, onChange, disabled } }: RowProps<F
               Row={OptionRow}
               testId="fields.option.picker"
               label={t('ticketing.fields.option.search', { name: field.name })}
-              limit={OVERVIEW_LIMIT}
+              chosen={noneChosen}
             />
           )}
           <div className="flex flex-wrap items-end gap-2">
@@ -349,7 +349,7 @@ export function FieldsDialog({
             Row={FieldEditor}
             testId="fields.picker"
             label={t('ticketing.fields.search')}
-            limit={OVERVIEW_LIMIT}
+            chosen={noneChosen}
           />
         </div>
       )}

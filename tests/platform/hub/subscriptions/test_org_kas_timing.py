@@ -8,19 +8,19 @@ unique index `credential_owner_primary` reads among many rows of the kind, half 
 read: the figure is an estimate above production's.
 
 Each route is measured through the hub's application from the request to the last byte of its answer (`slowest`, every
-single call of `TRIES`); a write that cannot be repeated with the same body is measured once per call (`slowest_once`):
-`TRIES` new versions, `TRIES` moves of an admin's own record from before, each followed by the removal of the
-organization's record (named by its ID and version; a removal of an older version, `409 version_conflict`, is
-repeated), and `ROTATIONS` rotations of the organization's key with the `kas` record and the 200
-subscriptions sealed again. The paths the KAS login adds to existing routes are measured as well: a user's
-`PUT /v1/me/credentials/kas` refused with `org_owned`, a device's read of the organization's `kas` record (`404`), and
-every refusal of an admin's agent paired to a platform session (`403 human_only` on each route of the KAS login and on
-the rotation while the organization holds it, the list of its subscriptions without the `kas` item), and a company write
-of `PUT /v1/github-identities/{id}` with a new epoch of the organization's key: `TRIES` versions while the KAS login's
-author reads the key, and its refusal `409 conflict` `org_rotate_first` once that author was demoted (the probe of the
-login's author, `records._kas_author_left`). Every route is
-also taken from the hub's own figures (`agent_hub.http.timing`, the measure
-of ADR-1191 section 2) with the longest statement of its requests; the bound holds for both figures of every route."""
+single call of `TRIES`); a write that cannot be repeated with the same body is measured once per call
+(`slowest_once`): `TRIES` new versions, `TRIES` moves of an admin's own record from before, each followed by the
+removal of the organization's record (named by its ID and version; a removal of an older version, `409
+version_conflict`, is repeated), and `ROTATIONS` rotations of the organization's key with the `kas` record and the 200
+subscriptions sealed again, uploaded in parts, each request measured on its own. The paths the KAS login adds to
+existing routes are measured as well: a user's `PUT /v1/me/credentials/kas` refused with `org_owned`, a device's read
+of the organization's `kas` record (`404`), and every refusal of an admin's agent paired to a platform session (`403
+human_only` on each route of the KAS login and on the rotation while the organization holds it, the list of its
+subscriptions without the `kas` item), and a company write of `PUT /v1/github-identities/{id}` with a new epoch of the
+organization's key: `TRIES` versions while the KAS login's author reads the key, and its refusal `409 conflict`
+`org_rotate_first` once that author was demoted (the probe of the login's author, `records._kas_author_left`). Every
+route is also taken from the hub's own figures (`agent_hub.http.timing`, the measure of ADR-1191 section 2) with the
+longest statement of its requests; the bound holds for both figures of every route."""
 
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ from tests.platform.hub.subscriptions.test_org_kas import (
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed, slowest_once
 from tests.platform.hub.subscriptions.test_org_program_subscription_timing import _OTHER_RECORDS, _at_hub
+from tests.platform.hub.subscriptions.test_org_rotation_parts import slowest_in_parts
 
 RECORDS = 100_000
 """Records of other owners (`hub.credential`): half other organizations' `kas` records, half users' records."""
@@ -99,12 +100,15 @@ def _moves(studio: Studio) -> dict[str, float]:
     return {"POST /v1/orgs/{org}/kas/move": moved, "DELETE /v1/orgs/{org}/kas": removed}
 
 
-def _rotations(studio: Studio, recipients: list[Actor], record_id: str, version: int, ids: list[str]) -> float:
-    """The slowest of `ROTATIONS` rotations of the organization's key by its admin, each sealing the `kas` record
-    (stored at `version`) and the 200 subscriptions (stored at version 1) again under the next epoch; the records are
-    sealed outside the measure, each rotation is one request measured on its own."""
+def _rotations(
+    studio: Studio, recipients: list[Actor], record_id: str, version: int, ids: list[str]
+) -> dict[str, float]:
+    """The slowest requests of `ROTATIONS` rotations of the organization's key by its admin, each sealing the `kas`
+    record (stored at `version`) and the 200 subscriptions (stored at version 1) again under the next epoch; the
+    records are sealed outside the measure, and come in parts (`slowest_in_parts`): each part and each end is measured
+    on its own."""
     admin = studio.scene.admin
-    worst = 0.0
+    worst = (0.0, 0.0)
     for step in range(1, 1 + ROTATIONS):
         epoch = 1 + step
         sealed = [_org_record(studio, record_id, version + step, admin, epoch=epoch)]
@@ -121,14 +125,13 @@ def _rotations(studio: Studio, recipients: list[Actor], record_id: str, version:
             )
             for rid in ids
         ]
-
-        def rotate(e: int = epoch, r: list[dict[str, Any]] = sealed) -> None:
-            answer = _key_epoch(studio, e, recipients, r)
-            status(answer, 200)
-            assert answer.json() == {"epoch": e, "records": len(r)}, answer.text
-
-        worst = max(worst, slowest_once(rotate))
-    return worst
+        part, end = slowest_in_parts(studio, epoch, sealed, recipients, slowest_once)
+        worst = max(worst[0], part), max(worst[1], end)
+    base = "POST /v1/orgs/{org}/credentials/rotations/{id}"
+    return {
+        f"{base}/{name} (the kas record and 200 subscriptions)": seconds
+        for name, seconds in zip(("records", "finish"), worst, strict=True)
+    }
 
 
 def _session_refusals(session: Actor, studio: Studio, record_id: str, version: int) -> dict[str, float]:
@@ -255,9 +258,7 @@ def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
         body = {"record": _org_record(studio, record_id, version, admin), "expected_version": version - 1}
         worst = max(worst, slowest_once(lambda b=body: status(admin.browser.put(_url(studio), json=b), 200)))
     figures["PUT /v1/orgs/{org}/kas"] = worst
-    figures["POST /v1/orgs/{org}/credentials/rotate (the kas record and 200 subscriptions)"] = _rotations(
-        studio, recipients, record_id, 1 + TRIES, ids
-    )
+    figures.update(_rotations(studio, recipients, record_id, 1 + TRIES, ids))
     company = uuid7()
     figures["PUT /v1/github-identities/{id} (company, new epoch, the kas author a reader)"] = _company_writes(
         studio, company

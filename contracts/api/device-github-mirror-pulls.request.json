@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-pulls.request.json",
   "title": "GET /v1/device/github-mirror/{owner}/{name}/pulls request",
-  "description": "query parameters: session, the device's session whose operation reads; operation, that operation; through, the delivery an answer projecting named, when the device asks again; base, a base branch; direction, asc or desc (the default); page and per_page as GitHub takes them (1 and 30)",
+  "description": "query parameters: session, the device's session whose operation reads; operation, that operation; through, the delivery an answer projecting named, when the device asks again; right_age, the seconds since GitHub answered this read of the repository to the operation's identity, absent when it never did: the hub answers reason access without it or when it is older than 600 seconds; base, a base branch; direction, asc or desc (the default); page and per_page as GitHub takes them (1 and 30)",
   "type": "object",
   "properties": {
     "session": {
@@ -12,6 +12,10 @@
       "$ref": "../common.json#/$defs/uuid"
     },
     "through": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,17})$"
+    },
+    "right_age": {
       "type": "string",
       "pattern": "^(0|[1-9][0-9]{0,17})$"
     },

@@ -1187,7 +1187,7 @@ describe('inline edit', () => {
     expect(value(A, 'labels')).toContain('Backend');
   });
 
-  it('offers the labels of a filter 20 at a time, narrowed by a search', async () => {
+  it('offers the labels of a filter ten at a time, narrowed by a search', async () => {
     const { t } = await world();
     const many: Label[] = Array.from({ length: 25 }, (_, index) => ({
       id: `0190f000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`,
@@ -1198,7 +1198,7 @@ describe('inline edit', () => {
     const seen = mount(t, { labels: new Map([[t.org, many]]) });
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(screen.getByTestId('table.filter.labels'));
-    expect(screen.getAllByTestId('table.filter.labels.picker.option')).toHaveLength(20);
+    expect(screen.getAllByTestId('table.filter.labels.picker.option')).toHaveLength(10);
     expect(screen.getByTestId('table.filter.labels.picker.picker.more')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('table.filter.labels.picker.picker.search'), { target: { value: 'label 24' } });
     const [only] = screen.getAllByTestId('table.filter.labels.picker.option');
@@ -1222,6 +1222,14 @@ describe('inline edit', () => {
     expect(
       screen.getAllByTestId(`table.filter.${column}.option`).map((node) => node.getAttribute('data-option')),
     ).toEqual([options[24]!.id]);
+    expect(screen.queryByTestId(`table.filter.${column}.picker.chosen`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`table.filter.${column}.option`));
+    // the chosen option stays named while the search hides it, and stays chosen
+    fireEvent.change(screen.getByTestId(`table.filter.${column}.picker.search`), { target: { value: 'no such tag' } });
+    expect(screen.queryAllByTestId(`table.filter.${column}.option`)).toHaveLength(0);
+    expect(screen.getByTestId(`table.filter.${column}.picker.chosen`)).toHaveTextContent('Chosen (1): Tag 24');
+    fireEvent.change(screen.getByTestId(`table.filter.${column}.picker.search`), { target: { value: 'tag 24' } });
+    expect(screen.getByTestId(`table.filter.${column}.option`)).toBeChecked();
   });
 
   it('edits a task without any task.fields once its workgroup was read to the start, and an empty field', async () => {

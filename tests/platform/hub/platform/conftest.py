@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -39,10 +39,10 @@ from tests.platform.hub.conftest import (
 CAPACITY = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 8,
-    "vm_slots_free": 8,
     "pool_ready": 2,
 }
+FORMER_CAPACITY = CAPACITY | {"vm_slots_total": 0, "vm_slots_free": 0}
+"""The former signed form, which every runner still signs (contracts/changes/VM-SLOTS.md)."""
 
 
 @dataclass
@@ -140,9 +140,14 @@ class Platform:
         return found.invite_id
 
     def enroll(
-        self, invite: invite_codes.InviteSecrets | None = None, *, device_id: str | None = None, store: bool = True
+        self,
+        invite: invite_codes.InviteSecrets | None = None,
+        *,
+        device_id: str | None = None,
+        store: bool = True,
+        capacity: Mapping[str, int] = CAPACITY,
     ) -> Enrolled:
-        """A device that enrolls with `invite` (a new device invitation by default)."""
+        """A device that enrolls with `invite` (a new device invitation by default) and signs `capacity`."""
         found = invite or self.invite_device()
         sig = Ed25519PrivateKey.generate()
         kem = X25519PrivateKey.generate()
@@ -155,7 +160,7 @@ class Platform:
             "agent_version": "0.1.0",
             "os": "macos",
             "arch": "arm64",
-            "capacity": dict(CAPACITY),
+            "capacity": dict(capacity),
         }
         signed = enrollment.sign_enrollment(body, sig, found.signing)
         enrolled = Enrolled(device_id=device, sig=sig, kem=kem, invite=found, request=signed)

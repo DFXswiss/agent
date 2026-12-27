@@ -312,7 +312,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10)
   - Type: gauge
   - Labels: –
-- Metric: `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
+- Metric: `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_device_capacity_low`
@@ -359,12 +359,19 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the limit it is counted against, the endpoint with every name replaced, the outcome and the status of the answer;
   kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
   - Identity: the credential the request spends, as its client names it on the request (`installation:<id>`, `app:<id>` for a request with the App's JWT, `none` where a client names none; ADR-1914 section 2a); the one count of the hub's requests, from which the job `github_budgets.hub_meter` takes the counted requests per credential for the capacity view (`counted_by_budget`)
+  - Caller: a build of merge facts adds why it ran to its job, for example `job pulls.ready.changed` (ADR-2939 "What a build cost and why it ran"); `job pulls.ready` and `job pulls.read` are the requests of these jobs outside a build
   - Resource: `app` (a request with the App's own JWT or below `/app`: the token exchange, `GET /app`, `GET /app/installations...`, `GET /repos/{r}/installation`), `graphql` (`POST /graphql`), `core` (every other request)
   - Outcome: `counted` (every answer but a `304` and a rate-limit refusal, a `404` included; what the hub spent of a limit), `not_modified` (a `304`, not counted by GitHub),
     `refused` (an answer of GitHub's rate limit, status `rate_limited`, which GitHub does not deduct), `no_answer` (a timeout, a cancellation such as the caller's `asyncio.timeout`, a failed connection or another error before an answer; the exception goes on unchanged)
   - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout` (httpx's timeout or a cancellation), `unreachable`, `failed` (any other exception, a `KeyboardInterrupt` or `SystemExit` included)
   - Type: counter
   - Labels: `exit`, `identity`, `caller`, `resource`, `endpoint`, `outcome`, `status` / –
+- Metric: `agent_hub_github_etag_answers` (answers the ETag cache of a GitHub client of the hub keeps now) / `agent_hub_github_etag_bytes` (their bytes) / `agent_hub_github_etag_dropped_total` (answers it dropped) / `agent_hub_github_etag_misses_total` (answered requests without an ETag because the answer of their address had been dropped; a lower bound);
+  kept in the hub process since its start, hub textfile, ADR-2939 "What the ETag cache drops"; every client and reason is written from 0 on
+  - Client: the job that owns the client, `pulls.read`, `pulls.read.outside` (its reads outside the core repositories), `pulls.ready`, `pulls.linked`, `glance.stages`, `release.overview`, `centralbuilds.loop`, `centralbuilds.loop.heads` (its head read installation) or `other` (a client no job named)
+  - Reason: the limit that dropped the answer, `count` (addresses), `bytes` or `answer` (longer than one answer may be)
+  - Type: gauge / gauge / counter / counter
+  - Labels: `client` / `client` / `client`, `reason` / `client`, `reason`
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
@@ -527,7 +534,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task;
-  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10 -, `withheld` - the hub withheld it from new sessions of the workgroup by its soft target of open sessions, `session_vm_order`, 05-runner.md §3.3.3, ADR-1872)
+  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10 -, `program` - it holds a session of another agent program, ADR-3028 -,
+  `withheld` - an older hub withheld it from new sessions in `session_vm_order`, 05-runner.md §3.3.3; a hub since ADR-3028 withholds none)
   - Type: counter
   - Labels: `result`
 - Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)
@@ -874,7 +882,7 @@ never pushed there; `PROJECT.md`):
 
 - Asset: `dashboards/agent-platform-devices.json`
   - Target path in the infrastructure repo: `grafana/provisioning/dashboards/json/Agent platform/`
-  - Content: per `server`: slots total/free, pool, VM memory budget, VMs by state, outbox backlog, hub connected, sync fatal; uid `agent-platform-devices`
+  - Content: per `server`: free RAM (the VM memory budget less what the host uses), idle CPU cores and free disk (both from node_exporter), pool, VM memory budget, VMs by state, outbox backlog, hub connected, sync fatal; uid `agent-platform-devices`
 - Asset: `dashboards/agent-platform-vms.json`
   - Target path in the infrastructure repo: same folder
   - Content: variable `vm` from `label_values(agent_runner_vm_state, vm)`; CPU, memory vs limit, disk, network, uptime, sessions by state, probe
