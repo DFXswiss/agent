@@ -1,7 +1,8 @@
 // U-WEB-subscriptions-summary (ADR-091 sections 3b-3d as of 2026-12-04, 03-api.md section 4.8): the figures of "My
 // subscriptions" are the hub's (`GET /v1/me/subscriptions/summary`). The query brings the window of the chart's
-// range alone, never a name or what the browser could open; the parser is strict (an answer without its parts is `unavailable`, a malformed item is left out); the page joins the
-// figures with its rows by key and sorts them by "Sorted by".
+// range alone, never a name or what the browser could open; the parser is strict (an answer without its parts is
+// `unavailable`, a malformed item is left out); the page joins the figures with its rows by key and sorts them by
+// "Sorted by".
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';

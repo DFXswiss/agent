@@ -547,11 +547,12 @@ export interface ProgramLogin {
 }
 
 /** The row of the user's own subscription login of the second agent program (shown only while the hub has
- *  `multi_agent` on: the hub names it only then), from the summary: its own subscription like the first program's primary record - used by the user's own sessions
- *  only, its status from the hub's need -; its figures are the summary's. Its record is sealed under the owner's `CK`
- *  like the first program's and is managed on "Model access"; its address is the one the read of the summary opened
- *  from it (`address`, `loadSummary`), its title says why when there is none. One the hub does not verify is "not
- *  verifiable" and nothing else (ADR-082 section 9.14), as a record of the first program that does not verify. */
+ *  `multi_agent` on: the hub names it only then), from the summary: its own subscription like the first
+ *  program's primary record - used by the user's own sessions only, its status from the hub's need -; its
+ *  figures are the summary's. Its record is sealed under the owner's `CK` like the first program's and is managed on
+ *  "Model access"; its address is the one the read of the summary opened from it (`address`, `loadSummary`), its title
+ *  says why when there is none. One the hub does not verify is "not verifiable" and nothing else (ADR-082 section
+ *  9.14), as a record of the first program that does not verify. */
 export function programRow(login: ProgramLogin): SubscriptionRow {
   return {
     key: login.key,

@@ -20,8 +20,8 @@
 //    for the organization's members, ADR-1892 section 6c), has "Copy ID" in its menu (no ID on the page, ADR-796 C9)
 //    and offers no change; its details link to "Who used how much", the one place of the user's own use and tasks on it
 //    (rule E-61).
-// 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
-//    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
+// 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week),
+//    each with what is left, a bar and its reset as time of day and time to it, and the source
 //    and age of its measurement; also its facts, each once: status, note, use, listed and changed, and the
 //    way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
 //    ADR-642).

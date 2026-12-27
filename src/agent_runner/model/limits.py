@@ -8,7 +8,7 @@ hub keeps the limits now (`hub.access_limit`, `agent_hub.models.limits`): the ru
 are stripped (ADR-538 section 6).
 
 What is left here is naming: an **access key** names one access of this device: `own:<owner_id>` (the owner's own
-Claude subscription), `operator:<entry>` (a further subscription `sub-<record ID>` of the organization's pool) and
+subscription), `operator:<entry>` (a further subscription `sub-<record ID>` of the organization's pool) and
 `dfxkey:<device_id>` (the limited DFX key of an org device, ADR-081 section 7); `access_key(env, session, bound)` is the
 key of a session's current access, None for one that has none (an API key, the platform key of a platform device).
 

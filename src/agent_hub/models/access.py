@@ -2933,8 +2933,8 @@ def _gateway(connection: Connection, facts: Facts) -> str | None:
 def _latest(connection: Connection, session: UUID) -> dict[str, Any] | None:
     """The subscription record that served the latest request of a session on a subscription (`current` of
     `agent_hub.subscriptions.sessions`), None when no record did - or when the hub cannot tell that it was the
-    latest one. Only a request on a record writes a row of `hub.subscription_usage`; a request on a token file
-    writes none. So the newest record that served the session is what it runs on only
+    latest one. Only a request on a record writes a row of `hub.subscription_usage`; one on a token file, which a
+    runner of before 2026-12-27 made, wrote none. So the newest record that served the session is what it runs on only
 
     - while every token of the session is on a record (`unattributed_tokens` 0: it never ran on anything else), or
     - while the session's latest usage is not later than that record's last use (`last_at`, the end of its
@@ -2963,9 +2963,10 @@ def _running(
     `(kind, source, key, wait, applied)` that a runner carried out, and since when; `(None, None)` when the hub cannot
     tell. The kind is the session's reported `model_access`; on a subscription the record that served its latest
     request says which one (`_latest`: the owner's own, or a further subscription). A session on a subscription whose
-    latest request no record served runs on a token file of its device, which its runner names nowhere: then the
-    hub's own earlier order is the best it knows when that names a file, and otherwise nothing is kept. Never the
-    hub's order alone: the old runner did not carry it out (ADR-818 section 7)."""
+    latest request no record served was put on a token file by a runner of before 2026-12-27, which names the file
+    nowhere: then the hub's own earlier order is the best it knows when that names a file, and otherwise nothing is
+    kept. A token file is no access any more (ADR-538), so such a session gets a new choice. Never the hub's order
+    alone: the old runner did not carry it out (ADR-818 section 7)."""
     row = connection.execute(RUNS, (facts.session,)).fetchone()
     assert row is not None  # `facts_of` found the session
     kind, since = row
@@ -3252,8 +3253,8 @@ def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, 
     """The current access order of each of `sessions` that has one, as the runner gets it (`sessions[].access` of
     `GET /v1/device/state`, `child_access` of a registration answer; ADR-818 section 5): `{seq, kind, wait, cause}`
     with `source` for an own access or a subscription of the organization, `subscription_id` for a further
-    subscription and `file` for a token file of the device. `kind` is null for a session that gets no access; `cause`
-    then names the reason."""
+    subscription; `file` only in an order of before 2026-12-27 on a token file, which the runner refuses (ADR-538).
+    `kind` is null for a session that gets no access; `cause` then names the reason."""
     found: dict[str, dict[str, Any]] = {}
     wanted = sorted({str(session) for session in sessions})
     for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (uuid_array(wanted),)).fetchall():

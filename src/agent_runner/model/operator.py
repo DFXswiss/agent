@@ -1,7 +1,7 @@
 """The organization's pool: further subscriptions shared with it (05-runner.md sections 10.1, 10.2; ADR-090 section 3;
 ADR-538).
 
-Sessions of an organization may run on a further Claude subscription of a user that is shared with it, or that the
+Sessions of an organization may run on a further subscription of a user that is shared with it, or that the
 operator shares with every organization the verified platform log grants the operator's subscriptions
 (`org_operator_subscriptions`, root-signed, ADR-079). A change of the log takes effect at the runner's next refresh of
 the platform log, without a restart. Towards the hub and the web client the access kind is `claude_subscription`
@@ -23,7 +23,7 @@ the platform log, without a restart. Towards the hub and the web client the acce
   checks every `tasks.TICK_S`), so a renewed short-lived token never ends the session. The binding survives a restart
   of the daemon. It records what was carried out (the usage of the session names the subscription that served it,
   `model.served`); nothing is decided with it.
-- **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
+- **Shared subscriptions** (KOR-69, ADR-090 section 3): further subscriptions of users that the desired state
   lists (`subscriptions.shared`) are the pool's entries named `sub-<record ID>` (`refresh_shared`) - **only the
   records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5)
   **and the records its live sessions are bound to or hold as their installed holder** (`_installed`: the gateway of

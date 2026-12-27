@@ -467,8 +467,9 @@ function assertShape(variant: Json, at: number): void {
  *
  * Not checked here (the stubs follow them by hand): the values and milestones of a preview line and which rows
  * `outlook` holds; the factors and uncounted windows of a row as the reading gives them (`subscription`, `factors`);
- * the headline's `measured_at`; the category of a verified record (its sealed use); `history`. Across answers: one answer carries one `owner_requests` for both variants (`compute`); a
- * world that serves another answer later shows a later instant, so it may name others.
+ * the headline's `measured_at`; the category of a verified record (its sealed use); `history`. Across
+ * answers: one answer carries one `owner_requests` for both variants (`compute`); a world that serves another answer
+ * later shows a later instant, so it may name others.
  */
 export function assertHubAnswer(found: Json): void {
   for (const variant of [found.general, found.fable] as (Json | null)[]) {

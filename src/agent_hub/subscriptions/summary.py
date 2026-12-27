@@ -20,8 +20,7 @@ rule of a further subscription - figures only, never its owner, its name or the 
 
 A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
 `subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify; `view`:
-measure only). Every subscription is one of Claude (`PROVIDER`),
-except the one below.
+measure only). Every subscription is one of the first program's provider (`PROVIDER`), except the ones below.
 
 While the switch `multi_agent` is on (`agent_hub.features`, the route decides) the caller's own subscription login of
 the second agent program is a row as well (`program_rows`, source `program`): by its record's ID, provider its
