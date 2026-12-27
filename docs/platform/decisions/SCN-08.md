@@ -16,9 +16,10 @@ Both notes follow unchanged, their headings one level lower: first the note of t
    holds.
    A push with nothing due still returns at once without waiting.
    Tests:
-   `test_items_written_during_the_wait_go_with_the_batch`, `test_an_event_read_again_after_the_wait_is_sealed_once`.
+   `test_items_written_during_the_wait_go_with_the_batch`, `test_an_event_taken_after_the_wait_is_sealed_once`.
    The second read happens under the pusher's lock right after the first, so it cannot come back empty; when a
    backlog drains, a batch that waited is read (and decrypted) twice - accepted, the wait dominates.
+   Since 2026-12-27 (#3139) the batch is taken once, after the wait, and sealed in one commit with the acknowledged position of the push before.
 2. **Ownership.**
    The runner's push loop and wrap reconcile are not owned by SCN-08; both changes are the small fixes
    the package allows for defects its scenarios find (PERF-03 and E2E-26), with tests, recorded here and in the board

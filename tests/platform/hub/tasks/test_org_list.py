@@ -359,7 +359,7 @@ def test_a_query_of_the_attention_record_starts_from_the_records_that_meet_it(
     alternative to them; more of them than `HELD_MAX`, and a query a task without a record meets, too, leave it to the
     walk. Both ways answer the same pages and totals."""
     admin = desk.scene.admin
-    made = _many(desk, _hidden_wg(desk), _topic(desk, "Payments"))
+    made = _many(desk, _hidden_wg(desk), _topic(desk))
     bare = made[0]["id"]
     desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", bare)
     held: list[int | None] = []

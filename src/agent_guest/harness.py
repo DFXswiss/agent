@@ -185,7 +185,7 @@ resumed conversation keeps its first prompt. So a mode never hides a rule: ``mod
 TOOL_PREFIX = "tool:"
 TOOL_TERMS = frozenset(TOOL_PREFIX + name for name in profiles.ORCHESTRATOR_WITHHELD)
 """The agent's own tools a profile can withhold (``profiles.disallowed_tools``). ``WebSearch`` is none of them: it also
-depends on the model access, which the rules state."""
+depends on the model access; the topic `browser` states when a session uses it."""
 OP_PREFIX = "op:"
 OP_TERM = re.compile(r"op:[a-z0-9_]+(?:\.[a-z0-9_]+)+")
 TOPICS_DIR = "topics"
@@ -196,11 +196,11 @@ TOPICS_LINES = (
 )
 OPERATIONS_DIR = "operations"
 OPERATIONS_HEADING = "## Operations"
+OPERATIONS_LINE = "You may request these types, by area: `{area}`: {name} stands for `{area}.{name}`."
+"""How to read the list, with the first type of the session's own; true with and without a rights profile."""
 OPERATIONS_LINES = (
-    "Your rights profile allows these types, by area: `task`: complete stands for `task.complete`. Before you first"
-    " request",
-    "a type, read its entry with `get_reference` and `operation`: parameters, an example and rules that bind you like"
-    " these.",
+    "Before you first request a type, read its entry with `get_reference` and `operation`: parameters, an example and",
+    "rules that bind you like these.",
 )
 RESTARTED_LINE = (
     "- Restarted session: read the earlier messages of the task with `get_task_messages` and its task ID before you"
@@ -486,7 +486,9 @@ def operations_block(rules: Rules, audience: Audience, switches: frozenset[str] 
         return []
     listed = "; ".join(f"`{area}`: {', '.join(names)}" for area, names in areas.items())
     lines = textwrap.wrap(listed, LINE_CHARS, break_long_words=False, break_on_hyphens=False)
-    return [OPERATIONS_HEADING, "", *OPERATIONS_LINES, "", *lines]
+    area, names = next(iter(areas.items()))
+    explained = OPERATIONS_LINE.format(area=area, name=names[0])
+    return [OPERATIONS_HEADING, "", explained, *OPERATIONS_LINES, "", *lines]
 
 
 def rules_text(rules: Rules, audience: Audience, switches: frozenset[str] = frozenset()) -> str:
