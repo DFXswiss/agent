@@ -36,7 +36,7 @@ whose preparation they need, as two lines `runs=` and `suites=` with a list in J
 by `;` because a name may hold a comma, or without a name every run the change since `--base` touches. A name that is no
 run is refused.
 
-Every result is entered in `docs/platform/test-results.csv` and printed on standard output as one line of JSON;
+Every result is entered in the list `docs/platform/test-results.csv` and printed on standard output as one line of JSON;
 everything else goes to standard error. A test VM keeps no file, so the checkout that commits the row reads that line
 with `enter`. The line holds a hash of the run's commands and test files, and `enter` refuses one that is not of the
 files of this checkout.
@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import functools
 import hashlib
 import importlib.util
 import json
@@ -127,8 +128,8 @@ def changed(root: Path, base: str) -> tuple[str, list[str]]:
 
 
 def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
-    """The rows of the result file at `commit`; none when it did not have the file in this form. A file that is there
-    and cannot be read is an error: without it every row would look renewed."""
+    """The rows of the result file at `commit`, without its entries; none when it did not have the file in this form. A
+    file that is there and cannot be read is an error: without it every row would look renewed."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
     if not git(root, "ls-tree", "--name-only", commit, "--", name):
         return {}
@@ -157,10 +158,12 @@ def known(root: Path, base: str, run: str, row: Any) -> bool:
 def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
     """The newest row the branch itself entered since `start` of each run, committed or not. A row of a commit is one of
     the branch when none of the commit's parents holds it or a newer one, because a run only ever replaces an older row,
-    and when `base` never held it: a row of develop is no run of the branch, however it came here."""
-    name = results.RESULTS.relative_to(results.ROOT).as_posix()
+    and when `base` never held it: a row of develop is no run of the branch, however it came here. An entry
+    (`scripts/list_entries.py`) is one of the branch when the branch added it."""
+    file = results.RESULTS.relative_to(results.ROOT)
+    name = file.as_posix()
     listed = git(root, "rev-list", "--full-history", f"{start}..HEAD", "--", name).splitlines()
-    here: Mapping[str, Any] = bare(results.held(root / name))
+    here: Mapping[str, Any] = bare(results.file_rows(root / name))
     changes = [(here, [rows_at(root, "HEAD")])]
     for commit in listed:
         parents = git(root, "rev-parse", f"{commit}^@").split()
@@ -172,6 +175,18 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
             newer = row not in held and all(row.last_run >= old.last_run for old in held)
             if newer and row > own.get(run, results.EMPTY) and not known(root, base, run, row):
                 own[run] = row
+    ask = functools.partial(git, root)
+    added = results.times.branch_entries(ask, root, file, results.entries.TESTS, start=start, base=base)
+
+    @functools.cache
+    def at_start() -> Mapping[str, Any]:
+        texts = results.times.entries_at(ask, root, file, start)
+        found: Mapping[str, Any] = results.with_entries(dict(rows_at(root, start)), texts)
+        return found
+
+    for run, values in results.times.runs_in(results.entries.TESTS, added, at_start):
+        row = results.times.bare(results.Run(*values))
+        own[run] = max(row, own.get(run, results.EMPTY))
     return own
 
 
@@ -235,7 +250,7 @@ def due_text(root: Path, now: datetime) -> str:
             due[name] = check.REASONS[reason][0]
     lines = [f"{len(due)} of {len(definition.runs)} heavy test runs are due, {len(ignored)} ignored"]
     lines += [f"- {name}: {why}" for name, why in (due | ignored).items()]
-    text = (root / times.times.FILE.relative_to(times.times.ROOT)).read_text(encoding="utf-8")
+    text = times.times.list_text(root / times.times.FILE.relative_to(times.times.ROOT))
     verdict = times.judge(times.rows_of(text), times.times.endpoints(root), now)
     endpoints = [(name, reason) for reason, names in verdict.problems.items() for name in names]
     lines += ["", f"{len(endpoints)} of {verdict.routes} endpoints are due, {len(verdict.ignored)} ignored"]
