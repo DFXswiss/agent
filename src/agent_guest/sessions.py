@@ -107,8 +107,12 @@ the new and changed skills with their descriptions and the removed ones by name,
 conversation knows is unknown. The session reads the skills themselves with ``read_skill``. A conversation that began
 under other session rules gets the current ones the same way, in parts (``rules_notice.py``, ADR-3132).
 ``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
-decorated hook answer after the start - and records its facts as known; the meta file is root-only and replaced
-atomically, so a restart of the control process neither loses nor repeats it. Repeating the request of an
+decorated hook answer after the start - and what does not fit one answer (``harness.NOTICE_CHARS``) with the next
+ones. One rule holds for all of it: the meta file says what the conversation was last told, renewed with every text
+handed out. So a resume goes on with what is still untold (``notice.pieces``: the pieces told of a long line), and a
+fact that differs from what was last told is told, also one that returned to an older value; when a new start comes
+between two texts, unchanged facts of the older one may be told once more. The meta file is root-only and replaced
+atomically, so a restart of the control process neither loses nor repeats a text. Repeating the request of an
 active session answers again (the runner may retry; a pending start lost with a restart of the control process is
 prepared again when the request arrives before the start-up hook ended the session, see ``reattach``); a different
 request, or a resume with another task, parent or depth, is ``id_conflict``; a ``stopped`` or ``failed`` session is
@@ -1745,12 +1749,15 @@ class SessionManager:
             return self._deferred.pop(session_id, None)
 
     def take_notice(self, session_id: str, room: int | None = None) -> str | None:
-        """The pending session notice (see the module docstring), handed out once; its facts and the skills it tells
-        become known. The pending rules follow it, part by part, or whole in a prompt with ``room`` bytes left
-        (``rules_notice.take``)."""
+        """The next text of the pending session notice, each handed out once: the facts and skills (``_take_facts``),
+        then the rules that changed (``rules_notice.take``), part by part. For a prompt with ``room`` bytes left it is
+        all of the facts and, when they fit, all of the rules."""
         with self._lock:
             meta = self._meta(session_id)
-            text = rules_notice.take(meta, _take_facts(meta), room)
+            told = _take_facts(meta)
+            while room is not None and (more := _take_facts(meta)) is not None:
+                told = f"{told}\n\n{more}"
+            text = told if isinstance(meta.get("notice"), dict) else rules_notice.take(meta, told, room)
             if text is not None:
                 self._write_meta(session_id, meta)
             return text
@@ -2531,7 +2538,8 @@ def notice_keys(
     ``start`` is ``fresh`` (no ``--resume``: the harness file reaches the model, which then knows ``current``),
     ``replaced`` (the conversation files came from elsewhere: what it knows is unknown, an earlier pending notice is
     void, ``sentence`` is always told) or ``kept`` (this sandbox's own conversation: the known facts and a pending
-    notice of ``previous`` stay, ``sentence`` is told only when a fact line changed).
+    notice of ``previous`` stay, ``sentence`` is told only when a fact line changed or is still untold; a long line
+    goes on where it stopped when the facts are the same).
 
     ``skill_set`` is this start's set (``skills.check``; ADR-433 section 4). ``skills`` records the digest of every
     skill the conversation knows (``skills.digests``; null: unknown, as after a replace until its notice was handed
@@ -2554,26 +2562,40 @@ def notice_keys(
     keys["skills"] = known_skills
     if sentences or changed or skills_changed:
         keys["notice"] = {"sentences": sentences, "facts": current}
+        if isinstance(pending, dict) and "pieces" in pending and pending.get("facts") == current:
+            keys["notice"]["pieces"] = pending["pieces"]
         if skills_changed:
             keys["notice"]["skills"] = {"digests": digests, "change": _skills_change(known_skills, digests, skill_set)}
     return keys
 
 
 def _take_facts(meta: dict[str, Any]) -> str | None:
-    """The pending notice of the facts and skills of a meta file, which then holds them as known; None for none."""
+    """The next text of the pending facts and skills of a meta file (``harness.notice``), None for none. ``meta`` then
+    says what the conversation was last told (see the module docstring): the skills, which the first text tells whole,
+    and of the pending facts those told; a fact this start no longer has is not among them, so it is told again when a
+    later start brings it back."""
     pending = meta.get("notice")
     if not isinstance(pending, dict):
         return None
-    current = _lines(pending.get("facts")) or []
+    # each line once (``harness.fact_lines``), also from the meta file of an earlier guest
+    current, pieces = list(dict.fromkeys(_lines(pending.get("facts")) or [])), pending.get("pieces")
     told = pending.get("skills")
-    told = told if isinstance(told, dict) else None  # an earlier guest kept a text: unknown to the next start
-    change = None if told is None else harness.SkillsChange(**told["change"])
-    text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")), change)
-    del meta["notice"]
-    meta["facts"] = current
+    told = told if isinstance(told, dict) else None  # an earlier guest's text: unknown to the next start
+    notice = harness.notice(
+        _lines(pending.get("sentences")) or [],
+        current,
+        _lines(meta.get("facts")),
+        None if told is None else harness.SkillsChange(**told["change"]),
+        pieces if isinstance(pieces, int) else None,
+    )
     if told is not None:
         meta["skills"] = told["digests"]
-    return text
+    meta["facts"] = [line for line in current if line not in notice.facts]
+    if notice.sentences or notice.facts:
+        meta["notice"] = {"sentences": notice.sentences, "facts": current, "pieces": notice.pieces}
+    else:
+        del meta["notice"]
+    return notice.text
 
 
 def _known_skills(previous: Mapping[str, Any]) -> dict[str, str] | None:

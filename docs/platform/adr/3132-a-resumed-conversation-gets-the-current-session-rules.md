@@ -30,7 +30,7 @@ Status: Accepted (2026-12-27).
    A part has at most the 5 000 characters a session notice may take (`harness.NOTICE_CHARS`), and each decorated answer carries one.
    Parts end where a section ends; only a section longer than a part is split, by its lines.
    Each part names its number and the count, and the first says that the rest follows.
-   The facts and skills go first, and the first part joins them only when both fit.
+   The facts and skills go first, over several answers when they are long, and the first part joins their last notice only when both fit.
    The rules are known only once the last part was handed out, so a pause in between goes on with the next part.
 4. **A limit for the text.**
    Rules above 24 000 bytes (`rules_notice.CORE_BYTES`) are never handed over.

@@ -32,7 +32,7 @@ from tests.platform.guest.sessions.test_codex_lifecycle import (
 )
 from tests.platform.guest.sessions.test_codex_session_kinds import THREAD, ThreadLauncher
 from tests.platform.guest.sessions.test_codex_session_kinds import turns as sent_turns
-from tests.platform.guest.sessions.test_notice import NOTE, context_of, restore_request, stage
+from tests.platform.guest.sessions.test_notice import NOTE, context_of, restore_request, stage, told_facts
 
 WHOLE = f"{harness.NOTICE_PREFIX}{rules_notice.REPLACE_SENTENCE}\n\n"
 
@@ -158,6 +158,28 @@ def test_the_parts_are_the_whole_text_and_fit_with_every_other_text(
     # a part ends where a section ends, unless the section is longer than a part
     starts = [body.lstrip("\n").split("\n", 1)[0] for body in stored]
     assert len([line for line in starts if line.startswith("## Section")]) >= count - 2
+
+
+def test_the_rules_wait_for_the_last_notice_of_long_facts(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    lines = [f"- fact {number}: " + "f" * 1800 for number in range(3)]
+    manager.create(request())
+    write_rules(session_paths, "# New rules\n\nDo it so.\n")
+    resume(manager, harness={"context_markdown": "\n".join(lines)})
+    texts = told(manager)
+    assert harness.FOLLOWS_SENTENCE in texts[0]
+    assert [rules_notice.REPLACE_SENTENCE in text for text in texts] == [False] * (len(texts) - 1) + [True]
+    assert told_facts(texts) == lines
+    assert texts[-1].endswith(f"\n\n{WHOLE}# New rules\n\nDo it so.")
+    # in front of a prompt all of it goes at once
+    write_rules(session_paths, RULES)
+    resume(manager, harness={"context_markdown": "\n".join(line.upper() for line in lines)})
+    text = manager.take_notice(SESSION, room=60_000)
+    assert text is not None
+    assert text.endswith(WHOLE + RULES.strip())
+    assert text.count("F" * 1800) == 3
+    assert told(manager) == []
 
 
 def test_a_line_longer_than_a_part_is_cut_and_a_fenced_hash_is_no_section() -> None:

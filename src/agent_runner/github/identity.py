@@ -269,7 +269,10 @@ async def refuse_revoked(context: Any, found: Identity) -> None:
     except RecordRefused as refused:
         failed = revoked(found.id, refused)
         if failed is not None:
-            raise failed from None
+            try:
+                raise failed from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del failed
 
 
 def not_reader() -> CheckFailed:
@@ -474,7 +477,10 @@ async def opens(context: Any, operation: Any, found: Identity, *, operator: bool
             raise unverifiable(found.id, found.owner) from None
         refusal = own_refusal(refused_own(unavailable))
         if refusal is not None:
-            raise refusal from None
+            try:
+                raise refusal from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del refusal
         return False
     except HubRefusal:
         return False
@@ -829,7 +835,10 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     found = await _preferred(request, book, own) or own or await _operator(context, book, request, user)
     refusal = None if found is not None else own_refusal(REFUSED_OWN.get())
     if refusal is not None:
-        raise refusal  # only the owner's release or write access helps: not held
+        try:
+            raise refusal  # only the owner's release or write access helps: not held
+        finally:
+            del refusal
     if found is None:
         # waiting helps only a device that may receive H's credential key; any other never receives H's connection
         if not await waiting_helps(context, user):

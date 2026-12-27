@@ -5,7 +5,10 @@ The changed calls, each with its fallback path active:
 
 - `POST /v1/device/operations` `subagent.request` of a reviewer of the preferred model that falls back - for `quota`
   (the access check of the organization's and the owner's subscription, `review_child._access`) and for `no_device`
-  (the placement of the reviewer of the program, then of the ordinary child) - which records the fallback;
+  (the placement of the reviewer of the program, then of the ordinary child) - which records the fallback; and of one
+  that keeps its model and waits, because the device of its program is closed for new sessions (the amendment of
+  2026-12-26: whether a device could ever start it and the two bounds on waiting children, `placement.other_mover` and
+  `placement.waiting_full`);
 - `GET /v1/device/state` of the parent's device, whose task has fallbacks (`review2_fallbacks`);
 - the device's report that it refused a review child for lack of capacity while no device of its program takes the
   attempt (`child_retry.start` with `_fallback`, `_operation_of`, the attempt on the base's model and its record),
@@ -37,10 +40,12 @@ from agent_hub.automerge.rules import policy
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.models import limits
+from agent_hub.usage import binding
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_review_child import _closed
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
     BOUND,
     RUNTIME,
@@ -148,6 +153,14 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     figures: dict[str, list[float]] = {}
     figures["POST /v1/device/operations subagent.request (fallback quota)"] = _slowest(register)
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE ended_at IS NULL AND kind = 'exhausted'", now)
+    # a waiting reviewer: the other device that runs the program is closed for new sessions, as during a rollout; the
+    # bound of sessions per task leaves room for every measured request
+    _closed(keys, keys.issuer)
+    monkeypatch.setattr(binding, "task_live_max", lambda: 1000)
+    figures["POST /v1/device/operations subagent.request (reviewer waits)"] = _slowest(register)
+    waiting = "SELECT count(*) FROM hub.session WHERE task_id = %s AND device_id IS NULL AND requested_model = %s"
+    assert keys.rows(waiting, task, "gpt-6.3-astra") == [(TRIES,)]
+    _closed(keys, keys.issuer, closed=False)
     # `no_device`: no device announces the program's runtime any more
     keys.execute(
         "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], keys.device.id
@@ -171,7 +184,7 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
             f"\nE-87 hub {route}: {max(call[0] for call in calls):.1f} ms; every call (ms, statements, db ms) {calls}"
         )
     assert {route: len(calls) for route, calls in hub.items()} == {
-        "POST /v1/device/operations": 2 * TRIES,
+        "POST /v1/device/operations": 3 * TRIES,
         "GET /v1/device/state": TRIES,
     }
     owned = [
