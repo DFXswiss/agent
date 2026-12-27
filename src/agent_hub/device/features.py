@@ -341,7 +341,19 @@ LOKI_PENDING = "loki.pending"
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
 (`agent_hub.loki.pending`). An older runner ends the operation at that answer, so its request waits for the log
 store."""
-MAX_FEATURES = 60
+START_CONFIRMED = "start.confirmed"
+"""The runner opens a session in its new VM only after the hub took its `vm_ready` (ADR-2928,
+`agent_runner.sync.confirm`): when the hub ended the session meanwhile, the start ends there and never runs an
+agent. So the hub may place a session that got no VM in a short time on another device
+(`agent_hub.failover.watchdog.PLACE_SECONDS`) and is certain that the first device does not start it later. For a
+device without it the hub waits the long limit (`agent_hub.failover.watchdog.MAX_SECONDS`), as before."""
+SUBAGENT_BESIDE = "subagent.beside"
+"""The runner starts a subagent the hub placed on its parent's own device after the registration (ADR-2928, gap V5 (a)
+of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_elsewhere`, and the runner takes the
+child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
+a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
+refuses such a child (`subagent_not_requested`), so the hub places none there."""
+MAX_FEATURES = 64
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -411,9 +423,18 @@ Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so t
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
 `subscriptions`, only of a fully configured central executor, which hosts no such VM.
 
-Since `subscriptions.addresses` (ADR-1892 section 6e) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid
-announcement is 59 tokens and 60 still leaves room for one. A hub of 56, 52 or 48 cuts one more token each, again only
-of a fully configured central executor (`tests/platform/hub/device/test_features.py` names them)."""
+Since `start.confirmed` and `subagent.beside` (ADR-2928) `agent_runner.sync.ws.FEATURES` holds 43, so the largest valid
+announcement is 60 tokens, the whole bound with no room left: the next token needs a larger one. Both sort early and
+stay in a hub of 56, which cuts the last four sorted tokens of a fully configured central executor (`vm.choice`,
+`vm.cpus`, `vnc` and `wait.self_pull`); a hub of 52 cuts eight and one of 48 twelve, of which `subagent.beside` is the
+first (`tests/platform/hub/device/test_features.py` names them).
+
+64 since `subscriptions.addresses` (ADR-1892 section 6e, contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md):
+`agent_runner.sync.ws.FEATURES` holds 44, so the largest valid announcement is 61 tokens, one more than 60 holds. 64
+leaves room for three, at most 2,111 bytes of header value, and `devices[].features` of `GET /v1/me/devices` takes as
+many (`maxItems` 64). A hub of 60 cuts only `wait.self_pull` of a fully configured central executor, a hub of 56, 52 or
+48 one more token each than before; the new token stays in a hub of 60, 56 and 52.
+"""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

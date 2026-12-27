@@ -201,6 +201,8 @@ FEATURES = (
     "mac.refusal",
     "loki.pending",
     "subscriptions.addresses",
+    "start.confirmed",
+    "subagent.beside",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -286,7 +288,12 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
 `subscriptions.addresses` - it stores a subscription login only with its account's address and sends that address
 sealed in the request that stores the record (`credentials.addresses`, ADR-1892 section 6e,
-contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md), so the hub gives a login to only such a device."""
+contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md), so the hub gives a login to only such a device;
+`start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
+(`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
+first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
+its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
+back to its parent's device only when it announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
