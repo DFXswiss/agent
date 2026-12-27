@@ -56,13 +56,16 @@ def test_a_hold_a_session_can_remove_is_a_job_at_once(hold: str) -> None:
     assert State.of(asked.json(NOW)) == asked
     # it comes again while nobody works on it, and ends as soon as the hold is gone, without a new head
     given = delivered(asked)
-    assert order_of(step(ended(hold), given, 16 * MINUTE)).reoffered == 1
+    assert order_of(step(ended(hold), given, 16 * MINUTE)).rested == 1
     over = step(ended(), given, MINUTE)
     assert (over.step, over.wait_reason, over.hub_since) == ("done", "ready_pending", NOW + MINUTE)
     # facts the hub does not have name no end, and a red check is the head's next job
     assert step(ended(hold_read=False), given, MINUTE).order == given.order
     assert order_of(step(ended(hold, ci="failure"), given, MINUTE)).kind == "fix_checks"
     assert order_of(step(ended(hold, mergeable="conflict"), given, MINUTE)).kind == "conflict"
+    # a review of the same head that finds a defect now is the next job as well
+    found = ended(hold, review2=replace(clean(2), result=machine.DEFECTS))
+    assert order_of(step(found, given, MINUTE)).kind == "fix_review"
 
 
 @pytest.mark.parametrize("hold", sorted(machine.PERSON_HOLDS))
@@ -89,7 +92,7 @@ def test_the_hub_has_an_hour_for_its_own_step() -> None:
     assert order_of(step(checked, waiting, HOUR + 31 * MINUTE)).reason == "not_merged"
     # the job comes again without an end, and is over when something else holds the pull request now
     again = step(ended(), delivered(late), HOUR + 20 * MINUTE)
-    assert (order_of(again).reason, order_of(again).reoffered) == ("not_merged", 1)
+    assert (order_of(again).reason, order_of(again).rested) == ("not_merged", 1)
     assert step(ended("not_admin"), delivered(late), HOUR + 2 * MINUTE).wait_reason == "person_merge"
 
 
@@ -97,6 +100,15 @@ def test_an_earlier_pull_request_is_waited_for() -> None:
     waiting = step(ended("earlier_open"), DONE)
     assert (waiting.order, waiting.wait_reason) == (None, "earlier_open")
     assert step(ended(), waiting, HOUR).hub_since == NOW + HOUR
+
+
+def test_the_quiet_time_of_a_link_comes_before_the_hubs_hour() -> None:
+    """A new head would start the quiet time again, so no job comes for it."""
+    waiting = step(ended(machine.QUIET_TIME, draft=False), DONE)
+    assert (waiting.order, waiting.wait_reason, waiting.hub_since) == (None, "merge_pending", None)
+    assert step(ended(machine.QUIET_TIME, draft=False), waiting, 10 * HOUR).order is None
+    over = step(ended(draft=False), waiting, 10 * HOUR)
+    assert (over.order, over.hub_since) == (None, NOW + 10 * HOUR)
 
 
 def test_a_request_for_changes_is_ordered_once() -> None:
@@ -123,7 +135,7 @@ def test_an_unanswered_request_for_changes_ends_at_the_person() -> None:
     for number in range(1, machine.REOFFERS + 1):
         at += 3 * HOUR
         state = step(ended(hold), state, at)
-        assert order_of(state).reoffered == number
+        assert order_of(state).rested == number
         state = replace(state, order=replace(order_of(state), delivered_at=NOW + at))
     waiting = step(ended(hold), state, at + 3 * HOUR)
     assert (waiting.step, waiting.waiting, waiting.wait_reason) == ("done", False, "person_merge")
@@ -156,8 +168,8 @@ def test_the_job_of_a_finished_head_names_the_one_step_that_is_left(reason: str,
 
 def test_the_machine_knows_every_hold_of_auto_merge() -> None:
     assert conditions.SESSION_ENDS == machine.SESSION_HOLDS
-    kept = {finish.SET_OFF, finish.NO_ACCOUNT}
-    assert machine.PERSON_HOLDS - kept <= {reason for reason, _test in conditions.CHECKS}
+    kept = {finish.SET_OFF, finish.NO_ACCOUNT, finish.FROZEN, finish.UNJUDGED, finish.NO_EXECUTOR}
+    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= {reason for reason, _test in conditions.CHECKS}
     assert not machine.PERSON_HOLDS & set(machine.SESSION_HOLDS)
 
 
@@ -186,7 +198,7 @@ def test_the_first_hold_a_session_can_remove_is_named_first(changes: dict[str, A
 def test_the_read_of_a_hold_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """`finish.hold_of`, two statements per pass and finished pull request, in every one of `CALLS` calls: beside
+    """`finish.hold_of`, its statements per pass and finished pull request, in every one of `CALLS` calls: beside
     `LINKS` task links and as many pull requests of the repository, with 1,000 links of the measured pull request, 20
     named earlier ones and 1,000 merge orders of the workgroup."""
     task, session, repo = rows.finished(ops, admin=False, after_pulls=list(range(1001, 1021)))

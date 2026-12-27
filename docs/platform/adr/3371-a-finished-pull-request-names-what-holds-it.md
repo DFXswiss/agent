@@ -23,7 +23,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 ## Decision
 
 1. **One read says what holds it.**
-   `agent_hub.coordinator.finish` asks the functions auto-merge decides with (`agent_hub.automerge.conditions.holding`) on the facts the hub keeps, so both always say the same.
+   `agent_hub.coordinator.finish` asks the functions auto-merge decides with (`agent_hub.automerge.conditions.holding`) on the facts the hub keeps, with the conditions a person set on the links of the pull request, so both say the same.
    It runs in the job `coordinator.sweep` for a head whose checks are green, reads only the hub's own rows and asks GitHub nothing.
 2. **What a session can remove is a job at once.**
    These are the title or text (`pr_text`), a missing summary block (`summary_missing`), the migrations (`migrations`) and requested changes (`changes_requested`).
@@ -38,16 +38,21 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    - It comes from a fork or goes into a release branch or another base the hub does not merge into.
    - It changes a path the merge rules protect.
    - A person set it back to draft, or switched the merge of it off.
-   - It lacks an approval or a merge method the hub may use, or the head is in no class that merges by itself.
+   - It lacks an approval that a link or the workgroup asks for, or a merge method the hub may use, or the head is in no class that merges by itself.
+   - A check that a link names did not pass or never came.
    - The workgroup has no merge account, or the hub hands no merge to its executor.
+   - The merges of the organization are frozen, the executor cannot pass the merge constraints of the workgroup, or it cannot write for the organization.
+     These three count for a pull request that is out of draft; the hub still makes a draft Ready.
 5. **An earlier pull request of the line `Merge order` that is still open** is the wait `earlier_open`.
    The hub reads its state in every pass and goes on when it is merged or closed.
 6. **The hub has one hour (`HUB_WAIT`) when nothing holds it.**
    The hour counts from the finish or from the end of the newest check run, whichever is later, and not while a check runs.
+   It also starts only after the quiet time of a link: a new head would start that time again, so no job comes for it.
    Then the session gets the job `ask` with the reason `not_merged`: it finds what the hub does not see, or brings a new head, for which the hub's three attempts start again.
    Like every job `ask` it comes again without an end ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)).
 
 A build of facts that lacks a field of the decision names no hold, and nothing is ordered on it.
+Migrations without a judgement - no status, a pending one or one the hub could not read - are no hold either.
 There is no feature switch of its own: the rule holds while the hub leads a pull request.
 
 ## Consequences
@@ -55,7 +60,7 @@ There is no feature switch of its own: the rule holds while the hub leads a pull
 - The page of a pull request shows `person_merge` as open and `earlier_open` as running (`agent_hub.mergepolicy.tree`).
 - The state of a pull request has two values more (`hub_since`, `changes_asked` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
 - The audit field `reason` of `task.mode_driver` takes the two new waits; no table, column or route changes.
-- Each pass costs two statements more per finished pull request, both by its keys.
+- Each pass costs three statements more per finished pull request, and a fourth where a link names checks, all by their keys.
 
 ## Alternatives considered
 

@@ -117,11 +117,11 @@ came for is there by now the head's steps go on (`_cause_over`).
 **A finished pull request** (ADR-3371, while the hub leads): the step `done` waits for the hub's own Ready and merge,
 and reads what keeps the hub from them (`Facts.hold`, `agent_hub.coordinator.finish`). What a session can remove
 (`SESSION_HOLDS`) is ordered at once as a job `ask` with that reason (`_finished`). What only a person ends
-(`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`. When
-nothing holds it, the hub has `HUB_WAIT` for its own step from the finish and from the end of the head's newest check
-run; then the session gets the job `ask` with the reason `not_merged`. Only the reviewer takes back a request for
-changes, so that job comes once per request (`State.changes_asked`), again at most `REOFFERS` times; then a person's
-step is what is left.
+(`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`, and
+the quiet time of a link (`QUIET_TIME`) stays `merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own
+step from the finish and from the end of the head's newest check run; then the session gets the job `ask` with the
+reason `not_merged`. Only the reviewer takes back a request for changes, so that job comes once per request
+(`State.changes_asked`), again at most `REOFFERS` times; then a person's step is what is left.
 
 Auto-fix (ADR-1088) has `AUTO_FIX_WAIT` for a conflict; then the session gets the conflict job (point 4).
 
@@ -304,12 +304,19 @@ PERSON_HOLDS = frozenset(
         "protected_path",
         "merge_method",
         "approvals",
+        "named_checks",
         "set_off",
         "no_merge_account",
+        "frozen",
+        "constraints_unjudged",
+        "executor_unavailable",
     }
 )
 """What holds a finished head that only a person ends (`agent_hub.coordinator.finish`): auto-merge's reasons, a link a
-person set `off` and a workgroup without a merge account."""
+person set `off`, a workgroup without a merge account, and what keeps every merge from the hub's executor."""
+QUIET_TIME = "quiet_time"
+"""The quiet time a person set for a link: it ends by itself, and a new head would start it again, so no job comes for
+it and the hub's own time starts after it."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 ROWS_OPEN = "rows_open"
@@ -769,8 +776,8 @@ class Facts:
     """The hub read what holds the head from its Ready or its merge (`finish.hold_of`); only while the hub leads and the
     checks of the head are green."""
     hold: str | None = None
-    """What holds it: one of `SESSION_HOLDS` or `PERSON_HOLDS` or `EARLIER_OPEN`; None when nothing does but the hub's
-    own next step."""
+    """What holds it: one of `SESSION_HOLDS` or `PERSON_HOLDS` or `EARLIER_OPEN` or `QUIET_TIME`; None when
+    nothing does but the hub's own next step."""
 
     @property
     def labelled(self) -> bool:
@@ -1436,16 +1443,17 @@ _CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON, *SESSION_HOLDS, NOT_MERGED)
 def _cause_over(facts: Facts, state: State) -> bool:
     """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
     ended, or the review run has a valid result. The head's steps go on with it. The job of a finished head is over when
-    something else holds it now, when a check went red, or when the changes a person requested were ordered often
-    enough (`REOFFERS`): then the reviewer's word is missing."""
+    something else holds it now, when a check went red or a review found a defect, or when the changes a person
+    requested were ordered often enough (`REOFFERS`): then the reviewer's word is missing."""
     order = state.order
     if not facts.leads or order is None:
         return False
     if order.reason in (*SESSION_HOLDS, NOT_MERGED):
-        if order.reason == CHANGES_REQUESTED and order.reoffered >= REOFFERS:
+        if order.reason == CHANGES_REQUESTED and order.rested >= REOFFERS:
             return True
         now_held = facts.hold_read and facts.hold != (None if order.reason == NOT_MERGED else order.reason)
-        return now_held or facts.ci == "failure"
+        defects = any(found is not None and found.result == DEFECTS for found in (facts.review1, facts.review2))
+        return now_held or defects or facts.ci == "failure"
     if order.reason == CHECKS_REASON:
         return facts.ci in ("success", "failure")
     review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
