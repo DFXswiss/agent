@@ -1,1 +1,1 @@
-{"kind": "rule", "reason": "an older runner deletes a placed work VM with its disk when it only has to stop it, and never starts a kept disk again"}
+{"kind": "vm", "reason": "an older runner deletes a placed work VM with its disk when it only has to stop it, and never starts a kept disk again"}

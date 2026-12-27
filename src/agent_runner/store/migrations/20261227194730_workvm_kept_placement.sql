@@ -1,5 +1,6 @@
 -- 20261227194730_workvm_kept_placement: both devices of a placed work VM find it again after a stop (ML-18)
 -- requires: 20261226000101_placed_workvm
+-- requires: 20261226224858_workvm_placed
 --
 -- The hub may have the session's device stop a placed work VM and keep its disk on this device for a day. The disk
 -- outlives the daemon, so the row of scope `placed` names the hub's placement: a restarted daemon finds the disk of a
