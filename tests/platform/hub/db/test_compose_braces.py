@@ -141,8 +141,6 @@ OTHER_BRACES = {
     # the routes whose totals and pages the indexes serve, named in their comments (ADR-1191, #2850)
     "20261226220602_invite_org_kind_index": "`GET /v1/orgs/{org}/invites`",
     "20261226220603_audit_merge_history": "`GET /v1/orgs/{org}/audit`",
-    # the empty array of the sessions a step of the figures' fold leaves out (ADR-1191 V54, #3204)
-    "20261227073010_session_figure_locked": "skipped uuid[] := '{}';",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

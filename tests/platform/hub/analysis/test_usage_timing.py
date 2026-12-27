@@ -8,7 +8,8 @@ step of the job's fold, and the writes that change a figure: an update of a coun
 the insert of a charge, spread over `WRITTEN` sessions, the updates of a counter also all on one session, and the
 insert of `WRITTEN` new sessions. Every kind but the first run on one session is written while requests run beside
 it, the updates first, then the inserts, each writer as fast as it can. The steps of the job run alone,
-before and after the writes. A second test times them beside sessions another transaction holds."""
+before and after the writes. A second test times them with long queues of changes, also
+beside sessions another transaction holds."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from functools import partial
+from itertools import islice
 from typing import Any
 
 import psycopg
@@ -72,10 +74,18 @@ FROM generate_series(1, %(held)s + %(free)s) i
 """
 _WAITING = f"""
 INSERT INTO hub.session_figure_delta (session_id, requests)
-SELECT {_ID.format(kind="held", number="1 + mod(i, %(held)s)")}, 1 FROM generate_series(1, 100000) i
-UNION ALL
-SELECT {_ID.format(kind="held", number="%(held)s + i")}, 1 FROM generate_series(1, %(free)s) i
+SELECT {_ID.format(kind="held", number="%(first)s + mod(i, %(sessions)s)")}, 1 FROM generate_series(1, %(changes)s) i
 """
+_OTHERS = (_HELD + 1, _FREE)
+"""The sessions no other transaction holds: the first one's number and how many."""
+_QUEUES = {
+    "held between the others": ([(999, *_OTHERS), (_HELD, 1, _HELD), (18_000, 1, _HELD), (_FREE, *_OTHERS)], 20_999),
+    "more held than a step looks at": ([(100_000, 1, _HELD), (_FREE, *_OTHERS)], None),
+    "a million without a held one": ([(1_000_000, _HELD + 1, 5_000)], 100_000),
+}
+"""The waiting changes in their order, each part with its number of changes, first session and number of sessions; and
+the changes `_MANY` steps take."""
+_MANY = 100
 _HOLD = f"""
 SELECT FROM hub.session_figure WHERE session_id IN (
   SELECT {_ID.format(kind="held", number="i")} FROM generate_series(1, %(held)s) i) FOR UPDATE
@@ -186,27 +196,29 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("queue", _QUEUES)
 def test_every_step_beside_held_sessions_stays_within_100_ms(
-    world: World, fleet: Fleet, migrated_db: HubDatabase
+    world: World, fleet: Fleet, migrated_db: HubDatabase, queue: str
 ) -> None:
-    """100,000 changes of sessions another transaction holds lie before those of the others: every step on one
+    """However many changes wait and whichever of them are of sessions another transaction holds, every step on one
     connection stays within the bound, also those after PostgreSQL reuses its plans, and takes the others alone."""
     reads = Reads.build(world, fleet)
+    parts, expected = _QUEUES[queue]
     params = {"wg": reads.wg, "now": reads.now(), "held": _HELD, "free": _FREE}
     with migrated_db.admin() as admin:
-        for statement in (_FIGURES, _WAITING):
-            admin.execute(statement, params)
+        admin.execute(_FIGURES, params)
+        for changes, first, sessions in parts:
+            admin.execute(_WAITING, {"changes": changes, "first": first, "sessions": sessions})
     quiet(migrated_db, "hub.session_figure", "hub.session_figure_delta")
     with migrated_db.admin() as admin, admin.transaction():
         admin.execute(_HOLD, params)
         with reads.hub.pool.connection() as connection:
-            steps = list(_steps(connection))
-    print(f"\n{len(steps)} steps beside {_HELD} held sessions, slowest {max(steps):.1f} ms")
+            steps = list(islice(_steps(connection), _MANY))
+    print(f"\n{len(steps)} steps, {queue}: slowest {max(steps):.1f} ms")
     with migrated_db.admin() as admin:
         waiting = admin.execute("SELECT count(*) FROM hub.session_figure_delta").fetchone()
-        taken = admin.execute("SELECT sum(requests) FROM hub.session_figure").fetchone()
-    assert (waiting, taken) == ((100_000,), (_FREE,))
-    assert len(steps) > _FREE // figures.FOLD_ROWS
+        taken = admin.execute("SELECT nullif(sum(requests), 0) FROM hub.session_figure").fetchone()
+    assert (waiting, taken) == ((sum(part[0] for part in parts) - (expected or 0),), (expected,))
     assert max(steps) <= BOUND_MS
 
 

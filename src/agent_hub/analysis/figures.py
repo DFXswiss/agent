@@ -123,7 +123,7 @@ def of_tasks(
 def fold(connection: Connection) -> int:
     """One step of at most `FOLD_ROWS` delta rows into the rows of their sessions (`hub.session_figure_fold`) in its own
     transaction; the number of folded rows, -1 when another fold held the lock. It leaves the changes of a session
-    whose row another transaction holds, so it waits for no writer."""
+    whose row another transaction holds, so it waits for no writer, and looks at no more than 20 times `FOLD_ROWS`."""
     with connection.transaction():
         row = connection.execute("SELECT hub.session_figure_fold(%s)", (FOLD_ROWS,)).fetchone()
     # a function call always answers one row
@@ -132,8 +132,9 @@ def fold(connection: Connection) -> int:
 
 
 def run_fold(context: Any) -> int:
-    """One pass of the job `analysis.session_figures`: steps until none finds `FOLD_ROWS` delta rows of sessions whose
-    row is there and free (at most `FOLD_STEPS`); the number of folded rows, 0 when another fold held the lock."""
+    """One pass of the job `analysis.session_figures`: steps until one finds fewer than `FOLD_ROWS` delta rows of
+    sessions whose row is there and free (at most `FOLD_STEPS`); the number of folded rows, 0 when another
+    fold held the lock."""
     folded = 0
     with context.pool.connection() as connection:
         for _ in range(FOLD_STEPS):

@@ -6,14 +6,14 @@
 -- deletes the session or gives it another ID afterwards (20261227042814_session_figure_waiting): the two waited for each
 -- other, and PostgreSQL ended one of them (found by the review of #3168). No code of the hub moves a session today.
 --
--- The step now locks the rows it will write first and leaves out those another transaction holds (`SKIP LOCKED`). Their
--- changes stay delta rows, which every read adds, until the next pass of the job. So a step that holds the advisory lock
--- waits for no row. It looks for its changes again without the sessions it left out until it holds the row of every
--- session among them, so the changes of a held session, however many, keep no other session waiting.
+-- The step now goes through the waiting changes in their order, locks the row of each one's session and leaves out the
+-- changes of a session another transaction holds (`SKIP LOCKED`), until it has `p_rows`. The changes it leaves out stay
+-- delta rows, which every read adds, until a later pass of the job. So a step that holds the advisory lock waits for no
+-- row, and the changes of a held session keep no other session waiting.
 --
--- The lists of sessions are read as rows (`unnest`), so PostgreSQL looks each change up in a hash of them. Compared with
--- the array itself, a plan it reuses on a connection goes through the whole array for every waiting change: 330 ms per
--- step with 100,000 changes of 300 held sessions, now 41 ms at most (found by the review of #3204).
+-- A step looks at no more than 20 times `p_rows` changes, so its time has a bound however many changes wait and whoever
+-- holds their sessions (reviews of #3204). When all of these are of held sessions, the others wait for the end of the
+-- transaction that holds them.
 --
 -- The function alone changes, no stored row does. The previous hub code runs on this schema unchanged.
 
@@ -21,29 +21,17 @@ CREATE OR REPLACE FUNCTION hub.session_figure_fold(p_rows integer) RETURNS integ
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   folded integer;
-  wanted uuid[];
-  held uuid[];
-  skipped uuid[] := '{}';
+  taken bigint[];
 BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtextextended('hub.session_figure_fold', 0)) THEN
     RETURN -1;
   END IF;
-  LOOP
-    SELECT array_agg(DISTINCT n.session_id) INTO wanted FROM (SELECT d.session_id FROM hub.session_figure_delta d
-      WHERE d.session_id NOT IN (SELECT unnest(skipped))
-        AND EXISTS (SELECT FROM hub.session_figure f WHERE f.session_id = d.session_id)
-      ORDER BY d.id LIMIT p_rows) n;
-    IF wanted IS NULL THEN
-      RETURN 0;
-    END IF;
-    SELECT array_agg(h.session_id) INTO held FROM (SELECT f.session_id FROM hub.session_figure f
-      WHERE f.session_id IN (SELECT unnest(wanted)) ORDER BY f.session_id FOR NO KEY UPDATE SKIP LOCKED) h;
-    EXIT WHEN cardinality(held) = cardinality(wanted);
-    skipped := skipped || ARRAY(SELECT unnest(wanted) EXCEPT SELECT unnest(held));
-  END LOOP;
-  WITH moved AS (DELETE FROM hub.session_figure_delta d
-      WHERE d.id IN (SELECT n.id FROM hub.session_figure_delta n WHERE n.session_id IN (SELECT unnest(held))
-        ORDER BY n.id LIMIT p_rows)
+  SELECT array_agg(n.id) INTO taken FROM (SELECT w.id FROM (SELECT d.id, d.session_id FROM hub.session_figure_delta d
+        WHERE EXISTS (SELECT FROM hub.session_figure g WHERE g.session_id = d.session_id)
+        ORDER BY d.id LIMIT p_rows::bigint * 20) w
+      JOIN hub.session_figure f ON f.session_id = w.session_id
+      ORDER BY w.id LIMIT p_rows FOR NO KEY UPDATE OF f SKIP LOCKED) n;
+  WITH moved AS (DELETE FROM hub.session_figure_delta d WHERE d.id IN (SELECT unnest(taken))
       RETURNING d.session_id, d.requests, d.input_tokens, d.output_tokens, d.cache_read_tokens, d.cache_write_tokens,
         d.cost_micro_usd, d.charged_micro_usd, d.ended_ms, d.operations, d.failed_operations),
     summed AS (SELECT m.session_id, sum(m.requests) AS requests, sum(m.input_tokens) AS input_tokens,
