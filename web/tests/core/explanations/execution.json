@@ -463,7 +463,6 @@
     "records.notes.sealed": "state",
     "records.others.none": "empty",
     "records.reason.open_todos_limit": "error",
-    "records.reason.pull_address_invalid": "error",
     "records.reason.todo_exists": "error",
     "records.reason.todo_state": "error",
     "records.review.carried.lists": "state",

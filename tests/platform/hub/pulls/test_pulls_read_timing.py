@@ -6,11 +6,12 @@ each read of the routes (`agent_hub.pulls.read`, the one statement each route ru
 Every pull request holds a defect-free Review 1 and Review 2 of its head in its review columns, and the rows of
 `hub.core_review` that hold them are only of the source the switch `records_decide` does not count
 (`agent_hub.pulls.review_source`): review comments for the switch on, review records for the switch off (`SOURCES`). So
-each row of a page takes both lookups of `review_source.hidden` per run - the counted source finds nothing, the other
-one finds its row - the most a page reads for its reviews; each read of a page is also measured with the switch in its
-other state, where the first lookup finds the row. Beside them the statements of the hub's sweeps that #2437 changed
+no review of a page's row counts (`review_source.join_once` finds only rows of the other source); each read of a page
+is also measured with the switch in its other state, where every review counts. Beside them the statements of the hub's
+sweeps that #2437 changed
 (`SWEEPS`: the coordinator, the guard of the open pull requests, the supervision, the reader's reconciliation and the
-mirror's comparison), each with `records_decide` on, below 100 ms in each of 200 calls."""
+mirror's comparison), each with `records_decide` on, below 100 ms in each of 200 calls. Each test measures one half of
+the reads after its own seed."""
 
 from __future__ import annotations
 
@@ -239,16 +240,28 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("hidden", [True, False], ids=["reviews_of_the_other_source", "reviews_counted"])
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
 def test_every_read_and_sweep_statement_stays_below_100_ms_in_each_call(
-    owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool, hidden: bool
 ) -> None:
+    """The seed for the switch `records`, then half of the reads: the pages with the switch in that state (`hidden`: no
+    review of the seed counts), or the pages with it in the other state and the sweeps. Both halves in one test were
+    4,600 reads after one seed, which a runner 3.5 times slower than a test VM did not end within the 180 s of a test
+    (run 52098656169: stopped in the middle of the reads, no statement waited)."""
+    started = time.perf_counter()
     seed(owner, migrated_db, records)
-    check_volume(owner, records)
+    seeded = time.perf_counter()
+    with owner.transaction():  # as the routes run them: `read.NO_JIT` holds in a transaction alone
+        check_volume(owner, records)
+    checked = time.perf_counter()
     # the reader ignores ten pull requests of every repository (ADR-1035 amendment 1): each read filters by them; the
     # feed without them read from where only their changes follow walks those 5,000 and finds none
-    measured = {**page_reads(records), **page_reads(not records), **sweeps(owner, records)}
+    measured = page_reads(records) if hidden else {**page_reads(not records), **sweeps(owner, records)}
     times = {name: durations(owner, read_once) for name, read_once in measured.items()}
+    ended = time.perf_counter()  # the test's 180 s hold the seed as well
+    print(f"seed {seeded - started:.1f} s, its check {checked - seeded:.1f} s, reads {ended - checked:.1f} s:")
+    print("  s per read:", {name: round(sum(values), 1) for name, values in times.items()})
     print("p95 seconds:", {name: round(statistics.quantiles(values, n=100)[94], 4) for name, values in times.items()})
     # the measure of ADR-1191 section 2 is each call: its maximum per read and statement, also in the job summary
     maxima = {name: round(max(values) * 1000, 1) for name, values in times.items()}
@@ -256,4 +269,5 @@ def test_every_read_and_sweep_statement_stays_below_100_ms_in_each_call(
     rows = "comments" if records else "records"
     job_summary(f"`test_pulls_read_timing.py` (reads and sweeps, review rows of {rows}), per call the maximum in ms:")
     job_summary(str(maxima))
-    assert all(max(values) < BOUND_SECONDS for values in times.values()), maxima
+    over = {name: value for name, value in maxima.items() if max(times[name]) >= BOUND_SECONDS}
+    assert not over, over  # these alone: the log of a run cuts the line of every maximum

@@ -32,7 +32,7 @@ import psycopg
 
 from agent_hub.consumption import prices
 from agent_hub.costs.periods import HOUR, hour_of
-from agent_hub.crypto.encoding import parse_time
+from agent_hub.outbox.base import moment
 
 Connection = psycopg.Connection[Any]
 TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -81,9 +81,10 @@ def add(
 def request_time(now: datetime, reported: str | None, created: datetime) -> datetime:
     """The time of a `usage` item's request: its `at`, never after `now` (the receive time; `now` without one) and never
     before the session was `created` - the rule of `agent_hub.billing.outbox.book_tokens` (`max(measured(...),
-    created)`), which this module cannot import (the billing area imports the usage area's handler)."""
-    moment = now if reported is None else min(parse_time(reported), now)
-    return max(moment, created)
+    created)`), which this module cannot import (the billing area imports the usage area's handler). An impossible date
+    refuses the item (`agent_hub.outbox.base.moment`)."""
+    at = now if reported is None else min(moment(reported), now)
+    return max(at, created)
 
 
 def token_count(delta: Any) -> int:
