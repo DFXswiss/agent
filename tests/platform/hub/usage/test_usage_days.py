@@ -579,7 +579,7 @@ def test_the_parameter_of_older_clients_changes_nothing(meter: Meter, use: Use) 
         for further in ({}, {"partial": "true"}):
             response = get(path, params={**asked, **further})
             assert (response.status_code, response.json()) == (200, former), further
-        refused = get(path, params={**asked, "partial": "false"}, extensions={"contract": False})
+        refused = get(path, params={**asked, "partial": "false"}, extensions={"contract": False, "one_answer": True})
         assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/partial"]})
 
 

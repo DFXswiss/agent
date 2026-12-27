@@ -280,7 +280,7 @@ def _report(figures: timing.Timings) -> None:
     assert (ME_WORK, timing.shape_of(hours.HOURS).digest) in shapes
     # the fetch checked again what the answer shows, the caller's records and the released ones
     assert (ME_ROUTE, timing.shape_of(hours.OWNED).digest) in shapes
-    assert (ME_ROUTE, timing.shape_of(shared.RELEASED).digest) in shapes
+    assert (ME_ROUTE, timing.shape_of(shared.STILL_USABLE).digest) in shapes
     for route, work in ((ORG_ROUTE, ORG_WORK), (ME_ROUTE, ME_WORK)):
         hub = max(found.largest for found in snapshot.routes if f"{found.method} {found.route}" == route)
         longest = max(

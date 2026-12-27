@@ -54,7 +54,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import usable_by
+from agent_hub.subscriptions.shared import still_usable, usable_by
 from agent_hub.subscriptions.store import family_records, owner_records
 
 Connection = psycopg.Connection[Any]
@@ -67,8 +67,11 @@ CATEGORIES = (WORKSPACE, VIEW)
 PROVIDER = "claude"
 RELEASED = "SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s"
 """The caller's records whose use names the pool or an organization (`summary._records`)."""
-OWNED = "SELECT count(*) FROM hub.credential WHERE id = ANY(%s::uuid[]) AND owner_id = %s"
-"""How many of the records still belong to the caller (`still_shown`), by the primary key."""
+OWNED = (
+    "SELECT count(*), set_config('jit', 'off', true) FROM hub.credential WHERE id = ANY(%s::uuid[]) AND owner_id = %s"
+)
+"""How many of the records still belong to the caller (`still_shown`), by the primary key; what follows in the
+transaction runs without JIT compilation."""
 
 
 def _single(rows: str, tokens: str, within: str) -> str:
@@ -235,18 +238,11 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
 def still_shown(connection: Connection, caller: UUID, shown: Shown, platform: PlatformState | None) -> bool:
     """Whether the caller may still see everything an answer made before shows (`Listed.shown`): the records are still
     the caller's, and each organization's use of a shared one still counts for the caller by the one rule of the
-    workspace (`shared.usable_by`: the caller's and the owner's membership, the release, the pool and its grant). It
-    reads no figure and no record's content, and nothing for an answer that shows none. Subscriptions the caller sees
-    since then need no new answer: the figures are those of the time their work began."""
-    if shown.own:
-        row = connection.execute(OWNED, (list(shown.own), caller)).fetchone()
-        if row is None or row[0] != len(shown.own):
-            return False
-    if not shown.shared:
-        return True
-    return shown.shared <= {
-        (item.id, org) for item in usable_by(connection, caller, platform) for org in item.workspace()
-    }
+    workspace (`shared.still_usable`: the caller's and the owner's membership, the release, the pool and its grant). It
+    reads no figure and no record's content, only two numbers. Subscriptions the caller sees since then need no new
+    answer: the figures are those of the time their work began."""
+    row = connection.execute(OWNED, (list(shown.own), caller)).fetchone()
+    return row is not None and row[0] == len(shown.own) and still_usable(connection, caller, shown.shared, platform)
 
 
 def answer(
