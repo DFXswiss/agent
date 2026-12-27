@@ -202,6 +202,7 @@ FEATURES = (
     "loki.pending",
     "start.confirmed",
     "subagent.beside",
+    "log.capacity",
     "child.program",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
@@ -291,6 +292,8 @@ contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a dev
 first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
 its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
 back to its parent's device only when it announced it;
+`log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
+(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device."""
@@ -533,8 +536,6 @@ MAX_FRAME_BYTES = 64 * 1024
 EMPTY_CAPACITY = {
     "vm_memory_budget_mib": 0,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 0,
-    "vm_slots_free": 0,
     "pool_ready": 0,
 }
 

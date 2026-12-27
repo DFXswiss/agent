@@ -76,13 +76,13 @@ def ready(keys: Keys) -> Iterator[None]:
 def _reading(keys: Keys, record: str, owner: str, used: float) -> None:
     """A complete reading: the week unused, so the selection figure is the share left of the five hours."""
     windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
-    _read(keys, record, owner, windows, T0)
+    _read(keys, record, owner, windows, keys.hub.clock())
 
 
 def _shared(keys: Keys, kind: str, used: float) -> str:
     """A subscription of `kind` that serves the organization's sessions, `used` percent of its five hours used."""
     if kind == FIRST:
-        return _further(keys, keys.bill.scene.reader.id, used)
+        return _further(keys, keys.bill.scene.reader.id, used, fetched=keys.hub.clock())
     record = _login(keys)
     _reading(keys, record, _desk(keys).org, used)
     return record
@@ -105,7 +105,7 @@ def _own(keys: Keys, kind: str, used: float) -> str:
             name,
             share,
             LATER,
-            T0,
+            keys.hub.clock(),
             keys.device.id,
         )
     return str(record)
