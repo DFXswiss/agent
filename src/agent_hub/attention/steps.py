@@ -7,8 +7,8 @@ colleague assigned to them -, across all their organizations, in the workgroups 
 (`RANKS`), within an urgency the longest waiting first. It is a view of `hub.task_attention` and stores nothing.
 
 The page is one statement, so its rights and its rows are of one state of the database: no row is read after the right
-to it ended. It chooses the page's keys first, from the caller's range of the index `task_attention_step` and the
-urgency of its tasks, and reads only the chosen tasks in full (ADR-1191). The cursor `next_before` names the urgency,
+to it ended. It reads the caller's keys first, from their range of the index `task_attention_step` and the urgency of
+its tasks, counts them (`total`), and reads only the tasks of the page in full (ADR-1191). The cursor `next_before` names the urgency,
 the time and the task of the page's last row, so a page continues in the list order.
 """
 
@@ -48,16 +48,20 @@ _KEYS = (
     f"SELECT {_RANK} AS rank, a.since, a.task_id FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
     f" WHERE a.ref_id = %(user)s AND a.reason = '{ASSIGNED[1]}' AND a.wg_id IN ({_READABLE})"
 )
-_AFTER = f" AND ({_RANK}, a.since, a.task_id) > (%(rank)s, %(since)s, %(task)s)"
+_AFTER = " WHERE (rank, since, task_id) > (%(rank)s, %(since)s, %(task)s)"
 """The keys behind the cursor."""
 
 
 def page_query(*, after: bool) -> str:
-    """The statement of a page (module docstring): one key more than the page tells whether another page follows."""
+    """The statement of a page (module docstring): one key more than the page tells whether another page follows. Its
+    last column is the number of all steps; a page without a row answers it alone, with null keys."""
     return (
-        f"WITH page AS MATERIALIZED ({_KEYS}{_AFTER if after else ''} ORDER BY 1, 2, 3 LIMIT %(limit)s)"
-        f" SELECT page.rank, page.since, page.task_id, {ROW_COLUMNS}, {rows.TASK_COLUMNS} FROM page"
-        " JOIN hub.task_attention a ON a.task_id = page.task_id JOIN hub.task t ON t.id = page.task_id ORDER BY 1, 2, 3"
+        f"WITH step AS MATERIALIZED ({_KEYS}), page AS MATERIALIZED"
+        f" (SELECT rank, since, task_id FROM step{_AFTER if after else ''} ORDER BY 1, 2, 3 LIMIT %(limit)s)"
+        f" SELECT page.rank, page.since, page.task_id, {ROW_COLUMNS}, {rows.TASK_COLUMNS}, counted.total"
+        " FROM (SELECT count(*) AS total FROM step) counted LEFT JOIN page ON true"
+        " LEFT JOIN hub.task_attention a ON a.task_id = page.task_id LEFT JOIN hub.task t ON t.id = page.task_id"
+        " ORDER BY 1, 2, 3"
     )
 
 
@@ -84,17 +88,19 @@ def decode_cursor(text: str) -> Key:
 
 def list_steps(connection: Connection, user: UUID, *, before: str | None, limit: int) -> dict[str, Any]:
     """One page of the caller's open steps (module docstring), each `{task, attention}` like the rows of
-    `GET /v1/orgs/{org}/attention`, and the cursor of the next page."""
+    `GET /v1/orgs/{org}/attention`, the cursor of the next page and the number of all steps, whatever the page."""
     params: dict[str, Any] = {"user": user, "limit": limit + 1}
     if before is not None:
         rank, since, task = decode_cursor(before)
         params |= {"rank": rank, "since": since, "task": task}
-    found = connection.execute(page_query(after=before is not None), params).fetchall()
+    answered = connection.execute(page_query(after=before is not None), params).fetchall()
+    found = [row for row in answered if row[0] is not None]
     page = found[:limit]
     last = KEY_WIDTH + ROW_WIDTH
     return {
         "items": [
-            {"task": rows.task_row_json(row[last:]), "attention": attention_json(row[KEY_WIDTH:last])} for row in page
+            {"task": rows.task_row_json(row[last:-1]), "attention": attention_json(row[KEY_WIDTH:last])} for row in page
         ],
         "next_before": encode_cursor((int(page[-1][0]), page[-1][1], page[-1][2])) if len(found) > limit else None,
+        "total": int(answered[0][-1]),
     }

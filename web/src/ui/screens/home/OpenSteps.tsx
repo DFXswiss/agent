@@ -1,15 +1,16 @@
 // The open steps of the signed-in person (ADR-2911, `core/attention/steps.ts`): what only they can do, across every
-// organization, the most urgent and longest waiting first. On Home the first ten above the other cards (calm pages,
-// C3), with "Show all" to the full list at the one sub-page of the situations (`/o/:org/situation?show=steps`,
-// `OpenStepsPage`), which reads the hub's next page on request. A row names the action (the title of the task, the link
-// to it with the exact step), its urgency, its organization and since when it waits; closing the task ends the step.
+// organization, the most urgent and longest waiting first. On Home the first ten above the other cards, and only these
+// are read (calm pages, C3), with "Show all {n}" to the full list at the one sub-page of the situations
+// (`/o/:org/situation?show=steps`, `OpenStepsPage`), which brings the hub's next page while scrolling (C4). A row names
+// the action (the title of the task, the link to it with the exact step), its urgency, its organization and since when
+// it waits; closing the task ends the step.
 // The list is read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person
 // changes, and after a reconnect; a failed read keeps the rows of the last good one and says so.
 import '../../../core/i18n/lazy/home';
 import '../../../core/i18n/lazy/tickets';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { loadOpenSteps, type OpenStep, type OpenSteps } from '../../../core/attention/steps';
+import { loadOpenSteps, type OpenStep, type OpenSteps, STEPS_PAGE } from '../../../core/attention/steps';
 import { parseTime } from '../../../core/encoding/time';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage } from '../../calm/FullListPage';
@@ -47,7 +48,9 @@ export interface StepsRead {
   readonly next: () => void;
 }
 
-export function useOpenSteps(): StepsRead {
+/** The first page of `limit` steps, and one page more with each `next`; after a failed read `next` reads the same pages
+ *  again. */
+export function useOpenSteps(limit: number): StepsRead {
   const { app } = useAppEnv();
   const notices = useStore((state) => attentionNotices(state.notifications.rows), app.store);
   const waiting = useStore((state) => state.attention.across?.total.open_person ?? null, app.store);
@@ -59,14 +62,16 @@ export function useOpenSteps(): StepsRead {
   });
   const [loading, setLoading] = useState(false);
   const again = useCallback(() => setReload((n) => n + 1), []);
+  const failed = read.error !== null;
   const next = useCallback(() => {
     setLoading(true);
-    setPages((n) => n + 1);
-  }, []);
+    if (failed) again();
+    else setPages((n) => n + 1);
+  }, [failed, again]);
   useLiveReload(app.store, again);
   useEffect(() => {
     let live = true;
-    loadOpenSteps(app.tasks, pages).then(
+    loadOpenSteps(app.tasks, pages, limit).then(
       (found) => {
         if (!live) return;
         setRead({ found, error: null });
@@ -81,7 +86,7 @@ export function useOpenSteps(): StepsRead {
     return () => {
       live = false;
     };
-  }, [app, pages, reload, notices, waiting]);
+  }, [app, pages, limit, reload, notices, waiting]);
   const rows = useMemo(() => (read.found?.steps ?? []).map((step) => step.task), [read.found]);
   useTitles(rows);
   return { ...read, loading, again, next };
@@ -115,21 +120,14 @@ export function StepRow({ item }: RowProps<OpenStep>) {
 /** The first open steps on Home; nothing while none waits or no read answered yet. */
 export function OpenStepList({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { found } = useOpenSteps();
+  const { found } = useOpenSteps(OVERVIEW_LIMIT);
   if (found === null || found.steps.length === 0) return null;
-  const all = `/o/${encodeURIComponent(org)}/situation?show=steps`;
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-labelledby="home-steps-title" data-testid="home.steps.card">
       <h2 id="home-steps-title" className="text-lg font-bold tracking-tight">
         {t('home.steps.title')}
       </h2>
-      <Overview
-        testId="home.steps"
-        // the number only once the hub delivered every step (rule E-58: no number of the client's own)
-        {...(found.more
-          ? { remainder: { label: t('attention.show-all'), to: all } }
-          : { total: found.steps.length, allTo: all })}
-      >
+      <Overview testId="home.steps" total={found.total} allTo={`/o/${encodeURIComponent(org)}/situation?show=steps`}>
         <OverviewList
           items={found.steps}
           getKey={stepKey}
@@ -146,7 +144,7 @@ export function OpenStepList({ org }: { readonly org: string }) {
 /** Every open step of the person, the full list of the sub-page of the situations (`?show=steps`). */
 export function OpenStepsPage({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { found, error, loading, again, next } = useOpenSteps();
+  const { found, error, loading, again, next } = useOpenSteps(STEPS_PAGE);
   const status = {
     read: { answer: found, error, reload: again },
     failed: 'home.steps.failed',
@@ -183,6 +181,8 @@ export function OpenStepsPage({ org }: { readonly org: string }) {
       hasMore={found?.more ?? false}
       loading={loading}
       onLoadMore={next}
+      failed={error !== null}
+      byScroll
     />
   );
 }

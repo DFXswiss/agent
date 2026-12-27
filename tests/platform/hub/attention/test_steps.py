@@ -87,6 +87,27 @@ def test_steps_of_the_same_moment_are_paged_without_a_gap(situation: Situation) 
     assert _page(writer, limit="100", before=str(cursor)) == (order[2:], None)
 
 
+def test_every_page_names_the_number_of_all_steps(situation: Situation) -> None:
+    """The start page reads ten steps and links to all of them with their number (06-web.md section 12.3c, C3)."""
+    writer = situation.scene.writer
+
+    def read(**params: str) -> dict[str, Any]:
+        response = writer.browser.get(PATH, params=params)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    assert (read()["items"], read()["total"]) == ([], 0)
+    order = [_step(situation, writer.id, minutes) for minutes in (9, 7, 5)]
+    _step(situation, situation.scene.reader.id, 8)
+    first = read(limit="2")
+    assert ([item["task"]["task_id"] for item in first["items"]], first["total"]) == (order[:2], 3)
+    second = read(limit="2", before=first["next_before"])
+    assert ([item["task"]["task_id"] for item in second["items"]], second["total"]) == (order[2:], 3)
+    # the last step ended while the reader was on the first page: an empty page keeps the number
+    situation.desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", order[2])
+    assert read(limit="2", before=first["next_before"]) == {"items": [], "next_before": None, "total": 2}
+
+
 def test_only_the_steps_that_wait_for_the_caller_in_a_workgroup_they_read(situation: Situation) -> None:
     """Across organizations; not another person's step, not another situation that names the caller, not a workgroup or
     an organization the caller left."""

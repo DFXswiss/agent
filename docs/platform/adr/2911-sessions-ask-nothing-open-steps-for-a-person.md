@@ -66,7 +66,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 9. **The coordinator.**
    Decision 1 holds for the coordinator and for the session it gives its jobs.
    Its job `ask` no longer asks: the session repairs the cause itself.
-   A run that still works is no missing head: the coordinator does not stop with `no_push` while an operation or a subagent of the task or a check run of the head goes on.
+   A run that still works is no missing head: the coordinator does not stop with `no_push` while an operation or a subagent the hub counts to the pull request or a check run of the head goes on; while the hub leads, a writing subagent counts from its first push.
    After the end of an operation or a check run the session has `DELIVERY_BOUND` to push the result; the whole wait ends `CHECKS_WAIT` after the fix job.
    When the same cause comes a second time, or only a person can remove it, the session records it as an open step.
 10. **A conversation stays a conversation.**

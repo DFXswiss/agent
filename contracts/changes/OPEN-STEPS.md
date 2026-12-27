@@ -13,7 +13,7 @@ Decision: [ADR-2911](../../docs/platform/adr/2911-sessions-ask-nothing-open-step
 - The captured task waits for its person (`needs_decision/assigned`) until it is closed, also when its status changes or an agent worked on it.
 
 ## Hub: `GET /v1/me/open-steps`
-- `api/me-open-steps.request.json` (`before`, `limit` up to 100), `api/me-open-steps.response.json` (`{items: [{task, attention}], next_before}`): the tasks that wait for the caller across all their organizations, in the workgroups they read, by urgency and within it the longest waiting first.
+- `api/me-open-steps.request.json` (`before`, `limit` up to 100), `api/me-open-steps.response.json` (`{items: [{task, attention}], next_before, total}`): the tasks that wait for the caller across all their organizations, in the workgroups they read, by urgency and within it the longest waiting first; `total` is their number whatever the page.
 - Audit `read.me.open_steps`; index `task_attention_step` (migration `20261226140000_open_steps`).
 
 ## Guest: change `OPEN-STEPS`

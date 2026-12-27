@@ -16,31 +16,35 @@ export interface OpenStep {
   readonly attention: AttentionRow;
 }
 
-/** The steps read so far, and whether the hub has more. */
+/** The steps read so far, whether the hub has more, and the hub's number of all of them. */
 export interface OpenSteps {
   readonly steps: readonly OpenStep[];
   readonly more: boolean;
+  readonly total: number;
 }
 
-/** Steps per page (the hub's default). */
+/** Steps per page of the full list (the hub's default). */
 export const STEPS_PAGE = 50;
 
-/** The first `pages` pages of the person's open steps. */
-export async function loadOpenSteps(context: TasksContext, pages: number): Promise<OpenSteps> {
+/** The first `pages` pages of the person's open steps, `limit` steps each. */
+export async function loadOpenSteps(context: TasksContext, pages: number, limit = STEPS_PAGE): Promise<OpenSteps> {
   const { store } = context;
   const generation = store.generation;
   const steps: OpenStep[] = [];
   let before: string | null = null;
+  let total = 0;
   for (let page = 0; page < pages; page += 1) {
-    const query = new URLSearchParams({ limit: String(STEPS_PAGE), ...(before !== null && { before }) });
+    const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
     const answer = await context.client.request('GET', `/v1/me/open-steps?${query.toString()}`);
     const valid =
       isRecord(answer) &&
       Array.isArray(answer.items) &&
       answer.items.every(isItem) &&
-      (answer.next_before === null || typeof answer.next_before === 'string');
+      (answer.next_before === null || typeof answer.next_before === 'string') &&
+      typeof answer.total === 'number';
     if (!valid) throw new HubError('unavailable', 200);
     steps.push(...(answer.items as OpenStep[]));
+    total = answer.total as number;
     before = answer.next_before as string | null;
     if (before === null) break;
   }
@@ -49,5 +53,5 @@ export async function loadOpenSteps(context: TasksContext, pages: number): Promi
       store,
       steps.map((step) => step.task),
     );
-  return { steps, more: before !== null };
+  return { steps, more: before !== null, total };
 }

@@ -15,11 +15,17 @@
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the number of all open steps of the caller, the same on every page"
     }
   },
   "required": [
     "items",
-    "next_before"
+    "next_before",
+    "total"
   ],
   "additionalProperties": false
 }

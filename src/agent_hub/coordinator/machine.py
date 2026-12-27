@@ -1861,7 +1861,7 @@ def _unpushed(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     time to do so; the end of a subagent wakes the session at once."""
     waits = now - _began(state)
     if waits > FIX_WAIT and waits <= CHECKS_WAIT:
-        working = facts.operating or facts.helper_busy_since is not None
+        working = facts.operating or facts.helping or facts.helper_busy_since is not None
         if facts.checking and not working:
             return _waiting(state, (CHECKS_PENDING, None, ()))
         ends = [at for at in (facts.operated_at, facts.checked_at) if at is not None]

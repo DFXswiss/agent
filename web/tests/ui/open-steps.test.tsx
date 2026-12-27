@@ -1,6 +1,6 @@
 // The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): the first ten on the start page with the
 // way to all of them, nothing while none waits; the full list on the sub-page of the situations (`?show=steps`) with
-// the hub's next page on request, the empty sentence, a failed read with "Reload" and the kept rows of the last good
+// the hub's next page at its end, the empty sentence, a failed read with "Reload" and the kept rows of the last good
 // one; a new notification and a changed number of the hub read the steps again.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -30,10 +30,13 @@ const step = (t: TaskWorld, index: number, row: Record<string, unknown> = {}) =>
 });
 const steps = (t: TaskWorld, count: number) => Array.from({ length: count }, (_, index) => step(t, index + 1));
 
-/** A world whose hub answers `answer` for the open steps. */
+/** A world whose hub answers `answer` for the open steps; the number of all steps is that of its items unless named. */
 async function world(answer: (t: TaskWorld, before: string | null) => unknown): Promise<TaskWorld> {
   const t = await taskWorld();
-  t.client.on(ROUTE, (_body, target) => answer(t, new URLSearchParams(target.split('?')[1]).get('before')));
+  t.client.on(ROUTE, async (_body, target) => {
+    const given = await answer(t, new URLSearchParams(target.split('?')[1]).get('before'));
+    return { total: (given as { items: unknown[] }).items.length, ...(given as object) };
+  });
   return t;
 }
 
@@ -59,10 +62,11 @@ const home = (t: TaskWorld) => mount(t, `/o/${t.org}`);
 const full = (t: TaskWorld) => mount(t, `/o/${t.org}/situation?show=steps`);
 
 describe('the open steps on the start page', () => {
-  it('shows the first ten in the order of the hub, each with the way to its task, and the way to all', async () => {
-    const t = await world((w) => ({ items: steps(w, 12), next_before: null }));
+  it('reads and shows the first ten in the order of the hub, each with the way to its task, and the way to all', async () => {
+    const t = await world((w) => ({ items: steps(w, 10), next_before: 'c', total: 12 }));
     home(t);
     await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(10));
+    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual(['/v1/me/open-steps?limit=10']);
     const links = screen.getAllByTestId('home.steps.open');
     expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 10).map((one) => one.task.task_id));
     expect(links[0]).toHaveAttribute('href', `/o/${t.org}/t/${id(1)}`);
@@ -70,16 +74,14 @@ describe('the open steps on the start page', () => {
     expect(screen.getAllByTestId('home.steps.since')).toHaveLength(10);
     const all = screen.getByTestId('home.steps.show-all');
     expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=steps`);
-    expect(all).toHaveAttribute('data-total', '12');
+    // the hub's number of all steps, not that of the read ones
+    expect(all).toHaveTextContent('Show all 12');
   });
 
-  it('names no number while the hub has more steps than it delivered', async () => {
-    const t = await world((w) => ({ items: steps(w, 12), next_before: 'c' }));
+  it('has no way to all while it shows every step', async () => {
+    const t = await world((w) => ({ items: steps(w, 10), next_before: null }));
     home(t);
-    expect(await screen.findByTestId('home.steps.remainder')).toHaveAttribute(
-      'href',
-      `/o/${t.org}/situation?show=steps`,
-    );
+    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(10));
     expect(screen.queryByTestId('home.steps.show-all')).toBeNull();
   });
 
@@ -145,17 +147,33 @@ describe('every open step on the sub-page of the situations', () => {
     expect(screen.getByTestId('home.steps.page.count')).toHaveAttribute('data-count', '12');
     expect(screen.getByTestId('home.steps.page.back')).toHaveAttribute('href', `/o/${t.org}`);
     // how the list works stands behind the (i) of its heading, also that completing the task approves nothing
-    expect(explained('home.steps.info')).toMatch(/longest waiting first.*completing the task alone approves nothing/);
+    expect(explained('home.steps.info')).toMatch(/longest waiting first.*completing the task alone, approves nothing/);
   });
 
-  it('reads the next page of the hub on request', async () => {
-    const t = await world((w, before) =>
-      before === null ? { items: [step(w, 1)], next_before: 'c' } : { items: [step(w, 2)], next_before: null },
-    );
+  it('brings the next page of the hub at the end of the list, without a control', async () => {
+    let fail = true;
+    const t = await world((w, before) => {
+      if (before === null) return { items: [step(w, 1)], next_before: 'c', total: 2 };
+      return fail ? Promise.reject(new Error('offline')) : { items: [step(w, 2)], next_before: null, total: 2 };
+    });
     full(t);
-    fireEvent.click(await screen.findByTestId('home.steps.page.rows.load-more'));
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(2));
+    const end = await screen.findByTestId('home.steps.page.rows.older');
     expect(screen.queryByTestId('home.steps.page.rows.load-more')).toBeNull();
+    // a failed read keeps the rows and is repeated on request, for the same page
+    act(() => end.focus());
+    const retry = await screen.findByTestId('home.steps.page.rows.retry');
+    expect(screen.getAllByTestId('home.steps.open')).toHaveLength(1);
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(2));
+    expect(screen.queryByTestId('home.steps.page.rows.older')).toBeNull();
+    expect(t.client.of(ROUTE).map((call) => call.target.split('?')[1])).toEqual([
+      'limit=50',
+      'limit=50',
+      'limit=50&before=c',
+      'limit=50',
+      'limit=50&before=c',
+    ]);
   });
 
   it('says so while none waits', async () => {

@@ -1397,6 +1397,7 @@ class HubFake:
         return 200, {
             "items": [{"task": task, "attention": row} for _key, task, row in left[:limit]],
             "next_before": left[limit - 1][0] if len(left) > limit else None,
+            "total": len(keyed),
         }
 
 

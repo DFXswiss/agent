@@ -272,8 +272,9 @@ def test_review_2_findings_in_its_comment_are_fixed_and_a_missing_push_is_asked(
         ({"checking": True}, "checked_at", "checks_pending"),
         ({"operating": True}, "operated_at", "work_running"),
         ({"helpers_read": True, "helper_busy_since": NOW}, None, "work_running"),
+        ({"helpers_read": True, "helping": True}, None, "work_running"),
     ],
-    ids=["check run", "operation", "subagent"],
+    ids=["check run", "operation", "review subagent", "writing subagent"],
 )
 def test_work_on_the_pull_request_is_no_missing_head(
     work: dict[str, object], ended: str | None, reason: str, leads: bool
