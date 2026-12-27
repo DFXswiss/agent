@@ -9,10 +9,12 @@ kind (of `hub.token_usage`), per subscription and organization, per person, subs
 `hub.subscription_usage`).
 
 **Who writes them.** The job `subscriptions.sum_usage_days` alone (`step`), one finished UTC hour per transaction, of
-the past `BACK_HOURS` at once, so no push waits for another one's sum. One row per source (`hub.usage_day_fill`) names
-the summed hours: every slot from `folded_from` to `folded_to`. The job moves `folded_to` forward as hours end and
-`folded_from` backward to the oldest stored slot (`fill_to`), the latter once. Before a hub serves a request, the job
-sums what is not summed yet, for a bounded time (`agent_hub.subscriptions.jobs.start_usage_days`).
+the past before the hub serves `BACK_HOURS` at once, so no push waits for another one's sum. One row per source
+(`hub.usage_day_fill`) names the summed hours: every slot from `folded_from` to `folded_to`. The job moves
+`folded_to` forward as hours end and `folded_from` backward to the oldest stored slot (`fill_to`), and further back
+when a slot older than that is written later (`_older`).
+Before a hub serves a request, the job sums what is not summed yet, for a bounded time
+(`agent_hub.subscriptions.jobs.start_usage_days`).
 
 **A late row.** A write of a slot that is summed already adds only its difference as a row of `hub.token_usage_late` or
 `hub.subscription_usage_late` (a trigger, for every writer; an insert, so it waits for no other push). The job moves
@@ -21,7 +23,11 @@ the job sums an hour only under the exclusive one, which it only tries.
 
 **What a request reads**, in one statement and so at one moment (`Span`, `RANGES`): the day rows, the five-minute rows
 of the slots that are not summed, the late rows, and for an hour the span's end cuts the five-minute rows alone. So the
-figures are those of the five-minute rows at every moment, also while the job is not done."""
+figures are those of the five-minute rows at every moment, also while the job is not done; the more it has left, the
+longer such a read takes. A request that asks for it (`partial`, SUB-HOURS-PREPARED) gets a bounded read instead
+(`BOUNDED`): the day rows, the hour the end cuts, the newest `RAW_HOURS` after the summed ones and the oldest
+`LATE_READ` late rows, whatever is stored and whatever the job has left. When that is not all of the span, the answer
+says so (`WHOLE`, its field `prepared`). The web client always asks for it."""
 
 from __future__ import annotations
 
@@ -44,8 +50,14 @@ EPOCH_DAYS = 2_440_588
 LATE_ROWS = 500
 """The late rows one step moves into the day rows."""
 BACK_HOURS = 6
-"""The hours of the past one step sums: a step writes each of its day rows once, not once per hour, and its
-slowest statement took 50 ms at 1.27 million five-minute rows (ADR-2880)."""
+"""The hours of the past one step sums before the hub serves: a step writes each of its day rows once, not once per
+hour (ADR-2880)."""
+BESIDE_HOURS = 1
+"""The hours of the past one step sums beside requests: a step of `BACK_HOURS` keeps a processor for so long that a
+request beside it took more than 100 ms (ADR-2880)."""
+EMPTY = 7 * DAY_HOURS * HOUR
+"""The hours of the past one step passes over at once while no slot is stored in them: one very old slot, which a device
+may report, would otherwise cost a step for each hour between it and the next one."""
 COLUMNS = tuple(f"h{hour}" for hour in range(DAY_HOURS))
 TOKENS = "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens"
 """The tokens of a five-minute row of either source: the sum of its four token counts."""
@@ -63,8 +75,9 @@ class Days:
 class Source:
     """A table of five-minute rows and the day rows summed from it: `hour` its rows of one hour and `late` the late rows
     `ids`, both with the columns the day tables name, `slot` and `tokens`; `oldest` the IDs of the first late rows and
-    `drop` their removal once they are in the day rows; `first` its oldest slot; `held` and `late_held`, for rows that
-    go with their subscription, the statements that name these subscriptions, which the step holds until it ends."""
+    `drop` their removal once they are in the day rows; `first` its oldest slot; `before` its newest slot before an
+    hour; `held` and `late_held`, for rows that go with their subscription, the statements that name these
+    subscriptions, which the step holds until it ends."""
 
     name: str
     hour: str
@@ -72,6 +85,7 @@ class Source:
     oldest: str
     drop: str
     first: str
+    before: str
     days: tuple[Days, ...]
     held: str | None = None
     late_held: str | None = None
@@ -87,6 +101,7 @@ TOKEN_USAGE = Source(
     oldest=f"SELECT id FROM hub.token_usage_late ORDER BY id LIMIT {LATE_ROWS}",
     drop="DELETE FROM hub.token_usage_late WHERE id = ANY(%(ids)s)",
     first="SELECT min(slot) FROM hub.token_usage",
+    before="SELECT max(slot) FROM hub.token_usage WHERE slot < %(hour)s",
     days=(
         Days("hub.token_usage_person_day", ("org_id", "user_id")),
         Days("hub.token_usage_access_day", ("org_id", "access")),
@@ -109,6 +124,11 @@ SUBSCRIPTION_USAGE = Source(
         "SELECT min(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
         " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE c.kind = 'claude_subscription'"
     ),
+    before=(
+        "SELECT max(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
+        " WHERE u.credential_id = c.id AND u.slot < %(hour)s ORDER BY u.slot DESC LIMIT 1) m"
+        " WHERE c.kind = 'claude_subscription'"
+    ),
     days=(
         Days("hub.subscription_usage_org_day", ("credential_id", "org_id")),
         Days("hub.subscription_usage_person_day", ("user_id", "credential_id", "org_id")),
@@ -125,13 +145,16 @@ one."""
 SOURCES = (TOKEN_USAGE, SUBSCRIPTION_USAGE)
 
 NO_DISK_WAIT = "SELECT set_config('synchronous_commit', 'off', true)"
-"""A step's commit does not wait for the disk: rows, late rows and mark change together, so a crash of the database
-forgets the step as a whole and the job does it again."""
+"""The commit of a step and of a new mark does not wait for the disk: rows, late rows and mark change together, so a
+crash of the database forgets the step as a whole and the job does it again."""
 STATE = "SELECT folded_from, folded_to, fill_to FROM hub.usage_day_fill WHERE source = %(source)s"
 ENTER = (
     "INSERT INTO hub.usage_day_fill (source, folded_from, folded_to, fill_to)"
     " VALUES (%(source)s, %(start)s, %(start)s, %(goal)s) ON CONFLICT (source) DO NOTHING"
 )
+ENTERS = "SELECT pg_try_advisory_xact_lock(hashtext('hub.usage_day_fill'), hashtext(%(source)s))"
+"""The lock of the one that enters a source's mark: an insert waits for another one of the same key that is not
+committed, so only its holder inserts, and nobody waits for it."""
 LOCK = (
     "SELECT bool_and(pg_try_advisory_xact_lock(hashtext('hub.usage_day.' || %(source)s),"
     " (extract(epoch FROM h.hour) / 3600)::integer))"
@@ -143,6 +166,7 @@ HOLD = "SELECT id FROM hub.credential WHERE id = ANY(%(wanted)s) ORDER BY id FOR
 """Keep the subscriptions of a step until it ends; one that a request changes or deletes now is left out."""
 FORWARD = "UPDATE hub.usage_day_fill SET folded_to = %(next)s WHERE source = %(source)s"
 BACKWARD = "UPDATE hub.usage_day_fill SET folded_from = %(hour)s WHERE source = %(source)s"
+OLDER = "UPDATE hub.usage_day_fill SET fill_to = %(goal)s WHERE source = %(source)s"
 
 
 def _sum(days: Days, rows: str) -> str:
@@ -182,16 +206,22 @@ def hour_of(at: datetime) -> datetime:
     return at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
-def enter(connection: Connection, source: Source, now: datetime) -> None:
+def enter(connection: Connection, source: Source, now: datetime) -> bool:
     """Write the source's mark when it is missing: no hour is summed, the hour of now is where both directions begin,
-    and the hour of the oldest stored slot is where the past ends."""
+    and the hour of the oldest stored slot is where the past ends. It waits for nobody: false when another hub process
+    enters the mark right now, true when it is there."""
     if connection.execute(STATE, {"source": source.name}).fetchone() is not None:
-        return
+        return True
+    free = connection.execute(ENTERS, {"source": source.name}).fetchone()
+    if free is None or not free[0]:
+        return False
     start = hour_of(now)
     row = connection.execute(source.first).fetchone()
     first = None if row is None else row[0]
     goal = start if first is None else min(start, hour_of(first))
+    connection.execute(NO_DISK_WAIT)
     connection.execute(ENTER, {"source": source.name, "start": start, "goal": goal})
+    return True
 
 
 def _held(connection: Connection, statement: str | None, params: Mapping[str, Any]) -> list[UUID] | None:
@@ -203,14 +233,15 @@ def _held(connection: Connection, statement: str | None, params: Mapping[str, An
     return held if len(held) == len(wanted) else None
 
 
-def _late(connection: Connection, source: Source) -> bool:
-    """Move the oldest late rows into the day rows; false when there is none or a subscription of them is not free."""
+def _late(connection: Connection, source: Source) -> bool | None:
+    """Move the oldest late rows into the day rows; false when there is none, None when a subscription of them is not
+    free."""
     found = connection.execute(source.oldest).fetchall()
     if not found:
         return False
     params = {"ids": [row[0] for row in found]}
     if _held(connection, source.late_held, params) is None:
-        return False
+        return None
     for statement in LATE_SUMS[source.name]:
         connection.execute(statement, params)
     connection.execute(source.drop, params)
@@ -233,24 +264,53 @@ def _hours(connection: Connection, source: Source, hour: datetime, end: datetime
     return True
 
 
-def step(connection: Connection, source: Source, now: datetime) -> bool:
-    """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next
-    `BACK_HOURS` of the past. It waits for nobody: false when nothing is left, or when a writer holds an hour, a request
-    one of its subscriptions or another hub process the mark (the job's next pass goes on; meanwhile a request reads
-    what is not summed from the five-minute rows)."""
+def _older(connection: Connection, source: Source, goal: datetime) -> datetime:
+    """Where the past ends once it is summed down to `goal`: further back when a slot older than that was written since,
+    so no request reads it from the five-minute rows for good."""
+    row = connection.execute(source.first).fetchone()
+    if row is None or row[0] is None or row[0] >= goal:
+        return goal
+    goal = hour_of(row[0])
+    connection.execute(OLDER, {"source": source.name, "goal": goal})
+    return goal
+
+
+def _back(connection: Connection, source: Source, folded_from: datetime, goal: datetime, back: int) -> datetime:
+    """Where the next step of the past ends: `back` hours before `folded_from`, or `EMPTY` before it when no slot is
+    stored there. The step sums what it finds under its locks all the same, so a slot written meanwhile counts."""
+    if folded_from - goal > EMPTY:
+        row = connection.execute(source.before, {"hour": folded_from}).fetchone()
+        if row is None or row[0] is None or row[0] < folded_from - EMPTY:
+            return folded_from - EMPTY
+    return folded_from - min(back * HOUR, folded_from - goal)
+
+
+def step(connection: Connection, source: Source, now: datetime, back: int = BACK_HOURS) -> bool | None:
+    """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next `back`
+    hours of the past; true when it moved one of them, false when nothing is left. It waits for nobody: None when
+    something is left that is not free now, as a writer holds an hour, a request one of its subscriptions or another hub
+    process the mark - the caller tries again, soon (`agent_hub.subscriptions.jobs`)."""
     connection.execute(NO_DISK_WAIT)
     connection.execute(NO_JIT)
     row = connection.execute(f"{STATE} FOR UPDATE SKIP LOCKED", {"source": source.name}).fetchone()
     if row is None:
-        return False
+        return None
     folded_from, folded_to, goal = row
-    if _late(connection, source):
+    late = _late(connection, source)
+    if late:
         return True
-    if folded_to + HOUR <= now and _hours(connection, source, folded_to, folded_to + HOUR, FORWARD):
-        return True
+    held = late is None
+    if folded_to + HOUR <= now:
+        if _hours(connection, source, folded_to, folded_to + HOUR, FORWARD):
+            return True
+        held = True
     if folded_from <= goal:
-        return False
-    return _hours(connection, source, folded_from - min(BACK_HOURS * HOUR, folded_from - goal), folded_from, BACKWARD)
+        goal = _older(connection, source, goal)
+    if folded_from > goal:
+        if _hours(connection, source, _back(connection, source, folded_from, goal, back), folded_from, BACKWARD):
+            return True
+        held = True
+    return None if held else False
 
 
 RANGES = (
@@ -263,6 +323,37 @@ RANGES = (
 )
 """The stretches `r` of the span a request reads from the five-minute rows of `source`: before and after the summed
 hours, and the hour the end of the span cuts (from `cut`). No mark: the whole span."""
+RAW_HOURS = 3
+"""The hours after the summed ones a bounded read takes from the five-minute rows at most (`BOUNDED`). The job sums each
+hour within seconds of its end, so there is one of them; the others are for a job that is late (ADR-2880)."""
+LATE_READ = 1000
+"""The late rows a bounded read takes at most (`BOUNDED`): two steps of the job (`LATE_ROWS`), which moves them every
+second."""
+BOUNDED = (
+    "f AS MATERIALIZED (SELECT coalesce(min(folded_from), '-infinity'::timestamptz) AS lo,"
+    " coalesce(min(folded_to), '-infinity'::timestamptz) AS hi,"
+    " coalesce(min(fill_to), '-infinity'::timestamptz) AS goal FROM hub.usage_day_fill WHERE source = '{source}'),"
+    " r AS MATERIALIZED (SELECT v.begins, greatest(v.begins, v.newest - interval"
+    f" '{RAW_HOURS} hours') AS lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
+    " (greatest(f.hi, %(since)s::timestamptz), %(newest)s::timestamptz, %(cut)s::timestamptz),"
+    " (%(cut)s::timestamptz, '-infinity'::timestamptz, %(until)s::timestamptz)) AS v(begins, newest, hi)"
+    " WHERE v.begins < v.hi),"
+    f" l AS MATERIALIZED (SELECT * FROM hub.{{source}}_late ORDER BY id LIMIT {LATE_READ})"
+)
+"""The same of a request that takes a partial answer, bounded in every state: of the hours after the summed ones the
+newest `RAW_HOURS` up to `newest` (without a mark nothing is summed, so all of the span lies after them), the hour the
+end cuts, and nothing of the past, which the job sums; `l`: the oldest late rows. The job moves these in the same order
+and a row's differences come one after the other, so no hour falls below zero. What this leaves out names `WHOLE`."""
+WHOLE = (
+    "ARRAY[(NOT EXISTS (SELECT 1 FROM r WHERE r.lo > r.begins)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.{source}_late u WHERE u.id > (SELECT max(l.id) FROM l))"
+    " AND (SELECT greatest(f.goal, %(since)s::timestamptz) >= least(f.lo, %(cut)s::timestamptz)"
+    " AND NOT coalesce({first} < least(f.goal, %(cut)s::timestamptz), false) FROM f))::int::bigint]"
+)
+"""Whether a bounded read holds every slot of the span, of the same moment as its figures: 1, or 0 while hours after the
+summed ones, late rows, hours of the past the job has left or slots older than that past are left out (`BOUNDED`), which
+ends by itself. `first`: the asker's first slot of the span, by an index, which tells whether there is one of the last
+kind: most spans begin before the use does, and nothing is missing there."""
 IN_DAYS = "d.minute = %(minute)s AND d.day BETWEEN %(first_day)s AND %(last_day)s"
 """The day rows `d` that hold hours of the span."""
 DAY_AT = "(d.day - %(first_day)s::date) * 24 - %(shift)s"
@@ -286,13 +377,15 @@ estimate of the rows is a guess, so it may ask for one)."""
 
 @dataclass(frozen=True)
 class Span:
-    """The hours of an answer: `count` of them from `since`, of which the first `whole` end by `until`."""
+    """The hours of an answer: `count` of them from `since`, of which the first `whole` end by `until`; `now` the time
+    of the request, where a bounded read begins (`BOUNDED`; None: the span does not end after it)."""
 
     since: datetime
     until: datetime
     minute: int
     count: int
     whole: int
+    now: datetime | None = None
 
     @property
     def start(self) -> datetime:
@@ -311,6 +404,8 @@ class Span:
             "since": self.since,
             "until": self.until,
             "cut": cut,
+            # a span may end after now, where no slot is: the newest hours of the use are those before now
+            "newest": cut if self.now is None else min(cut, self.now),
             "minute": self.minute,
             "first_day": start.date(),
             "last_day": end.date(),
@@ -374,7 +469,7 @@ class Line:
         return ",".join(texts), total
 
 
-def span_of(since: datetime, until: datetime, minute: int) -> Span:
+def span_of(since: datetime, until: datetime, minute: int, now: datetime | None = None) -> Span:
     """The hours from `since`, the start of an hour that begins at `minute`, that begin before `until`."""
     length = until - since
-    return Span(since, until, minute, -(-length // HOUR), length // HOUR)
+    return Span(since, until, minute, -(-length // HOUR), length // HOUR, now)
