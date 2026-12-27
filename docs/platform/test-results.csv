@@ -35,7 +35,7 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T13:02:50Z,343.697,4,pass,
+hub/automerge,2026-12-27T13:22:08Z,428.621,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -83,9 +83,9 @@ hub/contexts: merge obligations,2026-12-27T05:19:04Z,367.046,2,pass,
 
 hub/contexts: pull request links and people,2026-12-27T11:46:55Z,425.881,2,fail,
 
-hub/contexts: pull request watch,2026-12-27T11:52:59Z,415.044,4,pass,
+hub/contexts: pull request watch,2026-12-27T11:11:28Z,448.337,4,pass,
 
-hub/coordinator,2026-12-27T09:04:30Z,586.729,4,pass,
+hub/coordinator,2026-12-27T11:27:16Z,441.482,4,pass,
 
 hub/core,2026-12-27T12:03:57Z,249.656,4,fail,2027-01-10T00:00:00Z
 
@@ -287,7 +287,7 @@ repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
 repository/basics,2026-12-27T11:55:39Z,76.606,4,fail,2027-01-10T00:00:00Z
 
-repository/ci rules,2026-12-27T07:28:33Z,374.421,2,pass,
+repository/ci rules,2026-12-27T11:21:43Z,265.391,4,fail,2027-01-03T00:00:00Z
 
 repository/contracts,2026-12-27T09:22:42Z,61.817,4,pass,
 
@@ -301,7 +301,7 @@ runner/basics,2026-12-27T11:11:33Z,55.920,4,fail,2027-01-10T00:00:00Z
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T10:16:20Z,142.355,4,pass,
+runner/ci,2026-12-27T12:57:21Z,58.696,4,pass,
 
 runner/contexts,2026-12-27T08:56:09Z,114.099,2,pass,
 
@@ -321,7 +321,7 @@ runner/github: commits and checkouts,2026-12-27T09:07:35Z,113.350,4,pass,
 
 runner/github: merges,2026-12-27T11:03:56Z,204.709,4,pass,
 
-runner/github: pull requests and reviews,2026-12-27T13:01:49Z,76.219,4,pass,
+runner/github: pull requests and reviews,2026-12-27T10:46:24Z,126.007,4,pass,
 
 runner/github: quota and budgets,2026-12-27T09:07:34Z,127.389,4,pass,
 
@@ -513,7 +513,7 @@ web ui/monitoring and devices,2026-12-27T09:07:34Z,11.264,4,pass,
 
 web ui/organization and members,2026-12-27T05:23:46Z,34.766,4,pass,
 
-web ui/pulls and release,2026-12-27T11:31:00Z,20.709,4,fail,2027-01-10T00:00:00Z
+web ui/pulls and release,2026-12-27T12:35:49Z,17.174,2,pass,
 
 web ui/task page,2026-12-27T09:07:07Z,20.942,4,pass,
 
