@@ -1398,6 +1398,7 @@ The CI controller takes the start on its next poll, at most once.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
@@ -2584,7 +2585,7 @@ agent-platform subscriptions usage --period week --subscription <subscription_id
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
-agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
+agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use); `note`: older hours may still be missing
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser

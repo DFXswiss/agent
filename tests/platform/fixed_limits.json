@@ -121,6 +121,9 @@
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/coordinator/store.py": {
+   "LINKS_MAX": "answer"
+  },
   "src/agent_hub/dfx_app/binding.py": {
    "MAX_CHOICES": "answer",
    "MAX_FURTHER_CHOICES": "answer",
@@ -1049,6 +1052,7 @@
   },
   "src/agent_hub/stream/bus.py": {
    "NOTIFY_LIMIT": "page",
+   "QUEUE_MAX": "rate",
    "RECONNECT_MAX_SECONDS": "time"
   },
   "src/agent_hub/stream/service.py": {
@@ -3240,6 +3244,9 @@
    "NUMBER_MAX": "integer",
    "POSITION_MAX": "integer"
   },
+  "src/agent_hub/cistart/jobs.py": {
+   "PASS_LIMIT": "page"
+  },
   "src/agent_hub/cistart/models.py": {
    "CHECKS_MAX": "answer"
   },
@@ -3534,9 +3541,6 @@
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"
-  },
-  "src/agent_hub/coordinator/store.py": {
-   "LIMIT 1000": "answer"
   },
   "src/agent_hub/merging/conditions.py": {
    "LIMIT 10": "answer"
@@ -4675,10 +4679,10 @@
    "/properties/history_page/properties/total/maximum": "integer"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
+   "/$defs/complete/properties/hours/maxItems": "page",
+   "/$defs/complete/properties/lines/maxItems": "integer",
    "/$defs/line/properties/tokens/maxItems": "page",
-   "/$defs/tokens/maximum": "integer",
-   "/properties/hours/maxItems": "page",
-   "/properties/lines/maxItems": "integer"
+   "/$defs/tokens/maximum": "integer"
   },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",
@@ -5992,12 +5996,12 @@
    "/properties/stored/maximum": "answer"
   },
   "contracts/api/org-usage-hours.response.json": {
+   "/$defs/complete/properties/categories/maxItems": "answer",
+   "/$defs/complete/properties/hours/maxItems": "page",
+   "/$defs/complete/properties/people/maxItems": "answer",
    "/$defs/rest/oneOf/1/properties/count/maximum": "answer",
    "/$defs/tokens/maximum": "integer",
-   "/$defs/values/maxItems": "page",
-   "/properties/categories/maxItems": "answer",
-   "/properties/hours/maxItems": "page",
-   "/properties/people/maxItems": "answer"
+   "/$defs/values/maxItems": "page"
   },
   "contracts/api/repo-overview.response.json": {
    "/oneOf/0/properties/repos/items/properties/epoch/maximum": "integer",

@@ -297,11 +297,16 @@ def test_a_pass_runs_steps_with_a_pause_until_none_moves_or_its_time_is_over(wri
     assert verify_pass(lambda: contextlib.nullcontext(writer), lambda: T0, sleep=pauses.append) == 0
 
 
-def pieces_at(writer: psycopg.Connection[Any], at: datetime, *indexes: int) -> None:
+def pieces_at(writer: psycopg.Connection[Any], at: datetime, *indexes: int, object_id: UUID | None = None) -> None:
     """The accepted pieces `indexes` of an object of their own, recorded at `at` (`agent_hub.audit.pieces.record`)."""
     ids = [UUID(uuid7()) for _ in range(4)]
     upload = pieces.Upload(
-        route=pieces.ATTACHMENT, object_id=ids[0], actor_kind="user", actor_id=ids[1], org_id=ids[2], wg_id=ids[3]
+        route=pieces.ATTACHMENT,
+        object_id=object_id or ids[0],
+        actor_kind="user",
+        actor_id=ids[1],
+        org_id=ids[2],
+        wg_id=ids[3],
     )
     with writer.transaction():
         for index in indexes:
@@ -334,6 +339,21 @@ def test_windows_of_pieces_wait_once_they_are_over(
     monkeypatch.setattr(readwait, "STATUS_LIMIT", 3)
     assert waits(writer, T0) == (3, False, format_time(T0))
     assert waits(writer, later) == (3, True, format_time(T0))
+
+
+def test_the_oldest_time_past_the_cap_is_that_of_the_counted_windows(
+    writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `more` the time describes only the windows counted (03-api.md): the earliest request may lie beyond them.
+    The earliest one is last in the table and in the index `audit_piece_window_unwritten`, so either read counts the
+    two before it."""
+    middle, latest = T0 + timedelta(seconds=10), T0 + timedelta(seconds=20)
+    for number, at in enumerate((latest, middle, T0), start=1):
+        pieces_at(writer, at, 0, object_id=UUID(int=number))
+    monkeypatch.setattr(readwait, "STATUS_LIMIT", 1)  # two windows are read
+    assert waits(writer, latest) == (1, True, format_time(middle))
+    monkeypatch.setattr(readwait, "STATUS_LIMIT", 3)  # none lies beyond
+    assert waits(writer, latest) == (3, False, format_time(T0))
 
 
 def test_every_cursor_uses_the_one_per_row_check(writer: psycopg.Connection[Any]) -> None:

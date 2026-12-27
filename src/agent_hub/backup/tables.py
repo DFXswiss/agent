@@ -563,6 +563,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_current_name", ORG_ROWS),
     # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
     TableRule("core_merge_rule", "org_id = %(org)s"),
+    # who a pull request waits for (`agent_hub.personwaits`)
+    TableRule("pull_person_wait", "org_id = %(org)s"),
     # the history of the open pull requests of the overview's list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
@@ -907,8 +909,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "token_usage_person_day": (
         "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
-        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows or,"
-        " when it takes a partial answer, the newest unsummed hours alone (usagedays.RAW_HOURS)"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then an answer that lacks use of it"
+        " says so (usagedays.WHOLE)"
     ),
     "token_usage_access_day": (
         "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"

@@ -95,6 +95,35 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
+  it.each([
+    ['"Close"', 'sublogin.close', false],
+    ['"Log in now"', 'orgsubs.row.login', false],
+    ['"Own mailbox"', 'orgsubs.row.mailbox', true],
+  ])('reads the list once when a finished login whose screen was taken over is left by %s', async (_, way, mailbox) => {
+    const { t } = await orgWorld();
+    const d = device(t);
+    orgDevices(t, t.device.id, ['subscription_screen']);
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await d.respond(0, { step: 'needs_human', vnc_available: true });
+    fireEvent.click(await screen.findByTestId('browser.takeover.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    const reads = t.client.of(list(t)).length;
+    await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
+    expect(await screen.findByTestId('claude.done')).toBeVisible();
+    expect(t.client.of(list(t))).toHaveLength(reads);
+    fireEvent.click(within(row(A)).getByTestId(way));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+    await waitFor(() => expect(t.client.of(list(t))).toHaveLength(reads + 1));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(t.client.of(list(t))).toHaveLength(reads + 1);
+    // the action that took the place of the login stays open, and no further login started
+    expect(screen.queryByTestId('submailbox') !== null).toBe(mailbox);
+    expect(d.sent).toHaveLength(2);
+  });
+
   it('logs a waiting one of the second program in, which has no mailbox of its own', async () => {
     const world = await orgWorld();
     const { t } = world;
