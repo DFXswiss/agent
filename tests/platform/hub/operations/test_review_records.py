@@ -405,7 +405,7 @@ def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(ops: Ops, m
     `review_record`, although its facts would be refused too."""
     task, session = ops.session()
     seed(ops, task, head="b" * 40)
-    monkeypatch.setattr(register, "_person_refusal", lambda connection, request, task: ("rejected", "params_invalid"))
+    monkeypatch.setattr(register, "_person_refusal", lambda *_: ("rejected", "params_invalid"))
     body = verdict(ops, session)
     assert told(ops.register(body).json()) == ("rejected", "params_invalid", None, False)
     # nor does its repetition: the decision kept no reason of H3f

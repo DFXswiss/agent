@@ -1,0 +1,258 @@
+"""An orchestrator leaves what another one leads alone: every write the hub sees the target of is held to the lead."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from typing import Any, get_args
+
+import pytest
+from pydantic import BaseModel
+
+from agent_hub.app import collect_routes, discovered_routers
+from agent_hub.crypto.ids import uuid7
+from agent_hub.http.routing import route_spec
+from agent_hub.http.writelog import WRITE_METHODS
+from agent_hub.orchestration.gate import EXEMPT, GUARDED
+from tests.platform.hub.merging.support import HEAD, pull, repo_id
+from tests.platform.hub.orchestration.support import Caller, Crew, refusal
+
+TAG = "A" * 43
+NUMBER = 7
+TARGET_PARAMETER = re.compile(r"\{(task|session|number|tag|request)\}")
+TARGET_FIELDS = {"task_id", "task_ids", "session_id", "session_ids", "pull"}
+
+
+def body_models(annotation: Any, seen: frozenset[Any] = frozenset()) -> Iterator[type[BaseModel]]:
+    """The models of a body, with those of its fields."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel) and annotation not in seen:
+        yield annotation
+        for field in annotation.model_fields.values():
+            yield from body_models(field.annotation, seen | {annotation})
+    for part in get_args(annotation):
+        yield from body_models(part, seen)
+
+
+def names_target(route: Any) -> bool:
+    """Whether the path or a field of the body names a task, a session or a pull request."""
+    if TARGET_PARAMETER.search(str(route.path)):
+        return True
+    fields = [
+        set(model.model_fields)
+        for parameter in route.dependant.body_params
+        for model in body_models(parameter.field_info.annotation)
+    ]
+    return any(names & TARGET_FIELDS or {"repo", "number"} <= names for names in fields)
+
+
+def served_writes() -> dict[tuple[str, str], bool]:
+    """Every write a browser session or an agent may call, with whether it names a target."""
+    found = {}
+    for route in collect_routes(discovered_routers()):
+        spec = route_spec(route)
+        if spec is not None and spec.auth in ("browser", "anon_or_browser"):
+            methods = set(getattr(route, "methods", None) or ()) & set(WRITE_METHODS)
+            found.update({(method, str(getattr(route, "path", ""))): names_target(route) for method in methods})
+    return found
+
+
+def test_every_write_on_a_task_or_a_pull_request_is_guarded_or_names_its_reason() -> None:
+    writes = served_writes()
+    named = {route for route, target in writes.items() if target}
+    assert named <= set(GUARDED) | set(EXEMPT), named - set(GUARDED) - set(EXEMPT)
+    assert set(GUARDED) | set(EXEMPT) <= set(writes), (set(GUARDED) | set(EXEMPT)) - set(writes)
+    assert not set(GUARDED) & set(EXEMPT)
+    assert all(EXEMPT.values())
+
+
+class Scene:
+    """A pull request of a task with its link and a live merge request, and the request of each guarded write."""
+
+    def __init__(self, crew: Crew) -> None:
+        self.crew = crew
+        desk = crew.checkpoints.outbox.desk
+        self.task, self.session = crew.checkpoints.outbox.session()
+        pull(crew.checkpoints, NUMBER, task=self.task)
+        self.merge_request = uuid7()
+        desk.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+            " VALUES (%s, 1, %s, %s, %s, now())",
+            desk.wg,
+            TAG,
+            self.task,
+            self.session,
+        )
+        desk.execute(
+            "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+            " VALUES (%s, 1, %s, %s, 'dfxswiss/agent', %s, 'device', now())",
+            desk.wg,
+            TAG,
+            desk.org,
+            NUMBER,
+        )
+        desk.execute(
+            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
+            " origin, grant_id, idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent',"
+            " %s, 'develop', %s, 'user', %s, 'api', %s, 'key-of-the-test', 'queued', now(), now())",
+            self.merge_request,
+            desk.org,
+            desk.wg,
+            NUMBER,
+            HEAD,
+            crew.user,
+            uuid7(),
+        )
+        self.values = {
+            "task": self.task,
+            "session": self.session,
+            "wg": str(desk.wg),
+            "org": str(desk.org),
+            "owner": "DFXswiss",
+            "name": "agent",
+            "number": str(NUMBER),
+            "epoch": "1",
+            "tag": TAG,
+            "request": self.merge_request,
+            "mode": "test",
+        }
+        self.bodies: dict[str, Any] = {
+            "/v1/events": {"events": [{"event": {"header": {"kind": "task.meta", "task": self.task}}}]},
+            "/v1/tasks/rank": {"task_ids": [self.task]},
+            "/v1/workgroups/{wg}/ci-starts": {"repo": "DFXswiss/agent", "number": NUMBER},
+            "/v1/workgroups/{wg}/merge-requests": {"repo": "DFXswiss/agent", "number": NUMBER},
+            "/v1/workgroups/{wg}/pr-links": {"task_id": self.task},
+        }
+
+    def send(self, caller: Caller, route: tuple[str, str]) -> tuple[int, Any]:
+        method, path = route
+        concrete = re.sub(r"\{(\w+)\}", lambda name: self.values.get(name[1], uuid7()), path)
+        body = self.bodies.get(path, {}) if method != "DELETE" else None
+        return caller.send(method, concrete, body, contract=False)
+
+    def refused(self, caller: Caller) -> set[tuple[str, str]]:
+        found = set()
+        for route in GUARDED:
+            status, reason, holder = refusal(self.send(caller, route))
+            if reason == "led_by_other":
+                assert (status, holder) == (409, self.crew.release.holder)
+                found.add(route)
+        return found
+
+
+def test_each_write_of_another_orchestrator_is_refused_while_the_task_is_led(crew: Crew) -> None:
+    """The lead of the task covers the writes on its pull request as well; the lead's own session, an agent without a
+    name, the person and an ordinary session are not held back."""
+    scene = Scene(crew)
+    crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
+    for other in (crew.main, crew.away, crew.hosted):
+        assert scene.refused(other) == set(GUARDED)
+    for free in (crew.release, crew.unnamed, crew.session, crew.person):
+        assert scene.refused(free) == set()
+
+
+def test_a_refusal_names_the_holder_and_the_end_and_changes_nothing(crew: Crew) -> None:
+    task, until = crew.task(), crew.later(hours=1)
+    crew.release.lead("set", {"task_id": task}, until=until)
+    status, body = crew.hosted.send("POST", f"/v1/tasks/{task}/close", {}, contract=False)
+    assert (status, body) == (
+        409,
+        {
+            "error": "conflict",
+            "detail": {"reason": "led_by_other", "holder": crew.release.holder, "until": until},
+        },
+    )
+    rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", task)
+    assert rows[0][0] != "closed"
+
+
+@pytest.mark.parametrize("led", ["task", "pull"])
+@pytest.mark.parametrize("way", ["handover", "end", "expiry"])
+def test_the_next_orchestrator_works_on_after_a_handover_an_end_or_the_expiry(crew: Crew, way: str, led: str) -> None:
+    """While it is led nothing of the write happens; afterwards the same write reaches its route, for a task and for a
+    pull request alike."""
+    scene = Scene(crew)
+    target: dict[str, Any]
+    if led == "task":
+        target, ask = {"task_id": scene.task}, ("POST", "/v1/tasks/{task}/close")
+    else:
+        target, ask = {"repo": "DFXswiss/agent", "number": NUMBER}, ("POST", "/v1/workgroups/{wg}/merge-requests")
+    crew.release.lead("set", target, until=crew.later(hours=1))
+    for other in (crew.main, crew.hosted):
+        assert refusal(scene.send(other, ask)) == (409, "led_by_other", crew.release.holder)
+    if way == "handover":
+        assert crew.release.lead("handover", target, to={"name": "hosted"})[0] == 200
+    elif way == "end":
+        assert crew.release.lead("end", target)[0] == 200
+    else:
+        crew.hub.clock.advance(3600)
+    assert refusal(scene.send(crew.main, ask))[1] == ("led_by_other" if way == "handover" else None)
+    status, reason, _holder = refusal(scene.send(crew.hosted, ask))
+    assert reason is None
+    if led == "task":
+        assert status == 200
+        rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", scene.task)
+        assert rows == [("closed",)]
+
+
+def test_the_own_lead_of_a_pull_request_leaves_its_task_free(crew: Crew) -> None:
+    scene = Scene(crew)
+    crew.release.lead("set", {"repo": "DFXswiss/agent", "number": NUMBER}, until=crew.later(hours=1))
+    assert refusal(scene.send(crew.main, ("POST", "/v1/workgroups/{wg}/merge-requests")))[1] == "led_by_other"
+    assert refusal(scene.send(crew.main, ("POST", "/v1/tasks/{task}/prompts")))[1] is None
+    # the pull request's own lead decides, also against the lead of its task
+    crew.main.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
+    assert refusal(scene.send(crew.release, ("POST", "/v1/workgroups/{wg}/merge-requests")))[1] is None
+
+
+def test_a_link_without_a_core_pull_request_is_held_by_its_task(crew: Crew) -> None:
+    """A pull request of a repository the hub does not keep: its newest link names the task."""
+    scene = Scene(crew)
+    desk = crew.checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link_pull SET repo = 'someone/else'")
+    crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
+    route = ("PUT", "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge")
+    assert refusal(scene.send(crew.main, route))[1] == "led_by_other"
+    # a link without its name in the clear: the row of the name belongs to another tag
+    desk.execute("UPDATE hub.pr_link_pull SET tag = %s", "B" * 42 + "A")
+    assert refusal(scene.send(crew.main, route))[1] == "led_by_other"
+
+
+def test_a_lead_of_another_user_holds_nobody_back(crew: Crew) -> None:
+    scene = Scene(crew)
+    desk = crew.checkpoints.outbox.desk
+    crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
+    desk.execute("UPDATE hub.orchestrator_lead SET user_id = %s", crew.checkpoints.scene.admin.id)
+    assert scene.refused(crew.main) == set()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"{",
+        b"[]",
+        b'{"repo": "a\\u0000/b", "number": 1}',
+        b'{"repo": "dfxswiss/agent", "number": true}',
+        b'{"repo": 7, "number": 99999999999}',
+    ],
+)
+def test_a_body_that_names_nothing_reaches_the_route(crew: Crew, body: bytes) -> None:
+    path = f"/v1/workgroups/{crew.checkpoints.scene.wg}/merge-requests"
+    response = crew.main.client.request(
+        "POST",
+        path,
+        content=body,
+        headers={"Agent-Lead": "orchestrator", "Content-Type": "application/json"},
+        extensions={"contract": False},
+    )
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_the_repository_of_the_scene_is_kept(crew: Crew) -> None:
+    """The scene's pull request is a core pull request with its responsible task, as the reader keeps it."""
+    scene = Scene(crew)
+    rows = crew.checkpoints.outbox.desk.rows(
+        "SELECT responsible_task::text FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+        repo_id(crew.checkpoints),
+        NUMBER,
+    )
+    assert rows == [(scene.task,)]
