@@ -112,8 +112,7 @@ Rejected:
 - A push waits at most 4.0 ms for the device's row a step of the backfill holds ([F-PR2958](../hub-call-inventory/F-PR2958.md)).
 - A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
   The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.
-  That too is a remaining violation of ADR-1191 and keeps V11 open; the disk is repaired in a task of its own.
-  By the owner's decision of 2026-12-26 the red run `hub/models: subscriptions` was ignored until 2027-01-24 ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)); a green run of the same day ended that, which does not show that the stalls are gone.
+  That too is a remaining violation of ADR-1191 and keeps V11 open; the disk is repaired in a task of its own, and until 2027-01-24 the red run `hub/models: subscriptions` is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)), by the owner's decision of 2026-12-26.
 - A request that comes while the database is down waits for it.
 - A database host that vanishes without closing its connections shows no sign on the sockets: a request on such a connection waits for the network, and an attempt to connect up to 10 seconds, as before.
 - An update of psycopg_pool is a change of its own: both pins, and the tests that name what the hub relies on.

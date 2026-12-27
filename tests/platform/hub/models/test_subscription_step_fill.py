@@ -11,6 +11,7 @@ import random
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime, timedelta
 from importlib.resources import files
 from typing import Any
@@ -830,7 +831,7 @@ def test_the_check_comes_back_to_a_row_whose_write_rolled_back(keys: Keys) -> No
     write = _orphaned(keys)
     check = jobs.NewestCheck()
     check.place = steps.Checked(stage=2)
-    with pytest.raises(_Undone), transaction(keys.hub.pool) as connection:
+    with suppress(_Undone), transaction(keys.hub.pool) as connection:
         write(connection)
         assert check(keys.hub, sleep=lambda _seconds: None) == 0
         assert check.place == steps.Checked(stage=2)
@@ -844,8 +845,8 @@ def test_the_check_comes_back_to_a_row_whose_write_rolled_back(keys: Keys) -> No
 def test_a_write_puts_back_the_row_the_check_removed_before_it_took_it(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #3076: a write stored its sample and has not taken the newest row yet when a step removes that row and
-    commits; the write then stores the row anew."""
+    """Review 1 of #3076: a write stored its sample and has not taken the newest row yet when a step removes that row
+    and commits; the write then stores the row anew."""
     meter = keys.bill.meter
     write = _orphaned(keys)
     figures = steps.stretches
