@@ -21,8 +21,9 @@ needs no second durable commit and waits for no other writer of the audit log: w
 lock, the row is stored to wait for its place (`agent_hub.audit.readwait`, ADR-1191 V17). `settle` finds the request
 recorded either way. Two waits stay. The route itself may take the audit lock before and wait for it: a report with a
 conflict or an `auto_merge` item does so at its beginning, also when it audits nothing in the end
-(`agent_hub.contexts.watch._lock`). And when `append_first` finds the key's window open and it ends before `settle`
-counts the request, `settle` writes the row in a transaction of its own, a second commit.
+(`agent_hub.contexts.watch._lock`). And when `append_first` finds the key's window open, it writes nothing: if that
+window has ended and the key has no open one when `settle` records the request (`ReadLog.admit`), `settle` writes the
+row in a transaction of its own, a second commit.
 
 Both rows carry the request's actor (`Principal.actor_kind`, the agent of an agent principal), the device of a device
 principal, the organization, workgroup, task and session IDs the request named (path parameters of those names, else
