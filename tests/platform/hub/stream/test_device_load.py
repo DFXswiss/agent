@@ -1,7 +1,7 @@
 """U-HUB-stream (device load, ADR-819 sections 2, 3 and 9; rule E-71): every online device reports its CPU use and RAM
 use in the heartbeat it sends every 15 seconds, and the hub stores exactly one measurement per such heartbeat - stamped
 with its own clock, append-only (E-66) - and keeps the newest score on the device. A heartbeat without a measurement
-stores nothing; the two counters of a runner before the change are accepted and dropped."""
+stores nothing; the counters of a runner before a change are accepted and dropped."""
 
 from __future__ import annotations
 
@@ -15,9 +15,24 @@ import psycopg
 import pytest
 
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, LOAD_KEYS, Capacity, score
+from agent_hub.scheduler.core import (
+    LOAD_FRESH_SECONDS,
+    LOAD_KEYS,
+    Candidate,
+    Capacity,
+    Load,
+    Placement,
+    choose,
+    score,
+)
 from agent_hub.stream import presence
-from agent_hub.stream.ws import DROPPED_CAPACITY_KEYS, OPTIONAL_CAPACITY_KEYS, FrameInvalid, parse_heartbeat
+from agent_hub.stream.ws import (
+    CAPACITY_KEYS,
+    DROPPED_CAPACITY_KEYS,
+    OPTIONAL_CAPACITY_KEYS,
+    FrameInvalid,
+    parse_heartbeat,
+)
 from agent_runner.sync import ws as runner_ws
 from agent_runner.sync.ws import HEARTBEAT_S, split_heartbeat
 from tests.platform.hub.conftest import HubHarness, contracts_registry
@@ -29,10 +44,10 @@ from tests.platform.hub.tasks.support import Desk
 CAPACITY = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 16853,
-    "vm_slots_total": 3,
-    "vm_slots_free": 1,
     "pool_ready": 0,
 }
+VM_COUNTERS = {"vm_slots_total": 3, "vm_slots_free": 1, "sessions_per_vm": 16, "vms_max": 0}
+"""The counters of a number of VMs an older runner still sends (contracts/changes/VM-SLOTS.md)."""
 INTERVAL_S = 15
 """The owner's interval (E-71): every server is rated every 15 seconds."""
 
@@ -120,7 +135,7 @@ def test_a_heartbeat_without_a_measurement_stores_nothing_and_the_score_ages(
     assert wait_for(lambda: len(rows(hub, scene.device.id)) == 1)
     measured_at = hub.clock()
     hub.clock.advance(INTERVAL_S)
-    without = {**CAPACITY, "vm_slots_free": 2}
+    without = {**CAPACITY, "pool_ready": 2}
     client.heartbeat(without)
     assert wait_for(lambda: current(hub, scene.device.id)[2] == without)
     assert rows(hub, scene.device.id) == [(measured_at, 63, 47, 63)]
@@ -144,15 +159,45 @@ def test_the_counters_of_a_runner_before_the_change_are_accepted_and_dropped(
     assert rows(hub, scene.device.id) == []
     assert current(hub, scene.device.id)[:2] == (None, None)
     # still connected: the next heartbeat is taken as well
-    client.heartbeat({**old, "vm_slots_free": 0})
-    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vm_slots_free": 0})
+    client.heartbeat({**old, "pool_ready": 1})
+    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "pool_ready": 1})
     assert sorted(DROPPED_CAPACITY_KEYS) == [
         "cpu_load_max_pct",
         "cpu_load_pct",
         "disk_container_expected_mib",
         "disk_work_expected_mib",
+        "sessions_per_vm",
+        "vm_slots_free",
+        "vm_slots_total",
+        "vms_max",
     ]
-    assert not DROPPED_CAPACITY_KEYS & OPTIONAL_CAPACITY_KEYS
+    assert not DROPPED_CAPACITY_KEYS & (OPTIONAL_CAPACITY_KEYS | CAPACITY_KEYS)
+
+
+def test_a_heartbeat_with_and_without_the_number_of_vms_is_stored_alike_and_placed_alike(
+    scene: Scene, hub: HubHarness, live: LiveHub
+) -> None:
+    """contracts/changes/VM-SLOTS.md: an older runner still sends the four counters. Its heartbeat is accepted, stored
+    as the same heartbeat without them and gives the same placement, whatever the counters say."""
+    figures = {**CAPACITY, "memory_free_mib": 11818, "memory_measured_free_mib": 11818, "cpus": 12}
+    older = live.device(device_key(hub.keys, scene.device, scene.org))
+    newer = live.device(device_key(hub.keys, scene.other_device, scene.org))
+    for client, sent in ((older, {**figures, **VM_COUNTERS}), (newer, figures)):
+        assert client.hint()["type"] == "hello"
+        client.heartbeat(sent)
+    for device in (scene.device, scene.other_device):
+        assert wait_for(functools.partial(lambda item: current(hub, item.id)[2] == figures, device))
+    now = hub.clock()
+
+    def decide(capacity: dict[str, Any]) -> Any:
+        item = Candidate(device_id="d", online=True, capacity=Capacity.of(capacity), load=Load(10, now))
+        return choose([item], now=now)
+
+    assert isinstance(decide(figures), Placement)
+    # also for a capacity an earlier hub stored with them, also when they say that no place is free
+    for counters in ({}, VM_COUNTERS, dict.fromkeys(VM_COUNTERS, 0)):
+        assert decide({**figures, **counters}) == decide(figures)
+        assert Capacity.of({**figures, **counters}) == Capacity.of(figures)
 
 
 def test_a_runner_that_sends_the_expected_disk_figures_stays_connected(
@@ -166,8 +211,8 @@ def test_a_runner_that_sends_the_expected_disk_figures_stays_connected(
     sent = {**kept, "disk_container_expected_mib": 16_384, "disk_work_expected_mib": 0}
     client.send_raw(json.dumps({"type": "heartbeat", "capacity": sent, "sessions": [], "vms": []}))
     assert wait_for(lambda: current(hub, scene.device.id)[2] == kept)
-    client.heartbeat({**kept, "vm_slots_free": 0})
-    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vm_slots_free": 0})
+    client.heartbeat({**kept, "pool_ready": 1})
+    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "pool_ready": 1})
 
 
 def test_a_heartbeat_with_half_a_measurement_closes_the_connection(
@@ -193,6 +238,9 @@ def test_the_parser_takes_both_figures_or_neither_from_0_to_100() -> None:
     assert parse_heartbeat(frame()) == CAPACITY
     # the old counters are checked as counters, then left out - also beside a measurement
     assert parse_heartbeat(frame(cpu_load_pct=167, cpu_load_max_pct=94)) == CAPACITY
+    assert parse_heartbeat(frame(**VM_COUNTERS)) == CAPACITY
+    for key, value in VM_COUNTERS.items():
+        assert parse_heartbeat(frame(**{key: value})) == CAPACITY
     both = parse_heartbeat(frame(cpu_load_pct=167, cpu_use_pct=5, memory_use_pct=6))
     assert both == {**CAPACITY, "cpu_use_pct": 5, "memory_use_pct": 6}
     for more in (
@@ -205,6 +253,10 @@ def test_the_parser_takes_both_figures_or_neither_from_0_to_100() -> None:
         {"cpu_use_pct": True, "memory_use_pct": 47},
         {"cpu_load_pct": -1},
         {"cpu_load_max_pct": 0.94},
+        {"vm_slots_total": -1},
+        {"vm_slots_free": 1.5},
+        {"sessions_per_vm": True},
+        {"vms_max": "3"},
     ):
         with pytest.raises(FrameInvalid):
             parse_heartbeat(frame(**more))
@@ -380,9 +432,9 @@ def test_a_measurement_that_is_not_stored_announces_nothing(
         )
     client.heartbeat({**CAPACITY, "cpu_use_pct": 63, "memory_use_pct": 47})
     # the next heartbeat, with another capacity, is announced: the one before it was not
-    client.heartbeat({**CAPACITY, "vm_slots_free": 0})
+    client.heartbeat({**CAPACITY, "pool_ready": 1})
     assert wait_for(lambda: announced(emitted, device) == 2)
-    assert wait_for(lambda: current(hub, device)[2] == {**CAPACITY, "vm_slots_free": 0})
+    assert wait_for(lambda: current(hub, device)[2] == {**CAPACITY, "pool_ready": 1})
     assert announced(emitted, device) == 2
     assert rows(hub, device) == [(hub.clock(), 1, 1, 1)]
     assert current(hub, device)[:2] == (None, None)

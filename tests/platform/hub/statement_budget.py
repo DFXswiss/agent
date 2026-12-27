@@ -59,6 +59,12 @@ served hub does: a collection walks only what the running test built. For an `ex
 (`batched`): the hub times the whole batch, while the server's log names each row's statement alone. This decides
 nothing and exempts nothing either.
 
+**Waits.** The line ends with what the statement waited for (`waits cause=...`, `tests/platform/hub/server_waits.py`):
+the wait events of its server process sampled while it ran, the server's WAL syncs, and the stall times and the disk's
+flushes of the machine in the same span. So a red run names the cause of each overrun: the disk, a lock, the CPU or the
+test's own process. A statement whose connection cannot be read carries none. This decides nothing and exempts nothing
+either.
+
 **Every one named.** A failure text lists every slow statement, the slowest first, each line cut to `SHOWN_CHARS`
 (`report`). A test that fails on them also carries one short line per statement (`brief`: milliseconds, owner,
 collections, statement) as its user property `SLOW_PROPERTY`, and the run lists them all, the slowest first, with the
@@ -95,10 +101,12 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.http import timing
 from agent_runner.bulkio import GrowingPool
+from tests.platform.hub import server_waits
 
 MARK = "hub.statement "
 """The start of the message `statement_done` writes."""
@@ -141,16 +149,19 @@ class Origin:
     """Where a slow statement was run (module docstring, "Origin"): the innermost frame of the hub's own code outside
     its plumbing (`hub`, None when there is none) and the innermost frames of the tests (`tests`); with `machine` also
     the pressure of the machine when its record was made (`pressure`, module docstring, "Machine"), and with `process`
-    the collector's share of it and its end (`collected`, module docstring, "Process")."""
+    the collector's share of it and its end (`collected`, module docstring, "Process"), and with `waits` what it waited
+    for (module docstring, "Waits")."""
 
     hub: str | None
     tests: tuple[str, ...]
     machine: str | None = None
     process: str | None = None
+    waits: server_waits.Marked | None = None
 
     def text(self) -> str:
         where = f"hub {self.hub or 'none'}; test {' < '.join(self.tests) or 'none'}"
-        for name, found in (("machine", self.machine), ("process", self.process)):
+        waited = None if self.waits is None else self.waits.text()
+        for name, found in (("machine", self.machine), ("process", self.process), ("waits", waited)):
             where += f"; {name} {found}" if found else ""
         return f"[{where}]"
 
@@ -222,13 +233,32 @@ def collected(record: logging.LogRecord, now: float) -> str:
     return f"gc={sum(held) * 1000:.1f}ms/{len(held)} ended={ended}"
 
 
+def timed_by(frame: FrameType | None) -> FrameType | None:
+    """The frame that called `statement_done` for the record made below `frame`: a method of the hub's cursor or
+    connection."""
+    while frame is not None and frame.f_code is not timing.statement_done.__code__:
+        frame = frame.f_back
+    return None if frame is None else frame.f_back
+
+
 def batched(frame: FrameType | None) -> bool:
     """The statement whose record is made below `frame` is an `executemany` of the hub's cursor: that method called
     `statement_done`."""
-    while frame is not None and frame.f_code is not timing.statement_done.__code__:
-        frame = frame.f_back
-    caller = None if frame is None else frame.f_back
+    caller = timed_by(frame)
     return caller is not None and caller.f_code is timing.TimedCursor.executemany.__code__
+
+
+def waited(record: logging.LogRecord, frame: FrameType | None, now: float) -> server_waits.Marked | None:
+    """What the statement of `record`, which ended at `now` (`time.perf_counter`), waited for (module docstring,
+    "Waits"); None when its duration or its connection cannot be read."""
+    caller, args = timed_by(frame), record.args
+    if caller is None or not isinstance(args, tuple) or len(args) < 2 or not isinstance(args[1], float):
+        return None
+    timed = caller.f_locals.get("self")
+    connection = getattr(timed, "_conn", None) if isinstance(timed, timing.TimedCursor) else timed
+    if not isinstance(connection, psycopg.Connection):
+        return None
+    return server_waits.of(connection, args[1] / 1000, now)
 
 
 def _where(frame: FrameType, path: str, root: str) -> str:
@@ -255,9 +285,10 @@ def stamp(record: logging.LogRecord) -> None:
     """Give a record that `statement_done` wrote its `Origin`, read in the thread that writes it; once."""
     if hasattr(record, ORIGIN) or record.funcName != "statement_done" or _real(record.pathname) != _TIMING:
         return
-    process = collected(record, time.perf_counter())  # first: the clock runs on
-    process += " executemany" if batched(sys._getframe(1)) else ""
-    setattr(record, ORIGIN, replace(origin(sys._getframe(1)), machine=pressure(), process=process))
+    now = time.perf_counter()  # first: the clock runs on
+    process = collected(record, now) + (" executemany" if batched(sys._getframe(1)) else "")
+    waits = waited(record, sys._getframe(1), now)
+    setattr(record, ORIGIN, replace(origin(sys._getframe(1)), machine=pressure(), process=process, waits=waits))
 
 
 def describe(record: logging.LogRecord) -> str:
@@ -458,9 +489,9 @@ def detach(collector: SlowStatements) -> bool:
     return attached
 
 
-SHOWN_CHARS = 600
+SHOWN_CHARS = 1200
 """Characters of one line of a failure text (`report`): the owner, duration and statement stand first in a line, so a
-cut keeps them; a longer line ends in `...`."""
+cut keeps them; a longer line ends in `...`. Room for the longest statement shown, its origin and its waits."""
 BRIEF_CHARS = 200
 """Characters of one line of the run's closing list (`brief`, `Plugin.pytest_terminal_summary`)."""
 SLOW_PROPERTY = "slow_statement"
@@ -472,6 +503,7 @@ _WRITTEN = re.compile(
 )
 """The start of a line `statement_done` wrote: its owner, milliseconds and statement."""
 _COLLECTED = re.compile(r"; process (gc=\S+)")
+_CAUSED = re.compile(r"; waits (cause=\S+)")
 _LEADING_MS = re.compile(r"^(\d+(?:\.\d+)?) ms ")
 
 
@@ -496,14 +528,14 @@ def ranked(lines: Iterable[str], chars: int = SHOWN_CHARS) -> list[str]:
 
 def brief(line: str) -> str:
     """One slow statement for the run's closing list: its milliseconds, owner, the collections that stopped its process
-    (module docstring, "Process") and its statement, cut to `BRIEF_CHARS`; another line only cut."""
+    (module docstring, "Process"), its cause (module docstring, "Waits") and its statement, cut to `BRIEF_CHARS`;
+    another line only cut."""
     found = _WRITTEN.match(line)
     if found is None:
         return _shown(line, BRIEF_CHARS)
-    collected = _COLLECTED.search(line)
-    gc_part = f" {collected.group(1)}" if collected else ""
+    named = "".join(f" {part.group(1)}" for part in (_COLLECTED.search(line), _CAUSED.search(line)) if part)
     owner, sql = json.loads(found.group("owner")), json.loads(found.group("sql"))
-    return _shown(f"{float(found.group('ms')):.1f} ms {owner}{gc_part}: {sql}", BRIEF_CHARS)
+    return _shown(f"{float(found.group('ms')):.1f} ms {owner}{named}: {sql}", BRIEF_CHARS)
 
 
 def report(messages: Iterable[str]) -> str:
@@ -795,6 +827,7 @@ def begin(item: pytest.Item) -> None:
     """Open the window of `item` before the first of its fixtures is set up (`pytest_runtest_setup`); it fails on
     every slow statement made outside any window before it."""
     install()
+    server_waits.start()
     collector = SlowStatements()
     ROUTER.open(collector)
     collector.started = over_budget()  # after the window opened: a statement counted is also one it sees
@@ -979,6 +1012,7 @@ class Plugin:
         """A slow statement outside any test's window after the last test fails the run (a run without workers, a
         worker and the controller of xdist workers alike)."""
         finish(session.config)
+        server_waits.stop()
         if getattr(session.config, OUTSIDE_TESTS, []) and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 

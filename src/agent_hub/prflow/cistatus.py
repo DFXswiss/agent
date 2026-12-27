@@ -30,7 +30,9 @@ shows who waits for whom (`ON_PLATFORM`, #3317). It reads
 the state the coordinator keeps of exactly this head (`_LEADS`) and decides nothing. While the task works on it
 (`WORKING`, `WORK_STEPS`), and while the hub itself has to read or judge something, there is no entry at all. GitHub
 deletes no commit status, so a head that has one already gets the true words instead of the outdated ones (`_silent`);
-the next push starts without any. The words name no moving value, so a wait costs no request while it stays the same.
+the next push starts without any. The hub starts the light checks of a head no task leads without a review (`unled`), so
+the entry names the state of that start in place of `ON_PLATFORM` unless a conflict or a merge blocker is there. The
+words name no moving value, so a wait costs no request while it stays the same.
 A head without the entry is neither merged early nor held: nothing reads the entry ("No check of the head").
 
 The runs are those of the hub's mirror of GitHub's `workflow_run` deliveries (`hub.gh_workflow_run`, ADR-2032 S4), so a
@@ -92,7 +94,7 @@ from agent_hub.mergepolicy import inputs
 from agent_hub.operations.pullpage import prefix
 from agent_hub.pulls.derive import LIGHT_STATUS
 
-from . import dispatch, routes, store
+from . import dispatch, routes, store, unled
 
 LOG = logging.getLogger("agent_hub.prflow")
 CONTEXT = LIGHT_STATUS
@@ -128,7 +130,7 @@ RUNNING = "Review 1 runs"
 ON_PLATFORM = "not started: the reason is on agent.dfx.swiss"
 """For a wait for a person, a draft a person holds, no task and a coordinator that is off: GitHub is told nothing about
 persons and tasks."""
-SETTLE = timedelta(minutes=5)
+SETTLE = unled.SETTLE
 """How long after its opening a pull request without a task gets no entry: the link of its task is stored after GitHub
 told the hub of the pull request, and an entry once written stays on the head."""
 WORKING = frozenset(
@@ -509,12 +511,15 @@ def _awaited(head: Head, now: datetime) -> str | None:
         # also for a task without the mode: its work comes first
         return None if lead.task and lead.busy else ON_PLATFORM
     if not lead.task:
-        return ON_PLATFORM if now - lead.opened_at >= SETTLE else None
+        if now - lead.opened_at < SETTLE:
+            return None
+        starts = head.review1 in unled.WAIVED and not head.conflict  # the hub starts them without a review
+        return _start(head, now) if starts else ON_PLATFORM
     return ON_PLATFORM if lead.mode == "off" else None
 
 
 def _start(head: Head, now: datetime) -> str:
-    """Why a head whose light checks are due (`Head.due`) has no run."""
+    """Why a head whose light checks are due (`Head.due`, or no task leads it) has no run."""
     start = head.start
     if start is not None and start.refused is not None:
         said = f"not started: the start was refused ({start.refused})"
