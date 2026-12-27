@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import time
@@ -65,7 +66,9 @@ def node(script: str, env: dict[str, str] | None = None, timeout: float = 60) ->
 def test_the_image_installs_its_display_and_says_so() -> None:
     """The image installs Xvfb and carries the label the runner requires of an image whose browser has a window."""
     text = (IMAGE_DIR / "Dockerfile").read_text(encoding="utf-8")
-    assert "socat tini xvfb" in text
+    assert "socat tini x11vnc xvfb" in text
+    assert f'LABEL {container.LABEL_VNC}="{container.VNC_SERVER}"' in text
+    assert f"COPY --chmod=0555 vnc.sh {container.VNC_HELPER}" in text
     assert f'LABEL {container.LABEL_SCREEN}="{container.SCREEN_WINDOW}"' in text
     assert f'LABEL {container.LABEL_PLAYWRIGHT}="${{PLAYWRIGHT_VERSION}}"' in text
 
@@ -134,6 +137,127 @@ def display() -> Iterator[str]:
     finally:
         started.terminate()
         started.wait(10)
+
+
+VNC_PORT = 5998
+FAKE_SERVER = """#!/usr/bin/env python3
+import socket, sys, time
+args = sys.argv[1:]
+secret = args[args.index("-passwdfile") + 1].removeprefix("rm:")
+open({seen!r}, "w").write(" ".join(args) + chr(10) + open(secret).read())
+server = socket.create_server(("127.0.0.1", int(args[args.index("-rfbport") + 1])))
+time.sleep(60)
+"""
+
+
+def helper(tmp_path: Path, command: str, stdin: str = "", **env: str) -> subprocess.CompletedProcess[str]:
+    """`vnc.sh` with a directory, a port and a display of the test (its server named by `env`)."""
+    if not Path("/proc/net/tcp").is_file():
+        _unavailable("the helper reads /proc/net/tcp (Linux, as in the image)")
+    own = {"LOGIN_VNC_DIR": str(tmp_path / "vnc"), "LOGIN_VNC_PORT": str(VNC_PORT), "LOGIN_VNC_DISPLAY": TEST_DISPLAY}
+    return subprocess.run(
+        ["/bin/sh", str(IMAGE_DIR / "vnc.sh"), command],
+        input=stdin,
+        env={**os.environ, **own, **env},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_the_helper_starts_the_server_for_one_password_and_stops_it(tmp_path: Path) -> None:
+    seen = tmp_path / "seen"
+    server = tmp_path / "server"
+    server.write_text(FAKE_SERVER.format(seen=str(seen)), encoding="utf-8")
+    server.chmod(0o755)
+    env = {"LOGIN_VNC_SERVER": str(server)}
+    for wrong in ("", "short\n", "Ab3dEf7h9\n", "Ab3dEf7!\n"):
+        refused = helper(tmp_path, "start", wrong, **env)
+        assert (refused.returncode, refused.stdout) == (1, '{"ok":false}\n')
+    assert not seen.exists()
+    pids = []
+    try:
+        for password in ("Ab3dEf7h", "Zy9xWv8u"):  # the second start replaces the first server
+            started = helper(tmp_path, "start", password + "\n", **env)
+            assert (started.returncode, started.stdout) == (0, '{"ok":true}\n')
+            argv, given = seen.read_text(encoding="utf-8").splitlines()
+            assert given == password
+            assert password not in argv
+            assert "-localhost" in argv.split()
+            assert f"-display {TEST_DISPLAY}" in argv
+            assert (tmp_path / "vnc").stat().st_mode & 0o077 == 0
+            pids.append(int((tmp_path / "vnc" / "server.pid").read_text(encoding="utf-8")))
+        assert not running(pids[0])
+        assert running(pids[1])
+    finally:
+        stopped = helper(tmp_path, "stop", **env)
+    assert stopped.returncode == 0
+    assert not running(pids[1])
+    assert list((tmp_path / "vnc").iterdir()) == []  # neither the password nor the process ID stays
+    assert helper(tmp_path, "stop", **env).returncode == 0
+    ends = helper(tmp_path, "start", "Ab3dEf7h\n", LOGIN_VNC_SERVER="/bin/false")
+    assert (ends.returncode, ends.stdout) == (1, '{"ok":false}\n')
+    assert helper(tmp_path, "other").returncode == 2
+
+
+def test_the_helper_kills_a_server_that_ignores_its_end(tmp_path: Path) -> None:
+    server = tmp_path / "server"
+    ignores = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nargs ="
+    source = FAKE_SERVER.format(seen=str(tmp_path / "seen")).replace("args =", ignores, 1)
+    server.write_text(source, encoding="utf-8")
+    server.chmod(0o755)
+    env = {"LOGIN_VNC_SERVER": str(server)}
+    started = helper(tmp_path, "start", "Ab3dEf7h\n", **env)
+    assert (started.returncode, started.stdout) == (0, '{"ok":true}\n')
+    pid = int((tmp_path / "vnc" / "server.pid").read_text(encoding="utf-8"))
+    try:
+        os.kill(pid, signal.SIGTERM)
+        time.sleep(0.3)
+        assert running(pid)  # its end alone is not enough
+        assert helper(tmp_path, "stop", **env).returncode == 0
+        assert not running(pid)
+        assert list((tmp_path / "vnc").iterdir()) == []
+    finally:
+        if running(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def running(pid: int) -> bool:
+    """Whether the process lives (an ended one nobody waited for yet does not)."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def test_the_real_server_of_the_image_answers_a_viewer_on_the_display(tmp_path: Path, display: str) -> None:
+    """x11vnc on a real Xvfb through the helper, where the image's packages are installed: a viewer gets the RFB
+    greeting and is asked for the password (security type 2)."""
+    for program in ("x11vnc", "socat"):
+        if not Path(f"/usr/bin/{program}").is_file():
+            _unavailable(f"{program} is not installed (apt-get install x11vnc socat)")
+    started = helper(tmp_path, "start", "Ab3dEf7h\n")
+    try:
+        assert started.stdout == '{"ok":true}\n', started.stderr
+        assert not (tmp_path / "vnc" / "passwd").exists()  # read and removed by the server
+        env = {**os.environ, "LOGIN_VNC_PORT": str(VNC_PORT)}
+        viewer = subprocess.Popen(
+            ["/bin/sh", str(IMAGE_DIR / "vnc.sh"), "connect"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env
+        )
+        try:
+            assert viewer.stdin is not None
+            assert viewer.stdout is not None
+            assert viewer.stdout.read(12) == b"RFB 003.008\n"
+            viewer.stdin.write(b"RFB 003.008\n")
+            viewer.stdin.flush()
+            offered = viewer.stdout.read(1)[0]
+            assert viewer.stdout.read(offered) == b"\x02"
+        finally:
+            viewer.kill()
+            viewer.wait(10)
+    finally:
+        helper(tmp_path, "stop")
 
 
 def test_on_the_display_the_browser_is_no_headless_one_and_has_a_window(display: str) -> None:

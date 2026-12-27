@@ -1156,20 +1156,20 @@ def program_rows(
     active: Mapping[str, list[limits.Limit]] | None = None,
 ) -> list[Row]:
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
-    is on (the caller of `read` decides; module docstring): one per record (`store.family_records`, each with the
-    newest reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category
-    `workspace` for the primary one and for one its use releases, else `view`, as the first program's records. Its state
-    is the rule of a further subscription over that reading with the limit the hub keeps under its key (`_program_key`:
-    the record's ID, the primary one's the family's own key `own:<family>:<owner>`; `quotas.further_state`, the state
-    the family's own step of the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block
-    of that key; its need is `store.need_of` of that block and reading, and it asks the caller to act as an own record
-    does. Its verdict is the one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the
-    verified platform state): the record is sealed under the owner's `CK` like the first program's
-    (`agent_hub.crypto.credential.KINDS`), so its stored header, author key, signature and `CK` epoch are checked the
-    same way; one that does not verify is `unverifiable` - no state, no need, in no figure and never usable, as
-    `_records` treats such a record. One read of the records, one of the verdicts, one of the limits, one of the uses
-    when there is a further one; `found` and `active`: the records and the limits that hold for their keys, when the
-    caller read them already (`read`)."""
+    is on (the caller of `read` decides; module docstring): one per record (`store.family_records`, each with the newest
+    reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category `workspace`
+    for the primary one and for one its use releases, else `view`, as the first program's records. Its state is the rule
+    of a further subscription over that reading with the limit the hub keeps under its key (`_program_key`: the record's
+    ID, the primary one's the family's own key `own:<family>:<owner>`; `quotas.further_state`, the state the family's
+    own step of the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key;
+    its need is `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the
+    caller to act as an own record does. Its verdict is the one rule of the first program's own record
+    (`verdict_rule.verdicts`, `platform` the verified platform state): the record is sealed under the owner's `CK` like
+    the first program's (`agent_hub.crypto.credential.KINDS`), so its stored header, author key, signature and `CK`
+    epoch are checked the same way; one that does not verify is `unverifiable` - no state, no need, in no figure and
+    never usable, as `_records` treats such a record. One read of the records, one of the verdicts, one of the limits,
+    one of the uses when there is a further one; `found` and `active`: the records and the limits that hold for their
+    keys, when the caller read them already (`read`)."""
     found = family_records(connection, user) if found is None else found
     if not found:
         return []
@@ -1184,7 +1184,7 @@ def program_rows(
         held = active.get(keys[item.identity.id], [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
-        wanted = need_of(None, item.reading, blocked_since(held)) if known else None
+        wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
         rows.append(
             Row(
                 key=str(item.identity.id),

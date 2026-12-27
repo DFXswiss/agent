@@ -564,6 +564,7 @@ def people_of(
             row["subs"].append(
                 {
                     "subscription_id": entry["subscription_id"],
+                    "provider": entry["provider"],
                     "tokens": person["tokens"],
                     "token_share": person["token_share"],
                     "estimated_percent": estimated,
