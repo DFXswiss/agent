@@ -1,0 +1,23 @@
+# ML-18 – the runner announces that it carries out placed work VMs
+
+Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-api.md` section 6.1.
+
+- Every runner of this release sends `work.placed` in `Agent-Features`, so `devices[].features` of `GET /v1/me/devices` names it.
+  With it the largest valid announcement of a runner is 62 tokens; `agent_hub.device.features.MAX_FEATURES` and the `maxItems` of that list stay 64.
+- No route, table, migration or column changes, and no form of a request or an answer.
+- **The switch `work_vm_anywhere`** (`agent_hub.features.WORK_VM_ANYWHERE`) stays off in every environment.
+  Off, the hub places no work VM, answers every work start as before and keeps the stream of calls closed.
+- **What an updated runner does differently while the switch is off:**
+  - the device state lists `work_placements` to it, always empty;
+  - it sends `{held: []}` to `POST /v1/device/work-placements/cancel` once a minute, one call per device, and gets `{ended: []}`;
+  - a device without a work image, without the volume of its slot homes or without its boundary asks the hub before it refuses a work VM: its poll names the reason as `unready` and is answered like a `close`, so the refusal is the one of today.
+- **What the switch changes once it is on:** the hub places a work start of a device that announced `work.placed` on any eligible device that announced it as well, the caller's own device by the same path.
+  A device whose runner does not announce it neither gets nor hands over a work VM and works as before.
+- **Deploy order: the hub first, then the runners.**
+  The hub of this release knows the two raise files `runner_raises/PR-3488.json`, the state `stopped` of a placement ([ML-18-STOPPED-PLACEMENTS.md](ML-18-STOPPED-PLACEMENTS.md)) and the token.
+  The switch goes on only after both run everywhere.
+- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3488.json`, kind `rule`, as for `run.placed` in [ADR-1776.md](ADR-1776.md)).
+  A raise of the kind `vm` is for an order about a VM an older runner would carry out wrongly (ADR-1932).
+  Here there is none: the hub gives a placement only to a device that announced the token, and takes a start for placing only from such a device.
+  A raised minimum would instead take all work from every older device, which today's path serves correctly.
+- A target whose end of the stream the hub refuses `busy` opens it again every 2 s for as long as the source's end waits for it (60 s), where the source heard `unpaired` before and began a new stream.

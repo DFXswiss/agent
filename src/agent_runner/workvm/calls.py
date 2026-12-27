@@ -22,14 +22,14 @@ same key again - a stream with another key ends at once.
 the target's end joins (`Calls.join`), serves the stream (`RemoteServer.serve`) and leaves with it. A target holds no
 end while nobody calls, so its socket keeps its places for calls (`CALL_ENDS_PER_SOCKET` of the hub, apart from those of
 placed runs) for the streams in use; a long-lived process (`remote.PROCESSES`) keeps the placement's one stream, and
-with it one place at each end, for as long as it runs. A
-source end the hub refuses `busy` (the socket's places are taken) is opened again after `BUSY_SECONDS`, at most
-`BUSY_TRIES` times; anything else that breaks the stream is the `LinkBroken` of `RemoteShell`, which repeats its open
-calls under their IDs on a new stream, each run once by the target.
+with it one place at each end, for as long as it runs. An end the hub refuses `busy` (the socket's places are taken) is
+opened again after `BUSY_SECONDS`: the source's at most `BUSY_TRIES` times, the target's for as long as the source's end
+waits for it (`JOIN_TRIES`); anything else that breaks the stream is the `LinkBroken` of `RemoteShell`, which repeats
+its open calls under their IDs on a new stream, each run once by the target.
 
 The daemon's wiring is `placed_source` on the source (`Deps.shell_for`), and `placed_target` (the placements of the
-desired state) and `hints` (the hint `work.call`) on the target. No hub places a work VM before a runner announces
-`work.placed`, so until then none of them calls anything here.
+desired state) and `hints` (the hint `work.call`) on the target. The hub places a work VM only while its switch
+`work_vm_anywhere` is on, so until then none of them calls anything here.
 """
 
 from __future__ import annotations
@@ -76,6 +76,8 @@ KEY_SECONDS = 30.0
 """How long the target waits for the key record after the pairing before it leaves the stream."""
 BUSY_TRIES = 5
 BUSY_SECONDS = 2.0
+JOIN_TRIES = round(stream.PAIR_SECONDS / BUSY_SECONDS)
+"""How often the target opens an end the hub refuses `busy`: about as long as the source's end waits for its pairing."""
 FIELD_KEYS = frozenset({"placement_id", "session_id", "source", "target", "v"})
 
 
@@ -135,6 +137,28 @@ def verify_key(source_public: bytes, placement: Mapping[str, object], sealed: by
     ed25519_verify_b64u(source_public, sig, _signed_text(placement, sealed))
 
 
+@contextlib.asynccontextmanager
+async def _end(
+    client: Any, placement: str, role: str, tries: int, connect: stream.Connect | None
+) -> AsyncIterator[stream.Socket]:
+    """One paired end of the phase `calls`, opened up to `tries` times while the hub refuses it `busy`."""
+    while True:
+        tries -= 1
+        manager = stream.opened(client, placement, PHASE, role, connect=connect)
+        try:
+            link = await manager.__aenter__()
+        except stream.StreamBroken as error:
+            if str(error) != "busy" or tries < 1:
+                raise
+            await asyncio.sleep(BUSY_SECONDS)
+            continue
+        break
+    try:
+        yield link
+    finally:
+        await manager.__aexit__(None, None, None)
+
+
 # -- the session's device ----------------------------------------------------------------------------------------------
 
 
@@ -156,23 +180,9 @@ def source_opener(
 
     @contextlib.asynccontextmanager
     async def opened() -> AsyncIterator[remote.Link]:
-        tries = 0
-        while True:
-            tries += 1
-            manager = stream.opened(client, name, PHASE, "source", connect=connect)
-            try:
-                link = await manager.__aenter__()
-            except stream.StreamBroken as error:
-                if str(error) != "busy" or tries >= BUSY_TRIES:
-                    raise
-                await asyncio.sleep(BUSY_SECONDS)
-                continue
-            break
-        try:
+        async with _end(client, name, "source", BUSY_TRIES, connect) as link:
             await link.send(first)
             yield link
-        finally:
-            await manager.__aexit__(None, None, None)
 
     return opened
 
@@ -272,7 +282,7 @@ class Calls:
 
     async def _serve(self, placement: str, found: _Placed) -> None:
         try:
-            async with stream.opened(self.client, placement, PHASE, "target", connect=self.connect) as link:
+            async with _end(self.client, placement, "target", JOIN_TRIES, self.connect) as link:
                 kind, body = await stream.receive(link, KEY_SECONDS)
                 if kind != KEY:
                     raise stream.StreamBroken("record_invalid")

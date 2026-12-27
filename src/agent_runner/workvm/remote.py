@@ -13,7 +13,7 @@ the difference (one device or two makes none, rule E-92).
 that sends and receives whole records, carries the calls of both directions, multiplexed by a call ID. The stream
 between two devices that implements it is `agent_runner.workvm.calls`: the phase `calls` of the frames `run.*` on the
 device sockets, opened on demand and closed `IDLE_SECONDS` after the last answer. The runner's wiring is
-`placed_source` and `placed_target`; both stay idle until a runner announces `work.placed`.
+`placed_source` and `placed_target`; both stay idle while the hub's switch `work_vm_anywhere` is off.
 
 **Records.** A record is sealed for the placement (`RecordSeal`) and, inside, one kind byte, a JSON header line and a
 body:

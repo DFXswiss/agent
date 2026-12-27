@@ -687,3 +687,71 @@ def test_an_end_the_hub_refuses_busy_is_opened_again(monkeypatch: pytest.MonkeyP
     for refusals in (["busy"] * calls.BUSY_TRIES, ["not_found"]):
         with pytest.raises(stream.StreamBroken):
             asyncio.run(opened(list(refusals)))
+
+
+def test_a_target_the_hub_refuses_busy_joins_while_its_source_still_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The places of the target's socket are taken at the hint: the target opens its end again, so the source's one
+    stream is paired and its call answered, without a second stream after the 60 s of `unpaired`."""
+    monkeypatch.setattr(calls, "BUSY_SECONDS", 0.01)
+
+    async def scene() -> tuple[Hub, SimVm, int]:
+        hub, vm, refused = Hub(), SimVm(tmp_path / "vm"), 0
+        shell = hub.placed(vm, tmp_path)
+        assert hub.target.calls is not None
+
+        @contextlib.asynccontextmanager
+        async def connect(placement: str, phase: str, role: str) -> AsyncIterator[stream.Socket]:
+            nonlocal refused
+            if refused < calls.BUSY_TRIES + 1:  # longer than a source tries
+                refused += 1
+                raise stream.StreamBroken("busy")
+            async with hub.target.channel.connect(placement, phase, role) as end:
+                yield end
+
+        hub.target.calls.connect = connect
+        call = shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        version = await asyncio.wait_for(call, 10.0)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        await shell.close()
+        await asyncio.sleep(0.05)
+        return hub, vm, refused
+
+    hub, vm, refused = asyncio.run(scene())
+    assert refused == calls.BUSY_TRIES + 1
+    assert hub.hints == 1
+    assert [call[3] for call in vm.calls] == ["version"]
+
+
+@pytest.mark.parametrize(("reason", "tries"), [("busy", calls.JOIN_TRIES), ("not_found", 1)])
+def test_a_target_gives_up_a_join_after_the_time_its_source_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str, tries: int
+) -> None:
+    """`busy` to the end: the target stops with the source's `PAIR_SECONDS`; any other refusal ends the join at once."""
+    assert calls.JOIN_TRIES * calls.BUSY_SECONDS == stream.PAIR_SECONDS
+    monkeypatch.setattr(calls, "BUSY_SECONDS", 0.0)
+    logs: list[str] = []
+
+    async def scene() -> int:
+        hub, asked = Hub(), 0
+        hub.placed(SimVm(tmp_path / "vm"), tmp_path)
+        held = hub.target.calls
+        assert held is not None
+
+        @contextlib.asynccontextmanager
+        async def connect(_placement: str, _phase: str, _role: str) -> AsyncIterator[stream.Socket]:
+            nonlocal asked
+            asked += 1
+            if asked:
+                raise stream.StreamBroken(reason)
+            yield cast(Any, None)
+
+        held.connect, held.log = connect, logs.append
+        joining = held.join(PLACEMENT)
+        assert joining is not None
+        await asyncio.wait_for(joining, 10.0)
+        return asked
+
+    assert asyncio.run(scene()) == tries
+    assert logs == [f"runner.workvm calls_ended placement={PLACEMENT} reason={reason}"]
