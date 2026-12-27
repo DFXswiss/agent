@@ -441,7 +441,7 @@ alone; a stripped device without it stays without (`claude=absent`, rule E-62).
 The hub host has no npm: there the step writes the pinned native package to `/usr/local/bin/claude` instead ([central-executor.md §12](central-executor.md#12-update-with-every-release)).
 A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
 A host red with another exit code after a failed image build is the red line instead.
-A device has work VMs when the daemon's settings carry the retired quota setting the volume of the slot homes is mounted at `/var/agent-workvm`, or the wrapper `/usr/local/libexec/agent-runner-workvm-limactl` is installed; the release builds the work image and installs the work VM host part on all of them, never with a quota (#1855).
+A device has work VMs when the daemon's settings carry the retired quota setting, the volume of the slot homes is mounted at `/var/agent-workvm`, or the wrapper `/usr/local/libexec/agent-runner-workvm-limactl` is installed; the release builds the work image and installs the work VM host part on all of them, never with a quota (#1855).
 A volume made before #1855 keeps its quota until a person moves it with `workvm unquota` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device)); the release never touches a volume.
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
 runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
@@ -590,15 +590,18 @@ For that it needs the LaunchDaemon `swiss.dfx.agent-runner.update` and the list 
 
 **Condition: nobody sets up the update service on any Mac until pull request #3053, the follow-up of #3016, and the proof of the work VMs (§2.5) are merged and live and the Review 2 of both is clean.**
 Live means that production runs a release that contains both.
-The Review 2 of the proof named two merge blockers after the merge; pull request #3120 repairs them, so the release must hold #3120 as well, with a clean Review 2.
+The Review 2 of the proof named two merge blockers after the merge; pull request #3120 repairs them, so the release must hold #3120 as well.
+The Review 2 of #3120 named one more, which #3177 repairs, and #3186 closes the case #3177 left open: the release must hold both, and the Review 2 of #3186 must be clean.
 When Review 2 names a merge blocker after the merge, the step waits for the release that holds its repair as well.
 An earlier version of the service can start an update whose approval ran out while it waited, can start a stopped runner while a release command copies its store or leave it stopped after one, can end a process that is not its own, can end running work VMs when a lookup of their accounts fails, and can end green on a Mac that starts no work VM.
 The release command before #3120 can start a new runner after its drain ran out and can end running work VMs on its way back.
+Before #3177 the service can start a runner that a release left stopped because a work VM still ran, and before #3186 the release command itself can do so when launchd never confirmed the stop; that runner would end the VM.
 Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here:
 
 ```bash
 git show <sha>:scripts/release/self_update.py | grep -q '^def again' &&
-  git show <sha>:scripts/release/runner_update.py | grep -q '^def noted_installation' && echo ok
+  git show <sha>:scripts/release/runner_update.py | grep -q '^def noted_installation' &&
+  git show <sha>:scripts/release/runner_update.py | grep -q '^def start_ends' && echo ok   # #3177 and #3186
 ```
 
 One ordinary run of the release command of §1 sets up both on every Mac:
@@ -681,8 +684,9 @@ Three rules prevent that:
   So the release command first asks both releases how many slots they set up (`workvm install --plan`) and whether a work VM runs beyond the smaller number, or in any slot when that is less than the installed number (`workvm idle --from <n>`): before the switch, after the drain and once the runner stopped.
   A work VM there is `workvm_slots_busy`, and nothing changes.
   When it started right before the stop and the number shrinks, no runner starts while it runs (exit 3).
-  Before it stops the runner for an installation, the command writes `<base>/.switch-pending`, and drops it once a start can end no work VM: beside it neither the update service (§2.4) nor another release command starts a runner.
   The same holds in any slot when the installation of the way back failed, or one in the phase `images` after it had changed the slot accounts.
+  The look comes also when the service manager never confirmed the stop (`daemon_did_not_stop`), before the old runner is started again.
+  Before it stops the runner for an installation, the command writes `<base>/.switch-pending`, and drops it once a start can end no work VM: beside it neither the update service (§2.4) nor another release command starts a runner.
   A slot account that was deleted looks like a lookup that failed, so it is `workvm_slots_busy` with `unknown` as well (§4).
 - **Proved after the update.**
   On every device with work VMs the running runner proves with `agent-runner workvm prove` that its network boundary holds, that a new work VM of one core is cloned, starts and answers, and that the boundary still holds beside it; then the VM must be gone.
@@ -736,7 +740,18 @@ The daily backup and the organization exports
   - Meaning: `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection.
     Or a run stopped the runner for an installation of the work VM part and did not end well (§2.5): then `current` is as before
   - Action: look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending`.
-    On a device with work VMs start no runner before `workvm idle --from 0` answers `result=ok` (§2.3); when `current` is as before, leave `previous` as it is
+    On a device with work VMs start no runner before `workvm idle --from 0` answers `result=ok` (§2.3); when `current` is as before, leave `previous` as it is.
+    When the runner of `current` runs with the hub and `current` is as before, the run was ended between the record and the stop: `operations resume`, then remove only `.switch-pending`
+- Line: `reason=switch_record` (exit 1, or 4 in phase `images`)
+  - Meaning: `<base>/.switch-pending` could not be written, before the runner was stopped for an installation of the work VM part (§2.5) or before the link moved
+  - Action: the runner of `current` runs, and its drain ended; check the disk and the rights of `<base>`, then release again
+- Line: `release.switch record_left=<path>`
+  - Meaning: `<base>/.switch-pending` could not be removed, although the run no longer needs it; the next switch is red `switch_unfinished`
+  - Action: read how that run ended (its last line): when the runner of `current` runs with the hub (`agent-runner status`), check the disk and the rights of `<base>` and remove the file; else act as for that line first
+- Line: `reason=daemon_did_not_stop` (exit 3)
+  - Meaning: the service manager did not confirm in time (30 s) that the runner stopped; nothing was switched or installed
+  - Action: the old runner was kept or started again; it may still end later, so look at the device as for exit 3 below.
+    When a work VM ran that a start would end, the line is `workvm_slots_busy` with exit 3 instead, and no runner was started: ask `launchctl print system/swiss.dfx.agent-runner` first, because the old one may still run
 - Line: `reason=current_not_running` (exit 3)
   - Meaning: `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (phase `plan`, which every release runs on every device, or `switch` with `unchanged`) and the daemon of `current` does not run
   - Action: as exit 3 below
@@ -834,6 +849,9 @@ The daily backup and the organization exports
   - Meaning: the check of the work VM slots failed; the line `release.host workvm_check_output` before it holds the error
   - Action: with exit 1 nothing changed; correct what the error names in the daemon's settings, then release again.
     With exit 3 the check failed once the runner had stopped: act as `workvm_slots_busy` says for exit 3
+- Line: `reason=workvm_idle` (phase `all`, exit 3)
+  - Meaning: the way back of an update the device started itself could not install the previous release's work VM part, and the question whether a work VM runs failed as well; the line `release.host workvm_idle_output` before it holds the error
+  - Action: the runner is stopped, and `.switch-pending` is there: act as `workvm_slots_busy` says for exit 3
 - Line: `reason=update_config_untrusted` (phase `images`, exit 4)
   - Meaning: the configuration of the update service (§2.4) is a link, writable by others, not root's or not in the form a release command writes, so nobody knows whose approval keys it names; it stays as it is
   - Action: the runner runs; find out who changed it, then run the release command of §2.4 with the keys, which writes it anew
