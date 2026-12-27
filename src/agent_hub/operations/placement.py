@@ -596,14 +596,7 @@ def _beside_parent(
     own = str(parent_device)
     # the bookings of every eligible candidate in one read (`with_room`, ADR-1191), then the decision of before ML-17
     roomy = {item.device_id for item in with_room(connection, [item for item, _fit in judged], now)}
-    parent = next(
-        (
-            (item, fit)
-            for item, fit in judged
-            if item.device_id == own and room_key(item, fit) == NOT_STRAINED and item.device_id in roomy
-        ),
-        None,
-    )
+    parent = next(((item, fit) for item, fit in judged if item.device_id == own and item.device_id in roomy), None)
     # a child elsewhere only on a device whose runner takes a remote child (`capacity.move`)
     older = set(outdated_devices(connection, [item.device_id for item, _fit in judged], CAPACITY_MOVE))
     other = next(
@@ -614,6 +607,10 @@ def _beside_parent(
         ),
         None,
     )
+    # a strained parent's device keeps the child only while the best other device is delayed and it is not
+    spared = other is not None and delayed(other[0]) and parent is not None and not delayed(parent[0])
+    if parent is not None and room_key(*parent) != NOT_STRAINED and not spared:
+        parent = None
     if parent is not None and (
         other is None or balance_key(parent, weights, by_free=by_free) <= balance_key(other, weights, by_free=by_free)
     ):

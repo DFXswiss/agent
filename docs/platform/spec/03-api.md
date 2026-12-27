@@ -1768,6 +1768,8 @@ session only with an undelivered prompt of the queue) or an `idle` or `suspended
 later of the session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget,
 model quota, an access order that waits, a move) does not count in any state, nor does one that is working, resuming or
 interrupted.
+The wait begins at the earliest with the connection of the device, the end of such a hold and the end of a mark for a move, since the runner could not deliver before.
+A prompt that waited longer than 10 seconds and was taken up between two measurements counts for the alarm, not for the placement.
 The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
 measurement counts for 45 seconds for the placement, and without one no device is delayed.
 The device reports nothing for it, and its load score does not show it: the runner is one process, so it can be at its

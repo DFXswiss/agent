@@ -1,10 +1,11 @@
-"""U-HUB-scheduler (timing, ADR-1191 sections 2 and 6): the measurement of the late prompts (`delivery.measure`, the job
-`scheduler.delivery`) answers within 100 ms at a volume like production's, all its statements together, each single
-call.
+"""U-HUB-scheduler (timing, ADR-1191 sections 2 and 6): the two readings of the job `scheduler.delivery` - the prompts
+that wait too long (`delivery.measure`) and those delivered late since the last measurement (`delivery.delivered`) -
+answer within 100 ms each at a volume like production's, all their statements together, each single call.
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
 sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every second one
-suspended, each with `STEPS` transitions, so the statement reads the newest of many."""
+suspended, each with `STEPS` transitions, so the statement reads the newest of many. For `delivered` every one of them
+took a turn up just before, after a long rest."""
 
 from __future__ import annotations
 
@@ -64,6 +65,24 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     with desk.hub.pool.connection() as connection:
         after = load.online_after(now, 30)
         assert delivery.measure(connection, now, after) == {str(device): delivery.Waits(1, 60.0)}
-        found = _slowest(lambda: delivery.measure(connection, now, after))
-    print(f"delivery.measure: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}")
-    assert all(value < BOUND for value in found), found
+        figures = {"delivery.measure": _slowest(lambda: delivery.measure(connection, now, after))}
+    # a new process reads one interval and the overlap back
+    since, taken_at = delivery.State().since(now), now - timedelta(seconds=delivery.INTERVAL_SECONDS)
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " SELECT s.id, %(seq)s, 'working', %(at)s, %(at)s FROM unnest(%(ids)s::uuid[]) s(id)",
+        {"seq": STEPS + 1, "at": taken_at, "ids": crowd},
+    )
+    owner.execute("UPDATE hub.session SET active_at = %s WHERE id = ANY(%s)", (taken_at, crowd))
+    owner.execute(
+        "UPDATE hub.session SET state = 'idle', state_reason = NULL WHERE id = %s AND state = 'suspended'", (session,)
+    )
+    desk.transition(session, "working", device=desk.scene.device)
+    quiet(migrated_db, *SEEDED, "hub.session_transition")
+    with desk.hub.pool.connection() as connection:
+        # the resting ones took no prompt of the queue (their turn was typed), the one of the scene did
+        assert delivery.delivered(connection, after, since) == {str(device): delivery.Waits(1, 60.0)}
+        figures["delivery.delivered"] = _slowest(lambda: delivery.delivered(connection, after, since))
+    for name, found in figures.items():
+        print(f"{name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}")
+    assert all(value < BOUND for found in figures.values() for value in found), figures
