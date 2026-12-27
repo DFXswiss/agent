@@ -182,28 +182,29 @@ def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, acco
     mac.private.mkdir(mode=0o700)
     old_server, lock = str(mac.private / "tmux"), str(mac.private / "bridge.lock")
     mac.present |= {old_server, lock, LSOF}
-    mac.stdout = f"4242\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
+    bridge = os.getpid() + 1  # never this process, whatever number the test run got
+    mac.stdout = f"{bridge}\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
     desktop = tmp_path / "home" / "Desktop"
     desktop.mkdir(parents=True)
     (desktop / "DFX Agent.command").write_text("#!/bin/sh\nexec agent-platform local start --attach\n")
     (desktop / "DFX Agent copy.command").write_text("kept")
     account_ = signed_in(tool)
     done = window.window_install(account_, mac.make(), None, None)
-    assert done["ended"] == ["icon", "local_sessions", "bridge:4242"]
+    assert done["ended"] == ["icon", "local_sessions", f"bridge:{bridge}"]
     assert sorted(path.name for path in desktop.iterdir()) == ["DFX Agent copy.command", "DFX Cloud Task.command"]
     assert mac.calls == [[TMUX, "-S", old_server, "kill-server"], [LSOF, "-t", "--", lock]]
-    assert mac.killed == [(4242, signal.SIGTERM)]
+    assert mac.killed == [(bridge, signal.SIGTERM)]
     said = mac.text()
     assert 'Removed the old icon "DFX Agent" from the desktop: DFX Cloud Task.command replaces it.' in said
     assert 'Ended the local sessions of the old "DFX Agent" on this computer' in said
-    assert "Ended the old bridge of the local sessions (process 4242)." in said
+    assert f"Ended the old bridge of the local sessions (process {bridge})." in said
     # nothing left: no server (tmux says so), the bridge gone already, no lock; a link named like the icon goes, its
     # target and a directory of that name stay
     target = tmp_path / "elsewhere.command"
     target.write_text("kept")
     (desktop / "DFX Agent.command").symlink_to(target)
     mac.codes["kill-server"] = 1
-    mac.gone = {4242}
+    mac.gone = {bridge}
     mac.said.clear()
     assert window.window_install(account_, mac.make(), None, None)["ended"] == ["icon"]
     assert target.read_text() == "kept"
@@ -211,7 +212,7 @@ def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, acco
     mac.present -= {lock}
     assert window.window_install(account_, mac.make(), None, None)["ended"] == []
     assert (desktop / "DFX Agent.command").is_dir()
-    assert mac.killed == [(4242, signal.SIGTERM)]
+    assert mac.killed == [(bridge, signal.SIGTERM)]
 
 
 def test_install_trusts_no_private_directory_another_account_could_have_prepared(
