@@ -4,6 +4,7 @@ Status: Accepted (2026-12-26), on the owner's order of that day.
 It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 1 and [ADR-1298](1298-no-ready-before-review-1-and-review-2.md): a review record the hub carried over to a head counts as a review of that head.
 It amends the rule of the [pull request records](../pull-request-records.md) that a record counts only for exactly its head.
 It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md) for every pull request whose reviews are records: such a head needs no review of its own.
+Amended on 2026-12-27: a conflict in any CSV file keeps the reviews, not only one in the two lists (section "Amendment of 2026-12-27: every CSV file"); points 2 to 4 are to be read with it.
 [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) stays beside it for the working mode `coordinator`; a head this decision carried needs that carry no more.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): an entry of a list that the pull request and the base branch both removed is no change of the pull request.
 
@@ -91,6 +92,32 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 17. The limit: when both sides changed the code of one endpoint, the combined code is measured by the 72-hour rule of the release, not by the pull request.
     The same holds for a test run.
 
+## Amendment of 2026-12-27: every CSV file
+
+18. When a merge of the base branch conflicts in nothing but CSV files, Review 1 of the head before the merge stays valid after the conflict is resolved and is never repeated.
+    The same holds for a clean Review 2.
+    Only the checks of the new head have to be green.
+19. It is proved, never assumed.
+    The new head has to be a merge of the reviewed head and the base branch, or a line of such merges (point 1).
+    Every file that is no CSV file is the same change as in point 2, or its content is exactly the automatic merge of the reviewed file and the base branch's.
+    A conflict has no automatic merge, so a resolution by hand is another change, and so is one line added to a clean merge.
+20. A CSV file is every file whose name ends with `.csv`, in every repository and under every path; no list of paths names them.
+    It is judged by its rows (`agent_hub.pulls.own_change.rows_kept`).
+    A row the pull request did not change is that of the base branch, and one only the pull request changed is its own.
+    Of a row both sides changed, a list whose kind a script resolves holds what the script makes of it.
+    In every other CSV file the row of either side stands there.
+    A lost row, a row of neither side, or another header is another change.
+21. The kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)); a test holds the hub's rule to what that merge writes.
+22. No place asks for a new Review 1 of such a head: Ready, the start of the checks, the coordinator's review jobs, the merge conditions, `agent/approval` and the page of the pull request all read the carried record.
+    A test per place fails when one still does.
+    The instruction "fix merge conflicts" says the same ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9).
+23. After a clean Review 1 a session pushes nothing but a conflict resolution, or the repair of a defect Review 2 found.
+24. The rule is defined in [`docs/a38.md`](../../a38.md#review-records) alone, for every repository; another repository only refers to it.
+
+What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
+The order of the rows is not compared.
+The harm accepted with it: where code reads a CSV file as its data or configuration, a resolution can take the row of either side without a review; the checks at the new head are what covers it.
+
 ## Alternatives not taken
 
 - Comparing the trees or the patch of the whole pull request in one piece: every list both sides added to would void the review, which is the case that started this.
@@ -113,6 +140,6 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
 - Outside the core repositories the hub marks Ready and merges by itself only with the switch `pull_records_outside_hub`.
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
-- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per list, two per file both sides changed and one of the changes of the base branch; outside the core repositories one of the pull request more.
+- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per CSV file and per file both sides changed and one of the changes of the base branch; outside the core repositories one of the pull request more.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.
   A clone does not hold the history of the base branch, so the script cannot name `retargeted`: look at the page of the pull request for it.

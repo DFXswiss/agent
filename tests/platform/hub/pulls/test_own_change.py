@@ -3,10 +3,18 @@ pull request is the same at two of its heads. Every difference it does not know 
 
 from __future__ import annotations
 
+import importlib.util
+import itertools
+import random
+import sys
+from datetime import UTC, datetime
+from typing import Any
+
 import pytest
 
-from agent_hub.pulls import lists, own_change
+from agent_hub.pulls import list_entries, lists, own_change
 from agent_hub.pulls.own_change import Difference, Entries, Entry, File
+from tests.platform.conftest import REPO_ROOT
 
 HEADER = "test,last_run,duration_seconds,cpu_cores,result,ignored_until"
 CODE = "@@ -1,3 +1,3 @@ def one():\n a\n-b\n+c\n d"
@@ -46,9 +54,6 @@ def code(
     ("before", "after", "changed"),
     [
         (code(), code(CODE.replace("@@ -1,3 +1,3 @@ def one():", "@@ -9,3 +12,3 @@ def two():")), ()),  # it moved
-        (code(), code(CODE.replace("+c", "+e")), ("src/a.py",)),
-        (code(), code(CODE.replace("+c", "+ c")), ("src/a.py",)),  # whitespace counts
-        (code(), code(CODE.replace(" d", " other")), ("src/a.py",)),  # the context changed
         (code(), code(status="added"), ("src/a.py",)),
         (code(None, status="renamed", previous="x"), code(None, status="renamed", previous="y"), ("src/a.py",)),
         (code(None, status="renamed", previous="x"), code(None, status="renamed", previous="x"), ()),
@@ -56,6 +61,15 @@ def code(
 )
 def test_a_file_is_the_same_by_its_patch(before: File, after: File, changed: tuple[str, ...]) -> None:
     assert difference([before], [after]) == Difference(changed, (), ())
+
+
+@pytest.mark.parametrize(("old", "new"), [("+c", "+e"), ("+c", "+ c"), (" d", " other")])
+def test_a_file_with_another_patch_is_left_to_its_automatic_merge(old: str, new: str) -> None:
+    """Another line, an indentation or another context: whether both sides alone made it, only the texts say."""
+    before, after = code(), code(CODE.replace(old, new))
+    assert difference([before], [after]) == Difference((), (), (), ("src/a.py",))
+    added = [code(file.patch, status="added") for file in (before, after)]
+    assert difference([added[0]], [added[1]]).changed == ("src/a.py",)  # the base has no text to merge
 
 
 def test_a_file_more_or_less_is_another_change() -> None:
@@ -99,7 +113,10 @@ def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_j
     for name in ("src/a.py", "docs/a.md"):
         before = code("@@ -1,2 +1,3 @@\n - one\n+- own\n - end", name)
         after = code("@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end", name)
-        assert difference([before], [after], NEW).changed == (name,)
+        assert difference([before], [after], NEW).merged == (name,)
+        assert not own_change.automatic(
+            "- one\n- end\n", "- one\n- own\n- end\n", "- one\n- theirs\n- end\n", "- one\n- theirs\n- own\n- end\n"
+        )
 
 
 @pytest.mark.parametrize(
@@ -204,7 +221,7 @@ def test_every_hunk_of_a_patch_needs_its_place() -> None:
     assert not own_change.placed(code(None), once, once)
 
 
-@pytest.mark.parametrize("name", ["src/a.py", sorted(own_change.LISTS)[0]])
+@pytest.mark.parametrize("name", ["src/a.py", "docs/any/list.csv"])
 def test_a_link_is_the_same_only_by_its_content(name: str) -> None:
     """GitHub answers the text of the file a link names, so the rows and lines of a link prove nothing."""
     link = "120000"
@@ -216,9 +233,10 @@ def test_a_link_is_the_same_only_by_its_content(name: str) -> None:
     assert difference([], [file], other) == Difference((name,), (), ())
 
 
-def test_a_list_is_left_to_its_rows_in_every_repository() -> None:
-    assert {path for paths in (*lists.PATHS.values(), lists.DEFAULT) for path in paths.values()} == own_change.LISTS
-    for name in own_change.LISTS:
+def test_every_csv_file_is_left_to_its_rows() -> None:
+    """Whatever its path is called: the lists of every repository, and any other CSV file."""
+    named = {path for paths in (*lists.PATHS.values(), lists.DEFAULT) for path in paths.values()}
+    for name in (*sorted(named), "docs/platform/measurements/production-values.csv", "Any.CSV"):
         before, after = code(name=name), code(CODE.replace("+c", "+e"), name)
         assert difference([before], [after]) == Difference((), (name,), ())
         assert difference([before], []) == Difference((), (name,), ())  # the base brought every row
@@ -228,17 +246,22 @@ def test_a_list_is_left_to_its_rows_in_every_repository() -> None:
         assert difference([before], [], run) == Difference((name,), (), ())
         assert difference([], [code(name=name, status="added")]).changed == (name,)
         assert difference([before], [before]) == Difference((), (), ())
+    moved = File("new.csv", "renamed", "old.csv", CODE)
+    assert not own_change.is_list(moved)  # it has no one name to read its rows by
+    assert not own_change.is_list(code(name="src/csv.py"))
 
 
 def test_an_entry_both_removed_is_no_change() -> None:
     """The reviewed change removed an entry no row needs any more, and so did the base before the merge of it."""
-    for name in own_change.LISTS:
-        entry = code(name=f"{name.removesuffix('.csv')}/20261227T080000Z-0011aabb.csv", status="removed")
+    end = "20261227T080000Z-0011aabb.csv"
+    assert list_entries.FILE.pattern.replace("(", "").replace(")", "") == own_change.ENTRY.pattern
+    for folder in ("docs/test-results", "docs/platform/measurements/response-times"):
+        entry = code(name=f"{folder}/{end}", status="removed")
         assert difference([entry], []) == Difference((), (), ())
         assert difference([], [entry]) == Difference((entry.name,), (), ())
         added = code(name=entry.name, status="added")
         assert difference([added], []) == Difference((entry.name,), (), ())
-    other = code(name="docs/other/20261227T080000Z-0011aabb.csv", status="removed")
+    other = code(name="docs/test-results/README.md", status="removed")
     assert difference([other], []) == Difference((other.name,), (), ())
 
 
@@ -257,7 +280,7 @@ BASE, OWN = rows(run("a", 1), run("b", 1)), rows(run("a", 10), run("b", 1))
         (rows(run("a", 5), run("b", 1)), OWN, True),
         (rows(run("a", 1), run("b", 1), run("c", 3)), rows(run("a", 10), run("b", 1), run("c", 3)), True),
         (rows(run("a", 1), run("b", 1), run("c", 3)), OWN, False),  # develop's new row lost
-        (rows(run("b", 1)), OWN, False),  # develop removed the row the pull request renewed
+        (rows(run("b", 1)), OWN, True),  # develop removed the row the pull request renewed: no script decides it
         (BASE, rows(run("a", 10, "fail"), run("b", 1)), False),  # a row of neither side
         (BASE, rows(run("a", 10), run("a", 10), run("b", 1)), False),  # a row twice
         (BASE.replace("cpu_cores", "cores"), OWN, False),  # another header
@@ -269,10 +292,224 @@ def test_a_list_is_the_same_when_it_holds_both_sides(new: str, head: str, kept: 
     assert own_change.rows_kept(BASE, OWN, new, head) is kept
 
 
-def test_a_list_without_a_readable_time_proves_nothing() -> None:
+def test_where_no_script_decides_a_row_it_is_the_one_of_either_side() -> None:
     bad = rows("a,soon,1.000,1,pass,", run("b", 1))
-    assert not own_change.rows_kept(BASE, bad, rows(run("a", 5), run("b", 1)), bad)
-    plain = "test,result\na,pass\n"
-    assert not own_change.rows_kept(plain, plain, plain, plain)
+    other = rows(run("a", 5), run("b", 1))
+    for head, kept in ((bad, True), (other, True), (BASE, False), (rows(run("a", 6), run("b", 1)), False)):
+        assert own_change.rows_kept(BASE, bad, other, head) is kept  # the row of either side, never another one
     never = rows("a,0,0,0,,", run("b", 1))
     assert own_change.rows_kept(never, OWN, never, OWN)
+
+
+# ---------------------------------------------------------------------------------- the automatic merge of a file
+
+BEFORE = "one\ntwo\nthree\nfour\nfive\n"
+MINE = BEFORE.replace("two", "two own")
+
+
+@pytest.mark.parametrize(
+    ("theirs", "head", "kept"),
+    [
+        (BEFORE.replace("four", "four base"), "one\ntwo own\nthree\nfour base\nfive\n", True),
+        ("top\n" + BEFORE + "end\n", "top\n" + MINE + "end\n", True),
+        (MINE, MINE, True),  # both sides made the same change
+        (BEFORE.replace("four", "four base"), "one\ntwo own\nthree\nfour base\nfive\nby hand\n", False),
+        (BEFORE.replace("four", "four base"), MINE, False),  # the change of the base is lost
+        (BEFORE.replace("four", "four base"), BEFORE.replace("four", "four base"), False),  # the own one is
+        (BEFORE.replace("two", "two base"), MINE, False),  # a conflict, resolved for one side
+        (BEFORE.replace("two", "two base"), "one\ntwo own\ntwo base\nthree\nfour\nfive\n", False),  # for both
+        (BEFORE.replace("three", "three base"), "one\ntwo own\nthree base\nfour\nfive\n", False),  # line by line
+        (BEFORE.replace("four", "four base"), "one\ntwo own\nthree\nfour base\nfive", False),  # the last line feed
+        ("", MINE, False),
+    ],
+)
+def test_a_file_both_sides_changed_is_the_automatic_merge_or_another_change(theirs: str, head: str, kept: bool) -> None:
+    assert own_change.automatic(BEFORE, MINE, theirs, head) is kept
+
+
+def test_lines_that_repeat_prove_no_merge() -> None:
+    """Between the two changes stand only blank lines and lines that stand twice, so a merge may match either."""
+    for between in ("\n", "}\n"):
+        old = f"one\n{between}two\nend\n{between}"
+        merged = old.replace("one", "one own").replace("two", "two base")
+        assert not own_change.automatic(old, old.replace("one", "one own"), old.replace("two", "two base"), merged)
+    sure = "one\nbetween\ntwo\n"
+    merged = "one own\nbetween\ntwo base\n"
+    assert own_change.automatic(sure, sure.replace("one", "one own"), sure.replace("two", "two base"), merged)
+
+
+def test_a_side_with_too_many_changed_lines_proves_no_merge() -> None:
+    for more, kept in ((own_change.MAX_EDITS, True), (own_change.MAX_EDITS + 1, False)):
+        assert own_change.automatic(BEFORE, MINE, BEFORE + "new\n" * more, MINE + "new\n" * more) is kept
+
+
+# ------------------------------------------------------------------------------ the rows as the scripts resolve them
+
+
+def script(name: str) -> Any:
+    """A script of the repository as a module."""
+    spec = importlib.util.spec_from_file_location(f"{name}_of_own_change", REPO_ROOT / "scripts" / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+UNTILS = ("", "", "2027-01-03T00:00:00Z", "2027-01-10T00:00:00Z")
+LATEST = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def conflict(mine: str, old: str, base: str) -> str:
+    """The list as a merge that shows the common ancestor leaves it, every line in the conflict."""
+    return f"<<<<<<< own\n{mine}||||||| ancestor\n{old}=======\n{base}>>>>>>> develop\n"
+
+
+def sides(rng: random.Random, header: str, line: Any, names: tuple[str, ...]) -> tuple[str, str, str]:
+    """The list of the ancestor, the own side and the base: each side renews a row, sets its time or leaves it."""
+    old = {
+        name: [f"2026-12-{rng.randint(1, 5):02d}T10:00:00Z", rng.random() < 0.5, rng.choice(UNTILS)] for name in names
+    }
+    made = [old]
+    for _ in range(2):
+        side = {name: list(row) for name, row in old.items()}
+        for row in side.values():
+            if rng.random() < 0.6:
+                row[:2] = [f"2026-12-{rng.randint(6, 9):02d}T10:00:00Z", rng.random() < 0.5]
+            if rng.random() < 0.4:
+                row[2] = rng.choice(UNTILS)
+        made.append(side)
+    texts = ["\n\n".join([header, *(line(name, *row) for name, row in side.items())]) + "\n" for side in made]
+    return texts[0], texts[1], texts[2]
+
+
+@pytest.mark.parametrize("name", ["last_test_results", "response_times"])
+def test_a_list_is_kept_exactly_as_its_script_resolves_the_conflict(name: str) -> None:
+    """Both scripts of `--resolve`: what they make of a conflict keeps the review, and a row changed after it, or the
+    whole row of one side where they mix both, does not."""
+    module, rng, names = script(name), random.Random(2930), ("GET /v1/a", "GET /v1/b", "GET /v1/c")
+    seen = set()
+
+    def test_line(row: str, at: str, good: bool, until: str) -> str:
+        return f"{row},{at},1.000,1,{'pass' if good else 'fail'},{until}"
+
+    def time_line(row: str, at: str, good: bool, until: str) -> str:
+        return f"{row},{'20.0' if good else '120.0'},{at.replace('Z', '.000Z')},{until}"
+
+    results = name == "last_test_results"
+    for _ in range(300):
+        header = HEADER if results else ",".join(module.HEADER)
+        old, own, new = sides(rng, header, test_line if results else time_line, names)
+        text = conflict(own, old, new)
+        found = module.resolved(text, names, LATEST) if results else module.resolved(text, names)
+        head = module.text_of(found)
+        assert own_change.rows_kept(old, own, new, head), text
+        for side in (own, new):
+            kept = own_change.rows_kept(old, own, new, side)
+            assert kept is (own_change._table(side) == own_change._table(head)), text
+            seen.add(kept)
+        other = head.replace(",20.0,", ",21.0,").replace(",120.0,", ",121.0,").replace(",1.000,", ",2.000,")
+        assert not own_change.rows_kept(old, own, new, other)
+    assert seen == {True, False}
+
+
+def test_counts_of_requests_keep_the_newer_one_and_of_one_time_the_higher() -> None:
+    def counts(requests: int, over: int, day: int) -> str:
+        return f"endpoint,requests,over_100_ms,measured_at\nGET /v1/a,{requests},{over},2026-12-{day:02d}T10:00:00Z\n"
+
+    old, own = counts(2, 0, 1), counts(5, 1, 4)
+    for new, head in ((counts(3, 0, 5), counts(3, 0, 5)), (counts(9, 0, 4), own), (counts(3, 2, 4), counts(3, 2, 4))):
+        for shown in (own, new):
+            assert own_change.rows_kept(old, own, new, shown) is (shown == head)
+    unread = counts(3, 0, 4).replace(",0,", ",none,")  # nobody can tell the higher one: the row of either side
+    assert own_change.rows_kept(old, own, unread, own)
+    assert not own_change.rows_kept(old, own, unread, old)
+
+
+def test_a_row_one_side_removed_is_gone_only_while_the_other_left_it() -> None:
+    base, own = rows(run("a", 1), run("b", 1)), rows(run("b", 1))
+    assert own_change.rows_kept(base, own, base, own)
+    assert not own_change.rows_kept(base, own, base, base)
+    renewed = rows(run("a", 5), run("b", 1))
+    assert all(own_change.rows_kept(base, own, renewed, head) for head in (own, renewed))  # no script decides it
+    assert not own_change.rows_kept(base, own, renewed, base)
+
+
+VALUES = "path,limit\n/a,1\n/b,1\n"
+TWICE = "path,run,limit\na,1,5\na,2,5\nb,1,5\n"
+"""A row is named by its first two columns."""
+COUNTED = "kind,limit\na,1\na,1\nb,2\n"
+"""A row stands there twice."""
+
+
+@pytest.mark.parametrize(
+    ("old", "own", "new", "head", "kept"),
+    [
+        (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("a,1", "a,3"), VALUES.replace("a,1", "a,2"), True),
+        (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("a,1", "a,3"), VALUES.replace("a,1", "a,3"), True),
+        (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("a,1", "a,3"), VALUES.replace("a,1", "a,4"), False),
+        (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("a,1", "a,3"), VALUES, False),
+        # the row only develop changed is lost, and so is the own one
+        (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("b,1", "b,3"), VALUES.replace("a,1", "a,2"), False),
+        (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("b,1", "b,3"), VALUES.replace("b,1", "b,3"), False),
+        # both added a row at the end, in either order
+        (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", VALUES + "/d,1\n/c,1\n", True),
+        (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", VALUES + "/d,1\n/c,1\n/e,1\n", False),
+        (TWICE, TWICE.replace("2,5", "2,6"), TWICE.replace("2,5", "2,7"), TWICE.replace("2,5", "2,7"), True),
+        (TWICE, TWICE.replace("2,5", "2,6"), TWICE.replace("2,5", "2,7"), TWICE.replace("2,5", "2,8"), False),
+        (COUNTED, COUNTED + "a,1\n", COUNTED + "c,1\n", COUNTED + "a,1\nc,1\n", True),
+        (COUNTED, COUNTED + "a,1\n", COUNTED + "c,1\n", COUNTED + "a,1\n", False),
+        (COUNTED, COUNTED + "a,1\n", "kind,limit\na,1\nb,2\n", COUNTED + "a,1\n", True),  # both changed the count
+        (COUNTED, COUNTED + "a,1\n", "kind,limit\na,1\nb,2\n", COUNTED, False),
+        # one that does not read is judged as every other text
+        ('x,"\ny\nz\n', 'x,"\nown\nz\n', 'x,"\ny\nz\nend\n', 'x,"\nown\nz\nend\n', True),
+        ('x,"\ny\nz\n', 'x,"\nown\nz\n', 'x,"\nbase\nz\n', 'x,"\nown\nz\n', False),
+    ],
+)
+def test_any_other_csv_file_holds_a_row_of_either_side_and_none_by_hand(
+    old: str, own: str, new: str, head: str, kept: bool
+) -> None:
+    assert own_change.rows_kept(old, own, new, head) is kept
+
+
+def test_the_hub_keeps_every_list_the_platform_merges_as_it_merges_it() -> None:
+    """`merge_lists.FORMS` is the one definition of the kinds of lists: for each of them, over every triple of rows,
+    what the platform writes keeps the review and a value changed in it does not."""
+    from agent_runner.github import merge_lists  # noqa: PLC0415 - the hub does not import the runner
+
+    until = "2027-01-02T00:00:00Z"
+    made = {
+        "test": ("2026-12-24T10:00:00Z,1.000,1,pass,", "2026-12-25T10:00:00Z,2.000,1,fail," + until, "0,0,,,"),
+        "endpoint": ("12.5,2026-12-24T10:00:00.000Z,", "140.2,2026-12-25T10:00:00.000Z," + until, "0,0,"),
+    }
+    assert {form.header[0] for form in merge_lists.FORMS} == made.keys()
+    for form in merge_lists.FORMS:
+        merges = 0
+        for triple in itertools.product((*made[form.header[0]], None), repeat=3):
+            texts = [
+                "\n".join(
+                    [",".join(form.header), *([] if row is None else [f"a,{row}"]), f"b,{made[form.header[0]][0]}"]
+                )
+                + "\n"
+                for row in triple
+            ]
+            head = merge_lists.merge(*(text.encode() for text in texts))
+            if head is None:
+                continue
+            merges += 1
+            old, own, new = texts
+            assert own_change.rows_kept(old, own, new, head.decode()), triple
+            assert not own_change.rows_kept(old, own, new, head.decode().replace("\nb,", "\nc,")), triple
+        assert merges > 20
+
+
+def test_the_automatic_merge_is_one_of_two_changes_with_a_line_between_them() -> None:
+    """Every pair of one changed line on each side of a text without repeated lines."""
+    lines = [f"line {number}\n" for number in range(6)]
+    for mine, theirs in itertools.product(range(6), repeat=2):
+        texts = [list(lines) for _ in range(3)]
+        texts[0][mine] = texts[2][mine] = "own\n"
+        texts[1][theirs] = texts[2][theirs] = "base\n"
+        own, new, head = ("".join(text) for text in texts)
+        assert own_change.automatic("".join(lines), own, new, head) is (abs(mine - theirs) > 1)

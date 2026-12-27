@@ -207,7 +207,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import admins, holds, hubfacts, orders, reads, review_columns, selfmerge
+from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     NOT_ADMIN,
@@ -1637,8 +1637,9 @@ def _stopped(
 SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
 on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
-whether the link is decided by its class, the two holds of `agent_hub.automerge.holds` and whether the pull request
-comes from an admin. Memory only, no statement (ADR-1191); a miss decides the link in full."""
+whether the link is decided by its class, the two holds of `agent_hub.automerge.holds`, whether the pull request comes
+from an admin and the setting of the merge (`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a
+miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
@@ -1648,9 +1649,10 @@ their next report (a miss only costs the full decision, never a wrong one)."""
 def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
     """What a wait of `HAND_OVER` rests on besides the state row (`SETTLED`)."""
     head = hubfacts.head_key(found.repo_id, found.number, found.head_sha)
-    # these change without a new build: a label, an earlier pull request that is merged, closed or reopened, a role
-    from_admin = found.facts.get(admins.FROM_ADMIN) is True
-    return (found.built_at, head, link.merge_order, link.by_class, from_admin, *holds.held(found.facts))
+    # these change without a new build: a label, an earlier pull request that is merged, closed or reopened, a role and
+    # the setting of the merge
+    from_admin, follows = found.facts.get(admins.FROM_ADMIN) is True, found.facts.get(mergerules.KEY)
+    return (found.built_at, head, link.merge_order, link.by_class, from_admin, *holds.held(found.facts), follows)
 
 
 def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:
@@ -1738,8 +1740,9 @@ def _decided(
 
 
 def _of_pull(link: Link, kept: hubfacts.Kept | None) -> Link:
-    """The link with what its pull request's repository and base add to the conditions (`selfmerge.review2_after`)."""
-    if kept is None or not selfmerge.review2_after(kept.repo, kept.base):
+    """The link with what the setting of its pull request's repository and base adds to the conditions
+    (`selfmerge.review2_after`)."""
+    if kept is None or not selfmerge.review2_after(kept.facts, kept.base):
         return link
     return replace(link, conditions=replace(link.conditions, review2_after=True))
 

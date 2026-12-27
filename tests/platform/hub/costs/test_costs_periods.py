@@ -4,12 +4,14 @@ a clock change) - and that a cost lands in the bucket of its hour."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from agent_hub.costs import periods, record
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import Costs
@@ -84,6 +86,42 @@ def test_a_range_its_default_end_and_its_limits() -> None:
     with pytest.raises(HubError) as refused:
         span(period="range", start="2026-08-20T23:59:59.999Z", end="2026-11-21T00:00:00.000Z")
     assert refused.value.detail == {"pointers": ["/to"]}
+
+
+@pytest.mark.parametrize(
+    ("limit", "bucket", "pointer"),
+    [(periods.SPAN_MAX, "day", "/to"), (periods.HOUR_SPAN_MAX, "hour", "/bucket")],
+)
+def test_the_named_span_of_every_accepted_one_is_accepted_and_the_same(
+    limit: timedelta, bucket: str, pointer: str
+) -> None:
+    """The next page of a list asks for the span the answer named, which may be up to an hour longer than the limit: it
+    is the same span, so no hour is summed that the first one did not sum. A longer one is refused as before."""
+
+    def ask(start: datetime, end: datetime) -> periods.Span:
+        return span(period="range", start=format_time(start), end=format_time(end), bucket=bucket)
+
+    hour = _at("2026-08-01T10:00:00Z")
+    millisecond = timedelta(milliseconds=1)
+    for late in (0 * millisecond, millisecond, timedelta(minutes=30), periods.HOUR - millisecond):
+        first = ask(hour + late, hour + late + limit)
+        assert (first.start, first.end) == (hour, hour + late + limit)
+        assert ask(first.start, first.end) == first
+    for start, end in (
+        (hour, hour + limit + periods.HOUR),
+        (hour + millisecond, hour + limit + 2 * millisecond),
+        (hour + timedelta(minutes=30), hour + limit + timedelta(minutes=45)),
+        (hour - periods.HOUR, hour + limit + timedelta(minutes=30)),
+    ):
+        with pytest.raises(HubError) as refused:
+            ask(start, end)
+        assert refused.value.detail == {"pointers": [pointer]}
+
+
+def test_the_named_span_of_a_rolling_week_by_the_hour_is_accepted() -> None:
+    week = span(period="7d", bucket="hour")
+    again = span(period="range", start=format_time(week.start), end=format_time(week.end), bucket="hour")
+    assert again == replace(week, period="range")
 
 
 def test_the_days_of_a_half_hour_zone_and_of_a_clock_change() -> None:

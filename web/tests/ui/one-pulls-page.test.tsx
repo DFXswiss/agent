@@ -23,6 +23,7 @@ import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
+import { readOn } from './reach';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const A = { repo: 'Org/App', number: 7 };
@@ -270,7 +271,7 @@ describe('the windows of the one page (KOR-35)', () => {
       await waitFor(() => expect(shown().length).toBeGreaterThan(0));
       let moves = 0;
       while (within(section).queryByTestId(`${list}.rows.older`) !== null && moves < 10) {
-        fireEvent.click(within(section).getByTestId(`${list}.rows.older`));
+        readOn(`${list}.rows`, section);
         moves += 1;
         expect(shown().length).toBeLessThanOrEqual(ONE_PAGE_MAX_ROWS);
       }

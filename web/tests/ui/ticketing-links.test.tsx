@@ -9,6 +9,7 @@ import { TITLE_PAGES } from '../../src/core/tasks/list';
 import { TaskLinks } from '../../src/ui/screens/task/TaskLinks';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { meta, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld } from './ticketing-kit';
+import { readOn } from './reach';
 
 const FOURTH = '0190f000-0000-7000-8000-000000000004';
 
@@ -363,7 +364,7 @@ describe('the links of a task', () => {
     expect(screen.getByTestId('task.links.list').closest('[data-list]')).toHaveAttribute('data-list', 'task.links');
     await waitFor(() => expect(read()).toBe(100));
     // the next ones: rendered and read as they are shown
-    fireEvent.click(screen.getByTestId('task.links.list.older'));
+    readOn('task.links.list');
     await waitFor(() => expect(items()).toHaveLength(150));
     await waitFor(() => expect(read()).toBe(150));
     // each other task is read once, also when its link is shown again

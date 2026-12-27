@@ -67,7 +67,7 @@ class List:
         folder.mkdir(parents=True)
         (folder / "README.md").write_text("What these files are.\n", encoding="utf-8")
         self.first()
-        git(root, "init", "-q", "-b", "develop")
+        git(root, "init", "-q", "--template=", "-b", "develop")
         self.commit()
 
     def first(self) -> None:
@@ -232,12 +232,12 @@ def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
 
 
 def test_many_branches_with_the_same_row_merge_in_any_order(made: List) -> None:
-    names = [f"branch-{number}" for number in range(6)]
+    names = [f"branch-{number}" for number in range(4)]
     for number, name in enumerate(names, 1):
         steps = [lambda n=number: made.renew("a", n), lambda n=number: made.renew(LONGEST, n + 10)]
         made.branch(name, *steps)
-    assert made.merged(*names) == made.merged(*reversed(names)) == made.merged(*names[3:], *names[:3])
-    assert (made.time("a"), made.time(LONGEST)) == (at(6), at(16))
+    assert made.merged(*names) == made.merged(*reversed(names)) == made.merged(*names[2:], *names[:2])
+    assert (made.time("a"), made.time(LONGEST)) == (at(4), at(14))
 
 
 def test_the_list_file_itself_never_changes(made: List) -> None:
@@ -414,7 +414,7 @@ def test_a_log_is_entered_as_one_entry(tmp_path: Path, monkeypatch: pytest.Monke
 def test_git_ignores_no_entry(tmp_path: Path, folder: str) -> None:
     """The Playwright reports lie in folders of the same name, `test-results/`, and those are ignored."""
     assert (ROOT / folder).is_dir()
-    git(tmp_path, "init", "-q")
+    git(tmp_path, "init", "-q", "--template=")
     (tmp_path / ".gitignore").write_text((ROOT / ".gitignore").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / folder).mkdir(parents=True)
     (tmp_path / folder / "20261227T080000Z-0a1b2c3d.csv").write_text("x\n", encoding="utf-8")

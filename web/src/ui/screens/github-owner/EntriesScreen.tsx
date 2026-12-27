@@ -391,7 +391,6 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
       loading={ready !== null && ready.more}
       onLoadMore={loadMore}
       failed={ready !== null && ready.failed}
-      byScroll
       intro={
         ready !== null && (
           <>
