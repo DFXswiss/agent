@@ -2638,7 +2638,9 @@ names its own in `combination_detail` (below).
   does not apply to them.
   A window (`start`, E-56) and a task handled by an orchestrator session run the same two programs.
   For a window `antigravity-cli`, which has no terminal, is `409 combination_unavailable` with `detail.reason` `terminal_window`, and its default does not apply to it.
-  The hosted orchestrator (`orchestrator`, ADR-320) runs the same two programs with the access kind `subscription` only (`400 request_invalid` at `/access_kind`); without a named combination it is pinned to `codex-app-server` when the workgroup's default is a subscription of that program or only that program has a subscription in the organizations of its owner, else it is not pinned.
+  The hosted orchestrator (`orchestrator`, ADR-320) runs the same two programs with the access kind `subscription` only (`400 request_invalid` at `/access_kind`).
+  Without a named combination it takes the workgroup's default when that is a subscription of one of the two, else the program of the `model_id` it names, else the program with the freer subscription in the organizations of its owner.
+  `codex-app-server` chosen like this is pinned; for `claude-code` the task stays without a combination.
 - **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
   `combination {agent_program, provider_family, access_kind, model_id}`.
 - **Fixed.**

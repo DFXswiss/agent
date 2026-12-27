@@ -757,6 +757,7 @@ def create_task(
             # (E-56, ADR-544) run the first and the second program, never the third (ADR-1027 section 13)
             limited=captured or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
             window=start,
+            now=now,
         )
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
@@ -952,6 +953,7 @@ def _pin_for_new_task(
     orchestrator: bool,
     limited: bool,
     window: bool,
+    now: datetime,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
     none and the model unchanged while the feature `multi_agent` is off. A model of a further program's family
@@ -969,6 +971,7 @@ def _pin_for_new_task(
                 user,
                 context.config.platform_root_key,
                 admin_on=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
+                now=now,
             ),
             orchestrator=orchestrator,
             limited=limited,

@@ -255,6 +255,14 @@ def test_attached_sets_its_hook_before_it_looks() -> None:
         assert waiting.calls[-1] == ("wait-for", f"attend-{NAME}")
 
 
+def test_a_kept_signal_of_a_client_that_went_counts_as_nobody() -> None:
+    """tmux keeps a signal nobody waited for: the first wait ends at once, and the pane is looked at again."""
+    seen = Viewed(["0", "gone", "0", "1"])
+    assert tmux.attached(NAME, seen) is True  # type: ignore[arg-type]
+    looked = ["display-message", "wait-for"] * 3
+    assert [call[0] for call in seen.calls] == ["set-hook", *looked, "display-message"]
+
+
 def test_attend_runs_the_client_only_for_a_person_and_again_after_a_failure(
     tmp_path: Path, restore_sighup: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

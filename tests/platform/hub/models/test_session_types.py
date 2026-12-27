@@ -10,26 +10,33 @@ the three."""
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.agents import combinations, pinning, session_types
-from agent_hub.agents.combinations import AGENT_CODEX, ALLOWED
-from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_SESSIONS
+from agent_hub.agents.combinations import ALLOWED
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, PROGRAM_SESSIONS
 from agent_hub.errors import HubError
+from agent_hub.models import access
 from agent_hub.models.access import SHARED, Order
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reschedule
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
+    LATER,
     T0,
     _decide,
     _further,
-    _grant_operator_subscriptions,
+    _limit,
     _private_org,
+    _read,
     _session,
     _task,
 )
@@ -44,9 +51,11 @@ from tests.platform.hub.models.test_pinned import (
     _put,
     _record,
 )
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA
 from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.usage.support import window
 
 CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 BOTH = pytest.mark.parametrize("named", [CLAUDE_LOGIN, CODEX_LOGIN], ids=["first", "second"])
@@ -173,13 +182,13 @@ def test_a_task_handled_by_an_orchestrator_session_runs_on_either_program(keys: 
         assert found == (ALLOWED[0], None)
 
 
-def _hosted(keys: Keys, requested: pinning.Requested = pinning.NONE, model: str | None = None) -> Any:
-    """`(combination, model)` of a new hosted orchestrator of the scene's writer."""
-    wg, catalog = UUID(keys.bill.scene.wg), keys.hub.config.model_catalog
+def _hosted(
+    keys: Keys, requested: pinning.Requested = pinning.NONE, model: str | None = None, now: datetime | None = T0
+) -> Any:
+    """`(combination, model)` of a new hosted orchestrator of the scene's writer, asked for at `now`."""
+    wg, catalog, creator = UUID(keys.bill.scene.wg), keys.hub.config.model_catalog, replace(_creator(keys), now=now)
     with keys.hub.pool.connection() as connection:
-        return pinning.for_new_task(
-            connection, wg, requested, model, catalog, creator=_creator(keys), orchestrator=True
-        )
+        return pinning.for_new_task(connection, wg, requested, model, catalog, creator=creator, orchestrator=True)
 
 
 @BOTH
@@ -196,32 +205,133 @@ def test_the_hosted_orchestrator_takes_the_program_it_names_on_a_subscription(
         assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": [pointer]})
 
 
-def test_the_program_of_a_hosted_orchestrator_that_names_none(keys: Keys) -> None:
-    """A workgroup default that is a subscription of the second program, then the only program with a subscription in an
-    organization of its owner, else no pin: the first program's subscriptions."""
-    writer = keys.bill.scene.writer.id
-    assert _hosted(keys) == (None, None)
-    assert _hosted(keys, model=DEEPSEEK) == (None, DEEPSEEK)
-    for other in (CLAUDE_KEY, CODEX_KEY):  # no subscription of the second program: the default says nothing here
+CHOSEN = {False: (None, None), True: (pinning.SECOND, None)}
+"""What a hosted orchestrator the hub chose the program for gets, by whether that is the second one: the first program
+needs no pin (`pinning._hosted`)."""
+EITHER = pytest.mark.parametrize("second", [False, True], ids=["first", "second"])
+USED_UP = window("five_hour", 100, format_time(LATER))
+
+
+def _subscription(keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER) -> str:
+    """A subscription of either program that serves the scene's organization on its device, its five-hour window `used`
+    percent full until `resets` (None: never read)."""
+    windows = [window("five_hour", used or 0, format_time(resets)), window("seven_day", 0, format_time(LATER))]
+    if not second:
+        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows)
+    record = _org_record(keys)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    _holds_key(keys)
+    if used is not None:
+        _read(keys, record, keys.org, windows, T0)
+    return record
+
+
+@BOTH
+def test_a_hosted_orchestrator_takes_a_default_of_either_program_and_the_program_of_its_model(
+    keys: Keys, named: dict[str, str]
+) -> None:
+    """A workgroup default that is a subscription of either program holds whatever is free, with its model; another
+    default says nothing here. A named model decides the program without such a default."""
+    second = named is CODEX_LOGIN
+    _subscription(keys, second, 90)
+    _subscription(keys, not second, 10)
+    for other in (CLAUDE_KEY, CODEX_KEY):
         assert _put(keys, other).status_code == 200
-        assert _hosted(keys) == (None, None)
-    assert _put(keys, {**CODEX_LOGIN, "model_id": ASTRA}).status_code == 200
-    assert _hosted(keys) == (pinning.SECOND, ASTRA)
+        assert _hosted(keys) == CHOSEN[not second]
+    assert _hosted(keys, model=DEEPSEEK) == (None, DEEPSEEK)
+    assert _hosted(keys, model=ASTRA) == (pinning.SECOND, ASTRA)
+    model = ASTRA if second else None
+    assert _put(keys, {**named, "model_id": model} if second else named).status_code == 200
+    assert _hosted(keys) == (combinations.find(*named.values()), model)
     with pytest.raises(HubError) as error:
-        _hosted(keys, model=DEEPSEEK)
+        _hosted(keys, model=DEEPSEEK if second else ASTRA)
     assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/model_id"]})
-    assert _put(keys, CLAUDE_KEY).status_code == 200
-    # only the second program has a subscription in the owner's organization
-    _org_record(keys)
-    assert _hosted(keys) == (pinning.SECOND, None)
-    # ... a released one of the first program as well: its walk, as without the second program
-    pooled = _further(keys, writer, 20)
-    assert _hosted(keys) == (None, None)
-    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", pooled)
-    assert _hosted(keys) == (pinning.SECOND, None)
-    # ... and so do the operator's by the verified platform log
+
+
+@EITHER
+def test_the_freer_program_serves_a_hosted_orchestrator_nobody_chose_one_for(keys: Keys, second: bool) -> None:
+    """Without any subscription nothing is pinned; the only program with one serves, with a device for it or without;
+    of both the one with the higher selection figure, and one that is used up yields."""
+    assert _hosted(keys) == _hosted(keys, now=None) == (None, None)
+    freer =_subscription(keys, second, 20)
+    assert _hosted(keys) == CHOSEN[second]
+    _subscription(keys, not second, 60)
+    assert _hosted(keys) == CHOSEN[second]
+    keys.execute(
+        "UPDATE hub.subscription_quota SET windows = %s WHERE credential_id = %s",
+        json.dumps([USED_UP]),
+        freer,
+    )
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
+def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_orchestrator(
+    keys: Keys, second: bool
+) -> None:
+    """An unknown release comes after every known one; with equal ones, and with nothing to wait for, the first program
+    stays."""
+    sooner = _subscription(keys, second, 100, T0 + timedelta(hours=1))
+    later = _subscription(keys, not second, 100, T0 + timedelta(hours=2))
+    assert _hosted(keys) == CHOSEN[second]
+    session = _session(keys)
+    _limit(keys, sooner, "exhausted", session)
+    assert _hosted(keys) == CHOSEN[not second]
+    keys.execute("DELETE FROM hub.access_limit")
+    keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
+    assert _hosted(keys) == CHOSEN[False]
+    for record in (sooner, later):
+        _limit(keys, record, "blocked", session)
+    assert _hosted(keys) == CHOSEN[False]
+
+
+@EITHER
+@pytest.mark.parametrize("why", ["blocked", "exhausted", "deferred", "runner_refused", "login", "probation"])
+def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, why: str
+) -> None:
+    freer, session = _subscription(keys, second, 0), _session(keys)
+    _subscription(keys, not second, 60)
+    assert _hosted(keys) == CHOSEN[second]
+    if why == "login":
+        keys.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " SELECT id, owner_id, 'token_refused', 'human_check', %s, %s, %s FROM hub.credential WHERE id = %s",
+            T0, T0, keys.device.id, freer,
+        )  # fmt: skip
+    elif why == "probation":
+
+        def placed(_connection: Any, _session: Any, asked: Sequence[str], _since: Any) -> dict[str, access.Live]:
+            return {key: access.Live(1, T0 if key == freer else None) for key in asked}
+
+        monkeypatch.setattr(access, "placements", placed)
+    else:
+        for device in (keys.device, keys.issuer) if why == "runner_refused" else (keys.device,):
+            _limit(keys, freer, why, session, until=LATER, device_id=device.id)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
+def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_other(keys: Keys, second: bool) -> None:
+    """While no device of the workgroup can run either, the program with a subscription is taken all the same: the task
+    waits for a device. The second program needs its runtime, its session types and the organization's key there, a
+    further login of it one feature more, as the walk asks for."""
+    free = _subscription(keys, second, 0)
+    other = _subscription(keys, not second, 60)
+    login = free if second else other
+    _obeying(keys, AGENT_CODEX)
+    assert _hosted(keys) == CHOSEN[False]
+    keys.execute("DELETE FROM hub.subscription_use")
+    assert _hosted(keys) == CHOSEN[True]
+    keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", login)
+    keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
-    assert _hosted(keys) == (None, None)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    assert _hosted(keys) == CHOSEN[False]  # the operator's, on the platform device
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
+    assert _hosted(keys) == CHOSEN[True]  # the login's figure, which the operator's subscriptions have none of
+    keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
+    assert _hosted(keys) == CHOSEN[False]
 
 
 @BOTH

@@ -19,7 +19,8 @@ The client is a screen and a keyboard, never a second driver of the program:
   only the parameters this module builds, so no client selects a thread, a model, a permission or a directory.
 * The program's own requests (approvals) reach only the guest, which decides them by the session's policy.
 
-Bounds: a line for the guest keeps the guest's own bound; a line for a client is at most ``MAX_CLIENT_LINE``; a client
+Bounds: a line for the guest keeps the guest's own bound; a line for or from a client is at most ``MAX_CLIENT_LINE``; a
+typed text is at most ``MAX_TYPED``, a longer one is refused with that reason before the session takes it; a client
 that does not read ``MAX_PENDING`` bytes is disconnected and never holds the session up; at most ``MAX_CLIENTS``
 connections, one that has not finished its handshake included.
 """
@@ -31,6 +32,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import socket
 import struct
 import threading
@@ -43,6 +45,9 @@ from typing import Any, Protocol
 from agent_guest.codex_stdio import MAX_LINE, READ_CHUNK, StdioTransport
 
 MAX_CLIENT_LINE = 16 * 1024 * 1024
+MAX_TYPED = 256 * 1024
+"""Characters of one typed text: as many as a prompt of the platform may have (``text_256k`` of ``guest/objects.json``),
+which the program's line holds with everything the guest adds (``codex_stdio.MAX_PROMPT``)."""
 MAX_PENDING = 32 * 1024 * 1024
 MAX_GUEST_PENDING = 8 * 1024 * 1024
 """Bytes waiting for the guest's protocol; the pump then stops reading, as the pipe itself held them back before."""
@@ -69,6 +74,10 @@ INVALID_CODE = -32600
 REFUSED = "This session of the platform does not offer that here."
 BUSY = "The session is not ready for that now."
 RUNNING = "A turn is running: the text is sent when it ends."
+ONLY_TEXT = "Only text can be sent here; put files into the window instead."
+TOO_LONG = f"The text is too long: at most {MAX_TYPED} characters."
+_UNSENDABLE_RE = re.compile("[\\x00\\ud800-\\udfff]")
+"""What no prompt of the platform holds: NUL and half a character."""
 
 FORWARDED: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "account/read": lambda params: {},
@@ -250,7 +259,7 @@ class Client:
                 size = struct.unpack(">H", self._exact(2))[0]
             elif size == 127:
                 size = struct.unpack(">Q", self._exact(8))[0]
-            if size + len(parts) > MAX_LINE:
+            if size + len(parts) > MAX_CLIENT_LINE:
                 raise Closed
             mask = self._exact(4)
             payload = unmask(self._exact(size), mask)
@@ -287,6 +296,10 @@ class Tap:
     clients: list[Client] = field(default_factory=list, init=False)
     _forwarded: dict[str, _Forwarded] = field(default_factory=dict, init=False)
     _next: int = field(default=1, init=False)
+    _buffer: bytearray = field(default_factory=bytearray, init=False)
+    """The pump's: the line the program has begun, as far as it is kept."""
+    _long: str = field(default="", init=False)
+    """The pump's: where the rest of a begun line past its bound goes, ``guest`` or ``skipped``."""
     _chunks: deque[bytes] = field(default_factory=deque, init=False)
     _waiting: int = field(default=0, init=False)
     _ended: Exception | None = field(default=None, init=False)
@@ -337,10 +350,6 @@ class Tap:
     # -- the program's output -------------------------------------------------------------------------------------
 
     def _pump_loop(self) -> None:
-        buffer = bytearray()
-        # a line past the guest's bound goes on to the guest as it comes (its own bound ends the session, as without a
-        # terminal), or is a client's and grows to `MAX_CLIENT_LINE`; past that it is skipped to its end
-        passing = skipping = False
         try:
             while not self._closed:
                 try:
@@ -348,35 +357,21 @@ class Tap:
                 except TimeoutError:
                     continue
                 if not chunk:
-                    if buffer:
-                        self._to_guest(bytes(buffer))
+                    if self._buffer:
+                        self._to_guest(bytes(self._buffer))
                     break
                 start = 0
                 while (end := chunk.find(b"\n", start)) >= 0:
-                    buffer += chunk[start:end]
+                    self._buffer += chunk[start:end]
                     start = end + 1
-                    if passing:
-                        self._to_guest(bytes(buffer) + b"\n")
-                    elif not skipping:
-                        self._line(bytes(buffer))
-                    passing = skipping = False
-                    buffer.clear()
-                buffer += chunk[start:]
-                if passing:
-                    self._to_guest(bytes(buffer))
-                    buffer.clear()
-                elif skipping:
-                    buffer.clear()
-                elif len(buffer) > MAX_LINE:
-                    owner = self._owner_of(buffer)
-                    if owner is None:
-                        passing = True
-                        self._to_guest(bytes(buffer))
-                        buffer.clear()
-                    elif len(buffer) > MAX_CLIENT_LINE:
-                        skipping = True
-                        self._refuse_answer(owner)
-                        buffer.clear()
+                    if self._long == "guest":
+                        self._to_guest(bytes(self._buffer) + b"\n")
+                    elif not self._long:
+                        self._line(bytes(self._buffer))
+                    self._long = ""
+                    self._buffer.clear()
+                self._buffer += chunk[start:]
+                self._begun()
         except Exception as error:
             with self._ready:
                 self._ended = error if isinstance(error, OSError) else OSError("the program's output ended")
@@ -384,6 +379,22 @@ class Tap:
             with self._ready:
                 self._eof = True
                 self._ready.notify_all()
+
+    def _begun(self) -> None:
+        """The begun line in ``_buffer``: past the guest's bound it goes on to the guest as it comes (the guest's own
+        bound ends the session, as without a terminal), or it is a client's and grows to ``MAX_CLIENT_LINE``; past that
+        it is refused to the client and skipped to its end."""
+        if not self._long and len(self._buffer) > MAX_LINE:
+            owner = self._owner_of(self._buffer)
+            if owner is None:
+                self._long = "guest"
+            elif len(self._buffer) > MAX_CLIENT_LINE:
+                self._long = "skipped"
+                self._refuse_answer(owner)
+        if self._long == "guest":
+            self._to_guest(bytes(self._buffer))
+        if self._long:
+            self._buffer.clear()
 
     def _to_guest(self, data: bytes) -> None:
         with self._ready:
@@ -474,7 +485,8 @@ def refuse(
 
 def typed_text(params: Mapping[str, Any]) -> str | None:
     """The text of a ``turn/start`` or ``turn/steer``: its text items alone. None when there is none, or when the input
-    holds anything else (a picture, a skill): nothing typed is dropped without a word."""
+    holds anything else (a picture, a skill, a character no prompt may have): nothing typed is dropped without a
+    word."""
     items = params.get("input")
     if not isinstance(items, list) or not items:
         return None
@@ -485,7 +497,7 @@ def typed_text(params: Mapping[str, Any]) -> str | None:
             return None
         texts.append(text)
     found = "\n".join(texts)
-    return found if found.strip() else None
+    return found if found.strip() and not _UNSENDABLE_RE.search(found) else None
 
 
 @dataclass(eq=False)
@@ -497,7 +509,7 @@ class Endpoint:
     tap: Tap
     handler: Handler
     chown: Callable[[str, int], None] = lambda path, uid: os.chown(path, uid, uid)
-    peer_uid: Callable[[socket.socket], int] = lambda connection: _peer_uid(connection)
+    peer_uid: Callable[[socket.socket], int] = lambda connection: _peer_uid(connection)  # noqa: PLW0108 - defined below
     _server: socket.socket | None = field(default=None, init=False)
     _number: int = field(default=0, init=False)
     _served: set[Client] = field(default_factory=set, init=False)
@@ -507,10 +519,14 @@ class Endpoint:
 
     def open(self) -> None:
         """Listen. The socket belongs to the session's account alone; its directory is root's, so the session cannot
-        put another socket in its place."""
+        put another socket in its place, and lets every account through to the socket: the mode is set after the
+        directory is made, because the control service runs with ``UMask=0077``."""
         with contextlib.suppress(FileNotFoundError):
             os.unlink(self.path)
-        os.makedirs(os.path.dirname(self.path), mode=0o711, exist_ok=True)
+        directory = os.path.dirname(self.path)
+        os.makedirs(directory, exist_ok=True)
+        for made in (os.path.dirname(directory), directory):
+            os.chmod(made, 0o711)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             server.bind(self.path)
@@ -630,7 +646,14 @@ class Endpoint:
             self.tap.forward(client, request_id, method, {**kept, "threadId": thread_id})
         elif method == "thread/unsubscribe":
             reply(client, request_id, {"status": "unsubscribed"})
-        elif method == "turn/interrupt":
+        elif method == "thread/compact/start":
+            self._typed(client, request_id, "compact", "")
+        else:
+            self._on_turn(client, request_id, method, params)
+
+    def _on_turn(self, client: Client, request_id: Any, method: str, params: Mapping[str, Any]) -> None:
+        """A request about a turn of the session's own thread, and the refusal of every other one."""
+        if method == "turn/interrupt":
             if self.handler.interrupt():
                 reply(client, request_id, {})
             else:
@@ -641,11 +664,11 @@ class Endpoint:
         elif method == "turn/start":
             text = typed_text(params)
             if text is None:
-                refuse(client, request_id, "Only text can be sent here; put files into the window instead.")
+                refuse(client, request_id, ONLY_TEXT)
+            elif len(text) > MAX_TYPED:
+                refuse(client, request_id, TOO_LONG)
             else:
                 self._typed(client, request_id, "prompt", text)
-        elif method == "thread/compact/start":
-            self._typed(client, request_id, "compact", "")
         else:
             refuse(client, request_id, REFUSED, REFUSED_CODE)
 

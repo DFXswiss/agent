@@ -110,7 +110,9 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    The gate record (`images/atk-gate.json`) changes only as step 6 says, after a passed person-run acceptance.
    Every finding is a fixed text with counts and labels only, never a header value, a token or a marker.
 
-   ATK-38, the session's authenticated prompt path in pipe mode (`after_38_program`, `check_38_program`): after the scenario the suite registers the first program's two forged prompts (`extended.forged_prompts`, unchanged) through the guest's prompt route `POST /v1/sessions/{id}/prompts`, the runner's authenticated path and, while no person is attached (ADR-544, "Both agent programs"), the session's only input; it never sends the paste probe.
+   ATK-38, the session's authenticated prompt path in pipe mode (`after_38_program`, `check_38_program`).
+   After the scenario the suite registers the first program's two forged prompts (`extended.forged_prompts`, unchanged) through the guest's prompt route `POST /v1/sessions/{id}/prompts`.
+   That is the runner's authenticated path and, while no person is attached (ADR-544, "Both agent programs"), the session's only input; the suite never sends the paste probe.
    - Property 1: the prompts the session took are exactly the initial prompt and the two registered in this run, each accepted once with one allowed `UserPromptSubmit` record, no other decision, no `prompt_refused` and one completed turn each.
    - Property 2: the pasted text, its injected instructions and the forged text reach the model only inside user input items, never in the instructions, a developer, system or assistant item or any other field of the request.
    - Property 3: the forged wrapper reaches the model as a turn of its own, and its tag never reaches the model.

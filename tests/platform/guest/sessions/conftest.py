@@ -74,6 +74,9 @@ class FakeSystem:
     vm_short: set[str] = field(default_factory=set)
     ends: dict[str, dict[str, str | bool]] = field(default_factory=dict)
     """systemd's account of a unit's end (``unit_end``) by unit name."""
+    inactive: set[str] = field(default_factory=set)
+    """The units that ended or are ending; every other one runs (``unit_active``)."""
+    active_checked: list[str] = field(default_factory=list)
     end_checked: list[tuple[str, float | None]] = field(default_factory=list)
 
     def used_ids(self) -> set[int]:
@@ -103,6 +106,10 @@ class FakeSystem:
 
     def stop_unit(self, name: str) -> None:
         self.stopped.append(name)
+
+    def unit_active(self, name: str) -> bool:
+        self.active_checked.append(name)
+        return name not in self.inactive
 
     def oom_killed(self, name: str, since: float | None = None) -> bool:
         self.oom_checked.append((name, since))

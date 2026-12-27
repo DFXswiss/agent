@@ -3306,7 +3306,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     A hand-over that other rules cut short makes the conversation get the current ones whole, also when it knew them before.
   - Rules above 24 000 bytes are never handed over: the notice then says that the rules of the instructions may be out of date and names the sections that differ, when they are known and fit.
   - After a compaction (`PostCompact`) a conversation whose system prompt holds other rules gets them again.
-  - The second agent program gets all of them in front of the first prompt after which they fit its limit of 64 KiB.
+  - The second agent program gets all of them in front of the first prompt after which they fit its limit (`codex_stdio.MAX_PROMPT`), which holds the longest prompt of the platform.
     The third one resumes no conversation.
 
 ## 9. Pings (ADR-020)

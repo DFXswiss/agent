@@ -2688,7 +2688,8 @@
    "MAX_CLIENT_LINE": "size",
    "MAX_GUEST_PENDING": "size",
    "MAX_HANDSHAKE": "size",
-   "MAX_PENDING": "size"
+   "MAX_PENDING": "size",
+   "MAX_TYPED": "size"
   },
   "src/agent_hub/agents/combinations.py": {
    "LIMITED": "integer"

@@ -15,8 +15,8 @@
   reason `terminal_window` -, and a workgroup default of the third program gives them the first program with the
   creator's current access (`defaults.within`). The hosted orchestrator runs on the subscriptions of an organization of
   its owner only (`agent_hub.models.access`), so another access kind it names is refused at `/access_kind`; without a
-  named combination it is pinned to the second program when its workgroup's default says so or only that program has a
-  subscription there, else it is not pinned and walks the first program's (`_hosted`). A session of a task pinned to the
+  named combination it takes its workgroup's default when that is a subscription of either program, else the program of
+  the model it names, else the one with the freer subscription there (`_hosted`). A session of a task pinned to the
   third program never becomes the main orchestrator (`agent_hub.agents.orchestrator`, reason `program`).
   `store` writes the row of `hub.task_combination` in the creating transaction; its trigger refuses every later
   change of program, family or kind.
@@ -39,20 +39,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import combinations, defaults
+from agent_hub.agents import combinations, defaults, programs
 from agent_hub.agents.combinations import Combination
 from agent_hub.config import ModelCatalog
 from agent_hub.db import kept
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, Switches
-from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in
 
 Connection = psycopg.Connection[Any]
 PINNED = "SELECT agent_program, provider_family, access_kind FROM hub.task_combination WHERE task_id = %s"
@@ -106,6 +104,8 @@ class Creator:
     root_key: bytes
     admin_on: bool = False
     """The switch `admin_private_accesses` of the request's configuration (ADR-1907, `defaults.current_access`)."""
+    now: datetime | None = None
+    """The hub's time of the request, by which the hub judges the accesses it chooses among."""
 
 
 def for_new_task(
@@ -152,47 +152,36 @@ def for_new_task(
     return combination, chosen
 
 
+FIRST = Combination(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.SUBSCRIPTION)
 SECOND = Combination(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
-"""The second agent program on a subscription."""
-OWNER_ORGS = (
-    "SELECT m.org_id FROM hub.org_member m JOIN hub.org o ON o.id = m.org_id AND NOT o.private"
-    " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL ORDER BY m.org_id"
-)
-"""The organizations whose subscriptions may serve the user's hosted orchestrator."""
-HOLDS_SECOND = (
-    "SELECT EXISTS (SELECT 1 FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = %s AND owner_kind = 'org')"
-)
+"""The first and the second agent program on a subscription."""
 
 
 def _hosted(
     connection: Connection, wg: UUID, model_id: str | None, catalog: ModelCatalog, creator: Creator
 ) -> tuple[Combination | None, str | None]:
     """The combination and model of a hosted orchestrator whose request names no combination: the admin-set default of
-    its workgroup when that is a subscription of the second program; else the second program's subscription when only
-    that one can serve it (`_second_alone`); else no pin: it walks the first program's subscriptions of an organization
-    of its owner. A model outside the pinned combination is `400 request_invalid` at `/model_id`, as for every task."""
+    its workgroup when that is a subscription of the first or the second program; else the program of the model the
+    request names; else the one with the freer subscription (`agent_hub.agents.hosted_choice`). The second program is
+    pinned; the first one, chosen like this, needs no pin: an unpinned hosted orchestrator walks its subscriptions. A
+    model outside the pinned combination is `400 request_invalid` at `/model_id`, as for every task."""
+    from agent_hub.agents import hosted_choice  # noqa: PLC0415 - its rules import this module
+
     combination, model = defaults.of(connection, wg)
-    if combination != SECOND:
-        combination, model = (SECOND, None) if _second_alone(connection, creator) else (None, None)
+    if combination not in (FIRST, SECOND):
+        if model_id is not None:
+            second = programs.allows(combinations.OPENAI, model_id)
+        else:
+            now = datetime.now(UTC) if creator.now is None else creator.now
+            chosen_program = hosted_choice.program(connection, creator.user, wg, creator.root_key, now)
+            second = chosen_program == combinations.CODEX
+        combination, model = (SECOND, None) if second else (None, None)
     if combination is None:
         return None, model_id
     chosen = model if model_id is None else model_id
     if not combinations.model_allowed(catalog, combination, chosen):
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
     return combination, chosen
-
-
-def _second_alone(connection: Connection, creator: Creator) -> bool:
-    """Whether the organizations of the creator hold a subscription of the second program and have none of the first:
-    neither a released one nor the operator's by the verified platform log (`released_in`, as the walk asks)."""
-    orgs = [str(row[0]) for row in connection.execute(OWNER_ORGS, (creator.user,)).fetchall()]
-    held = connection.execute(HOLDS_SECOND, (orgs, SECOND.credential_kind)).fetchone()
-    if held is None or not held[0]:
-        return False
-    platform = platform_state(connection, creator.root_key)
-    if platform is not None and any(platform.operator_subscribed(org) for org in orgs):
-        return False
-    return not released_in(connection, orgs, platform)
 
 
 def store(connection: Connection, task_id: UUID, combination: Combination, now: datetime) -> None:

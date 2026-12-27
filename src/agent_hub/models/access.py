@@ -3007,9 +3007,7 @@ def _fixed(facts: Facts) -> Order | None:
     return _pinned_order(facts, Order(reason=UNAVAILABLE))
 
 
-def _program_order(
-    connection: Connection, facts: Facts, reader: Reader, hosted: UUID | None = None
-) -> Order | None:
+def _program_order(connection: Connection, facts: Facts, reader: Reader, hosted: UUID | None = None) -> Order | None:
     """The order of a session pinned to the second agent program's family (module docstring): the records of the
     pinned subscription kind that organizations hold first, in their order (`org_program_steps`) - the session's own
     organization's (`org_program_step`, ADR-1882 as amended on 2026-12-21), then, for a session of an admin's private

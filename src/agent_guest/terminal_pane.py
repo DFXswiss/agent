@@ -117,7 +117,8 @@ class SessionTerminal:
                 self._launch(thread_id)
 
     def left(self) -> bool:
-        """Whether the person ended the client, which ends the session as in the first program's pane."""
+        """Whether the client ended with status 0: the person left it, which ends the session as in the first program's
+        pane, or systemd stopped it with the session's unit. Which of both the caller tells by that unit."""
         return tmux.read_status(self.status_file) == 0
 
     def close(self) -> None:

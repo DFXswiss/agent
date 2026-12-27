@@ -355,8 +355,7 @@ def test_the_session_keeps_what_its_terminal_shows() -> None:
     transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), completed(THREAD, TURN_1)])
     session = opened(transport)
     assert session.initialized == {"capabilities": {}}
-    assert session.opened == {"thread": {"id": THREAD}}
-    assert not session.recorded
+    assert (session.recorded, session.opened) == (False, {"thread": {"id": THREAD}})
     accepted: list[dict[str, Any]] = []
     assert session.turn("prompt-1", "first", on_started=accepted.append).failure is None
     assert accepted == [{"turn": {"id": TURN_1}}]

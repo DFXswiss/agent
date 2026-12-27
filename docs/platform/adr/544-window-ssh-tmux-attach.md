@@ -421,9 +421,13 @@ What this decision says of Claude Code holds for the second program too, where t
    Compacting the conversation and beginning a new one (`/compact`, `/new`) go the same way.
    A text typed while a turn runs is kept by the client and sent when the turn ends.
    A prompt of the platform appears in the open client.
+   A typed text may be as long as a prompt of the platform (262144 characters); a longer one is refused with that reason before the session takes it.
 3. **Started when a person attaches.**
-   The client starts when a person attaches, and it starts again when it ended while its session lives.
+   The client starts when a person attaches, and it starts again only after it ended with an error while somebody is attached.
    A session nobody attached to therefore holds no client.
+   A client the person left ends the session, as leaving the first program in its pane does.
+   systemd stops the client together with the session's unit and reports that end like a person's leaving, so the guest counts it as one only while the unit and its program still run.
+   When the unit itself ended (out of memory, a kill, its runtime limit), the session ends or rests by that reason, as in the first program's pane.
 4. **Waiting without a prompt.**
    A main session without a first prompt waits in `prompt_delivering` on both programs, is suspended after the same idle time and woken by the same attach.
 5. **Which devices.**

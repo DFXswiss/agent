@@ -202,7 +202,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - that holds for a new task of the web or the agent tool, and for a captured task, an analysis, a task handled by an orchestrator session (`limited`) and a window of the agent tool (`window`) while the default's program is the first or the second;
   - for a default of the third program those take the creator's current access without a model (`defaults.within`);
   - a request that names its own `model_id` replaces the default's model (`pinning.py:145`); it passes only when that model is one of the default's combination (`pinning.py:146-147`) and passes the general check of a task's model.
-- The hosted orchestrator takes the default only when it is a subscription of the second program (`pinning._hosted`), and is then refused in the same way; otherwise it is not affected.
+- The hosted orchestrator takes the default only when it is a subscription of the first or the second program (`pinning._hosted`), and is then refused in the same way; otherwise it is not affected.
 - The reset: an admin of the workgroup's organization who also writes in the workgroup sets the default again without the model.
 - By the route: `PUT /v1/workgroups/{wg}/agent-default` with the same `agent_program`, `provider_family` and `access_kind` and `model_id` null.
 - By the agent tool: `agent-platform wg agent-default set --wg <wg> --program <program> --family <family> --access <kind>` without `--model`.

@@ -15,6 +15,7 @@ import struct
 import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +25,11 @@ from agent_guest import codex_terminal, sessions, terminal_pane, tmux
 from agent_guest.codex_stdio import InterruptResult
 from agent_guest.codex_terminal import Client, Closed, Endpoint, Tap, Typed
 from agent_guest.control import ControlContext
+from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import unit
 from tests.platform.guest.sessions.conftest import SESSION, FakeSystem, TmuxRunner
 from tests.platform.guest.sessions.test_codex_lifecycle import (
+    FOLLOW_UP,
     FakeLauncher,
     FakeTransport,
     FakeUnitProcess,
@@ -41,6 +44,7 @@ THREAD = "01a1ee56-5e00-7009-8f1b-340691d99f09"
 SECOND_THREAD = "01a1ee56-5e00-7010-8f1b-340691d99f10"
 OPENED = {"thread": {"id": THREAD}, "model": "gpt-5.2-codex"}
 MASK = b"\x01\x02\x03\x04"
+UNIT = unit.UNIT_PREFIX + SESSION
 
 
 def masked(payload: bytes, opcode: int = 1, *, final: bool = True) -> bytes:
@@ -165,7 +169,7 @@ def test_a_message_in_parts_with_a_ping_between_them_is_one() -> None:
         masked(b"", 8),  # the client says goodbye
         masked(b"no json"),
         masked(b"[1]"),
-        b"\x81\xff" + struct.pack(">Q", codex_terminal.MAX_LINE + 1),
+        b"\x81\xff" + struct.pack(">Q", codex_terminal.MAX_CLIENT_LINE + 1),
         b"\x81",  # it went in the middle
     ],
 )
@@ -261,6 +265,8 @@ def test_the_upgrade_names_the_accepted_key_and_ends_with_a_broken_connection() 
         ([{"type": "text", "text": "  "}], None),
         ([{"type": "text", "text": 1}], None),
         ([{"type": "text", "text": "a"}, {"type": "localImage", "path": "/x"}], None),
+        ([{"type": "text", "text": "a\x00"}], None),
+        ([{"type": "text", "text": "a\ud800"}], None),
         (["a"], None),
         ([], None),
         ("a", None),
@@ -386,9 +392,11 @@ def test_a_read_gives_at_most_its_size_and_waits_its_time() -> None:
     assert closed.read(1, 5) == b""  # no pump starts any more
 
 
-@pytest.mark.parametrize("error", [OSError("pipe"), RuntimeError("other")])
-def test_a_broken_pipe_is_the_guests_error(error: Exception) -> None:
-    with pytest.raises(OSError):
+@pytest.mark.parametrize(
+    ("error", "told"), [(OSError("pipe"), "pipe"), (RuntimeError("other"), "the program's output ended")]
+)
+def test_a_broken_pipe_is_the_guests_error(error: Exception, told: str) -> None:
+    with pytest.raises(OSError, match=told):
         Tap(Pipe([error])).read(1, 5)
 
 
@@ -479,20 +487,15 @@ def served(terminal_sockets: str) -> Iterator[Served]:
 def test_every_request_of_a_client_is_answered_refused_or_forwarded_with_the_guests_parameters(served: Served) -> None:
     screen, session, pipe = served.screen(), served.session, served.pipe
     own = {"threadId": THREAD}
-    empty = {"data": [], "nextCursor": None, "backwardsCursor": None}
-    assert screen.ask("initialize", {"clientInfo": {}})["result"] == {"userAgent": "x"}
-    screen.send({"method": "initialized"})  # a notice, and an answer to nothing, are read past
-    screen.send({"id": 1, "result": {}})
-    screen.send({"id": [1], "method": "initialize"})
-    for method, params, expected in (
+    empty: dict[str, Any] = {"data": [], "nextCursor": None, "backwardsCursor": None}
+    answered: tuple[tuple[str, Any, Any], ...] = (
         ("hooks/list", None, {"data": []}),
         ("thread/loaded/list", {}, {"data": [THREAD], "nextCursor": None}),
         ("thread/list", {}, empty),
         ("thread/unsubscribe", own, {"status": "unsubscribed"}),
         ("turn/interrupt", own, {}),
-    ):
-        assert screen.ask(method, params)["result"] == expected, method
-    for method, params in (
+    )
+    refused: tuple[tuple[str, Any], ...] = (
         ("command/exec", {"command": ["id"]}),
         ("config/value/write", {}),
         ("fs/readFile", {"path": "/etc/passwd"}),
@@ -501,20 +504,25 @@ def test_every_request_of_a_client_is_answered_refused_or_forwarded_with_the_gue
         ("turn/start", {"threadId": SECOND_THREAD, "input": [{"type": "text", "text": "x"}]}),
         ("thread/shellCommand", {**own, "command": "id"}),
         ("thread/settings/update", {**own, "model": "other"}),
-    ):
+    )
+    forwarded: tuple[tuple[str, Any, Any], ...] = (
+        ("model/list", {"cursor": "x"}, {}),
+        ("config/read", {"cwd": "/", "includeLayers": True}, {"includeLayers": False}),
+        ("thread/resume", {**own, "model": "other", "cwd": "/"}, own),
+        ("thread/read", {**own, "includeTurns": True, "x": 1}, {"includeTurns": True, **own}),
+        ("thread/turns/list", {**own, "limit": 5, "x": 1}, {"limit": 5, **own}),
+    )
+    assert screen.ask("initialize", {"clientInfo": {}})["result"] == {"userAgent": "x"}
+    screen.send({"method": "initialized"})  # a notice, and an answer to nothing, are read past
+    screen.send({"id": 1, "result": {}})
+    screen.send({"id": [1], "method": "initialize"})
+    for method, params, expected in answered:
+        assert screen.ask(method, params)["result"] == expected, method
+    for method, params in refused:
         assert screen.ask(method, params)["error"]["code"] == codex_terminal.REFUSED_CODE, method
     assert pipe.written == []  # nothing of all this reached the program
     # forwarded: only the parameters the guest builds
-    for number, (method, params, sent) in enumerate(
-        (
-            ("model/list", {"cursor": "x"}, {}),
-            ("config/read", {"cwd": "/", "includeLayers": True}, {"includeLayers": False}),
-            ("thread/resume", {**own, "model": "other", "cwd": "/"}, own),
-            ("thread/read", {**own, "includeTurns": True, "x": 1}, {"includeTurns": True, **own}),
-            ("thread/turns/list", {**own, "limit": 5, "x": 1}, {"limit": 5, **own}),
-        ),
-        start=1,
-    ):
+    for number, (method, params, sent) in enumerate(forwarded, start=1):
         screen.send({"id": f"f{number}", "method": method, "params": params})
         wait_for(lambda number=number: len(pipe.written) == number)
         assert json.loads(pipe.written[-1]) == {"id": f"terminal-{number}", "method": method, "params": sent}
@@ -564,6 +572,36 @@ def test_what_a_person_types_goes_to_the_sessions_worker(served: Served) -> None
     )
     assert served.pipe.written == []
     screen.close()
+
+
+def test_a_typed_text_is_as_long_as_a_prompt_and_a_longer_one_is_refused_with_its_reason(served: Served) -> None:
+    screen, session = served.screen(), served.session
+
+    def start(text: str) -> dict[str, Any]:
+        return {"threadId": THREAD, "input": [{"type": "text", "text": text}]}
+
+    longest = "漢" * codex_terminal.MAX_TYPED
+    answer = screen.ask("turn/start", start(f"{longest}x"))
+    assert answer["error"] == {"code": codex_terminal.INVALID_CODE, "message": codex_terminal.TOO_LONG}
+    assert session.typed == []  # refused before the session took it
+    screen.send({"id": "fits", "method": "turn/start", "params": start(longest)})
+    wait_for(lambda: len(session.typed) == 1)
+    assert session.typed[0].text == longest
+    screen.close()
+
+
+def test_the_socket_lets_the_sessions_account_through_under_the_services_umask(terminal_sockets: str) -> None:
+    """The control service runs with ``UMask=0077``; the client is no root and passes both directories."""
+    sockets = Path(terminal_sockets, "terminal")
+    endpoint = Endpoint(f"{sockets}/x/app.sock", 20000, Tap(Pipe()), Session(), chown=lambda _path, _uid: None)
+    before = os.umask(0o077)
+    try:
+        endpoint.open()
+    finally:
+        os.umask(before)
+    modes = [path.stat().st_mode & 0o777 for path in (sockets, sockets / "x", sockets / "x" / "app.sock")]
+    endpoint.close()
+    assert modes == [0o711, 0o711, 0o600]
 
 
 def test_only_the_sessions_own_account_and_a_few_screens_are_taken(served: Served) -> None:
@@ -628,7 +666,7 @@ def test_a_socket_that_cannot_be_opened_is_the_callers_error(terminal_sockets: s
         raise OSError("read-only")
 
     endpoint = Endpoint(f"{terminal_sockets}/x/app.sock", 20000, Tap(Pipe()), Session(), chown=refused)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="read-only"):
         endpoint.open()
     endpoint.close()  # nothing is open: nothing happens
     default = Endpoint("x", os.getuid(), Tap(Pipe()), Session())
@@ -679,7 +717,12 @@ def test_the_pane_exists_from_the_start_and_shows_the_conversation(
     tmp_path: Path, terminal_sockets: str, tmux_runner: TmuxRunner
 ) -> None:
     handed: list[Typed] = []
-    found = pane(tmp_path, terminal_sockets, tmux_runner, queue=lambda typed: handed.append(typed) is None)
+
+    def queue(typed: Typed) -> bool:
+        handed.append(typed)
+        return True
+
+    found = pane(tmp_path, terminal_sockets, tmux_runner, queue=queue)
     assert (found.interrupt(), found.opened(), found.initialized(), found.recorded()) == (False, None, None, False)
     assert found.open_pane()
     argv = tmux_runner.calls[0]
@@ -932,6 +975,83 @@ def test_a_worker_told_to_stop_takes_nothing_more_from_the_terminal(window: Runn
     assert answers == [None, None]
     window.manager.stop(SESSION)
     assert running.terminal.submit(Typed("prompt", "x", answers.append)) is False
+
+
+def test_the_second_program_takes_the_longest_prompt_of_the_platform(window: Running) -> None:
+    """Registered or typed: every text the contract takes becomes a turn, whatever its characters take in the program's
+    line, with its sender line; a text past that is refused and the session goes on."""
+    longest = "\u0001漢" * (codex_terminal.MAX_TYPED // 2)
+    speaker = "s" * 2048
+    PromptRegistry(window.context.journal, window.context.state).register(SESSION, FOLLOW_UP, longest, speaker)
+    assert window.manager.submit_codex(SESSION, FOLLOW_UP, longest) is True
+    wait_for(lambda: state_of(window.context) == "idle")
+    screen = window.screen()
+    refused = screen.ask("turn/start", {"threadId": THREAD, "input": [{"type": "text", "text": f"{longest}x"}]})
+    assert refused["error"]["message"] == codex_terminal.TOO_LONG
+    assert "result" in screen.ask("turn/start", {"threadId": THREAD, "input": [{"type": "text", "text": longest}]})
+    wait_for(lambda: len(records(window.context, "session.output")) == 2)
+    turns = [item["params"] for item in window.program.requests if item.get("method") == "turn/start"]
+    assert [turn["input"][0]["text"] for turn in turns] == [f"{longest}\n\n{speaker}", longest]
+    screen.close()
+
+
+@pytest.mark.parametrize(
+    ("end", "state", "reason"),
+    [
+        ({"main_exit": "killed 9/KILL", "unit_result": "oom-kill"}, "failed", "oom"),
+        ({"main_exit": "killed 9/KILL"}, "failed", "agent_exited"),
+        ({"runtime_limit": True}, "suspended", None),
+    ],
+    ids=["oom", "killed", "at its limit"],
+)
+def test_a_unit_that_ends_under_a_client_is_reported_by_the_worker_not_as_a_person_leaving(
+    window: Running, fake_system: FakeSystem, end: dict[str, str | bool], state: str, reason: str | None
+) -> None:
+    """systemd stops the client with the session's unit and answers 0 for it. The unit's own end decides: its reason,
+    or the rest of an idle session at its runtime limit."""
+    screen = window.screen()
+    assert "result" in screen.ask("turn/start", {"threadId": THREAD, "input": [{"type": "text", "text": "go"}]})
+    wait_for(lambda: state_of(window.context) == "idle")
+    screen.close()
+    window.manager._write_meta(SESSION, {**window.manager._meta(SESSION), "rest_at_limit": True})
+    fake_system.ends[UNIT] = end
+    if reason == "oom":
+        fake_system.oom.add(UNIT)
+    fake_system.inactive.add(UNIT)
+    running = window.manager._codex[SESSION]
+    assert running.terminal is not None
+    Path(running.terminal.status_file).write_text("0\n")
+    wait_for(lambda: len(fake_system.active_checked) >= 3)
+    assert (state_of(window.context), running.left) == ("idle", False)
+    window.program.close()  # the program's pipes end with its unit
+    wait_for(lambda: state_of(window.context) == state)
+    last = records(window.context, "session.state")[-1]
+    assert (last["state"], last.get("reason")) == (state, reason)
+    if reason is not None:
+        assert end.items() <= last["details"].items()
+
+
+def test_a_client_that_ends_a_moment_before_its_unit_is_no_person_leaving(
+    window: Running, fake_system: FakeSystem
+) -> None:
+    """systemd stops the client first while the unit it is bound to still counts as active: one look does not end the
+    session, and an ended program is no longer asked for."""
+    running = window.manager._codex[SESSION]
+    terminal = running.terminal
+    assert terminal is not None
+    assert window.manager._watcher is not None
+    window.manager._watcher.close()  # the looks are this test's
+    Path(terminal.status_file).write_text("0\n")
+    look = partial(window.manager._terminal_pass, SESSION, terminal)
+    assert (look(), running.left) == (window.manager.watch_interval, True)
+    fake_system.inactive.add(UNIT)
+    assert look() == window.manager.watch_interval
+    asked = len(fake_system.active_checked)
+    process, running.unit_process = running.unit_process, None
+    assert look() == window.manager.watch_interval
+    running.unit_process = process
+    assert len(fake_system.active_checked) == asked
+    assert state_of(window.context) == "prompt_delivering"
 
 
 def test_a_client_the_person_left_ends_the_session_as_in_the_first_programs_pane(window: Running) -> None:

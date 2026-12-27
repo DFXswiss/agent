@@ -23,7 +23,9 @@ first one's (``agent_guest.codex_terminal``)::
 
 It waits until a person attaches to the pane and the launch file is there, so a session nobody looks at runs no client,
 and then runs the file's command like ``exec``, without deleting the file (it holds no secret). A client that ended by
-itself with an error starts again; one the person left (status 0) writes the ``status`` and closes the pane.
+itself with an error starts again; status 0 is written to ``status`` and closes the pane. ``systemd-run`` answers 0 also
+for a client systemd stopped with the session's unit, so the control process takes it for a person who left only while
+that unit and its program still run (``sessions.SessionManager``).
 
 The first ``new-session`` starts the server; it runs inside its own transient scope (``systemd-run --scope``) so a
 restart of ``agent-guest-control`` does not kill the terminals of running sessions.
@@ -213,21 +215,27 @@ class _Hangup:
     """Whether the pane was closed (SIGHUP), for the loop of ``attend``."""
 
     def __init__(self) -> None:
-        self.seen = False
+        self._seen = False
 
     def __call__(self, signum: int, frame: object) -> None:
-        self.seen = True
+        self._seen = True
+
+    def closed(self) -> bool:
+        return self._seen
 
 
 def attached(name: str, server: Tmux) -> bool:
     """Wait until a client is attached to the pane of ``name``; False when tmux did not wait for one. The hook is set
-    before the look, so a client that comes between both is not missed."""
+    before the look, so a client that comes between both is not missed. tmux keeps a signal nobody waited for, so a
+    signal is only the reason to look again: it can be of a client that has gone since."""
     channel = f"attend-{name}"
     server.command("set-hook", "-t", f"={name}:", "client-attached", f"wait-for -S {channel}")
-    found = server.command("display-message", "-p", "-t", f"={name}:", "#{session_attached}")
-    if found.returncode == 0 and found.stdout.strip() not in ("", "0"):
-        return True
-    return server.wait_for(channel)
+    while True:
+        found = server.command("display-message", "-p", "-t", f"={name}:", "#{session_attached}")
+        if found.returncode == 0 and found.stdout.strip() not in ("", "0"):
+            return True
+        if not server.wait_for(channel):
+            return False
 
 
 def attend(
@@ -242,13 +250,13 @@ def attend(
     """The client of the pane ``name`` whenever a person looks at it (module docstring)."""
     hangup = _Hangup() if hangup is None else hangup
     signal.signal(signal.SIGHUP, hangup)
-    while attached(name, server) and not hangup.seen:
+    while attached(name, server) and not hangup.closed():
         if not os.path.exists(path):
             sys.stdout.write("The session is starting.\r\n")
             sys.stdout.flush()
         while not os.path.exists(path):
             sleep(ATTEND_SECONDS)
-            if hangup.seen:
+            if hangup.closed():
                 return EXIT_UNREADABLE
         try:
             command, status, env = _load(path, keep=True)
@@ -256,7 +264,7 @@ def attend(
             sys.stderr.write("tmux.py: launch file unreadable\n")
             return EXIT_UNREADABLE
         code = call(command, {**os.environ, **env})
-        if hangup.seen:
+        if hangup.closed():
             break
         if code == 0:
             _write_status(status, code)

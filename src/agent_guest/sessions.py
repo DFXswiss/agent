@@ -189,7 +189,7 @@ from agent_guest import (
     turn_rules,
 )
 from agent_guest.clock import iso_ms
-from agent_guest.codex_stdio import MAX_PROMPT, CodexStdioSession, FailureCode, ThreadConfig
+from agent_guest.codex_stdio import MAX_PROMPT, CodexStdioSession, FailureCode, ThreadConfig, prompt_size
 from agent_guest.codex_terminal import Tap, Typed
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
@@ -321,6 +321,10 @@ class System(Protocol):
 
     def stop_unit(self, name: str) -> None: ...
 
+    def unit_active(self, name: str) -> bool:
+        """Whether unit ``name`` runs and is not ending."""
+        ...
+
     def oom_killed(self, name: str, since: float | None = None) -> bool: ...
 
     def vm_out_of_memory(self, name: str, since: float | None = None) -> bool: ...
@@ -425,6 +429,9 @@ class LinuxSystem:
 
     def stop_unit(self, name: str) -> None:
         self._call(["systemctl", "stop", name])
+
+    def unit_active(self, name: str) -> bool:
+        return self._call(["systemctl", "is-active", "--quiet", name]) == 0
 
     def oom_killed(self, name: str, since: float | None = None) -> bool:
         """The kernel's OOM killer killed a process of unit ``name`` (since the wall time ``since``): ``oom_kill`` of
@@ -637,6 +644,8 @@ class _CodexRunning:
     """Monotonic and wall time of the launch, as ``_Running`` has them."""
     terminal: terminal_pane.SessionTerminal | None = None
     """The pane a person opens the session with; None for the third program."""
+    left: bool = False
+    """A look found the terminal's client ended with status 0 while the unit ran (``_terminal_pass``)."""
     prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
     begin: threading.Event = field(default_factory=threading.Event)
@@ -1334,11 +1343,23 @@ class SessionManager:
 
     def _terminal_pass(self, session_id: str, terminal: terminal_pane.SessionTerminal) -> float | None:
         """One look at the pane of a session of the second program: a client the person left ends the session as the
-        first program's does, a pane that vanished (its tmux server ended) is opened again."""
+        first program's does, a pane that vanished (its tmux server ended) is opened again.
+
+        systemd stops the client together with the session's unit and its ``systemd-run`` then answers 0 as well. So
+        the client counts as left only while that unit and its program run, on two looks in a row: a unit that is being
+        stopped is still active for the moment in which systemd stops its client first. An ended unit is the worker's,
+        which reports how it ended (``_piped_end``) or lets the session rest."""
         running = self._codex.get(session_id)
         if self._closed.is_set() or running is None or running.terminal is not terminal or running.stop.is_set():
             return None
         if terminal.left():
+            process = running.unit_process
+            runs = process is not None and process.poll() is None
+            if not runs or not self.system.unit_active(unit.UNIT_PREFIX + session_id):
+                return self.watch_interval
+            if not running.left:
+                running.left = True
+                return self.watch_interval
             ending = threading.Thread(
                 target=self._terminal_left, args=(session_id, running), name="agent-guest-session-end", daemon=True
             )
@@ -1636,11 +1657,7 @@ class SessionManager:
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
-        # only a reload names further MCP configurations: its sentence is told on a new thread as well
-        if running is not None and (running.start.resume is not None or running.start.mcp_configs):
-            notice = self.take_notice(session_id, room=MAX_PROMPT - len(submitted.encode()) - 2)
-            if notice:
-                submitted = f"{notice}\n\n{submitted}"
+        submitted = self._with_notice(session_id, submitted, running)
         if typed is not None and isinstance(protocol, CodexStdioSession):
             result = protocol.turn(prompt_id, submitted, on_started=typed.done)
         else:
@@ -1658,6 +1675,15 @@ class SessionManager:
         final = _final_text(result)
         meta = self._meta(session_id)
         self._codex_idle(session_id, *turn_rules.piped_turn_ended(self.context, meta, session_id, final))
+
+    def _with_notice(self, session_id: str, submitted: str, running: _CodexRunning | None) -> str:
+        """``submitted`` behind the pending session notice (``_codex_turn``). Only a reload names further MCP
+        configurations: its sentence is told on a new thread as well."""
+        if running is None or (running.start.resume is None and not running.start.mcp_configs):
+            return submitted
+        # a byte of the notice takes at most six in the program's line and the two line ends four
+        notice = self.take_notice(session_id, room=(MAX_PROMPT - prompt_size(submitted) - 4) // 6)
+        return f"{notice}\n\n{submitted}" if notice else submitted
 
     def _hand_over(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> None:
         """(Under the lock.) A registered prompt that the stopped worker ``running`` had taken but did not run: in
@@ -2099,9 +2125,7 @@ class SessionManager:
                     self._rest(session)
                 else:
                     early = elapsed < START_WINDOW_SECONDS
-                    self._fail(
-                        session, how.reason or ("agent_start_failed" if early else "agent_exited"), how.details
-                    )
+                    self._fail(session, how.reason or ("agent_start_failed" if early else "agent_exited"), how.details)
                 ended = True
         if ended:
             # The pane ended; the unit may outlive it (a killed tmux server): stop it, close what is left.
@@ -2142,9 +2166,7 @@ class SessionManager:
         self._transition(session, "suspended")
         self._mark_stopped(session.id)
 
-    def _end_details(
-        self, session_id: str, started_at: float | None, code: int, elapsed: float
-    ) -> dict[str, Any]:
+    def _end_details(self, session_id: str, started_at: float | None, code: int, elapsed: float) -> dict[str, Any]:
         """The ``details`` of the ``failed`` record of an agent that ended by itself: ``exit_status`` (the status the
         pane's command ended with, ``tmux.read_status``; -1 when the pane vanished without one), ``run_seconds`` (how
         long this run of the agent lasted) and systemd's own account of the unit (``System.unit_end``: ``main_exit``,

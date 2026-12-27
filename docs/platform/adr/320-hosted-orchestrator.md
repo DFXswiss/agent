@@ -67,7 +67,7 @@ developing itself.
   A task whose main session ended gets the
   first prompt again, which starts a new main session of the same task.
 - **Either agent program** (pull request #3390): `POST /v1/tasks` with `orchestrator: true` takes `agent_program` `claude-code` or `codex-app-server` with the access kind `subscription`; the third program is `400 request_invalid` at `/agent_program`, another access kind at `/access_kind`.
-  Without a named combination the program follows ADR-1027 section 13.
+  Without a named combination the program follows ADR-1027 section 13: the workgroup's default, else the named model, else the program with the freer subscription, by one rule for both programs.
   The hosted orchestrator walks the subscriptions of its program in an organization of its owner, never an own access of a private organization and never DFX access, with the same order, limits and states for both programs (`agent_hub.models.access`).
   Its main orchestrator pairing, its profile `orchestrator` and its second MCP server are the same on both programs.
 - ~~**Exactly one per user**~~ (any number since ADR-432 §7, see below) at the hub: `hub.hosted_orchestrator` (primary

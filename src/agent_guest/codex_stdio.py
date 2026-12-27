@@ -54,10 +54,14 @@ ACCEPT, DECLINE = "accept", "decline"
 PathCheck = Callable[[str, str], bool]
 """``(kind, path) -> allowed``: the session policy's decision for one location (``antigravity_runtime.path_check``);
 the program's file changes are asked as kind ``edit``."""
-MAX_LINE = 1024 * 1024
+MAX_LINE = 4 * 1024 * 1024
 READ_CHUNK = 64 * 1024
 MAX_MESSAGES = 65536
-MAX_PROMPT = MAX_TEXT
+MAX_PROMPT = MAX_LINE - 256 * 1024
+"""The most a turn's text may take in the program's line (``prompt_size``). It holds every prompt the platform takes
+(``text_256k`` of ``guest/objects.json``: 262144 characters, normalised at most 12 bytes each) with its sender line and
+the facts of the session notice (67588 characters, escaped at most 6 bytes each), so a prompt the first program takes
+never fails a session of the second; the rest of the line is the request around it."""
 REMEMBERED_PROMPTS = 256
 """Outcomes kept for the replay of a repeated prompt ID: a bound of memory, not of the session - the oldest outcome is
 forgotten for a new one, and no prompt is ever refused for the count."""
@@ -69,6 +73,11 @@ UNSUPPORTED_MESSAGE = "Unsupported"
 _PROMPT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _PROTOCOL_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,256}")
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}")
+
+
+def prompt_size(text: str) -> int:
+    """The bytes ``text`` takes in a line to the program, escapes included."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass"))
 
 
 class FailureCode(StrEnum):
@@ -878,7 +887,7 @@ class CodexStdioSession:
             raw = text.encode("utf-8")
         except UnicodeEncodeError:
             return None
-        if not raw or len(raw) > MAX_PROMPT or "\x00" in text:
+        if not raw or prompt_size(text) > MAX_PROMPT or "\x00" in text:
             return None
         return hashlib.sha256(raw).hexdigest()
 
