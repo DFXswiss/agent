@@ -708,8 +708,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "milestone_pr_check": (
             "retention",
-            "one per new link and per row a trigger found held; the job milestones.evaluate removes them after 10"
-            " minutes (20261226105659_milestone_pr_state)",
+            "one per new link, per row a trigger found held and per write of a link in over 100 milestones; the job"
+            " milestones.evaluate removes them after 10 minutes, the last ones once it corrected their rows"
+            " (20261226105659_milestone_pr_state, 20261227075200_milestone_link_bound)",
         ),
         "milestone_task": (
             "entity",

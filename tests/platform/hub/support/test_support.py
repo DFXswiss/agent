@@ -15,6 +15,7 @@ from agent_hub.monitor import routes as monitor_routes
 from agent_hub.orgs import rights
 from agent_hub.support import jobs, notify, projections, store
 from agent_hub.support import routes as support_routes
+from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.tasks.support import Desk
@@ -355,6 +356,41 @@ def test_a_support_person_lists_the_monitors_of_released_workgroups(desk: Desk, 
     noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id)
     assert noted == [(uuid.UUID(desk.wg),)]
     assert told(desk, desk.scene.admin) == [(person.id, uuid.UUID(desk.wg))]
+
+
+def test_a_support_person_reads_the_milestones_of_a_released_workgroup(desk: Desk, roots: Roots, world: Any) -> None:
+    """The milestone, the list and the parts, for a member of the organization without an access of the workgroup: by
+    the release alone, and only while the person is active."""
+    person, scene = world.user(), desk.scene
+    world.join(scene.draft, person)
+    board = Board(scene)
+    milestone, ended = (board.created(scene.writer, wg=desk.wg) for _ in range(2))
+    assert board.cancel(scene.writer, ended).status_code == 200
+    link = board.link()
+    assert board.add_pr(scene.writer, milestone, link).status_code == 200
+    assert board.add_task(scene.writer, milestone, link.task).status_code == 200
+    board.item(scene.writer, milestone, desk.wg)
+    parts = ("prs", "tasks", "items")
+
+    def reads(opened: bool) -> None:
+        assert board.show(person, milestone).status_code == (200 if opened else 404)
+        for part in parts:
+            page = board.part(person, milestone, part)
+            assert (page.status_code, page.json().get("total")) == ((200, 1) if opened else (404, None)), part
+        for state, listed in (("open", milestone), ("ended", ended)):
+            found = board.listed(person, state=state).json()
+            assert [item["id"] for item in found["items"]] == ([listed] if opened else [])
+            assert (found["counts"]["live"], found["counts"]["ended"]) == ((1, 1) if opened else (0, 0))
+
+    roots.support(person)
+    reads(False)
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    reads(True)
+    shown = board.shown(person, milestone)
+    assert ([len(shown[part]) for part in parts], shown["hidden"]) == ([1, 1, 1], {"prs": 0, "tasks": 0})
+    assert told(desk, scene.admin) == [(person.id, uuid.UUID(desk.wg))]
+    roots.leave(person)
+    reads(False)
 
 
 def test_a_first_access_recorded_by_another_call_meanwhile_is_read_anew(
