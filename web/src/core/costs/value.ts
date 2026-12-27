@@ -16,6 +16,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { type HubAddress, hubAddress } from '../subscriptions/addresses';
 import { type CostQuery, queryParams } from './period';
 
 /** The two views of the page, the default first. */
@@ -135,6 +136,9 @@ export interface ValueSubscription {
   readonly ownerId: string | null;
   /** The operator's pool reaches the organization through the record under the one rule of the shared subscriptions. */
   readonly pool: boolean;
+  /** The record's e-mail address as the hub returned it with the row: sealed for the reader's organization, or why
+   *  there is none; null from an older hub, which sends no address here. */
+  readonly address: HubAddress | null;
 }
 
 export interface ValueAnswer {
@@ -322,6 +326,7 @@ function subscriptionRow(value: unknown): ValueSubscription {
     countedBy: oneOf(COUNTED_BY)(row.counted_by),
     ownerId: orNull(row.owner_id, text),
     pool: flag(row.pool),
+    address: hubAddress(row.address),
   };
 }
 
@@ -485,6 +490,9 @@ export interface StoredSettings {
   readonly prices: Readonly<Partial<Record<Tier, number | null>>>;
   /** The newest tier per subscription ID (null: "no tier" was stored); a subscription without a row is absent. */
   readonly tiers: Readonly<Record<string, Tier | null>>;
+  /** The e-mail address of each of these subscriptions as the hub returned it with its row, as
+   *  `ValueSubscription.address`. */
+  readonly addresses: Readonly<Record<string, HubAddress | null>>;
 }
 
 /** The checked answer of the stored settings; a malformed row is left out. */
@@ -494,11 +502,15 @@ export function parseStoredSettings(body: unknown): StoredSettings {
     const row = record(item);
     return [tier(row.tier), orNull(row.monthly_price_micro_usd, count)] as const;
   });
-  const tiers = list(raw.assignments, (item) => {
+  const assigned = list(raw.assignments, (item) => {
     const row = record(item);
-    return [text(row.subscription_id), orNull(row.tier, tier)] as const;
+    return { id: text(row.subscription_id), tier: orNull(row.tier, tier), address: hubAddress(row.address) };
   });
-  return { prices: Object.fromEntries(prices), tiers: Object.fromEntries(tiers) };
+  return {
+    prices: Object.fromEntries(prices),
+    tiers: Object.fromEntries(assigned.map((row) => [row.id, row.tier])),
+    addresses: Object.fromEntries(assigned.map((row) => [row.id, row.address])),
+  };
 }
 
 /** `GET /v1/orgs/{org}/costs/value/settings` (an organization admin; a member is refused and never asks). */

@@ -1,14 +1,14 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
 // period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its e-mail
-// address like everywhere (`useSubscriptionLabel`), below it its owner from the organization's member list, the
-// operator's pool or that no member of the organization owns it, the ID on request - its stored tier, when its record
-// was created, its active days and cost, and why it is counted. The tier of each comes from the stored settings (`GET
-// /v1/orgs/{org}/costs/value/settings`); the admin chooses it, the choice is saved at once (`PUT
-// /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the answer again, so every figure
-// stays the hub's. The hub sends the subscriptions to an admin only: every other member is told so, asks for no
-// settings and finds the sums per tier on the assumptions page. The client cannot read a subscription's plan (it is
-// sealed in the record, ADR-1164 section 3), so it suggests no tier.
+// address like everywhere (`useSubscriptionLabel`: the reader's own list, else the address the row carries), below it
+// its owner from the organization's member list, the operator's pool or that no member of the organization owns it, the
+// ID on request - its stored tier, when its record was created, its active days and cost, and why it is counted. The
+// tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the admin chooses it, the
+// choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the
+// answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin only: every other member
+// is told so, asks for no settings and finds the sums per tier on the assumptions page. The client cannot read a
+// subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
 import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -104,7 +104,7 @@ export function ValueSubscriptionsScreen() {
   const admin = useOrgAdmin(org);
   const stored = useStoredSettings(org, admin);
   const answer = read.answer;
-  const label = useSubscriptionLabel(org, (answer?.subscriptions ?? []).length > 0);
+  const label = useSubscriptionLabel(org, answer?.subscriptions ?? []);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);

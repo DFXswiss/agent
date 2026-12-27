@@ -111,7 +111,12 @@ export function open(path: string, answer: Answer, options: Options = {}) {
   const role = options.role ?? 'member';
   if (role !== 'member') {
     // the organization's log names the signed-in person as its admin (`useOrgView`)
-    const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
+    const state = {
+      isAdmin: (id: string) => id === ADA,
+      principals: new Map(),
+      invites: new Map(),
+      epoch: () => 1,
+    };
     store.update('orgs', (orgs) => ({
       ...orgs,
       byId: { ...orgs.byId, [ORG]: { ...orgEntry(orgs, ORG), log: { state } as never } },

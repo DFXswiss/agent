@@ -10,6 +10,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { createStore } from '../../../src/core/store';
+import { memberKey, missingAddress, sealedAddress, type WireAddress } from '../addresses-world';
 import { infoTexts } from '../explained';
 import {
   ADA,
@@ -786,8 +788,8 @@ describe('the counted subscriptions and their tiers', () => {
       'Both are comparison values: nothing is charged.',
       expect.stringMatching(/^Every subscription the organization counts in the period\./),
     ]);
-    // the owner from the member list or the operator's pool is the second line; the title is the address the reader's
-    // own list knows, else the sentence why it knows none, never the owner in its place
+    // the owner from the member list or the operator's pool is the second line; the title is the address, of an older
+    // hub that sends none the sentence why the reader's own list names none, never the owner in its place
     expect(screen.getAllByTestId('value.subscription.owner').map((item) => item.textContent)).toEqual([
       'Ada Lovelace',
       'Operator pool',
@@ -840,7 +842,7 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
   });
 
-  it('titles a subscription by its address and finds it by that, one no longer listed by the sentence', async () => {
+  it('titles a subscription by the address of the own list and finds it by that, of an older hub one not listed by the sentence', async () => {
     const [first, second] = ['01a26000-0000-7000-8000-00000000000a', '01a26000-0000-7000-8000-00000000000b'];
     const row = { key: first, provider: 'claude', source: 'record', primary: false, name: 'Team', status: 'measured' };
     own.rows = new Map([[first, { ...row, email: 'team@example.com', use: 'own', code: null, need: null }]]);
@@ -857,6 +859,70 @@ describe('the counted subscriptions and their tiers', () => {
     ]);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team@' } });
     await waitFor(() => expect(titles()).toEqual(['team@example.com']));
+  });
+
+  describe('with the address the hub sends', () => {
+    const [FIRST, SECOND] = ['01a26000-0000-7000-8000-00000000000a', '01a26000-0000-7000-8000-00000000000b'] as const;
+    const titles = () => screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent);
+    const addressed = (first: WireAddress, second: WireAddress) =>
+      answerOf({
+        subscriptions: (answerOf().subscriptions as object[]).map((row, index) => ({
+          ...row,
+          address: index === 0 ? first : second,
+        })),
+      });
+    /** The page with the first address sealed for the organization, the second missing by the hub's reason. */
+    const openAddressed = async () => {
+      // sealed with the fixed key of the test world, which the page's own store holds only after `memberKey`
+      const sealed = await sealedAddress(createStore(), ORG, FIRST, 'team@example.com');
+      return open(
+        PAGE,
+        hub(() => addressed(sealed, missingAddress('outside'))),
+        { role: 'admin' },
+      );
+    };
+    const POOL = new RegExp(`^Address not stored yet \\(pool subscription ${SECOND}\\) – `);
+    const UNLOADED = `Address not loaded (subscription ${FIRST}) – reload the page.`;
+
+    it.each([
+      ['a list that does not hold them', new Map()],
+      ['a failed read of the list', 'failed'],
+    ])('opens a sealed one and says the reason of a missing one, with %s', async (_case, rows) => {
+      own.rows = rows;
+      const { store } = await openAddressed();
+      // without the member key it says so; never that the subscription is not in the list
+      await waitFor(() => expect(titles()).toEqual([UNLOADED, expect.stringMatching(POOL)]));
+      // the key arrives: opened without a reload
+      act(() => void memberKey(store, ORG));
+      await waitFor(() => expect(titles()).toEqual(['team@example.com', expect.stringMatching(POOL)]));
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team@' } });
+      await waitFor(() => expect(titles()).toEqual(['team@example.com']));
+    });
+
+    it('shows an opened address while the own list is read, and no reason before that', async () => {
+      own.rows = null;
+      const { store } = await openAddressed();
+      await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+      act(() => void memberKey(store, ORG));
+      await waitFor(() => expect(titles()[0]).toBe('team@example.com'));
+      expect(titles()[1]).not.toContain(SECOND);
+    });
+
+    it('names a record of the own list as that list does', async () => {
+      const row = {
+        key: SECOND,
+        provider: 'claude',
+        source: 'record',
+        primary: false,
+        name: 'Own',
+        status: 'measured',
+      };
+      own.rows = new Map([[SECOND, { ...row, email: 'own@example.com', use: 'own', code: null, need: null }]]);
+      const { store } = await openAddressed();
+      await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+      act(() => void memberKey(store, ORG));
+      await waitFor(() => expect(titles()).toEqual(['team@example.com', 'own@example.com']));
+    });
   });
 
   it('names the cut of the hub and a period without subscriptions', async () => {

@@ -10,10 +10,11 @@
 // beside the record (`hub.subscription_address`) and returns it with each row of the answers that name the
 // subscription - one more statement of the hub, no request of the browser per row:
 //
-// - Reading (`hubAddress`, `openAddressOf`): a shared row of `GET /v1/me/subscriptions` and a served subscription of a
-//   session carry `address` - sealed for one of the reader's organizations, or why there is none (`HubMissing`). The
-//   browser opens it with the member key of that organization and epoch at every load of the page; nothing is kept
-//   across page loads (CONTRIBUTING.md: the frontend shows what the database holds).
+// - Reading (`hubAddress`, `openAddressOf`): a shared row of `GET /v1/me/subscriptions`, a served subscription of a
+//   session and a counted subscription of the AI value overview (`core/costs/value.ts`) carry `address` - sealed for
+//   one of the reader's organizations, or why there is none (`HubMissing`). The browser opens it with the member key of
+//   that organization and epoch at every load of the page; nothing is kept across page loads (CONTRIBUTING.md: the
+//   frontend shows what the database holds).
 // - Writing (`addressWrites`, `writeAddresses`): the client that opened the record - the owner's for a person's record
 //   (`own_addresses` of the same list), an admin's for an organization's (`addresses` of
 //   `GET /v1/orgs/{org}/subscriptions?records=sealed`) - seals the record's address for every organization where the

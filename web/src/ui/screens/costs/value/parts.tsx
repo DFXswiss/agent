@@ -38,7 +38,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
-import { absentReason, useSubscriptionRows } from '../../../subscriptions/served';
+import { absentReason, useRowAddresses, useSubscriptionRows } from '../../../subscriptions/served';
 import { useTexts } from '../../../subscriptions/texts';
 import { useUnits } from '../../monitoring/units';
 import { COMPUTED_PALETTE } from '../palette';
@@ -335,25 +335,37 @@ export interface SubscriptionLabel {
   readonly owner: string;
 }
 
-/** A subscription for an admin by the one name every place uses (`subscriptionNames`): its e-mail address. The hub's
- *  answer of this page carries none, so the reader's own list "My subscriptions" names it (`wanted`: read only when
- *  the answer lists subscriptions); one that list does not hold says so with its ID and the step. */
-export function useSubscriptionLabel(org: string, wanted: boolean): (row: ValueSubscription) => SubscriptionLabel {
+/** The counted `subscriptions` for an admin by the one name every place uses (`subscriptionNames`): the e-mail address.
+ *  A record of the reader's own list "My subscriptions" (read only when the answer lists subscriptions) is named as
+ *  that list names it; every other one by the address its row carried, opened for the reader (`useRowAddresses`), else
+ *  by the sentence for the reason the hub gives. Only a row of an older hub, which carries no address, says that the
+ *  list does not hold it. */
+export function useSubscriptionLabel(
+  org: string,
+  subscriptions: readonly ValueSubscription[],
+): (row: ValueSubscription) => SubscriptionLabel {
   const { t } = useI18n();
-  const { title, missingText } = useTexts();
+  const { title, titleById, missingText } = useTexts();
   const person = usePersonName(org);
-  const rows = useSubscriptionRows(wanted);
-  return (row) => {
+  const rows = useSubscriptionRows(subscriptions.length > 0);
+  const addressOf = useRowAddresses(subscriptions);
+  const titleOf = (row: ValueSubscription): string => {
     const found = rows === null || rows === 'failed' ? undefined : rows.get(row.subscriptionId);
-    return {
-      title: found === undefined ? missingText(absentReason(rows), row.subscriptionId) : title(found),
-      owner: row.pool
-        ? t('value.subscription.pool')
-        : row.ownerId === null
-          ? t('value.subscription.no-member')
-          : person(row.ownerId),
-    };
+    if (found !== undefined) return title(found);
+    if (row.address === null) return missingText(absentReason(rows), row.subscriptionId);
+    const address = addressOf(row);
+    // no reason is final while the reader's own list, which may name the record, is still read
+    if (address.status === 'missing' && rows === null) return missingText('loading', row.subscriptionId);
+    return titleById(row.subscriptionId, address);
   };
+  return (row) => ({
+    title: titleOf(row),
+    owner: row.pool
+      ? t('value.subscription.pool')
+      : row.ownerId === null
+        ? t('value.subscription.no-member')
+        : person(row.ownerId),
+  });
 }
 
 /** A time in days as the hub computed it ("1 day" for exactly one). */

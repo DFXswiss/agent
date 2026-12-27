@@ -102,21 +102,24 @@ export function useSubscriptionRows(wanted: boolean): RowsRead {
   return rows;
 }
 
-/** What an entry of another owner carried: its subscription and its address as the hub returned it. */
-const carried = (served: ServedBy): string => JSON.stringify([served.subscriptionId, served.address]);
+/** A row of the hub that names a subscription and carries its address (a served subscription, a counted one of the AI
+ *  value overview). */
+export type AddressedRow = Pick<ServedBy, 'subscriptionId' | 'address'>;
 
-/** The addresses of the subscriptions of other owners that served `blocks`, opened from the address each entry
- *  carried (`openAddressOf`) with the member keys the browser holds now (opened again when they or the answers
- *  change); nothing is kept beyond the page. Keyed by what the entry carried (`carried`), so an address belongs to the
- *  answer it came with. */
-function useServedAddresses(
-  blocks: readonly (SessionSubscriptions | null)[],
-  me: string | null,
-): ReadonlyMap<string, RowAddress> {
+/** What a row carried: its subscription and its address as the hub returned it. */
+const carried = (row: AddressedRow): string => JSON.stringify([row.subscriptionId, row.address]);
+
+/** The address of a row as the reader may read it, `loading` until it is opened. */
+export type AddressOf = (row: AddressedRow) => RowAddress;
+
+/** The addresses of `rows`, opened from the address each row carried (`openAddressOf`) with the member keys the
+ *  browser holds now (opened again when they or the answers change); nothing is kept beyond the page. Keyed by what the
+ *  row carried (`carried`), so an address belongs to the answer it came with. The same function while nothing new is
+ *  opened. */
+export function useRowAddresses(rows: readonly AddressedRow[]): AddressOf {
   const { app } = useAppEnv();
   const orgs = useStore((state) => state.orgs, app.store);
-  const others = blocks.flatMap((block) => block?.served.filter((served) => served.ownerId !== me) ?? []);
-  const wanted = [...new Set(others.map(carried))].sort().join('\n');
+  const wanted = [...new Set(rows.map(carried))].sort().join('\n');
   const [opened, setOpened] = useState<ReadonlyMap<string, RowAddress>>(new Map());
   useEffect(() => {
     let live = true;
@@ -132,7 +135,7 @@ function useServedAddresses(
       live = false;
     };
   }, [app, wanted, orgs]);
-  return opened;
+  return useCallback((row) => opened.get(carried(row)) ?? { status: 'missing', reason: 'loading' }, [opened]);
 }
 
 /** The names of the subscriptions that served the given sessions as the reader may read them (module comment). */
@@ -142,22 +145,19 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
   const me = useStore((state) => state.me.userId, app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
   const rows = useSubscriptionRows(own);
-  const addresses = useServedAddresses(blocks, me);
+  const others = blocks.flatMap((block) => block?.served.filter((served) => served.ownerId !== me) ?? []);
+  const addressOf = useRowAddresses(others);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
       // every subscription by its e-mail address (owner order of 2026-12-23): of another owner the address its entry
       // carried, opened for the reader (`titleById`, also of another person's own one), never its owner's name
-      if (served.ownerId !== me)
-        return titleById(
-          served.subscriptionId,
-          addresses.get(carried(served)) ?? { status: 'missing', reason: 'loading' },
-        );
+      if (served.ownerId !== me) return titleById(served.subscriptionId, addressOf(served));
       const row = rows === null || rows === 'failed' ? undefined : rows.get(served.subscriptionId);
       // an own record with its second line (`fullName`); one the list does not hold says why with its ID
       if (row !== undefined) return fullName(row);
       return missingText(absentReason(rows), served.subscriptionId);
     },
-    [me, rows, addresses, fullName, titleById, missingText],
+    [me, rows, addressOf, fullName, titleById, missingText],
   );
 }
