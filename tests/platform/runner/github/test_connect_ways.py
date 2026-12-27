@@ -63,6 +63,7 @@ ANNOUNCED = (
     "mac.refusal",
     "loki.pending",
     "subscriptions.addresses",
+    "log.capacity",
 )
 """What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
 `ready.hub`, `review.ended`, `wait.self_pull`, `mac.refusal` and `loki.pending` as that list names them;

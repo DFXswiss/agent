@@ -114,7 +114,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) they are deleted without a copy.
 - Table: `device`
   - Columns: `id` PK→principal, `kind` CHECK in (`platform`,`org`), `kem_pub`, `sig_pub`, `owner_org` NULL, `state` CHECK in (`pending_certification`,`active`,`decertified`,`removed`), `enrolled_at`, `certified_seq` NULL, `agent_version`, `os`, `arch`,
-    `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`;
+    `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","pool_ready"}` plus the optional counters of ADR-075 §2; no number of VMs a device could hold, `contracts/changes/VM-SLOTS.md`), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`;
     ADR-060), `name_hint` text NULL (the hardware name the runner proposed with its newest live-channel connection, header `Agent-Device-Name`, e.g. "Mac Studio M5 Ultra";
     migration 0049), `placement_paused_at` timestamptz NULL, `placement_paused_by` uuid NULL, `placement_pause_reason` text NULL (a platform operator closed the device for new sessions: since when, which user with the platform role `operator`, and the operator's reason of 1-200 characters; all three set together or all three NULL;
     migration `0091_device_placement_pause`, ADR-075 addendum 11),
@@ -1628,9 +1628,11 @@ The backup exports none of them: a restored hub projects its audit again.
     for the field `routed` of the desired state `operation_routed_open` (`device_id`,`decided_at`,`id`) WHERE routed and open and `operation_routed_finished` (`device_id`,`finished_at`) WHERE routed, built concurrently, hub migration `20261216141431_operation_routed_window_indexes`)
     The indexes `operation_wg_type` (`wg_id`,`type`,`state`,`created_at` DESC,`id` DESC) and `operation_wg_state` (`wg_id`,`state`,`created_at` DESC,`id` DESC), built concurrently (hub migration `20261226160743_operation_filter_indexes`, V54), list a workgroup's operations of a type or state.
     for the search of the job `operations.expire` the partial index `operation_unstarted` (`created_at`,`id`) WHERE `state` IN (`received`,`accepted`), built concurrently, hub migration `20261224193351_operation_unstarted_index`;
-    `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL, both or neither (check `operation_handover_boot`, hub migration `20261216063512_operation_handover`)
+    `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL, both or neither (check `operation_handover_boot`, hub migration `20261216063512_operation_handover`);
+    `mirror_target` bytea(32) NULL (check `operation_mirror_target`, hub migration `20261227150100_operation_mirror_target`)
   - Notes: `executor_id`: the central executor the hub routed an accepted credential operation to (ADR-538 step P1, 03-api.md §8.3); NULL: the session's device executes it.
-    `boot_key`, `boot_sig`: the session's boot key and the device's signature over it that a registration names with its hand-over (ADR-538 §4b point 1, 03-api.md §8.3), set with the row and never changed; the hub only stores, compares and hands them on; NULL without a hand-over
+    `boot_key`, `boot_sig`: the session's boot key and the device's signature over it that a registration names with its hand-over (ADR-538 §4b point 1, 03-api.md §8.3), set with the row and never changed; the hub only stores, compares and hands them on; NULL without a hand-over;
+    `mirror_target`: the digest of what a reading GitHub operation reads, set with the row and never changed; the mirror answers the operation for that alone (ADR-2032 S9, #3069); NULL for every other operation and from a runner before `limits.api` 17
 - Table: `operation_transition` [AO]
   - Columns: (`operation_id`,`seq`) PK, `state`, `error_code`, `at`, `by_id`
 - Table: `child_prompt` (migration `0104_child_prompts`)
@@ -1958,7 +1960,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `gh_delivery_gap` **(new, ADR-2032 S1a)**
   - Columns: `id` bigint identity PK, (`hook`, `delivery_id`) unique, `event` NULL, `action` NULL, `http_status` (GitHub's recorded answer of the route, 0 to 999; 0: no answer), `reason` (`failed`, `signature`, `unstored`, `request`, `owner`, `size`), `delivered_at`, `listed_at`;
     `closed_at` NULL, `closed_by` NULL (`stored`, `settled`, `expired`, `import`); partial indexes of the open gaps by hook and reason and by hook and `listed_at` (`failed`, `unstored`): every read of the job and the route goes by `hook`;
-    `repository_id` bigint NULL (GitHub's ID of the repository its list names; NULL for a gap opened before hub migration `20261227103500_github_delivery_lost`), with the partial index `gh_delivery_gap_given_up` of the gaps closed `settled`, `expired` or `import` by hook, repository, event and `delivered_at`
+    `repository_id` bigint NULL (GitHub's ID of the repository its list names; NULL for a gap opened before hub migration `20261227103500_github_delivery_lost`), with the partial index `gh_delivery_gap_given_up` of the gaps closed `settled`, `expired` or `import` by hook, repository, event and `delivered_at`;
+    since #3069 `gh_delivery_gap_lost` (`repository_id`, `event`, `delivered_at`) of the deliveries never stored but those of another owner, for the reads of a session's operations (`agent_hub.ghmirror.losses`, hub migration `20261227150000_github_mirror_lost_facts`)
   - Notes: one row per delivery GitHub lists that the hub does not hold (hub migration `20261222182000_github_delivery_ledger`): a refusal the route keeps (`request` `400`, `owner` `403`, `size` `413`) is closed `settled` at once;
     `failed`, `signature` and `unstored` (a listed answer `2XX` the hub does not hold) stay open until the delivery is stored (`stored`), is older than GitHub's three days (`expired`) or an import replaces it (`import`);
     appended once and `closed_at`/`closed_by` set once, never deleted (E-66, class `kept`): the writer may update only those two columns (a column grant); not exported (no org's data)
@@ -2081,6 +2084,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: an ordinary review of a pull request (hub migration `20261223234000_github_mirror_reviews`, `agent_hub.ghmirror.reviews`), from `pull_request_review` deliveries while the switch `github_mirror` is on; the fields the hub's readers of a review read of today, its text no column;
     order rule: the later `as_of`, then the larger digest with the reason `tie`; a dismissal is final, as a deletion is, since GitHub keeps the submission time of a dismissed review, and the state of a `dismissed` delivery is its action; bound to its owner like every row of the mirror; class `projection`, not exported
     A review delivery that fails (`field_missing`, `failed`) may have lost the review's dismissal, so its reason stays open until a dismissal of the review is written, also through later facts of another state and rebuilds; a consumer reads a review as approving only where its row names `APPROVED` and the review has no open reason.
+    `edited` boolean (#3069, hub migration `20261227150000_github_mirror_lost_facts`): a delivery `edited` of the review arrived, whatever the order rule said of its fact, so `seq` may name the delivery of an older text; true for the rows written before the column, until a rebuild.
 - Table: `gh_review_thread` **(new, ADR-2032 S3b, #2258)**
   - Columns: (`id` bigint (the ID of the thread's first review comment), `owner`) PK, `repository_id`, `number` (the pull request's), `resolution` NULL (`resolved`, `unresolved`, `conflict`), `seq`, `written_at`, `source`
   - Notes: a review thread (`agent_hub.ghmirror.reviewstore`), from `pull_request_review_comment` (a comment's own ID when it answers none, else the comment it answers) and `pull_request_review_thread` deliveries while the switch `github_mirror` is on; its comments' texts, lines and diffs are no columns;
@@ -2285,6 +2289,13 @@ The backup exports none of them: a restored hub projects its audit again.
     The decision takes them only while they are fresh (`hubfacts.fresh`: exactly the current head, no failure, at most 600 s old, `changed_at` not after `source_read_at`, the reader not throttled, no read error, no failed read but GitHub's rate limit).
     The check runs and statuses are not copied here (E-67): a link's named checks are computed from `core_check` - the reader's rows of the head and the build's rows of `merge_sha`, written there once by the build.
     Every overwrite is kept by `hub.keep_row()` (bump columns `built_at`, `source_read_at`); in the clear like every table of ADR-1137 section 8.
+- Table: `core_pull_build_hour`
+  - Columns: (`hour`, `job` CHECK in (`pulls.read`,`pulls.ready`), `trigger` CHECK in (`retry`,`moved`,`changed`,`aged`,`renewal`,`asked`), `mirror` CHECK in (`whole`,`part`,`checks`,`none`),
+    `reason` (empty exactly for `whole`, else one of 17 fixed words), `missing` (empty except for `part`: a comma list of `comments`, `reviews`, `timeline`, `head`, `flows`),
+    `outcome` CHECK in (`kept`,`renewed`,`superseded`,`moved`,`failed`,`held`)) PK, `builds` bigint, `requests` bigint, `counted` bigint, `not_modified` bigint
+  - Keys: CHECK `counted` and `not_modified` together at most `requests`
+  - Notes: every build of the facts of auto-merge and every renewal without one, per hour, with its requests to GitHub (class `additive`; ADR-2939 "What a build cost and why it ran", hub migration `20261227154315_core_pull_build_hour`).
+    Written by the job `automerge.build_hours` every 10 seconds (`agent_hub.automerge.buildhours`, which defines each word); no endpoint reads it; not exported.
 - Table: `core_pull_change` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `at`, `kind` (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), `from_value` NULL, `to_value` NULL,
     `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
@@ -2539,7 +2550,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `metric_sample`
   - Columns: (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core);
     `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart:
-    `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint,
+    `broken`), `free_vm_slots` int NULL (unused, VM-SLOTS), `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint,
     `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration `0072_sample_vm_values`);
     the disk reads (DISK-SERIES, migration `20261219200000_disk_series`, `08-monitoring.md` §1): `disk_host_probe` text NULL (`ok`, `no_permission`, `not_running`, `failed`), `disk_guest_probe` text NULL (`ok`, `task_unreadable`, `not_running`, `timeout`, `failed`, `no_channel`; a VM or work VM only), `disk_avail_bytes` and `host_work_{total,used,avail}_bytes` bigint NULL (a device only),
     `guest_root_{total,used,avail}_bytes`, `guest_root_inodes_free`, `guest_task_{total,used,avail}_bytes`, `guest_task_inodes_free` bigint NULL (the task volume of a work VM only); a NULL beside a status other than `ok` is a gap with its reason, a sample without a status one of an older runner; each CHECK `>= 0` or of its statuses (`NOT VALID`, every new row checked)
@@ -3325,6 +3336,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
+  - Tables (ADR-2939): `core_pull_build_hour` (builds and requests add up, `20261227154315_core_pull_build_hour`)
   - Tables (ADR-1191): `audit_piece_window` (positions are only added until its audit row is written, `20261225101500_audit_piece_window`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`), `pr_link_outcome_report_day` (the device's items for links the hub booked only add up, `20261223171153_pr_outcome_booking`)
 - Class: `kept`

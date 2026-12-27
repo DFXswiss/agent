@@ -37,6 +37,9 @@ CAPACITY = {
     "vm_slots_free": 8,
     "pool_ready": 2,
 }
+"""The former form of a signed capacity: entries signed with it verify for good (contracts/changes/VM-SLOTS.md)."""
+THREE_COUNTERS = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "pool_ready": 2}
+"""The form without the two slot counters."""
 NAMES = ("alice", "bob", "carol", "dave", "erin", "device", "dev2", "pdev", "pdev-new", "qdev", "hub", "sam", "tom")
 AGENTS = ("bot", "bot2", "bot3", "bot4", "bot5", "bot6", "bot7", "bot8", "bot9", "bot10", "bot11")
 """Labels of agents (ADR-082); their identities are listed with the actors."""
@@ -305,9 +308,12 @@ class PlatformBuilder:
         self.entries.append(entry)
         return entry
 
-    def certify(self, label: str, code_label: str | None = None, key_label: str | None = None) -> Json:
+    def certify(
+        self, label: str, code_label: str | None = None, key_label: str | None = None, capacity: Json | None = None
+    ) -> Json:
         """`device_certify` of `label` enrolled with the code of `code_label` and the keys of `key_label` (default:
-        its own)."""
+        its own) and with `capacity` (default: `CAPACITY`)."""
+        reported = CAPACITY if capacity is None else capacity
         found = secrets(code_label or label)
         keys_of = key_label or label
         body = {
@@ -318,7 +324,7 @@ class PlatformBuilder:
             "agent_version": "0.1.0",
             "os": "macos",
             "arch": "arm64",
-            "capacity": CAPACITY,
+            "capacity": reported,
         }
         signed = enroll.sign_enrollment(body, identity(keys_of).sig, found.signing)
         return self.add(
@@ -331,7 +337,7 @@ class PlatformBuilder:
             agent_version="0.1.0",
             os="macos",
             arch="arm64",
-            capacity=CAPACITY,
+            capacity=reported,
         )
 
 
@@ -376,6 +382,15 @@ def platform_builder() -> PlatformBuilder:
     log.add("role_grant", subject=pid("tom"), role="support")  # 26
     log.add("role_grant", subject=pid("dave"), role="support")  # 27
     log.add("role_revoke", subject=pid("tom"), role="support")  # 28
+    return log
+
+
+def three_counters_builder() -> PlatformBuilder:
+    """A platform log whose device was certified with a capacity of three counters (`THREE_COUNTERS`)."""
+    log = PlatformBuilder()
+    log.add("root", pub=sig_pk("root"))
+    log.add("device_invite", invite_id=secrets("pdev").invite_id, pk_inv=secrets("pdev").pk_inv, expires=EXPIRES)
+    log.certify("pdev", capacity=THREE_COUNTERS)  # seq 2
     return log
 
 
@@ -2071,9 +2086,11 @@ def build_platform_log() -> Json:
     """Platform log with every entry type including a decertification, and one broken variant per rule P1-P4 and
     per type rule."""
     plat = platform_builder()
+    three = three_counters_builder()
     ctx = Context({"platform": plat.entries})
     root = sig_pk("root")
     verified = platform.verify_platform_log(plat.entries, root)
+    verified_three = platform.verify_platform_log(three.entries, root)
     neg = ctx.negative
 
     def args(count: int, *extra: Json) -> Json:
@@ -2238,6 +2255,19 @@ def build_platform_log() -> Json:
         neg("by_not_root", "verify_platform_log", args(1, _presign(first, by=pid("alice"))), "header_invalid"),
         neg("seq_conflict", "append_platform_log", {**args(3), "append": [plat.entries[4]]}, "seq_conflict"),
         *_support_platform_negatives(ctx, plat),
+        # a capacity has the three counters, or beside them both slot counters of the former form; nothing in between
+        neg(
+            "certify_capacity_total_only",
+            "verify_platform_log",
+            broken(2, lambda b: b.certify("pdev", capacity={**THREE_COUNTERS, "vm_slots_total": 8})),
+            "header_invalid",
+        ),
+        neg(
+            "certify_capacity_free_only",
+            "verify_platform_log",
+            broken(2, lambda b: b.certify("pdev", capacity={**THREE_COUNTERS, "vm_slots_free": 8})),
+            "header_invalid",
+        ),
     ]
     return {
         "about": "Platform log of 04-crypto.md section 4.8: every entry type, a decertification, the states, and one "
@@ -2266,6 +2296,12 @@ def build_platform_log() -> Json:
                 {"count": 18, "org": ORG, "private": False, "access": False},
                 {"count": 23, "org": OTHER_ORG, "private": False, "access": False},
             ],
+        },
+        # a log of its own, so no signed byte of the log above changes
+        "three_counters": {
+            "entries": three.entries,
+            "heads": [{"seq": state.seq, "hash": state.head} for state in verified_three.states],
+            "projections": [state.projection() for state in verified_three.states],
         },
         "invalid": invalid,
     }

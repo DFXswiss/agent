@@ -157,6 +157,11 @@ every hint as before.
 `loki.pending` (ADR-1191, ADR-775): the runner takes the answer `pending` of `POST /v1/device/loki/query` and asks again
 (`LOKI_PENDING`); the hub answers it only to such a device, and the request of a device without it waits for the log
 store as before.
+
+`log.capacity` (contracts/changes/VM-SLOTS.md): the runner verifies a `device_certify` of the platform log whose
+capacity has the three counters alone (`LOG_CAPACITY`). The hub refuses to append one while an active device of any
+kind has not announced it (`agent_hub.platform.log`, `409 peer_outdated`): an older runner would stop at that entry
+and miss every later decertification.
 """
 
 from __future__ import annotations
@@ -183,6 +188,8 @@ LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
 LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
 """The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-432)."""
+LOG_CAPACITY = "log.capacity"
+"""The runner verifies a `device_certify` with a capacity of three counters (contracts/changes/VM-SLOTS.md)."""
 LOG_TRUST = "log.trust"
 """The runner verifies `trust` and the consent it gives (ADR-082 section 9.1 as amended)."""
 VM_CHOICE = "vm.choice"
@@ -424,17 +431,18 @@ tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more tok
 `subscriptions`, only of a fully configured central executor, which hosts no such VM.
 
 Since `start.confirmed` and `subagent.beside` (ADR-2928) `agent_runner.sync.ws.FEATURES` holds 43, so the largest valid
-announcement is 60 tokens, the whole bound with no room left: the next token needs a larger one. Both sort early and
+announcement is 60 tokens, the whole bound of 60 with no room left. Both sort early and
 stay in a hub of 56, which cuts the last four sorted tokens of a fully configured central executor (`vm.choice`,
 `vm.cpus`, `vnc` and `wait.self_pull`); a hub of 52 cuts eight and one of 48 twelve, of which `subagent.beside` is the
 first (`tests/platform/hub/device/test_features.py` names them).
 
-64 since `subscriptions.addresses` (ADR-1892 section 6e, contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md):
-`agent_runner.sync.ws.FEATURES` holds 44, so the largest valid announcement is 61 tokens, one more than 60 holds. 64
-leaves room for three, at most 2,111 bytes of header value, and `devices[].features` of `GET /v1/me/devices` takes as
-many (`maxItems` 64). A hub of 60 cuts only `wait.self_pull` of a fully configured central executor, a hub of 56, 52 or
-48 one more token each than before; the new token stays in a hub of 60, 56 and 52.
-"""
+64 since `log.capacity` (contracts/changes/VM-SLOTS.md) and `subscriptions.addresses` (ADR-1892 section 6e,
+contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md): `agent_runner.sync.ws.FEATURES` holds 45, so the largest valid
+announcement is 62 tokens; 64 leaves room for two, at most 2,111 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 64). `log.capacity` sorts early and stays in every older hub;
+`subscriptions.addresses` stays in a hub of 60 or 56, and no hub of 52 or 48 reads it. A hub of 60 cuts `vnc` and
+`wait.self_pull`: until that hub is updated it offers no screen of a login on a fully configured central executor and
+sends it every hint. A hub of 56, 52 or 48 cuts two more tokens each than before, only of such an executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

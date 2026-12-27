@@ -43,7 +43,8 @@ Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-progr
 5. **No count.**
    `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement: not of a session, a work VM or a test run, and since DFXswiss/agent#3013 not of a central build or a placed CI check either.
    The build of a VM image, the refill of the warm pool and the order of the devices to assign read RAM and disk as well.
-   The figures are still reported and shown; a later pull request of the same task takes them out of the contract, the storage, the metrics and the views.
+   The counters of VM slots and the two limits are neither reported nor shown any more: DFXswiss/agent#3088 took them out of the heartbeat, the API, the metrics and the views (`contracts/changes/VM-SLOTS.md`, with what is left for its step 2).
+   A runner that reports no free RAM is named as that (`unreported`), never as short of slots.
    The number of live image builds on a device decides nothing either; the whole hub keeps at most 256 live, as many as the answer that hands them to a device names.
 6. **A promise ends.**
    A central build counts from its placement until the device measured after it first sampled the build's VM, both by the device's own clock.

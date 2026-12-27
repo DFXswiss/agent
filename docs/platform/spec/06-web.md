@@ -4254,14 +4254,14 @@ The measured values open by themselves only for the warnings of the host beside 
   age) is greyed with "no current measurement", a device that never reported one shows a dash ("Load –"); no second
   card, list or page shows the score.
   Then the memory bar of the VM budget ("229 of 488 GiB memory in use"), red
-  while the hub names the really free memory (or an older runner's VM slots) short
+  while the hub names the really free memory short
   (`capacity_reasons`, CAPACITY-STATE; the figure and its verdict are the hub's `memory_use`: room, not load) – and
   under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
   and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
-  short (one "Capacity low: …" for the host - "memory", "VM places" -, then "All VM places
-  promised" and "VMs waiting for memory", joined by " · "; red while the host itself is short, amber for the promise
-  and the queue alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
+  short ("Capacity low: memory", "All memory for VMs promised" and "VMs waiting for memory", joined by " · ", and "Free
+  memory not reported" for a runner that reports none; red while the host itself is short, amber for the promise, the
+  queue and the missing report alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
   and the memory bar takes its red from the same reasons; the CPU is no reason of the warning any more - the reason
   `cpu` ended with E-71, and a hub that still names it is read without it) and its (i): the rule with the device's
   really free memory, promise, queue and threshold, each with the hub's verdict (a hub that names no reasons is said
@@ -4271,8 +4271,8 @@ The measured values open by themselves only for the warnings of the host beside 
   one device (`/platform/fleet/:device`) beside the badge
   the device's load score through the card's own component (`LoadFigure`, `web/tests/ui/one-place.test.tsx`), and the
   details CPUs (always: the CPU bar shows percent and names no cores), free disk (only while there is no disk bar), running
-  VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
-  "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
+  VMs and active sessions - never a number of VMs or sessions the device could hold (`contracts/changes/VM-SLOTS.md`;
+  the VMs themselves with their workgroup and "Sessions (3)" are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them).
   The rows come from the verified log, the presence from the hub's list (pages of
