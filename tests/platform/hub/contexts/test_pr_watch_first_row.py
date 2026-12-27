@@ -6,12 +6,15 @@ Red on the old state: the request pipeline wrote that row in a second transactio
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.audit.chain import AuditRow, StoredAudit, verify_chain
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, StoredAudit, verify_chain
 from agent_hub.http import writelog
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import Checkpoints
@@ -72,18 +75,46 @@ def test_while_the_audit_lock_is_held_the_pipeline_writes_the_row(
     """Another writer holds the lock at the end of the report: the report commits without waiting for it, and its row
     follows in the pipeline's transaction before the answer, in the same window."""
     scene(checkpoints)
-    tried: list[int] = []
+    append = writelog.try_append_audits
+    answers: list[list[StoredAudit] | None] = []
 
-    def held(_connection: psycopg.Connection[Any], wanted: list[AuditRow]) -> None:
-        tried.append(len(wanted))  # as `try_append_audits` answers while another transaction holds the lock
+    def held(connection: psycopg.Connection[Any], wanted: Sequence[AuditRow]) -> list[StoredAudit] | None:
+        with checkpoints.outbox.hub.pool.connection() as other, other.transaction():
+            other.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+            answers.append(append(connection, wanted))
+            return answers[-1]
 
     monkeypatch.setattr(writelog, "try_append_audits", held)
     assert report(checkpoints, item("clean"))[0] == 200
     [(action, first, same)] = rows(checkpoints)
     assert (action, same) == ("request.write", False)
     assert report(checkpoints, item("clean"))[0] == 200
-    assert tried == [1]  # the second report found the window of the first one
+    assert answers == [None]  # the second report found the window of the first one and tried nothing
     assert repeats(checkpoints) == [(first, 1)]
+
+
+def test_two_first_reports_at_once_are_both_recorded(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both find no open window before either appends: each is recorded, by a row of its own or by a count in the
+    window of the other one, and the chain holds."""
+    scene(checkpoints)
+    append, together = writelog.append_first, threading.Barrier(2, timeout=20)
+
+    def meet(*args: Any) -> StoredAudit | None:
+        together.wait()
+        return append(*args)
+
+    monkeypatch.setattr(writelog, "append_first", meet)
+    unknown = [item("clean", tag=letter * 42 + "A") for letter in "BC"]  # links nobody made: no row lock in common
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        found = list(pool.map(lambda one: report(checkpoints, one)[0], unknown))
+    assert found == [200, 200]
+    counted = sum(count for _first, count in repeats(checkpoints))
+    [(written,)] = checkpoints.outbox.desk.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = 'request.write' AND detail->>'route' = %s", TARGET
+    )
+    assert written + counted == 2
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert verify_chain(connection).ok
 
 
 def test_a_report_that_is_rolled_back_leaves_neither_row_nor_window(

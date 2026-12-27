@@ -98,6 +98,7 @@ Status: Accepted (2026-11-24)
 - **Amendment of 2026-12-27** (#3301, ADR-1191 V17), for `POST /v1/device/pr-watch` alone: a report that audits nothing appends the first `request.write` of its key in its own transaction, as its last statement (`agent_hub.http.writelog.append_first`).
   - Before, the pipeline wrote that row in a second transaction, so the answer waited for two durable commits, once per device and window.
   - The row, its window and the counting of repeats are the same, and the row is committed before the answer leaves.
+    Only two first reports of a device at the same moment can leave two rows, where one row and a count stood before.
   - While another transaction holds the audit lock, the pipeline writes the row after the route as before.
 - Not audited per request: requests that fail before a principal is known (no or a broken signature, the source's
   rate limit, a body over the limit, an unknown route) – they name no verified actor (a claimed key ID is attacker
