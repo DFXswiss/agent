@@ -196,6 +196,31 @@ def test_a_link_to_a_task_that_is_gone_is_in_nobody_s_history(desk: Desk, change
     assert _get(admin, path) == before
 
 
+@pytest.mark.parametrize("side", ["before_task_id", "after_task_id"])
+def test_a_move_beside_a_task_of_another_workgroup_names_it_to_nobody(desk: Desk, side: str) -> None:
+    """A drop beside a task of a workgroup the reader does not read stands in the history without that task, for the
+    reader and the admin alike; a drop beside a task of the same workgroup, which every reader reads, names it."""
+    admin, reader, writer, clock = desk.scene.admin, desk.scene.reader, desk.scene.writer, desk.hub.clock
+    # in this order, so that each of the two drops moves the task
+    task, near = _capture(desk), _capture(desk)
+    foreign = _capture(desk, writer, wg=_second_wg(desk, writer))
+    assert reader.browser.get(f"/v1/tasks/{foreign}").status_code == 404
+    path = f"/v1/tasks/{task}/history"
+    before = _get(reader, path)["total"]
+    clock.advance(1)
+    _fields(desk, task, urgency="low", rank={side: foreign})
+    clock.advance(1)
+    _fields(desk, task, urgency="high", rank={side: near})
+    page = _get(reader, path)
+    assert page["total"] == before + 2
+    assert [entry["row"]["detail"] for entry in page["entries"][:2]] == [
+        {"urgency": "high", "rank": "moved", side: near},
+        {"urgency": "low", "rank": "moved"},
+    ]
+    assert foreign not in str(page)
+    assert _get(admin, path) == page
+
+
 def test_the_people_of_a_task_with_their_roles(desk: Desk) -> None:
     writer, reader, admin = desk.scene.writer, desk.scene.reader, desk.scene.admin
     created = desk.create(writer)
