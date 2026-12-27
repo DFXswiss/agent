@@ -13,11 +13,12 @@ every test process with a test server keeps one connection of its own that looks
 For a slow statement `Sampler.waits` reads what lay between its start and its end. The line names
 
 - `cause=` the largest part of the statement's time, and every wait event with its milliseconds. `disk`: its process, or
-  the one it waited behind, was in a read, write or sync of a file. For a lock inside the server (`LWLock`), whose
-  holder the server does not name, any process in such a wait counts as that one and the line marks it with `~`; the
-  stall times beside it show whether that holds. `lock`: it waited for a lock and none of that was seen. `cpu`: it was at work and waited for nothing, so it ran or waited for a CPU, which `cpu_some` and `steal`
-  tell apart. `client`: the server had nothing to do for it, so the time was spent in the test's process. `sleep`: a
-  sleep on purpose. `unsampled`: no sample was taken, because the machine or the test's process stood still;
+  the one it waited behind, was in a read, write or sync of a file. The server does not name the holder of a lock of its
+  own (`LWLock`): any process in such a wait counts as that one, marked with `~`, and the stall times beside it show
+  whether that holds. `lock`: it waited for a lock and none of that was seen. `cpu`: it was at work and waited for
+  nothing, so it ran or waited for a CPU, which `cpu_some` and `steal` tell apart. `client`: the server had nothing to
+  do for it, so the time was spent in the test's process. `sleep`: a sleep on purpose. `unsampled`: no sample was
+  taken, because the machine or the test's process stood still;
 - `wal`: what the whole server wrote into its log in that time and the syncs it counted until a second after the end (a
   process adds its counters at most once per second). A long sync of a few kB is the disk's, not the statement's;
 - `stalls` and `disk`: the same span as the machine saw it, below the server.
