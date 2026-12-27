@@ -32,7 +32,7 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.models import access
 from agent_hub.scheduler import health, load, occupancy
-from agent_hub.scheduler.core import Placement, choose
+from agent_hub.scheduler.core import Candidate, Placement, choose
 from agent_hub.sessions import child_retry
 
 OWNER = (
@@ -76,9 +76,14 @@ def plan(
     owned = load.held(connection, load.with_owner(connection, counted, row[0]), task_id, now, online_seconds)
     running = load.with_runtime(connection, owned, load.runtime_of(connection, task_id))
     running = load.with_model(connection, running, load.task_model(connection, task_id))
-    child = child_retry.waiting(connection, session_id)
-    if child is not None:
-        pick, preferred = child_retry.waiting_candidates(connection, child, running, now), None
+    fitting: list[Candidate] | None  # of a waiting child, by the lookup its turn makes; None for a main session
+    if load.child_anywhere():
+        child = child_retry.waiting(connection, session_id)
+        fitting = None if child is None else child_retry.waiting_candidates(connection, child, running, now)
+    else:
+        fitting = child_retry.candidates(connection, session_id, running, now)
+    if fitting is not None:
+        pick, preferred = fitting, None
         avoid = health.avoided_child(connection, session_id)
     else:
         keyed = load.with_monitor_keys(connection, running, wg, task_id)
