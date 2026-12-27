@@ -251,6 +251,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     Two further indexes: (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`) and (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`).
     Two for the pages of events of named kinds, in page order from the index alone (ADR-1191, migration `20261224191918_event_kind_order`, built concurrently): (`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`) and (`task_id`,`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`).
     One for the topics of an organization by their ID (ADR-1191, #2893, migration `20261226201844_event_topics`, built concurrently): (`scope_id`,`ref`) WHERE `kind` = `topic.profile`.
+    One for the runs of the platform's own CI of a task (ADR-691, LISTS-CI-RUNS, migration `20261227055624_event_ci_runs`, built concurrently): (`task_id`,`scope_id`,`ref`,`scope_seq`) WHERE `kind` = `ci.check`.
 - Table: `event_pruned` **(new, HOT-37, ADR-111 §2)**
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
   - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser`, `hub.prune_event_contents` and `hub.prune_expired_events`;
@@ -357,6 +358,8 @@ Size limits from `04-crypto.md` E8.
     The trigger `session_active_at` sets it before every insert from the transitions the session has; the transition writer (`agent_hub.sessions.transitions._UPDATE_ALL`) sets it with the session's new state.
     The constraint trigger `session_transition_active_at` (deferred to the commit) moves it to the newest added transition for every other writer; both triggers are enabled always, and a restore (`agent_hub.restoring`) writes it as exported.
   - Partial indexes `session_wg_active` (`wg_id`,`active_at` DESC,`id` DESC) WHERE `ended_at` IS NULL (the newest open sessions of a workgroup) and `session_wg_ended` (`wg_id`,`ended_at`) WHERE `ended_at` IS NOT NULL (the sessions of a workgroup that ended since a time), the same migration.
+  - Partial index `session_wg_vm_active` (`wg_id`,COALESCE(`vm_id`,''),`active_at` DESC,`id` DESC) WHERE `ended_at` IS NULL (ADR-1191, V57, #2854, built concurrently, hub migration `20261227062147_session_wg_vm_active`).
+    It finds the newest open sessions of a workgroup on one VM, or without one, for the unassigned entries of `GET /v1/monitoring/overview`.
   - Partial index `session_origin_first` (`origin_operation_id`) WHERE `origin_operation_id` IS NOT NULL AND `retry_of` IS NULL (ADR-1191, #2307, built concurrently, hub migration `20261223174512_session_origin_first`).
     It replaces `session_origin_operation` of `20261223114939_session_origin_operation`, which the later migration `20261223174513_session_origin_operation_drop` drops once the new index exists.
     It finds the first child of a repeated registration of an accepted `subagent.request` (`agent_hub.operations.children.child_of`), at most one entry instead of a read of every session.
@@ -1009,7 +1012,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     An attempt no row is `merging` with any more is one the hub no longer awaits (`POST /v1/device/auto-merge-attempts`, `agent_hub.automerge.store.settled`)
 - Table: `pr_involvement`
   - Columns: `id` uuid PK, `wg_id`, `epoch`, `tag` (43 b64u), `task_id` → `task` on delete cascade, `session_id` uuid NULL, `user_id` uuid NULL, `role` text (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `commented`, `reviewed`, `updated`, `merged`, `read`, `asked`), `sealed` text (379 b64u), `at`, `created_at`;
-    CHECK exactly one of `session_id`, `user_id`, and `user_id` exactly for `asked`; indexes (`wg_id`, `epoch`, `tag`, `at`, `id`) and (`task_id`)
+    CHECK exactly one of `session_id`, `user_id`, and `user_id` exactly for `asked`; indexes (`wg_id`, `epoch`, `tag`, `at`, `id`), (`task_id`) and, for one page of its tasks (LISTS-TOOK-PART, migration `20261227055625_pr_involvement_part`, built concurrently), (`wg_id`, `epoch`, `tag`, `task_id`, `at`) INCLUDE (`id`, `role`)
   - Notes: who took part in a pull request (ADR-650, migration `0081_pr_involvement`): one row per succeeded operation that touched it - `id` the operation, `session_id` the acting session (a subagent's too), `at` the hub's end of the operation - or per person who asked a task to work on it (`asked`, `id` of the client).
     The tag and the sealed body are those of a link (`04-crypto.md` §4.11, §4.11a, bound to the row's task and origin); no foreign key to `pr_link`, so a pull request without a link is involved too.
     Read with its link and the tasks' sessions by `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`

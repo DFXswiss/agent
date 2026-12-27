@@ -4,6 +4,16 @@
   "title": "GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag} request",
   "description": "query parameters",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before",
+      "description": "the next_before of the page before"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|1[0-9]|20)$",
+      "description": "the tasks of the page, 1 to 20, 10 without it; with before or limit the answer is one page of the tasks, the one that took part last first (LISTS-TOOK-PART)"
+    }
+  },
   "additionalProperties": false
 }

@@ -2,6 +2,7 @@
   "total": {
     "needs_decision": 2,
     "needs_decision_mine": 2,
+    "needs_decision_mine_tasks": 2,
     "blocked": 1,
     "working": 1,
     "done_since": 1,
@@ -26,6 +27,7 @@
       "summary": {
         "needs_decision": 2,
         "needs_decision_mine": 2,
+        "needs_decision_mine_tasks": 2,
         "blocked": 0,
         "working": 1,
         "done_since": 1,
@@ -50,6 +52,7 @@
       "summary": {
         "needs_decision": 0,
         "needs_decision_mine": 0,
+        "needs_decision_mine_tasks": 0,
         "blocked": 1,
         "working": 0,
         "done_since": 0,

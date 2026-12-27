@@ -2,10 +2,11 @@
 `part=unassigned`, every single request and every statement behind it, on the estate of
 `test_overview_workvm_timing.py` with 20,001 visible sessions.
 
-Three scenes, each the worst of one part of the read: `loose` - no session has a VM, so every one is an entry -,
-`placed` - every open session stands on one of `VMS` listed VMs, so the walk for the few entries passes all of them -
-and `unlisted` - the device of the `VMS` VMs left the org, so the VMs are the entries, and the `CARRYING` newest of them
-carry every open session, so the read of the sessions on a page's VMs finds thousands and cuts them.
+Four scenes, each the worst of one part of the read: `loose` - no session has a VM, so every one is an entry -,
+`placed` - every open session stands on one of `VMS` listed VMs, beside the few entries -, `gone` - those VMs are
+deleted, so the open sessions of each of them are entries and the read asks for each VM - and `unlisted` - the
+device of the `VMS` VMs left the org, so the VMs are the entries, and the `CARRYING` newest of them carry every open
+session, so the read of the sessions on a page's VMs finds thousands and cuts them.
 Measured are the first page of 10 rows, the first page of 200 rows and the 200 rows after the first page of 10, the
 first request of each included. The statement budget of the test run fails the test on any statement over 100 ms as
 well."""
@@ -47,7 +48,7 @@ _LEFT = "UPDATE hub.org_member SET removed_seq = 99 WHERE org_id = %(org)s AND p
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-@pytest.mark.parametrize("scene", ["loose", "placed", "unlisted"])
+@pytest.mark.parametrize("scene", ["loose", "placed", "gone", "unlisted"])
 def test_a_page_of_the_unassigned_entries_answers_every_request_within_100_ms(
     world: World,
     fleet: Fleet,
@@ -62,7 +63,9 @@ def test_a_page_of_the_unassigned_entries_answers_every_request_within_100_ms(
     values = {"device": desk.scene.device.id, "wg": desk.wg, "now": desk.hub.clock(), "vms": VMS}
     owner.execute(_VMS, values)
     if scene != "loose":
-        owner.execute(_PLACED, {**values, "spread": VMS if scene == "placed" else CARRYING})
+        owner.execute(_PLACED, {**values, "spread": CARRYING if scene == "unlisted" else VMS})
+    if scene == "gone":
+        owner.execute("UPDATE hub.vm SET state = 'deleted' WHERE wg_id = %(wg)s", values)
     if scene == "unlisted":
         owner.execute(_LEFT, {"org": desk.org, "device": desk.scene.device.id})
     owner.execute("ANALYZE hub.vm, hub.session, hub.session_open_count, hub.session_open_delta, hub.org_member")
@@ -102,5 +105,5 @@ def test_a_page_of_the_unassigned_entries_answers_every_request_within_100_ms(
     whole = browser.get(ROUTE, params={"org": desk.org}).json()
     assert totals == {whole["summary"]["unassigned"]}
     # `placed` leaves the ended sessions a running work VM keeps, `unlisted` those and the VMs
-    assert (whole["summary"]["unassigned"] > CAPPED_SESSIONS) is (scene == "loose")
+    assert (whole["summary"]["unassigned"] > CAPPED_SESSIONS) is (scene in ("loose", "gone"))
     assert over == 0, "\n".join(lines)

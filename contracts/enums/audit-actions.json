@@ -1262,6 +1262,10 @@
       "group": "read"
     },
     {
+      "action": "read.task.ci_runs",
+      "group": "read"
+    },
+    {
       "action": "read.task.contexts",
       "group": "read"
     },

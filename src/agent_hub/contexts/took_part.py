@@ -1,0 +1,229 @@
+"""One page of the tasks that took part in a pull request, newest first (contracts/changes/LISTS-TOOK-PART.md).
+
+`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` and `GET /v1/me/pr-involvement` with `before` or `limit`; without
+them both answer as before (`agent_hub.contexts.involvement`, `agent_hub.contexts.who`).
+
+A pull request has a tag under each key epoch of a workgroup, and the hub cannot read which tags belong together
+(04-crypto.md section 4.11). So the list is that of all places one request names: a task that took part under several
+epochs is one entry and counts once, which no sum of the answers of single tags could say.
+
+- **Order:** the time a task last took part (its newest involvement row, or its link), newest first, then its ID. A
+  task that takes part again between two pages moves to the front: it is missing on the later pages until the list is
+  read again. Every other task keeps its place.
+- **Total:** the tasks of all named places, whatever the page. The parts (a task under one place) are read by one
+  probe of `pr_involvement_part (wg_id, epoch, tag, task_id, at)` each, so neither the number of rows a task has nor
+  the size of the table counts, and at most `PARTS_MAX` of them. With more, `total` is null, never a number, and the
+  list holds the tasks of the parts that were read; the tasks a link names are always among them.
+- **Page:** `involved` holds rows of the page's tasks only, oldest first: of each task at most `ROWS_MAX`, those that
+  changed or judged the pull request before the mere reads (`read`), newest first, chosen from its `ROWS_READ` newest
+  under each place; `truncated` says that rows of these tasks are missing. `sessions` are the `SESSIONS_MAX` oldest of
+  a task and every one a listed row names. `tasks_truncated` is false: what follows is said by `next_before`.
+- `link` stands on every page, because a link is an entry of its task too.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.contexts import involvement
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.ids import UUID7_RE
+from agent_hub.errors import HubError
+from agent_hub.events import paging
+
+Connection = psycopg.Connection[Any]
+Place = involvement.Place
+PAGE_DEFAULT = 10
+PAGE_MAX = 20
+PARTS_MAX = 1000
+ROWS_READ = 100
+ROWS_MAX = 10
+SESSIONS_MAX = 20
+
+_OF_PLACE = "i.wg_id = p.wg_id AND i.epoch = p.epoch AND i.tag = p.tag"
+_PARTS = (
+    "SELECT p.wg_id, p.epoch, p.tag, s.task_id, s.at"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag) CROSS JOIN LATERAL ("
+    "WITH RECURSIVE part AS ("
+    f"(SELECT i.task_id, i.at FROM hub.pr_involvement i WHERE {_OF_PLACE} ORDER BY i.task_id DESC, i.at DESC LIMIT 1)"
+    " UNION ALL SELECT n.task_id, n.at FROM part CROSS JOIN LATERAL (SELECT i.task_id, i.at FROM hub.pr_involvement i"
+    f" WHERE {_OF_PLACE} AND i.task_id < part.task_id ORDER BY i.task_id DESC, i.at DESC LIMIT 1) n)"
+    " SELECT task_id, at FROM part) s LIMIT %s"
+)
+"""Every task of every named place with the time of its newest row, one probe of the index each (module docstring)."""
+_ROWS = (
+    "WITH candidate AS (SELECT p.wg_id, p.epoch, p.tag, p.task_id, n.id, n.role, n.at"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::uuid[]) AS p(wg_id, epoch, tag, task_id)"
+    " CROSS JOIN LATERAL (SELECT i.id, i.role, i.at FROM hub.pr_involvement i"
+    f" WHERE {_OF_PLACE} AND i.task_id = p.task_id ORDER BY i.at DESC LIMIT %s) n),"
+    " ranked AS (SELECT c.*, row_number() OVER (PARTITION BY task_id ORDER BY role = 'read', at DESC, id DESC)"
+    " AS place, count(*) OVER part AS found, row_number() OVER part AS nth FROM candidate c"
+    " WINDOW part AS (PARTITION BY wg_id, epoch, tag, task_id))"
+    " SELECT r.wg_id, r.epoch, r.tag, r.found, r.nth = 1,"
+    " i.id, i.task_id, i.session_id, i.user_id, i.role, i.sealed, i.at"
+    " FROM ranked r LEFT JOIN hub.pr_involvement i ON i.id = r.id AND r.place <= %s WHERE r.place <= %s OR r.nth = 1"
+)
+"""The rows of the page's parts (module docstring, "Page"): chosen from the index alone, then only the chosen ones are
+read. One row of each part always comes (`nth`), without its columns when it was not chosen, so that a part whose rows
+are all left out still says how many there are (`found`)."""
+_SESSIONS = (
+    "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at, s.early"
+    " FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL ("
+    "(SELECT o.id, o.parent_session_id, o.depth, o.state, o.model_id, o.created_at, o.ended_at, true AS early"
+    " FROM hub.session o WHERE o.task_id = t.id ORDER BY o.created_at, o.id LIMIT %s)"
+    " UNION ALL SELECT n.id, n.parent_session_id, n.depth, n.state, n.model_id, n.created_at, n.ended_at, false"
+    " FROM hub.session n WHERE n.id = ANY(%s::uuid[]) AND n.task_id = t.id) s"
+)
+"""The oldest sessions of each task and those the listed rows name (`early` false; a session may come twice)."""
+
+
+@dataclass(frozen=True)
+class Page:
+    """One page: the answer of each place that has a link or a task of the page, the page's tasks in their order, the
+    cursor of the next page and the total (None: more than `PARTS_MAX` parts, not counted)."""
+
+    answers: dict[Place, dict[str, Any]]
+    tasks: list[UUID]
+    next_before: str | None
+    total: int | None
+
+    def extra(self) -> dict[str, Any]:
+        return {"next_before": self.next_before, "total": self.total}
+
+
+def _task_key(text: str) -> UUID:
+    if UUID7_RE.fullmatch(text) is None:
+        raise ValueError("not a task ID")
+    return UUID(text)
+
+
+def window(before: str | None, limit: str | None) -> paging.Window | None:
+    """The page a request asks for, None without either parameter (`400 request_invalid` for a malformed one)."""
+    if before is None and limit is None:
+        return None
+    count = PAGE_DEFAULT
+    if limit is not None:
+        if limit not in {str(number) for number in range(1, PAGE_MAX + 1)}:
+            raise HubError("request_invalid", detail={"pointers": ["/limit"]})
+        count = int(limit)
+    return paging.Window(
+        paged=True, limit=count, before=None if before is None else paging.decode_cursor(before, _task_key)
+    )
+
+
+def _sessions(
+    connection: Connection, tasks: Sequence[UUID], named: Sequence[UUID]
+) -> dict[UUID, tuple[list[dict[str, Any]], bool]]:
+    """The sessions of each task (module docstring, "Page"), oldest first, and whether the task has further ones."""
+    if not tasks:
+        return {}
+    early: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
+    other: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
+    for row in connection.execute(_SESSIONS, (list(tasks), SESSIONS_MAX + 1, list(named))).fetchall():
+        (early if row[8] else other)[row[0]].append(row)
+    found: dict[UUID, tuple[list[dict[str, Any]], bool]] = {}
+    for task in tasks:
+        oldest = sorted(early[task], key=lambda row: (row[6], row[1]))
+        listed = {row[1]: row for row in (*oldest[:SESSIONS_MAX], *other[task])}
+        ordered = sorted(listed.values(), key=lambda row: (row[6], row[1]))
+        found[task] = ([involvement.session_json(row) for row in ordered], len(oldest) > SESSIONS_MAX)
+    return found
+
+
+def _order(
+    links: Mapping[Place, dict[str, Any]], parts: Sequence[tuple[Any, ...]]
+) -> tuple[list[tuple[datetime, UUID]], dict[UUID, list[Place]]]:
+    """Every task with the time it last took part, newest first, and the places each has rows under."""
+    last: dict[UUID, datetime] = {}
+    places: dict[UUID, list[Place]] = {}
+    for wg, epoch, tag, task, at in parts:
+        last[task] = max(at, last.get(task, at))
+        places.setdefault(task, []).append((wg, epoch, tag))
+    for link in links.values():
+        task, at = UUID(link["task_id"]), parse_time(link["created_at"])
+        last[task] = max(at, last.get(task, at))
+    return sorted(((at, task) for task, at in last.items()), reverse=True), places
+
+
+def _rows(
+    connection: Connection, keys: Sequence[tuple[Place, UUID]]
+) -> tuple[dict[Place, list[tuple[Any, ...]]], set[Place]]:
+    """The listed rows of each place, oldest first, and the places with rows that are left out."""
+    rows: dict[Place, list[tuple[Any, ...]]] = {}
+    found: dict[Place, int] = {}
+    if not keys:
+        return rows, set()
+    columns = involvement.columns([place for place, _task in keys])
+    for row in connection.execute(
+        _ROWS, (*columns, [task for _place, task in keys], ROWS_READ, ROWS_MAX, ROWS_MAX)
+    ).fetchall():
+        place = (row[0], int(row[1]), str(row[2]))
+        rows.setdefault(place, [])
+        if row[4]:
+            found[place] = found.get(place, 0) + int(row[3])
+        if row[5] is not None:
+            rows[place].append(row[5:])
+    for listed in rows.values():
+        listed.sort(key=lambda row: (row[6], row[0]))
+    return rows, {place for place, count in found.items() if count > len(rows[place])}
+
+
+def read(
+    connection: Connection, wanted: Sequence[Place], page: paging.Window, *, now: datetime, online_seconds: int
+) -> Page:
+    """The page of the tasks of the named places (module docstring)."""
+    named = list(dict.fromkeys(wanted))
+    if not named:
+        return Page({}, [], None, 0)
+    links = involvement.links(connection, named, now=now, online_seconds=online_seconds)
+    parts = connection.execute(_PARTS, (*involvement.columns(named), PARTS_MAX + 1)).fetchall()
+    order, places = _order(links, parts[:PARTS_MAX])
+    total = None if len(parts) > PARTS_MAX else len(order)
+    behind = order if page.before is None else [entry for entry in order if entry < page.before]
+    listed, more = paging.cut(behind, page.limit)
+    tasks = [task for _at, task in listed]
+    rows, short = _rows(connection, [(place, task) for task in tasks for place in places.get(task, [])])
+    states = {
+        row[0]: row
+        for row in connection.execute(
+            "SELECT id, state, created_at, wg_id FROM hub.task WHERE id = ANY(%s)", (tasks,)
+        ).fetchall()
+    }
+    acting = list(dict.fromkeys(row[2] for of in rows.values() for row in of if row[2] is not None))
+    sessions = _sessions(connection, list(states), acting)
+    answers: dict[Place, dict[str, Any]] = {}
+    for place in named:
+        link = links.get(place)
+        linked = None if link is None else UUID(link["task_id"])
+        # only tasks of the workgroup, as without a page (`agent_hub.contexts.involvement.read_places`)
+        shown = [
+            task
+            for task in tasks
+            if (task == linked or place in places.get(task, [])) and task in states and states[task][3] == place[0]
+        ]
+        if link is None and not shown:
+            continue
+        answers[place] = {
+            "link": link,
+            "involved": [involvement.row_json(row) for row in rows.get(place, [])],
+            "truncated": place in short,
+            "tasks": [
+                {
+                    "task_id": str(task),
+                    "state": states[task][1],
+                    "created_at": format_time(states[task][2]),
+                    "sessions": sessions[task][0],
+                    "sessions_truncated": sessions[task][1],
+                }
+                for task in shown
+            ],
+            "tasks_truncated": False,
+        }
+    after = paging.encode_cursor(listed[-1][0], str(listed[-1][1])) if more else None
+    return Page(answers, tasks, after, total)

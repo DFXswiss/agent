@@ -3939,6 +3939,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.support.releases": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
+    "read.task.ci_runs": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task.follow": {"properties": {}, "required": []},
     "read.task.glance": {"properties": {}, "required": []},
