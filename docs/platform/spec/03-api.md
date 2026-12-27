@@ -7705,6 +7705,7 @@ binding -, else the default of the ordered kind: the platform default with `requ
 `model_id: null` with `required: false` for a subscription or an API key (the agent's own default runs there; also
 for a parent's binding to its family's default).
 A child placed on another device (`child_elsewhere`) starts from its own device's state, never from this answer, so the hub decides its access right after the answer (ADR-1191 §4, `agent_hub.sessions.child_retry.begin`).
+A child that waits without a device gets its access once it is placed (`agent_hub.sessions.child_retry.place`).
 The first answer has `child_access: null`, and its `child_model` names the model the access is then decided for.
 A repeated registration (`replayed: true`) answers the order as it stands at that moment: `null` until the hub decided, then the child's current order; the parent's runner carries out neither for a child on another device.
 Until that decision is made `GET /v1/device/state` of its device does not list it, and `GET /v1/me` counts it in `access_decisions`; the hint `session.start` follows the decision.
