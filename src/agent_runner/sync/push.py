@@ -623,9 +623,9 @@ class Pusher:
         transaction after the acknowledgement was committed; True when an item was written. A store failure is
         logged and leaves the push as it is (the next refusal of the session tries again)."""
         written = False
-        for session_id, body in refused.items():
-            if resync.PROMPT in body and not await self._reads_prompts():
-                body = {name: value for name, value in body.items() if name != resync.PROMPT}
+        for session_id, sent in refused.items():
+            left_out = resync.PROMPT if resync.PROMPT in sent and not await self._reads_prompts() else None
+            body = {name: value for name, value in sent.items() if name != left_out}
             try:
                 async with self.pool.connection() as conn, conn.transaction():
                     found = await resync.body(conn, body, self.wall())
