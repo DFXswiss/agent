@@ -33,9 +33,11 @@ A row "INSERT" is the whole transaction of one inserted row as `pgbench` sees it
 It is not the COMMIT alone and not comparable one to one with a statement time of the production hub.
 A figure called COMMIT in this document is the COMMIT alone.
 
-The script now counts requests of the same device and sector that were under way at once, whose times the trace cannot tell apart.
-The runs below were made before it did.
-In three short traces on a work VM, only flushes and one metadata write of the loop device overlapped, no request of the virtual disk.
+The runs of this section knew a request by its device and sector only.
+That trace did not see flushes, and it could lose the start or the end of a request when the kernel skipped a probe, so a slow request may be missing in it.
+The times it did report stand, but that it reported nothing in the VM's own queue is weaker evidence than the measured times.
+The script now knows each request by its address and counts the ends it did not see.
+In a trace of 75 s with that method on a work VM, 36 of 309,201 ends were lost; the old one lost at least 328 under the same load.
 
 Test VM, 2 cores, 30 GiB disk, no load, 900 s per row (run `tr-fd9569c6ab91`):
 
@@ -126,7 +128,8 @@ Of 44 writes over 100 ms, 31 waited below the VM: requests were at the virtual d
 
 - The VM's disk without the page cache of macOS as a repair: on the device exactly those writes stood still.
 - The size of the disk file: the large file was no slower than the small one, with and without the page cache.
-- Flushes sent by the VM: its trace counts no flush request to the virtual disk.
+- Flushes sent by the VM: in that later trace of 75 s, which does see flushes, the loop device of a work VM got 43,747 of them and the virtual disk none.
+  The VM's kernel treats its disk as `write through`, so it sends none.
 - The VM's own unwritten data: flushing it every second did not remove the stalls.
 - The layers of the task volume (dm-crypt and the loop device): the root file system and `/boot`, which lie outside of them, stood still in the same moment.
 

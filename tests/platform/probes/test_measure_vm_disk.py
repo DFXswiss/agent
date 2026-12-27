@@ -20,10 +20,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 MS = 1_000_000
 BPFTRACE = """#!/bin/bash
-trap 'echo "@requests[253, WS]: 2"; echo "@overlapped[7, 0, FF]: 3"; exit 0' INT
+trap 'echo "@requests[253, WS]: 2"; echo "@lost[7, 0]: 3"; echo "Lost 4 events"; exit 0' INT
 printf '%s' "$3" > "$PROGRAM"
-echo "disk 1000000 108000000 253:0 WS 8192 -"
-echo "disk 1000000 109000000 7:0 WS 8192 -"
+echo "disk 1000000 108000000 253:0 2049 8192 -"
+echo "disk 1000000 109000000 7:0 2049 8192 -"
 echo "syncall 5000000 5000000 - - 0 launchd"
 while :; do sleep 0.05; done
 """
@@ -56,8 +56,8 @@ def test_the_trace_is_read_and_a_slow_value_names_only_what_ran_during_it(
     monkeypatch.setattr(vm, "inside", lambda device: device == "7:0")
     trace = tmp_path / "trace"
     trace.write_text(
-        f"disk {10 * MS} {117 * MS} 253:0 WS 8192 -\n"
-        f"disk {10 * MS} {118 * MS} 7:0 WS 8192 -\n"
+        f"disk {10 * MS} {117 * MS} 253:0 2049 8192 -\n"
+        f"disk {10 * MS} {118 * MS} 7:0 2049 8192 -\n"
         f"sync {9 * MS} {119 * MS} - - 0 python3\n"
         f"journal {500 * MS} {600 * MS} 253:1 - 0 jbd2/vda1-8\n"
         "\n@requests[253, WS]: 7\ndisk is a word of some other line\n",
@@ -72,6 +72,13 @@ def test_the_trace_is_read_and_a_slow_value_names_only_what_ran_during_it(
         "disk 107.0 ms 253:0 WS 8192 B -",
     ]
     assert vm.traced(tmp_path / "absent") == ([], [])
+
+
+def test_the_kind_of_a_request_is_read_from_its_flags() -> None:
+    sync, meta = 1 << 11, 1 << 12
+    kinds = [vm.request(str(flags)) for flags in (0, 1, 2, 3, 9, 1 | sync, 1 | sync | meta)]
+    assert kinds == ["R", "W", "F", "D", "9", "WS", "WSM"]
+    assert vm.request("-") == "-"
 
 
 def test_the_writers_leave_no_file_behind(tmp_path: Path) -> None:
@@ -101,16 +108,6 @@ def test_the_load_starts_its_file_again_before_it_fills_the_disk(
     assert list(tmp_path.iterdir()) == []
 
 
-def foreign(directory: Path) -> list[Path]:
-    """Files of someone else whose names resemble those of a measurement."""
-    paths = [directory / name for name in ("disk.img", "disk.json.bak", "database.json", "database1.sql")]
-    paths.append(directory / "disk-measure-pg" / "keep")
-    for path in paths:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("mine", encoding="utf-8")
-    return paths
-
-
 def small(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *more: str) -> Path:
     """The arguments of a short measurement on files below `tmp_path`; the answer is its result file."""
     files, out = tmp_path / "files", tmp_path / "out"
@@ -120,19 +117,67 @@ def small(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *more: str) -> Path:
     return out / "disk.json"
 
 
-def test_a_worker_that_failed_leaves_no_result_and_no_earlier_one(
+def test_a_worker_that_failed_leaves_no_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(vm.shutil, "which", lambda _: None)
     result = small(monkeypatch, tmp_path, "--bound-ms=60000", "--load=20", f"--load-dir={tmp_path / 'absent'}")
-    kept = foreign(result.parent)
-    earlier = [result, *(result.parent / name for name in ("database1.json", "database1.pause.json", "disk.trace"))]
-    for path in earlier:
-        path.write_text("{}", encoding="utf-8")
     assert vm.main() == 2
     assert "no result: Failed: load ended with 1" in capsys.readouterr().err
-    assert not any(path.exists() for path in earlier)
-    assert all(path.read_text(encoding="utf-8") == "mine" for path in kept)
+    assert not result.exists()
+
+
+@pytest.mark.parametrize("name", ["disk.json", "database01.json", "anything"])
+def test_a_directory_that_holds_files_is_left_alone(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = small(monkeypatch, tmp_path).parent
+    out.mkdir()
+    (out / name).write_text("mine", encoding="utf-8")
+    assert vm.main() == 2
+    assert f"no result: Failed: {out} is not empty" in capsys.readouterr().err
+    assert {path.name: path.read_text(encoding="utf-8") for path in out.iterdir()} == {name: "mine"}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "said"),
+    [
+        (["--no-idle"], "--no-idle without --database measures nothing"),
+        (["--seconds=0"], "--seconds must be over 0"),
+        (["--seconds=nan"], "--seconds must be over 0"),
+        (["--seconds=inf"], "--seconds must be over 0"),
+        (["--every-ms=-1"], "--every-ms must be over 0"),
+        (["--bound-ms=0"], "--bound-ms must be over 0"),
+        (["--trace-ms=0"], "--trace-ms must be over 0"),
+        (["--rate=0"], "--rate must be over 0"),
+        (["--load=-1"], "--load must not be under 0"),
+        (["--database=/var/tmp", "--seconds=0.9"], "--database needs --seconds of 1 or more"),
+    ],
+)
+def test_arguments_that_measure_nothing_are_refused(
+    arguments: list[str],
+    said: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = small(monkeypatch, tmp_path, *arguments)
+    with pytest.raises(SystemExit) as ended:
+        vm.main()
+    assert ended.value.code == 2
+    assert said in capsys.readouterr().err
+    assert not result.parent.exists()
+
+
+def test_a_probe_without_a_value_is_no_measurement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(vm.shutil, "which", lambda _: None)
+    monkeypatch.setattr(vm, "probe", lambda *args: args[3].write_text("[]", encoding="utf-8"))
+    result = small(monkeypatch, tmp_path)
+    assert vm.main() == 2
+    assert "no result: Failed: no value of volume, root, boot" in capsys.readouterr().err
+    assert not result.exists()
 
 
 @pytest.mark.parametrize("error", [PermissionError("chown"), LookupError("no such user: 'postgres'")])
@@ -142,15 +187,17 @@ def test_a_failure_of_the_machine_never_reads_as_a_slow_value(
     def chown(*_: object) -> None:
         raise error
 
-    kept = foreign(tmp_path)
+    kept = tmp_path / "disk-measure-pg" / "keep"
+    kept.parent.mkdir()
+    kept.write_text("mine", encoding="utf-8")
     monkeypatch.setattr(vm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(vm.shutil, "chown", chown)
     monkeypatch.setattr(vm.Cluster, "run", lambda *_: "")
-    small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
+    small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}", "--seconds=1")
     assert vm.main() == 2
     assert f"no result: {type(error).__name__}: {error}" in capsys.readouterr().err
     assert list(tmp_path.glob("disk-measure-pg*")) == [tmp_path / "disk-measure-pg"]
-    assert all(path.read_text(encoding="utf-8") == "mine" for path in kept)
+    assert kept.read_text(encoding="utf-8") == "mine"
 
 
 def test_a_failed_database_stops_the_probes_and_the_load(
@@ -218,6 +265,22 @@ def test_a_tracer_that_ended_early_is_no_measurement(
     assert not result.exists()
 
 
+def test_a_tracer_that_fails_while_it_ends_is_no_measurement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    program = "#!/bin/bash\ntrap 'echo cannot read the map; exit 4' INT\nwhile :; do sleep 0.05; done\n"
+    (programs / "bpftrace").write_text(program, encoding="utf-8")
+    (programs / "bpftrace").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    result = small(monkeypatch, tmp_path)
+    assert vm.main() == 2
+    assert "no result: Failed: bpftrace ended with 4: cannot read the map" in capsys.readouterr().err
+    assert not result.exists()
+
+
 def test_a_cluster_that_does_not_start_is_stopped_and_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -232,7 +295,7 @@ def test_a_cluster_that_does_not_start_is_stopped_and_removed(
     monkeypatch.setattr(vm.subprocess, "run", run)
     monkeypatch.setattr(vm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(vm.shutil, "chown", lambda *_: None)
-    small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
+    small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}", "--seconds=1")
     assert vm.main() == 2
     assert "(id bigserial PRIMARY KEY, v text) refused" in capsys.readouterr().err
     assert calls[-1] == "pg_ctl stop"
@@ -271,13 +334,13 @@ def test_one_insert_over_the_bound_makes_the_measurement_red(
             return "on"
 
         def inserts(self, seconds: float, rate: int) -> list[tuple[int, int]]:
-            assert (seconds, rate) == (0.05, 100)
+            assert (seconds, rate) == (1, 100)
             return [(0, MS), (0, slow_ms * MS)]
 
     monkeypatch.setattr(vm, "Cluster", Cluster)
     monkeypatch.setattr(vm.shutil, "which", lambda _: None)
     out = tmp_path / "out"
-    argv = ["measure_vm_disk.py", "--no-idle", "--seconds", "0.05", "--database", str(tmp_path), "--out", str(out)]
+    argv = ["measure_vm_disk.py", "--no-idle", "--seconds", "1", "--database", str(tmp_path), "--out", str(out)]
     monkeypatch.setattr(sys, "argv", argv)
     assert vm.main() == code
     report = json.loads((out / "database0.json").read_text(encoding="utf-8"))
@@ -331,9 +394,7 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
         f"--out={tmp_path / 'out'}",
     ]
     monkeypatch.setattr(sys, "argv", argv)
-    kept = foreign(tmp_path / "out")
     assert vm.main() == 0
-    assert all(path.read_text(encoding="utf-8") == "mine" for path in kept)
     program = (tmp_path / "program").read_text(encoding="utf-8")
     assert "> 20000000)" in program
     assert "LIMIT" not in program
@@ -342,9 +403,9 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
     assert set(report["targets"]) == {"volume", "root", "boot"}
     assert all(target["count"] for target in report["targets"].values())
     assert [row[1:] for row in report["disk_over_trace_ms"]] == [[107.0, "253:0", "WS"]]
-    assert report["overlapped"] == {"7:0 FF": 3}
+    assert report["lost"] == {"7:0": 3, "lines": 4}
     printed = capsys.readouterr().out
-    assert "trace incomplete, requests of the same device and sector at once: {'7:0 FF': 3}\n" in printed
+    assert "trace incomplete, ends of requests or lines not seen: {'7:0': 3, 'lines': 4}\n" in printed
     assert "requests over 20 ms below the VM: 1\n" in printed
     assert "| @requests[253, WS]: 2" in printed
     assert " by launchd\n" in printed
@@ -391,9 +452,9 @@ def test_a_missing_or_empty_log_of_the_database_is_no_measurement(
     monkeypatch.setattr(vm.Cluster, "run", run)
     monkeypatch.setattr(vm.Cluster, "own", lambda *_: None)
     monkeypatch.setattr(vm.shutil, "which", lambda _: None)
-    result = small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
+    result = small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}", "--seconds=1")
     assert vm.main() == 2
-    assert "no result: Failed: pgbench logged no transaction" in capsys.readouterr().err
+    assert "no result: Failed: no value of INSERT" in capsys.readouterr().err
     assert not (result.parent / "database0.json").exists()
 
 

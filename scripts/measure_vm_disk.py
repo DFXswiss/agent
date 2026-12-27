@@ -3,7 +3,8 @@
 """Where a slow flush of a work or test VM spends its time: every value over the bound with its moment and its layer.
 
 Run it as root inside the VM (`python3 scripts/measure_vm_disk.py --out DIR`). It needs nothing but the work image:
-Python, `bpftrace` and, for `--database`, the PostgreSQL 16 of the image.
+Python, `bpftrace` and, for `--database`, the PostgreSQL 16 of the image. The results go into `DIR`, which must be new
+or empty, or into a new directory below /var/tmp: the script deletes nothing it did not make in the same run.
 
 The database of a test run lies on the task volume: ext4 on dm-crypt on a loop device on a file of the VM's root file
 system on the VM's virtual disk, which is a file of the device below (docs/platform/spec/13-work-vm.md section 5).
@@ -29,13 +30,14 @@ time with `pgbench`; the probes rest meanwhile unless `--both` is given. Its val
 the client sees it, without the wait for its turn: more than the COMMIT alone, and no figure of a statement of the hub.
 `--load` writes beside it.
 
-The kernel names a request by its device and sector only. Two of them under way at once with the same name cannot be
-told apart, so their times may be wrong: the result counts them by device and kind (`overlapped`) and says that the
-trace is incomplete there. Flushes, which all carry sector 0, do this.
+A request is known by its address in the kernel, which uses the address again for a later request. When that one starts
+and the end of the earlier one was not seen, the kernel skipped the probe: the result counts these by device (`lost`,
+beside the lines `bpftrace` itself lost) and says that the trace is incomplete, for a slow one may be among them.
+`@requests` counts by device and kind of request: 0 read, 1 write, 2 flush, 3 discard.
 
 Nothing is averaged away: the result holds the count, the median, the 99th and 99.9th percentile, the slowest value and
 every single value over `--bound-ms`. The exit code is 1 when there is one, 0 otherwise, and 2 when a probe, the load,
-the tracer or the database failed: then there is no result.
+the tracer or the database failed or an argument makes no sense: the part that failed has no result then.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ import argparse
 import contextlib
 import datetime
 import json
+import math
 import multiprocessing
 import os
 import re
@@ -67,37 +70,36 @@ ATTACH_SECONDS = 8.0
 """The probes of `bpftrace` are attached by then."""
 END_SECONDS = 60.0
 """`bpftrace` has written its last lines by then."""
-RESULTS = re.compile(r"(disk|database\d+)\.(trace|((volume|root|boot|pause)\.)?json)")
-"""The files a measurement writes into `--out`; no other file there is this program's to delete."""
-OVERLAPPED = re.compile(r"@overlapped\[(\d+), (\d+), (\w+)\]: (\d+)")
+LOST = re.compile(r"@lost\[(\d+), (\d+)\]: (\d+)|Lost (\d+) events")
 SETTINGS = ("fsync", "synchronous_commit", "full_page_writes", "wal_sync_method", "shared_buffers", "max_wal_size")
 
 TRACE = r"""
-tracepoint:block:block_rq_insert
+rawtracepoint:block_rq_insert { @insert[arg0] = nsecs; }
+rawtracepoint:block_rq_merge { delete(@insert[arg0]); }
+rawtracepoint:block_rq_requeue { delete(@issue[arg0]); }
+rawtracepoint:block_rq_issue
 {
-  if (@insert[args->dev, args->sector]) { @overlapped[args->dev >> 20, args->dev & 0xfffff, args->rwbs] = count(); }
-  @insert[args->dev, args->sector] = nsecs;
-}
-tracepoint:block:block_rq_issue
-{
-  if (@issue[args->dev, args->sector]) { @overlapped[args->dev >> 20, args->dev & 0xfffff, args->rwbs] = count(); }
-  @issue[args->dev, args->sector] = nsecs;
-  $queued = @insert[args->dev, args->sector];
+  $rq = (struct request *)arg0;
+  $disk = $rq->q->disk;
+  if (@issue[arg0]) { @lost[$disk->major, $disk->first_minor] = count(); }
+  @issue[arg0] = nsecs;
+  $queued = @insert[arg0];
   if ($queued && nsecs - $queued > LIMIT) {
-    printf("queue %lld %lld %d:%d %s %d %s\n", $queued, nsecs, args->dev >> 20, args->dev & 0xfffff, args->rwbs,
-      args->bytes, comm);
+    printf("queue %lld %lld %d:%d %d %d %s\n", $queued, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags,
+      $rq->__data_len, comm);
   }
-  delete(@insert[args->dev, args->sector]);
+  delete(@insert[arg0]);
 }
-tracepoint:block:block_rq_complete /@issue[args->dev, args->sector]/
+rawtracepoint:block_rq_complete /@issue[arg0]/
 {
-  $began = @issue[args->dev, args->sector];
+  $rq = (struct request *)arg0;
+  $disk = $rq->q->disk;
+  $began = @issue[arg0];
   if (nsecs - $began > LIMIT) {
-    printf("disk %lld %lld %d:%d %s %d -\n", $began, nsecs, args->dev >> 20, args->dev & 0xfffff, args->rwbs,
-      args->nr_sector * 512);
+    printf("disk %lld %lld %d:%d %d %d -\n", $began, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags, arg2);
   }
-  @requests[args->dev >> 20, args->rwbs] = count();
-  delete(@issue[args->dev, args->sector]);
+  @requests[$disk->major, $disk->first_minor, $rq->cmd_flags & 0xff] = count();
+  delete(@issue[arg0]);
 }
 tracepoint:jbd2:jbd2_start_commit { @commit[args->dev] = nsecs; }
 tracepoint:jbd2:jbd2_end_commit /@commit[args->dev]/
@@ -208,18 +210,32 @@ def tracing(out: Path, limit_ms: int) -> Any:
                 tracer.kill()
                 tracer.wait()
                 raise
+        if tracer.returncode:
+            raise Failed(f"bpftrace ended with {tracer.returncode}: {said(out)}")
 
 
 def running(tracer: subprocess.Popen[bytes], out: Path) -> None:
     """Without its tracer a measurement would report that nothing was slow below the VM."""
     if tracer.poll() is not None:
-        said = out.read_text(encoding="utf-8", errors="replace").strip()[-500:]
-        raise Failed(f"bpftrace ended with {tracer.returncode} before the measurement did: {said}")
+        raise Failed(f"bpftrace ended with {tracer.returncode} before the measurement did: {said(out)}")
+
+
+def said(out: Path) -> str:
+    return out.read_text(encoding="utf-8", errors="replace").strip()[-500:]
 
 
 def inside(device: str) -> bool:
     """Whether the VM makes the block device `major:minor` itself (loop, dm-crypt): the kernel keeps it as virtual."""
     return "/devices/virtual/" in os.path.realpath(f"/sys/dev/block/{device}")
+
+
+def request(flags: str) -> str:
+    """The kind of a request from its `cmd_flags`, in the letters of the kernel's own traces."""
+    if not flags.isdigit():
+        return flags
+    number = int(flags)
+    kind = {0: "R", 1: "W", 2: "F", 3: "D"}.get(number & 0xFF, str(number & 0xFF))
+    return kind + "S" * (number >> 11 & 1) + "M" * (number >> 12 & 1)
 
 
 def traced(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -230,8 +246,8 @@ def traced(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
         if numbers and part[0] in ("disk", "queue", "journal", "sync", "syncall"):
             kind = "layer" if part[0] == "disk" and inside(part[3]) else part[0]
             events.append(
-                {"kind": kind, "began": int(part[1]), "ended": int(part[2]), "device": part[3], "flags": part[4],
-                 "bytes": int(part[5]), "by": part[6]}
+                {"kind": kind, "began": int(part[1]), "ended": int(part[2]), "device": part[3],
+                 "flags": request(part[4]), "bytes": int(part[5]), "by": part[6]}
             )  # fmt: skip
         elif line.strip():
             rest.append(line)
@@ -327,8 +343,6 @@ class Cluster:
                 part = line.split()
                 ended = int(part[4]) * 1_000_000_000 + int(part[5]) * 1000 - offset
                 values.append((ended - (int(part[2]) - int(part[6])) * 1000, ended))
-        if not values:
-            raise Failed("pgbench logged no transaction")
         return values
 
 
@@ -394,11 +408,16 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
                 inserts = cluster.inserts(seconds, options.rate)
         stolen = steal() - stolen
     events, rest = traced(out / f"{name}.trace") if trace else ([], [])
-    overlapped = {f"{at[1]}:{at[2]} {at[3]}": int(at[4]) for at in map(OVERLAPPED.fullmatch, rest) if at}
+    lost: dict[str, int] = {}
+    for at in filter(None, map(LOST.fullmatch, rest)):
+        what = "lines" if at[4] else f"{at[1]}:{at[2]}"
+        lost[what] = lost.get(what, 0) + int(at[3] or at[4])
     unexplained = "nothing over the trace's bound" if trace else "not traced, bpftrace is missing"
     found = {target: json.loads((out / f"{name}.{target}.json").read_text(encoding="utf-8")) for target in targets}
     if cluster:
         found["INSERT"] = inserts
+    if empty := [target for target, values in found.items() if not values]:
+        raise Failed(f"no value of {', '.join(empty)}")
     gaps = json.loads((out / f"{name}.pause.json").read_text(encoding="utf-8"))
     print(
         f"== {name}: {seconds:.0f} s from {moment(started)} UTC, load {options.load} MiB/s, {settings or 'no database'}"
@@ -406,7 +425,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
     print(f"   steal {stolen} ticks, pressure {pressure()}")
     slow = 0
     report: dict[str, Any] = {"name": name, "settings": settings, "load": options.load, "traced": trace,
-                              "overlapped": overlapped, "targets": {}}  # fmt: skip
+                              "lost": lost, "targets": {}}  # fmt: skip
     for target, values in found.items():
         over = [value for value in values if value[1] - value[0] > options.bound_ms * 1e6]
         slow += len(over)
@@ -425,8 +444,8 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         for event in disk
     ]
     print(f"   requests over {options.trace_ms} ms below the VM: {len(disk) if trace else unexplained}")
-    if overlapped:
-        print(f"   trace incomplete, requests of the same device and sector at once: {overlapped}")
+    if lost:
+        print(f"   trace incomplete, ends of requests or lines not seen: {lost}")
     for event in disk[:60]:
         print(f"     {moment(event['began'])} {(event['ended'] - event['began']) / 1e6:.1f} ms {event['device']}"
               f" {event['flags']} {event['bytes']} B")  # fmt: skip
@@ -440,7 +459,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--out", type=Path, default=Path("/var/tmp/vm-disk"))
+    parser.add_argument("--out", type=Path, help="a new or empty directory")
     parser.add_argument("--seconds", type=float, default=300)
     parser.add_argument("--every-ms", type=float, default=5)
     parser.add_argument("--bound-ms", type=float, default=100)
@@ -455,25 +474,36 @@ def main() -> int:
     parser.add_argument("--load", type=int, default=0, help="MiB per second written beside the measurement")
     parser.add_argument("--load-dir", type=Path, default=Path("/var/tmp"))
     options = parser.parse_args()
+    for name in ("seconds", "every_ms", "bound_ms", "trace_ms", "rate"):
+        if not (math.isfinite(value := getattr(options, name)) and value > 0):
+            parser.error(f"--{name.replace('_', '-')} must be over 0")
+    if options.load < 0:
+        parser.error("--load must not be under 0")
+    if options.no_idle and not options.database:
+        parser.error("--no-idle without --database measures nothing")
+    if options.database and options.seconds < 1:
+        parser.error("--database needs --seconds of 1 or more")
     targets = {"volume": options.volume, "root": options.root, "boot": options.boot}
     slow = 0
     try:
-        options.out.mkdir(parents=True, exist_ok=True)
-        # the results of an earlier run, also of a part this one may not reach
-        for old in options.out.iterdir():
-            if RESULTS.fullmatch(old.name):
-                old.unlink()
+        out = options.out or Path(tempfile.mkdtemp(prefix="vm-disk-", dir="/var/tmp"))
+        out.mkdir(parents=True, exist_ok=True)
+        if any(out.iterdir()):
+            raise Failed(f"{out} is not empty")
+        print(f"results in {out}")
         if not options.no_idle:
-            slow += measure(options, options.out, "disk", targets, None)
+            slow += measure(options, out, "disk", targets, None)
         for number, directory in enumerate(options.database):
-            slow += measure(options, options.out, f"database{number}", targets if options.both else {}, directory)
+            slow += measure(options, out, f"database{number}", targets if options.both else {}, directory)
     except (Failed, LookupError, OSError, ValueError, subprocess.SubprocessError) as error:
         # 1 means a value over the bound, so no failure may end with the 1 of a traceback
-        said = getattr(error, "stderr", None)
-        print(f"no result: {type(error).__name__}: {error}{f': {said}' if said else ''}", file=sys.stderr)
+        more = getattr(error, "stderr", None)
+        print(f"no result: {type(error).__name__}: {error}{f': {more}' if more else ''}", file=sys.stderr)
         return 2
     return 1 if slow else 0
 
 
 if __name__ == "__main__":
+    # told to stop, it still stops its workers, its tracer and its cluster
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     sys.exit(main())
