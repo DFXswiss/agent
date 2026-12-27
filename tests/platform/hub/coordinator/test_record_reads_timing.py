@@ -6,7 +6,9 @@ judgements that name a record counted (`carry.RECORD_DUE`, through `carry.due`) 
 `CALLS` calls on a real PostgreSQL, measured with the wait for the pool's connection, beside `RECORDS` review records
 of other pull requests of the same repository with their review rows. The first two read the records of one pull
 request by `pull_record_by_pull` and each review row by `core_review_record`; `RECORD_DUE` is the plan of `_DUE`
-with one more filter on each task's own driver state, and `carry.due` reads the candidates of a due task as above."""
+with one more filter on each task's own driver state, and `carry.due` reads the candidates of a due task as above.
+The sweep's whole read of a pull request (`store.facts`), which names the last clean record of each run by a second read
+of the candidates (`store.reviewed_of`, ADR-3099), stays below 100 ms with all of its statements together."""
 
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import pytest
 
 from agent_hub.coordinator import carry, machine, scope, store
 from agent_hub.db.pool import transaction
+from agent_hub.features import RECORDS_DECIDE, Switches
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, _now, _on, _pull, _session, _sweep
 from tests.platform.hub.coordinator.test_coordinator_timing import _timed
@@ -94,3 +97,18 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
             ("RECORD_DUE", tasks, kept),
         )
     )
+
+    # the measured pull request's Review 2 records are clean too: the sweep names the newest record of each run
+    owner.execute(
+        "UPDATE hub.core_review SET result = 'no_defect', defects = 0 WHERE repo_id = %s AND number = %s",
+        (repo, NUMBER),
+    )
+    records = Switches("local", frozenset({RECORDS_DECIDE}))
+
+    def facts() -> None:
+        with transaction(pool) as connection:
+            found = store.facts(connection, UUID(task), records, now)
+        assert found is not None
+        assert [reviewed and reviewed[0] for reviewed in found[0].reviewed] == [f"{HEADS:040x}"] * 2
+
+    _timed((("facts (reviewed_of)", facts, kept),))

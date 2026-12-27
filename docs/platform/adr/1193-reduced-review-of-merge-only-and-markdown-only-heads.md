@@ -104,5 +104,5 @@ The class, the guard and what counts as a review do not change.
 
 ## Amendment (2026-12-26): the reduced review while the review records decide
 
-By the owner's order of 2026-12-26 a head whose line holds nothing but merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, given as a record of that run ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+While the review records decide, a head whose line holds nothing but merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, given as a record of that run ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 A Markdown commit on that line makes the review the full one there; for review comments this ADR stays as it is.

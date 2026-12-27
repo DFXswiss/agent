@@ -635,8 +635,8 @@ def _conflict(history: dict, *, resolved: str = "def f():\n    return 8\n") -> t
 def test_a_conflict_resolution_gets_the_reduced_review_of_each_run_while_the_records_decide(
     history: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str], run: int, classes: bool
 ) -> None:
-    """ADR-3099, the owner's order of 2026-12-26: a head that only merged the base since the last clean record of a run
-    gets that run over the conflict resolution, Review 1 and Review 2 alike, and the ordinary record of the run."""
+    """ADR-3099: a head that only merged the base since the last clean record of a run gets that run over the conflict
+    resolution, Review 1 and Review 2 alike, and the ordinary record of the run."""
     reviewed, head, base = _conflict(history)
     prompt = tmp_path / "prompt.txt"
     args = ["review-scope", "--repo", str(history["repo"]), "--reviewed", reviewed, "--head", head]
