@@ -28,7 +28,6 @@ from agent_runner.model import (
     pauses,
     provision,
     revocation,
-    served,
 )
 from agent_runner.model.operator import Entry, Use
 from agent_runner.model.orders import Order
@@ -40,7 +39,7 @@ from agent_runner.sessions import desired as desired_module
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import time_text
 from agent_runner.sessions.start import Starter
-from agent_runner.subagents import controller
+from agent_runner.subagents import controller, guest_features
 from agent_runner.vm import records as vm_records
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
@@ -819,16 +818,17 @@ async def renew(found: FKit, sid: str) -> None:
 
 async def runs_on(found: FKit, sid: str) -> tuple[Any, str | None]:
     """`(label, access key)` the session's row names (`access.stored_access`: the continuation sentence and its next
-    pause read them) and the subscription record the usage of its requests is reported for (`served.subscription`)."""
+    pause read them) and the subscription record its gateway's credential names for the usage of the requests it serves
+    (`model.served.marked`, for a guest with the change `SERVED_BY`)."""
     row = await found.stored(sid)
-    async with found.env.pool.connection() as conn:
-        return await access.stored_access(found.kit.session_env, row), await served.subscription(conn, row)
+    held = [credential for session, credential in found.credentials() if session == sid][-1]
+    return await access.stored_access(found.kit.session_env, row), held.get("subscription_id")
 
 
 async def own_record(found: FKit) -> str:
     """The record ID of the owner's own subscription as this device caches it."""
     async with found.env.pool.connection() as conn:
-        record = await served._own_record(conn, ALICE)
+        record = access.record_of(await cache.cached(conn, ALICE, "claude_subscription"))
     assert record is not None
     return record
 
@@ -836,6 +836,7 @@ async def own_record(found: FKit) -> str:
 def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         env = found.kit.session_env
+        await found.guest_knows(guest_features.SERVED_BY)
         sid = await started(found, 1, on_file("a"))
         # the same order: nothing is provisioned again
         await renew(found, sid)
@@ -856,8 +857,8 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert found.pool.bindings == {}
         assert secret(found.credentials()[-1][1]) == TOKEN
         assert orders.memory(found.context).held == {sid: 3}
-        # ... and the session's row names the access it runs on now, not the former subscription: the usage of its
-        # requests, the continuation sentence and its next pause read the label and the key
+        # ... and the session's row names the access it runs on now, not the former subscription: the continuation
+        # sentence and its next pause read the label and the key; the new credential names its record for the usage
         own = (("subscription", limits.own_key(ALICE)), await own_record(found))
         assert await runs_on(found, sid) == own
         assert f"order_access session_id={sid} seq=3 access=subscription" in found.log()
@@ -977,10 +978,11 @@ def test_a_move_in_place_between_the_own_and_a_further_subscription_names_the_re
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both are the access kind `subscription`, so the gateway takes the order in place - and the session's row must
-    follow in both directions: its usage items name the record that serves it now (`served.subscription`, the hub
-    shows who used how much of which subscription), never the former one."""
+    follow in both directions, and every delivered credential names the record it was opened from (`served.marked`):
+    the hub shows who used how much of which subscription."""
 
     async def body(found: FKit) -> None:
+        await found.guest_knows(guest_features.SERVED_BY)
         pool = found.pool
 
         async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:

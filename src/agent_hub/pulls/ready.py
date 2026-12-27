@@ -14,11 +14,13 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
   one budget, and while the guard holds the reader this job builds nothing, too.
 - It asks for the repositories the reader reads (`Reader.permitted`), and does nothing before the reader has its client.
 - A build the budget refuses ends the pass; the pull requests stay due.
-- It builds nothing while less than `RESERVE` is left in any live window of the installation: of either REST budget
-  (`core`, two by endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`): these budgets are the ones the
-  sessions' operations spend as well, and the reader builds these pull requests in its pass all the same. On 2026-12-26
-  from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the hour, and the quota had been
-  spent before the end of every hour since the job's release at 19:28 UTC.
+- While less than `RESERVE` is left in any live window of the installation - of either REST budget (`core`, two by
+  endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`) - it builds only the pull requests whose merge or
+  Ready waits for nothing but these facts (`hubfacts._AWAITED`), and nothing once the guard pauses: these budgets are
+  the ones the sessions' operations spend as well. On 2026-12-26 from 23:00 to 23:17 UTC the job alone sent 4,681
+  counted requests of the 7,850 of the hour, and the quota had been spent before the end of every hour since the job's
+  release at 19:28 UTC. Until 2026-12-27 it built nothing at all below the reserve and left these to the reader, which
+  did not renew them in time: finished pull requests waited without fresh facts (DFXswiss/packages#423).
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ GATHER_SECONDS = 0.2
 
 
 RESERVE = 0.5
-"""The share of each quota the job leaves to everything else (module docstring)."""
+"""The share of each quota below which the job builds only what a merge or a Ready waits for (module docstring)."""
 
 
 class _Lane:
@@ -69,8 +71,9 @@ def run(context: Any) -> int:
     if found is None or found.app is None:
         return 0
     now = context.clock().timestamp()
-    if found.app.guard.paused_until(now) is not None or found.app.guard.left_below(RESERVE, now):
+    if found.app.guard.paused_until(now) is not None:
         return 0
+    scarce = found.app.guard.left_below(RESERVE, now)
     app = _client(context, found)
     if app is None:
         return 0
@@ -80,7 +83,7 @@ def run(context: Any) -> int:
     if _Lane.loop is None:
         _Lane.loop = asyncio.new_event_loop()
     try:
-        return _Lane.loop.run_until_complete(hubfacts.build_told(context, app, repos))
+        return _Lane.loop.run_until_complete(hubfacts.build_told(context, app, repos, scarce=scarce))
     except GitHubAppError as error:
         if error.code not in reader.HOLDING:
             raise

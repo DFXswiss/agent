@@ -111,6 +111,7 @@ from agent_runner.workvm.manager import (
     Deps,
     GuestGrant,
     GuestState,
+    HubImpossible,
     Identity,
     Settings,
     WorkVms,
@@ -206,7 +207,8 @@ def _placed_party(context: Any) -> Party | None:
 
 
 def _work_placed_announced(context: Any) -> bool:
-    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`)."""
+    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`): only then it reports
+    the placements it holds (`PlacedSource.announced`) and asks for another device (`manager.Deps.asks_elsewhere`)."""
     from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
 
     found = runtime(context)
@@ -428,12 +430,13 @@ class HubLink:
         the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible`
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
-        this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
-        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16), how soon
-        to ask again (`poll_after_ms`, ML-19) or that a rollout holds the device closed (`rollout`, PR 3021) is handed
-        on with its state and these fields alone (`manager._hub_held`, `manager.poll_after`,
-        `WorkVms._central_start`), and the answer `placed` with its placement (ML-18, `placed_source`); every other
-        answer as its state."""
+        this ticket's wait); it is raised as `manager.HubImpossible`, so a start that waits for another device alone
+        tells it from every other refusal (`WorkVms._ask_hub`, ML-18). The state `grant_yield` (`manager.GRANT_YIELD`)
+        is a grant with the hub's order to give the ready agent pool's disk to the start. An answer that names why the
+        start waits (`held_back`, ML-16), how soon to ask again (`poll_after_ms`, ML-19) or that a rollout holds the
+        device closed (`rollout`, PR 3021) is handed on with its state and these fields alone (`manager._hub_held`,
+        `manager.poll_after`, `WorkVms._central_start`), and the answer `placed` with its placement (ML-18,
+        `placed_source`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -452,7 +455,7 @@ class HubLink:
             # `disk`: no device of the session can ever hold the size, asking again does not help; `wait`: the hub's
             # backstop ended this ticket's wait, a later request may find the disk free
             waited = result.get("reason") == "wait"
-            raise OperationFailed(
+            raise HubImpossible(
                 "workvm_unavailable",
                 retryable=waited,
                 retry_after=ASK_AGAIN_S if waited else None,
@@ -1477,6 +1480,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         party=functools.partial(_placed_party, context),
         log=shell_log,
         announced=functools.partial(_work_placed_announced, context),
+        ask=HubLink(context).start_request,
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
@@ -1554,6 +1558,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     deps = Deps(
         start_request=HubLink(context).start_request,
         placed=placed,
+        asks_elsewhere=functools.partial(_work_placed_announced, context),
         guest_links=lambda: guest_links_named(service.env.desired),
         guest_links_unreadable=lambda: guest_links_unreadable(service.env.desired),
         guest_link=HubLink(context).guest_link,

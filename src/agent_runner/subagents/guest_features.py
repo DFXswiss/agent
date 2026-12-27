@@ -778,6 +778,11 @@ def without_question_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+SERVED_BY = Change("USAGE-SERVED-BY")
+"""The guest change that takes the subscription record of a credential (`session-credential.request.json`,
+`subscription_id`) and names it in the `usage` record of every request that credential served: an older guest refuses
+the field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.model.served`)."""
+
 MERGE_REQUESTS = Change("ADR-1905")
 """The guest change that knows the hub's merge request as the result of `github.merge` (`result_github_merge_requested`,
 ADR-1905)."""

@@ -240,6 +240,33 @@ The text, version 2, lives three times, because no package may import another's 
 `pr fix-conflicts` and the web's "Fix conflicts" send v2 without the last line; the hub's order carries the last line.
 
 ```text
+Platform instruction "fix merge conflicts" (v2, priority 1) for pull request {repo}#{number}:
+0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.
+1. Call github.merge_base with {"repo": "{repo}", "number": {number}}.
+2. If the result says up_to_date, say so and go on with step 9.
+3. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.
+4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.
+5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.
+6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.
+7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.
+8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).
+9. Then go back to the work you were doing before this instruction.
+Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
+```
+
+`{base_sha}` and `{head_sha}` are the first 12 characters of the commits; `INSTRUCTION_VERSION` becomes 2.
+
+Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): step 8 reads "Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with
+human.question and the reason order_conflict only when it would change the core the person decided." in all copies (`tests/platform/test_fix_instruction_twins.py`); the version stays 2, since only the meaning of step 8 narrows and the protocol between hub, tool and web is unchanged.
+Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): step 8 names an open step in place of the question, in all copies; the version stays 2 for the same reason.
+The text block above carries the current step 8 (since #2542).
+
+**Version 3** (2026-12-27, [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)): step 7 orders no new review for a merge that conflicted in nothing but CSV files.
+`INSTRUCTION_VERSION` becomes 3, and `body_pr_fix_instruction` and its readers take 2 and 3, because older lines of a chat and a device before the change name 2.
+Wherever this decision names version 2 (v2), version 3 is sent now.
+Every copy sends this text, and `web/tests/core/pulls/address.test.ts` compares the web's copy with it:
+
+```text
 Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {repo}#{number}:
 0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.
 1. Call github.merge_base with {"repo": "{repo}", "number": {number}}.
@@ -253,15 +280,6 @@ Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {re
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
-
-`{base_sha}` and `{head_sha}` are the first 12 characters of the commits; `INSTRUCTION_VERSION` becomes 2.
-
-Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): step 8 reads "Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with
-human.question and the reason order_conflict only when it would change the core the person decided." in all copies (`tests/platform/test_fix_instruction_twins.py`); the version stays 2, since only the meaning of step 8 narrows and the protocol between hub, tool and web is unchanged.
-Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): step 8 names an open step in place of the question, in all copies; the version stays 2 for the same reason.
-Changed by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (amended on 2026-12-27): step 7 orders no new review for a merge that conflicted in nothing but CSV files; the text is version 3 in all copies.
-`body_pr_fix_instruction` and its readers take 2 and 3, because older lines of a chat and a device before the change name 2.
-The text block above carries the current steps 7 and 8, so the block, which `web/tests/core/pulls/address.test.ts` compares with the web's copy, states the text every copy sends.
 
 ### 10. Visible (point 8)
 

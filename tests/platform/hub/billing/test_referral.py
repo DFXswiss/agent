@@ -310,6 +310,22 @@ def test_many_passes_of_one_day_book_one_entry_and_the_next_day_one_more(bill: B
     assert [row[2:] for row in _earnings(bill, referrer)] == [(10_000, 1, 2), (12_060, 12, 3)]
 
 
+def test_a_referral_entry_fills_used_up_credit_up_again(bill: Bill) -> None:
+    """Review 2 of #3290: a session of the referrer that was paused for its credit waits for it no more from then on."""
+    referrer = new_id()
+    bill.add_prices()
+    _relate(bill, bill.org, referrer)
+    _purchase(bill, bill.org, "1")
+    _charge(bill, bill.org, 10_000)
+    _grant(bill, referrer, "-5")
+    _settle(bill, bill.org, referrer)
+    refilled = "SELECT refilled_at FROM hub.credit_account WHERE org_id = %s"
+    assert (bill.account(referrer), bill.rows(refilled, referrer)) == ((0, 0), [(None,)])
+    _next_day(bill)
+    _settle(bill, referrer)
+    assert (bill.account(referrer), bill.rows(refilled, referrer)) == ((1000, 1000), [(bill.hub.clock(),)])
+
+
 def test_earnings_that_round_to_nothing_more_stay_pending(bill: Bill) -> None:
     referrer = new_id()
     bill.add_prices()

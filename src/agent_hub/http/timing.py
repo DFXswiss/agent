@@ -107,11 +107,12 @@ MAX_SHAPES = 4096
 SQL_SHOWN = 80
 """Characters of a statement's shape shown in a log line and in `agent_hub_statement_info`."""
 _LITERALS = re.compile(
+    r"(?=[$'.\d]|[BbEeNnXx]'|[Uu]&')(?:"  # where a constant can start at all: every other character is passed at once
     r"\$((?:[A-Za-z_][A-Za-z0-9_]*)?)\$.*?\$\1\$"  # a dollar-quoted string: $$...$$, $tag$...$tag$
     r"|(?<![A-Za-z0-9_])[Ee]'(?:[^'\\]|\\.|'')*'"  # an escape string: E'...\'...'
     r"|(?<![A-Za-z0-9_])(?:[BbXxNn]|[Uu]&)?'(?:[^']|'')*'"  # a string, also B'', X'', N'', U&''
     r"|(?<![A-Za-z0-9_.$])0[xXoObB][0-9A-Fa-f_]+\b"  # 0x1F, 0o17, 0b101
-    r"|(?<![A-Za-z0-9_.$])(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\b",  # 12, 1_000, 1.5, .5, 1e5, 2.5E-3
+    r"|(?<![A-Za-z0-9_.$])(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\b)",  # 12, 1_000, 1.5, .5, 1e5, 2.5E-3
     re.DOTALL,
 )
 """The quoted and numeric constants of a statement's text."""
@@ -813,7 +814,9 @@ def _composed_key_of(query: sql.Composable) -> object:
 
 
 def _shape(text: str) -> Shape:
-    folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip() or EMPTY_STATEMENT
+    # `split` folds the spaces `_SPACE` names, in a quarter of its time: right after a restart of the hub a request
+    # shapes the text of each of its statements for the first time (ADR-1191)
+    folded = " ".join(_LITERALS.sub("?", text).split()) or EMPTY_STATEMENT
     digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
     # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
     return Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
