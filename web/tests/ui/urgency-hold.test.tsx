@@ -54,8 +54,8 @@ describe('the line of the task page', () => {
     mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t');
     const line = screen.getByTestId('task.urgency-hold');
     expect(line).toHaveTextContent(
-      `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}); ` +
-        'the threshold of this urgency is 6%. It continues by itself.',
+      "Paused by its urgency “Normal”: the organization's free Claude subscription quota is 4.5% (as of " +
+        `${clock(MEASURED)}); the threshold of this urgency is 6%. It continues by itself.`,
     );
     expect(explained('task.urgency-hold.info')).toBe(
       'The task continues once the figure is at 6% or above and the pause has lasted at least 15 minutes. A higher ' +
@@ -68,13 +68,13 @@ describe('the line of the task page', () => {
     // states the threshold and never calls the figure "below" it (a hold stands for its minimum time also above it)
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'low', threshold: 10 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself\./,
+      /“Low”: the organization's free Claude subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself\./,
     );
     expect(explained('task.urgency-hold.info')).toContain('once the figure is at 10% or above');
     // without a measured figure it says so; a session on Fable is held by the Fable quota
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, urgency: 'low', threshold: 10 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Paused by its urgency “Low”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 10%\. It continues by itself\./,
+      /^Paused by its urgency “Low”: the organization's free Claude subscription quota is not measured right now; the threshold of this urgency is 10%\. It continues by itself\./,
     );
     expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-measured', 'false');
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'fable', urgency: 'high', threshold: 3 })));
@@ -84,7 +84,7 @@ describe('the line of the task page', () => {
     // a session of the second agent program is held by the quota of that program, with the same line
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'openai', urgency: 'high', threshold: 3 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Paused by its urgency “High”: the organization's free quota of the ChatGPT subscriptions is 4\.5%/,
+      /^Paused by its urgency “High”: the organization's free ChatGPT subscription quota is 4\.5%/,
     );
     expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-variant', 'openai');
     // a malformed hold is none; and none at all
@@ -101,7 +101,7 @@ describe('the line of the task page', () => {
     putUrgencyHold(t.store, row.task_id, servedHold({ figure: null }));
     mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t', 'de');
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter\.$/,
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Claude-Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter\.$/,
     );
     // German sets a no-break space before the percent sign
     expect(explained('task.urgency-hold.info')).toBe(
@@ -111,7 +111,7 @@ describe('the line of the task page', () => {
     );
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, variant: 'openai' })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Kontingent der ChatGPT-Abos der Organisation ist gerade nicht gemessen;/,
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie ChatGPT-Abo-Kontingent der Organisation ist gerade nicht gemessen;/,
     );
   });
 
