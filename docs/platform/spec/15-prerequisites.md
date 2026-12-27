@@ -1186,9 +1186,9 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the status is ignored and listed with its reason; the request stays as the accepted entries say
   - Started by: agent tool
 - Code: `subscription_duplicate_account`
-  - Where: request (`PUT /v1/me/credentials/claude_subscription` with `account_ref`)
+  - Where: request (`PUT /v1/me/credentials/claude_subscription` or `openai_subscription` with `account_ref`)
   - Class: `input`
-  - Why it is needed: the uploaded Claude login belongs to an account that is already a subscription of one of the user's organizations; as an own subscription it would come first in the selection and spend the same quota twice (HOT-39, ADR-081 §8)
+  - Why it is needed: the uploaded login belongs to an account that is already a subscription of the same program of one of the user's organizations; as an own subscription it would come first in the selection and spend the same quota twice (HOT-39, ADR-081 §8)
   - Handling: the step the platform starts (E-05): nothing is stored; `claude sync`, `claude connect` and `claude watch` say so once and stop storing that account, `claude service install` installs nothing; the user's sessions are served by the organization's subscription
   - Started by: agent tool
 - Code: `target_mismatch`

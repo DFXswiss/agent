@@ -336,7 +336,7 @@ No code needs to be copied.
 `claude_login_missing`: Claude Code is not logged in on this computer – use `claude setup-token`.
 `claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token` (not for an account that
 is already an organization's subscription).
-`subscription_duplicate_account`: the account is already a subscription of one of your user's organizations; nothing
+`subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
 `subscriptions list` marks an older copy `duplicate`;
 remove it with `subscriptions remove --id <id>`.
@@ -2608,7 +2608,7 @@ agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one s
 agent-platform subscriptions login --id <subscription_id>        # log it in again ("not_logged_in", refused token)
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
-agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it
+agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>

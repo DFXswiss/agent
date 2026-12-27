@@ -4962,6 +4962,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
   A record that does not verify offers only "Remove".
 - "Move to an organization" is an action of every own further subscription of the first program and of the own login of the second one (page "Model access").
+  The core moves, renames, notes, logs out and releases a further one of either program alike (ADR-1882 as amended on 2026-12-27); the lists of the own ones do not name the second program's further ones yet.
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
   A move that ended half-way goes on with the same job when the button is pressed again.

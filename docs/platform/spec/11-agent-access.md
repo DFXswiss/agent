@@ -750,7 +750,8 @@ commands and options as `agent-platform <group> --help` lists them):
     `unchecked`, only while there are any, names the IDs of the subscriptions whose signature the hub has not checked yet, so it does not say whether they wait for a login; the hub makes the checks right after the answer (ADR-1882, "Built: a limit per program" point 7);
     `same_account_as` names an earlier entry that is a login of the same account: the same address in the same account of the provider, so both share one quota (ADR-1882, amendment of 2026-12-25);
     `subscriptions add --for-org <org_id>` (its admins) adds a subscription the organization owns, of the first program or with `--program` of the second (`--name` and `--note` optional there; the login continues with `program login --request <id>`);
-    `subscriptions login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for it what they do for a first-program one, the primary one included; `use` and `mailbox` refuse it (`first_program_only`);
+    `subscriptions login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for it what they do for a first-program one, the primary one included; `mailbox` refuses it (`first_program_only`);
+    `use`, `rename`, `note`, `logout` and `remove` take the caller's own subscription of either program by its ID (ADR-1882 as amended on 2026-12-27), and `use --measure` seals the empty use, which serves nobody, also on an organization's subscription;
     a login that names its subscription needs a device that keeps the records by their ID, else it is `hub_refused` with `program_device_outdated`; the first one without a name and the primary one without a name or note are plain logins, which every device takes;
     a login whose account another subscription of the organization, written before it, already has is taken back by `program login --request` or `--wait` and is `invalid_argument` with `same_account_login`, the other subscription's ID and `revoke_at`: a subscription the login made is removed, an existing one is logged out;
     a login or a `transfer --program` names in `not_compared` each of the organization's second-program subscriptions whose record does not open here (`id` and its code in `unverifiable`), so whose account was not compared, the dry run in its entry;
@@ -769,7 +770,7 @@ commands and options as `agent-platform <group> --help` lists them):
     else the tool's own code such as `hub_unreachable`; a crypto code of a log that does not verify here; `log_missing` for a log the account does not hold; `epoch_unknown` for a log that names no epoch of at least 1;
     `unsealed` names a record whose address cannot be sealed here, with the crypto `code`, and the other records go on;
     `transfer` moves the caller's own further subscriptions of an address domain to the organization item by item and back;
-    `transfer --id` moves exactly one own subscription, of either program, and `--back --id` one of the organization's that the caller moved there with any client; another one is `hub_refused` with `not_moved_by_you` (ADR-1882, amendment of 2026-12-25);
+    `transfer --id` moves exactly one own subscription, of either program, with its sealed use and its mirror, and `--back --id` one of the organization's that the caller moved there with any client; another one is `hub_refused` with `not_moved_by_you` (ADR-1882, amendment of 2026-12-25);
     `transfer --program` moves the caller's own subscription login of the second program (its one primary `openai_subscription` record) to the organization by the same job, the same record sealed again, never two copies (ADR-1882 as amended on 2026-12-23);
     it becomes the organization's primary one, or a further one beside it, and `--back --job` brings exactly that one back; a login of an account the organization already holds is refused before any job (`same_account` with the other's `subscription_id`; the dry run names it);
     a login whose access token is renewed within 45 minutes is refused `invalid_argument` `renewal_due` with `retry_after` before any job, and a renewal stored meanwhile is sealed again after the hub's `version_conflict`;
@@ -1400,6 +1401,9 @@ An expired token is
 The login token carries the scopes
 of the Claude Code login (broader than the inference-only scope of a setup token); the guide recommends the setup
 token as the lasting way.
+
+`agent-platform credentials set-subscription --family openai` names the account the same way (ADR-1882 as amended on 2026-12-27): the hex SHA-256 of `openai-account:`, the account ID, `:` and the lower-case address, both read from the login itself.
+Towards a hub that does not take it yet the tool stores the login without it.
 
 Before the token is stored (HOT-39, ADR-081 §8) the tool reads the provider's profile endpoint with it (`GET
 https://api.anthropic.com/api/oauth/profile`, `AGENT_PLATFORM_ANTHROPIC_PROFILE_URL` overrides it; the headers of the
