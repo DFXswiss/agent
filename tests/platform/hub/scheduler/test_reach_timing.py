@@ -455,7 +455,8 @@ def _reach_figures(
         # the refused orders count, and of the own records the burst as well
         assert len({device for device, _key in reach.refusals(connection, statement, params)}) > REFUSING
     rejected = reach.refusals(connection, reach._REJECTED, released)
-    assert len({device for device, _record in rejected}) == REFUSING
+    # the burst, and for the first program's records the week of rows as well (`_AUDIT`)
+    assert len({device for device, _record in rejected}) >= REFUSING
     assert {record for _device, record in rejected} == {record for record, _owner in found.released}
     return {
         f"reach._OWN_REFUSED ({name})": _slowest(lambda: reach.refusals(connection, reach._OWN_REFUSED, mine)),
