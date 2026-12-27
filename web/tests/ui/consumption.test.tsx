@@ -362,7 +362,7 @@ describe('the tab Consumption', () => {
         const kinds = new URL(target, 'https://hub.example').searchParams.getAll('kinds').join(',');
         reads.push(kinds);
         // endless older jobs, but every test run and Mac on the first page
-        if (!kinds.includes('workvm.run')) return NO_EVENTS();
+        if (!kinds.includes('workvm.run')) return { events: [], next_before: null, head: 9 };
         return { events: [], next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 100_000), head: 9 };
       },
     );
