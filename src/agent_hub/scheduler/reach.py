@@ -230,13 +230,6 @@ def walked(
     return Walk("" if found is None else str(found[0]))
 
 
-def preference(connection: Connection, task: UUID | str | None, owner: UUID | str) -> str | None:
-    """The access preference of a session of `task` (or, before the task is stored, of `owner`) when its walk reaches
-    a subscription (`Walk.reaches`), else None."""
-    walk = walked(connection, task, owner)
-    return walk.kind if walk.reaches() else None
-
-
 @dataclass(frozen=True)
 class Subscriptions:
     """What a session of an organization's owner may run on (module docstring): the released records with their
@@ -374,7 +367,7 @@ def subscriptions(
     org: UUID | str,
     owner: UUID | str,
     walk: Walk,
-    devices: Sequence[str] = (),
+    devices: Sequence[str] | None = None,
     *,
     private: bool = False,
 ) -> Subscriptions:
@@ -382,20 +375,32 @@ def subscriptions(
     where they differ (`_by_device`): one path for both agent programs. `private`: `org` is private and the switch
     `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
     decision reads it, never the configuration of the route or job that places), so the organizations the one rule
-    serves on each device count as well (`agent_hub.subscriptions.shared.admin_orgs_by_device`)."""
+    serves on each device count as well (`agent_hub.subscriptions.shared.admin_orgs_by_device`).
+
+    Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
+    device could open it: a further one of the second program while a device of its organization opens those
+    (`shared.taking_further`). `private` is then the switch of the view's configuration alone: the rule itself reads
+    whether `org` is private, and serves the organizations some device of it acts in (`shared.serving`)."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     asked = str(org)
-    wanted = [str(device) for device in devices]
-    served = shared.admin_orgs_by_device(connection, asked, owner, wanted, on=True) if private else {}
-    union = sorted({admin for orgs in served.values() for admin in orgs})
+    wanted = [str(device) for device in devices or ()]
+    served: dict[str, tuple[str, ...]] = {}
+    if devices is None:
+        union = shared.serving(connection, asked, owner, on=private)[1:]
+    else:
+        served = shared.admin_orgs_by_device(connection, asked, owner, wanted, on=True) if private else {}
+        union = sorted({admin for orgs in served.values() for admin in orgs})
     records = _records(connection, asked, union, walk)
+    if devices is None:
+        opening = shared.taking_further(connection, {record.owner for record in records if record.further})
+        records = [record for record in records if not record.further or record.owner in opening]
     kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [walk.own_kind, OWN_API_KEY])).fetchall()}
     return Subscriptions(
         tuple((record.id, record.owner) for record in records),
         str(owner) if walk.own_kind in kinds else None,
         str(owner) if walk.kind == AUTO and OWN_API_KEY in kinds else None,
-        served=_by_device(connection, asked, records, wanted, served),
+        served=None if devices is None else _by_device(connection, asked, records, wanted, served),
         family=None if walk.program is None else walk.program.family,
         own_kind=walk.own_kind,
         files=walk.program is None,

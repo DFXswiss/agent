@@ -18,7 +18,7 @@ and each kind of refusal is there as often as for the first program; every figur
 Measured (the slowest of `TRIES` calls each): the start failures of every candidate (`health.failures` with the
 devices), of every device (the textfile, `health.failures` without), the owners each candidate opens
 (`eligibility.owners_by_device`), the subscriptions a session may run on (`reach.subscriptions`), whether it needs one
-(`reach.preference`), the devices that open none (`reach.lacking`), the whole check (`load.with_reach`), and the two
+(`reach.walked`), the devices that open none (`reach.lacking`), the whole check (`load.with_reach`), and the two
 HTTP calls `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` at the hub (`HubTime`).
 
 #2397 adds a session of the writer's private organization over the same candidates (`_admin_private`): the writer an
@@ -377,7 +377,7 @@ def _admin_figures(
     assert found.served is not None
     assert len(found.released) == ADMIN_ORGS * ADMIN_RELEASED
     assert len(reach.lacking(connection, devices, found, now)) < len(devices)
-    assert reach.preference(connection, None, writer) is not None  # `load.with_reach` below judges the session
+    assert reach.walked(connection, None, writer).reaches()  # `load.with_reach` below judges the session
     pinned = reach.subscriptions(connection, private, writer, SECOND, devices, private=True)
     assert len(pinned.released) == ADMIN_ORGS  # each admin organization's further record, none withheld
     assert all(pinned.counts(device, record) for device in devices for record, _org in pinned.released)
@@ -514,7 +514,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         figures["reach.subscriptions (second program)"] = _slowest(
             lambda: reach.subscriptions(connection, desk.org, writer, SECOND, devices)
         )
-        figures["reach.preference"] = _slowest(lambda: reach.preference(connection, task, writer))
+        figures["reach.walked"] = _slowest(lambda: reach.walked(connection, task, writer))
         with monkeypatch.context() as patched:
             patched.setattr(reach, "walked", lambda *_args, **_options: SECOND)
             figures["load.with_reach (second program)"] = _slowest(

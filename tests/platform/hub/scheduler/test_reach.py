@@ -552,12 +552,12 @@ def test_a_session_on_the_default_access_may_run_on_a_subscription(two: Desk) ->
     writer = two.scene.writer.id
     two.execute("DELETE FROM hub.user_settings WHERE user_id = %s", writer)
     with two.hub.pool.connection() as connection:
-        assert reach.preference(connection, None, writer) == reach.AUTO
-        assert reach.preference(connection, new_id(), writer) == reach.AUTO
+        assert reach.walked(connection, None, writer) == reach.Walk(reach.AUTO)
+        assert reach.walked(connection, new_id(), writer) == reach.Walk(reach.AUTO)
         task, _session = two.started()
         # the new task is pinned to the first program's combination, whose access kind holds while the pin does
         # (`pinning.effective`): a subscription either way
-        assert reach.preference(connection, task, writer) in reach.SUBSCRIPTION_KINDS
+        assert reach.walked(connection, task, writer).reaches()
 
 
 def test_the_walks_of_the_placement() -> None:
@@ -635,11 +635,9 @@ def test_an_auto_session_on_its_owners_api_key_is_served_by_a_device_without_the
     assert lacking(two, key) == {device}
 
 
-@pytest.mark.parametrize(
-    ("setting", "walked"), [("api_key", None), ("platform", None), ("subscription", "subscription")]
-)
+@pytest.mark.parametrize(("setting", "needed"), [("api_key", False), ("platform", False), ("subscription", True)])
 def test_the_owners_access_setting_decides_whether_a_subscription_is_needed(
-    two: Desk, setting: str, walked: str | None
+    two: Desk, setting: str, needed: bool
 ) -> None:
     """A session on an API key or DFX access needs no subscription: the devices stay as they are for it, also one
     whose runner refused every subscription."""
@@ -656,10 +654,10 @@ def test_the_owners_access_setting_decides_whether_a_subscription_is_needed(
     refuse(two, limits.own_key(writer), two.scene.device.id)
     found = both_devices(two)
     with two.hub.pool.connection() as connection:
-        assert reach.preference(connection, task, writer) == walked
-        assert reach.preference(connection, None, writer) == walked
+        assert reach.walked(connection, task, writer).reaches() is needed
+        assert reach.walked(connection, None, writer) == reach.Walk(setting)
         judged = load.with_reach(connection, found, two.wg, writer, task=task, now=two.hub.clock())
-    assert [item.reaches for item in judged] == ([True, True] if walked is None else [False, True])
+    assert [item.reaches for item in judged] == ([False, True] if needed else [True, True])
 
 
 def both_devices(desk: Desk) -> list[Any]:
@@ -671,8 +669,9 @@ def both_devices(desk: Desk) -> list[Any]:
 
 
 def by_default(desk: Desk, walk: reach.Walk) -> None:
-    """New tasks run the walk's program on a subscription (the workgroup's default) and both devices run it."""
-    program = walk.program or combinations.Combination("claude-code", "claude", "subscription")
+    """New tasks run the walk's combination, the first program on a subscription without one (the workgroup's default),
+    and both devices run it."""
+    program = walk.pinned or combinations.Combination("claude-code", "claude", "subscription")
     body = {
         "agent_program": program.program,
         "provider_family": program.family,

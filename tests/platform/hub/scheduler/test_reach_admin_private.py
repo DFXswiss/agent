@@ -336,6 +336,23 @@ def test_the_records_of_each_organization_count_on_the_devices_the_decision_take
 
 
 @JUDGED
+def test_a_view_without_a_device_counts_what_some_device_serves(scene: Desk, walk: reach.Walk) -> None:
+    """Without devices (`reach.subscriptions`, a view) X's record counts while a device of the private organization
+    serves X, on no device in particular; without the switch, or once the organization is not private, it does not."""
+    record = offered(scene, walk, admin_org(scene))
+
+    def seen(*, on: bool = True) -> tuple[list[str], object]:
+        with scene.hub.pool.connection() as connection:
+            found = reach.subscriptions(connection, scene.org, scene.scene.writer.id, walk, private=on)
+        return [item for item, _owner in found.released], found.served
+
+    assert seen() == ([record], None)
+    assert seen(on=False) == ([], None)
+    scene.execute("UPDATE hub.org SET private = false WHERE id = %s", scene.org)
+    assert seen() == ([], None)
+
+
+@JUDGED
 def test_the_operators_token_files_serve_only_the_program_they_are_logins_of(scene: Desk, walk: reach.Walk) -> None:
     """The private-only device reports token files of the operator, logins of the first program: the decision may
     serve a session of that program from them, never one of the second."""
@@ -356,6 +373,14 @@ def test_a_further_record_of_an_admin_organization_counts_where_the_runner_opens
     org, other_device = admin_org(scene), scene.scene.other_device.id
     holds_key(scene, org, other_device)
     record = program_record(scene, org, "org", primary=False)
+
+    def viewed() -> tuple[tuple[str, str], ...]:
+        """The same without a device, as a view reads it."""
+        with scene.hub.pool.connection() as connection:
+            return reach.subscriptions(connection, scene.org, scene.scene.writer.id, SECOND, private=True).released
+
     assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset()}
+    assert viewed() == ()
     features(scene, PROGRAM_RECORDS, other_device)
     assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset({record})}
+    assert viewed() == ((record, org),)

@@ -413,6 +413,7 @@ The hub starts none by itself: without a person's counting approval of the reque
 - **Who.**
   Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
   The hub already answers whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`), and the page says a missing one in one sentence before the click.
+  It judges the agent program and access kind the canary gets as a new task without a choice of its own - the workgroup's default, else the person's current access - by the same rule for both programs (`agent_hub.release.canary.access`).
 - **Never a second one, and never a harm to the approval.**
   The page keeps the prepared task and sends the same bytes again after a lost answer, so the hub answers the task it created.
   After a reload the page reads from the same answer which requests have their canary (`canary.created`); a second creation in any other way is refused by the hub (`exists`), which the page takes as created.
