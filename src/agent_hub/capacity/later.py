@@ -21,8 +21,15 @@ its own ticket's row, `SKIP LOCKED`: a ticket another transaction holds is being
 so nothing is left to write.
 Without the row of the session, whose stop may commit right after its read, it hands out no run attempt or placement
 made meanwhile either: the next poll answers that one under the rows (`starts._unjudged_run`, `work.unjudged`).
-A refusal that finds its ticket held changes nothing: the grant stands, the next poll answers it, and the device checks
-and refuses it again.
+
+A refusal that finds its ticket's row held cannot give the grant back yet, so `left` keeps it (`_refused`): the grant
+the ticket holds at that moment, by its `granted_at`, which only a new grant changes, never a renewal. The worker, or
+the next poll if it gets the row first (`refusing`), gives back exactly that grant (`starts.Request.refuses`); until
+then no poll renews it or is told of it. A ticket that has another grant or none by then is judged as by a poll: a newer
+grant is only renewed. This concerns the grants on the caller's own device (the kinds `work` and `ci`). A start the hub
+places (`run`, and `work` under `work_vm_anywhere`) is refused by its target alone, so a refusal of its caller is a poll
+there. A hub that restarts meanwhile has lost what it kept: the grant stands, the next poll renews it, and the device
+checks and refuses it again; without a poll the lease of the grant (`starts.LEASE`) ends it.
 
 The worker never opens a ticket, it only judges one whose row is there (`starts.there`). A first poll may leave none:
 the insert needs the key of the session's row, and while another transaction holds that one longer than the bound of a
@@ -134,7 +141,7 @@ SESSION_SQL = (
 the rollback of the judgement's savepoint took that bound back."""
 TICKET_SQL = (
     f"SELECT w.seq, w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL},"
-    " w.closed_at IS NOT NULL, w.created_at, w.retry_at, w.reason,"
+    " w.closed_at IS NOT NULL, w.created_at, w.retry_at, w.reason, w.granted_at,"
     " EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
     " AND p.state IN ('placed', 'accepted', 'running'))"
     " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
@@ -146,6 +153,11 @@ AGE_SQL = (
 )
 """What binds a ticket whose row another transaction holds (`starts.same`) and the figures of `_poll_ms`, read without a
 lock."""
+GRANT_SQL = (
+    "SELECT granted_at FROM hub.work_start WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s"
+    " AND closed_at IS NULL AND target = caller AND granted_at IS NOT NULL"
+)
+"""The grant on the caller's own device the ticket holds, read without a lock (`refusing`, `_keep_refusal`)."""
 KEEP_SQL = "UPDATE hub.work_start SET expires_at = GREATEST(expires_at, %s) WHERE seq = %s AND target IS NULL"
 """The poll renews its ticket's time, as every poll does; never that of a grant or a lapsed one, which only a judgement
 settles."""
@@ -186,12 +198,50 @@ def left(
     start (module docstring), with the checks of the judged path that need no lock. `placed`: a start of the kind
     `work` the hub places on any device (`agent_hub.workplace.store`). A lock it does not get in the bound of
     `SESSION_SQL` is a wait as well: its savepoint is rolled back, so nothing is written, and the worker judges the
-    ticket if it is there; a new one is opened by the next poll (module docstring)."""
+    ticket if it is there; a new one is opened by the next poll (module docstring). A refusal that could not give its
+    grant back is kept with it."""
     try:
         with db.transaction():
-            return _left(db, device, req, now, task_id=task_id, vm_class=vm_class, placed=placed)
+            answer = _left(db, device, req, now, task_id=task_id, vm_class=vm_class, placed=placed)
     except psycopg.errors.LockNotAvailable:
-        return waits(req)
+        answer = waits(req)
+    if req.action == "refuse" and req.kind != "run" and not placed and POLL_AFTER in answer:
+        _keep_refusal(db, device, req, now)
+    return answer
+
+
+def _keep_refusal(db: room.Connection, device: UUID, req: starts.Request, now: datetime) -> None:
+    """Keep the refusal `req` with the grant its ticket still holds (module docstring); nothing to keep once the grant
+    is given back. A refusal that was kept already stays bound to its own grant. The runner sends the requests of a
+    ticket one after another, so the grant read here is the one it refuses."""
+    if req.kept:
+        return
+    found = db.execute(GRANT_SQL, (req.session_id, req.ticket, device, req.kind)).fetchone()
+    with _lock:
+        for old in [one for one, kept in _refused.items() if now - kept.at > 2 * starts.LEASE]:
+            del _refused[old]  # its grant ended by its lease
+        if found is not None:
+            _refused[_key(device, req)] = Refused(now, found[0])
+
+
+def refusing(db: room.Connection, device: UUID, req: starts.Request) -> starts.Request:
+    """The request `req` of a runner, at the start of `starts.dispatch`: while its ticket still holds a grant whose
+    refusal is kept, a poll is that refusal too, so it never renews the grant and gives it back itself when it gets the
+    ticket's row. A refusal kept for a grant that is gone is dropped. Reads the ticket only when one is kept."""
+    if req.action == CLOSE:
+        return req
+    key = _key(device, req)
+    with _lock:
+        kept = _refused.get(key)
+    if kept is None:
+        return req
+    found = db.execute(GRANT_SQL, (req.session_id, req.ticket, device, req.kind)).fetchone()
+    if found is not None and found[0] == kept.grant:
+        return req.refusing(kept.grant)
+    with _lock:
+        if _refused.get(key) is kept:
+            del _refused[key]
+    return req
 
 
 def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open tickets answer apart
@@ -292,10 +342,10 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     placed: bool,
 ) -> dict[str, Any]:
     """`left` for a ticket that is there: `row` is its row of `TICKET_SQL`, held by this transaction."""
-    seq, cpus, memory, operation, ask, closed, created, retry, reason, live_placement = row
+    seq, cpus, memory, operation, ask, closed, created, retry, reason, granted, live_placement = row
     lease = now + starts.LEASE
     # only a refusal of the device's own grant ends one; a placed start is refused by its target alone
-    refusal = req.action == "refuse" and req.kind != "run" and not placed
+    refusal = req.refuses(granted) and req.kind != "run" and not placed
     asked = runplace.ask_of(ask)
     starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, closed=closed)
     if placed and live_placement:
@@ -360,6 +410,15 @@ def waits(
 
 
 @dataclass(frozen=True)
+class Refused:
+    """A refusal kept at `at` because its ticket's row was held: `grant` is the `granted_at` of the grant it gives back
+    (module docstring)."""
+
+    at: datetime
+    grant: datetime
+
+
+@dataclass(frozen=True)
 class Found:
     """What the worker's judgement at `at` answered and no request delivered yet (module docstring): the final answer
     `impossible`, or a wait with its `held_back`; `retry_at` is that of the ticket as the judgement left it."""
@@ -379,13 +438,18 @@ def judge(
     """Judge the ticket of `req` as its request would have, with the placement lock held by the caller's transaction,
     which holds no row yet. The final answer `impossible` is taken back to its reason (module docstring). Returns what
     a later request of the ticket is to be told, None when its row says it all. A ticket without a row is not judged,
-    whatever its kind, so `starts.dispatch` opens none here; `starts.Held` while another request is opening it."""
+    whatever its kind, so `starts.dispatch` opens none here; `starts.Held` while another request is opening it.
+
+    A refusal whose grant `left` gave back is judged as one while the ticket is as `left` wrote it; a kept one gives
+    back its own grant (`starts.Request.refuses`, decided under the ticket's row). Every other one is judged as a poll:
+    a grant made since stands, and the ticket of a session that ended is closed."""
     key = (req.session_id, req.ticket, device, req.kind)
-    if req.action == "refuse":
-        if db.execute(STILL_REFUSED_SQL, (*key, now)).fetchone() is None:
-            return None
+    if req.action == "refuse" and db.execute(STILL_REFUSED_SQL, (*key, now)).fetchone() is not None:
+        req = req.refusing(None)
     elif not starts.there(db, key):
         return None
+    elif req.action == "refuse" and not req.kept:
+        req = req.polling()
     ended: list[tuple[Any, ...]] = []  # what the final judgement wrote on the ticket, kept over its rollback
     with db.transaction() as judgement:
         answer = starts.dispatch(
@@ -430,6 +494,7 @@ _lock = threading.Lock()
 _pending: OrderedDict[Key, Entry] = OrderedDict()  # the tickets not judged yet, each once, oldest first
 _waiting: dict[Key, Wait] = {}  # since when each ticket without a judgement waits for it, over all its requests
 _found: dict[Key, Found] = {}  # what the worker's last judgement of a ticket answered, for `starts.LEASE`
+_refused: dict[Key, Refused] = {}  # the refusals whose grant is not given back yet (module docstring)
 _drain: dict[str, Future[None]] = {}  # "drain": the one drain scheduled or running on the worker
 
 
@@ -446,9 +511,12 @@ def after(context: HubContext, device: UUID, req: starts.Request, answer: Mappin
 def queue(context: HubContext, device: UUID, req: starts.Request) -> None:
     """The ticket's request pending once on the worker, at the place it has already: a poll never takes the place of a
     refusal that waits there, a refusal takes that of a poll. A `close` takes the place of either, goes first and stays
-    (module docstring)."""
+    (module docstring). While a refusal is kept each poll and refusal is queued as that one."""
     key = _key(device, req)
     with _lock:
+        refused = _refused.get(key)
+        if refused is not None and req.action != CLOSE:
+            req = req.refusing(refused.grant)
         _waiting.setdefault(key, Wait(time.monotonic()))
         kept = _pending.get(key)
         stays = kept is not None and (req.action == "poll" or kept.req.action == CLOSE)

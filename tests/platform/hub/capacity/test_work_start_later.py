@@ -91,7 +91,8 @@ class Start:
         if self.kind == "run":
             body = run(self.session, self.operation, self.ticket, cpus=cpus, action=action)
             return body if self.model is None else {**body, "model": self.model}
-        return sized(self.session, self.ticket, cpus, action=action)
+        kind = "ci" if self.kind == "ci" else "work"
+        return sized(self.session, self.ticket, cpus, kind=kind, action=action)
 
     def post(self, action: str = "poll", cpus: int = 1) -> Any:
         return self.scene.fleet.client(self.scene.short).post(PATH, json=self.body(action, cpus))
@@ -126,7 +127,7 @@ def left(kind: str) -> dict[str, Any]:
     return {**LEFT, "state": "unplaced", "reason": starts.PENDING} if kind == "run" else LEFT
 
 
-GRANTED = {"work": "grant", "run": "placed", "placed": "placed"}
+GRANTED = {"work": "grant", "ci": "grant", "run": "placed", "placed": "placed"}
 
 
 @contextmanager
@@ -1732,6 +1733,106 @@ def test_a_refusal_overtaken_by_a_judgement_voids_no_newer_grant(scene: Moves) -
         device = uuid.UUID(scene.short.id)
         later.judge(db, device, found.request("refuse"), scene.now(), context=context, effects=Effects())
     assert found.post().json() == {"state": "grant"}
+
+
+OWN = ["work", "ci"]
+"""The kinds whose grant is on the caller's own device, so the caller refuses it."""
+
+
+@pytest.mark.parametrize("kind", OWN)
+def test_a_refusal_whose_ticket_is_held_gives_its_grant_back_and_no_poll_renews_it(scene: Moves, kind: str) -> None:
+    found = start(scene, kind)
+    assert found.post().json() == {"state": "grant"}
+    before = found.row("target, granted_at, expires_at")
+    scene.desk.hub.clock.advance(1)
+    with row_held(scene, found):
+        assert found.post("refuse").json() == LEFT | USUAL
+        assert found.post().json() == LEFT | USUAL
+        assert found.row("target, granted_at, expires_at") == before
+    later.wait()
+    given_back = (None, None, starts.REFUSED, scene.now() + starts.RETRY)
+    assert found.row("target, granted_at, reason, retry_at") == given_back
+    assert found.post().json() == {"state": "waiting"}
+    assert not [key for key in later._refused if str(key[1]) == found.session]
+    scene.desk.hub.clock.advance(4)
+    assert found.post().json() == {"state": "grant"}
+
+
+@pytest.mark.parametrize("lock_held", [False, True])
+@pytest.mark.parametrize("kind", OWN)
+def test_a_poll_that_comes_before_the_worker_gives_the_refused_grant_back_itself(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str, lock_held: bool
+) -> None:
+    """The ticket's row is free again, but the worker did not try yet, or gave up."""
+    found = start(scene, kind)
+    assert found.post().json() == {"state": "grant"}
+    monkeypatch.setattr(later, "queue", lambda *_: None)
+    with row_held(scene, found):
+        assert found.post("refuse").json() == LEFT | USUAL
+    with held(scene) if lock_held else nullcontext():
+        assert found.post().json()["state"] == "waiting"
+    assert found.row("target, granted_at, reason") == (None, None, starts.REFUSED)
+
+
+@pytest.mark.parametrize("kind", OWN)
+def test_a_kept_refusal_never_gives_a_newer_grant_back(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The holder of the row gave the ticket another grant: neither the worker nor the next poll takes that one."""
+    found = start(scene, kind)
+    assert found.post().json() == {"state": "grant"}
+    [(refused,)] = scene.desk.rows("SELECT granted_at FROM hub.work_start")
+    with row_held(scene, found), monkeypatch.context() as patched:
+        patched.setattr(later, "queue", lambda *_: None)
+        assert found.post("refuse").json() == LEFT | USUAL
+    scene.desk.hub.clock.advance(1)
+    newer = "UPDATE hub.work_start SET granted_at = %s, expires_at = %s"
+    scene.desk.execute(newer, scene.now(), scene.now() + starts.LEASE)
+    scene.desk.hub.clock.advance(1)
+    kept = found.request("refuse").refusing(refused)
+    entry = later.Entry(scene.desk.hub.app.state.hub, uuid.UUID(scene.short.id), kept, time.monotonic() + 60)
+    assert later._judged(entry) is None
+    granted = scene.now() - timedelta(seconds=1)
+    assert found.row("target IS NOT NULL, granted_at, expires_at") == (True, granted, scene.now() + starts.LEASE)
+    assert found.post().json() == {"state": "grant"}
+    assert found.row("granted_at") == (granted,)
+
+
+@pytest.mark.parametrize("kind", ["run", "placed"])
+def test_a_refusal_of_a_start_the_hub_placed_leaves_it_although_its_ticket_is_held(scene: Moves, kind: str) -> None:
+    """Only its target refuses it, by its report: the caller's refusal is a poll."""
+    found = start(scene, kind)
+    granted = found.post().json()
+    with row_held(scene, found):
+        assert found.post("refuse").json()["state"] == left(kind)["state"]
+    later.wait()
+    assert found.post().json() == granted
+
+
+@pytest.mark.parametrize("kind", OWN)
+def test_a_hub_that_restarted_gets_the_refusal_again(scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """What the process kept is gone: the poll renews the grant, and the device checks and refuses it again."""
+    found = start(scene, kind)
+    assert found.post().json() == {"state": "grant"}
+    with row_held(scene, found), monkeypatch.context() as patched:
+        patched.setattr(later, "queue", lambda *_: None)
+        assert found.post("refuse").json() == LEFT | USUAL
+    monkeypatch.setattr(later, "_refused", {})
+    assert found.post().json() == {"state": "grant"}
+    assert found.post("refuse").json()["state"] == "waiting"
+    assert found.row("target, reason") == (None, starts.REFUSED)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_refusal_of_an_ended_session_whose_ticket_is_held_ends_that_ticket(scene: Moves, kind: str) -> None:
+    found = start(scene, kind)
+    assert found.post().json()["state"] == GRANTED[kind]
+    scene.desk.execute(STOP, found.session)
+    with row_held(scene, found):
+        assert found.post("refuse").json() == left(kind)
+        assert found.row("closed_at") == (None,)
+    later.wait()
+    assert found.row("target, closed_at") == (None, scene.now())
 
 
 def test_a_judgement_the_hub_refuses_is_over_and_one_of_a_closed_pool_too(scene: Moves) -> None:

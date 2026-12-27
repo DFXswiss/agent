@@ -6,6 +6,7 @@ The limit tests run with the settings depth 2, 3 running, 10 per task (`settings
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 
@@ -41,29 +42,27 @@ def settings(ops: Ops) -> Iterator[Settings]:
     state.hub = original
 
 
-def test_a_child_on_its_parents_device_is_booked_under_the_placement_lock(
+def test_a_child_bound_to_its_parents_device_never_waits_for_the_placement_lock(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A child counts on its device from its row on (`occupancy.OCCUPYING`), so its request takes the placement lock
-    like every booking, also a bound child, whose device nobody chose or counted: a work start judged meanwhile takes
-    that lock alone (`occupancy`, "Lock order") and never counts the room without it."""
+    """A work start judged meanwhile holds the placement lock alone (`occupancy`, "Lock order"). The registration holds
+    the audit lock and the task's row, and nobody chooses this child's device, so it is answered and booked there at
+    once; the next placement counts it."""
     _, session = ops.session()
     monkeypatch.setattr(placement, "_bound", lambda _connection, _task: True)
-    seen: list[int] = []
-    lock = occupancy.lock
-
-    def locked(connection: Any) -> None:
-        lock(connection)
-        row = connection.execute("SELECT count(*) FROM hub.session WHERE parent_session_id = %s", (session,)).fetchone()
-        seen.append(int(row[0]))
-
-    monkeypatch.setattr(occupancy, "lock", locked)
-    _operation, answer = ops.decide(session, SUBAGENT, dedupe="sub")
-    assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", answer["child_session_id"]) == [
-        (ops.device.id,)
-    ]
-    assert seen  # taken,
-    assert set(seen) == {0}  # each time before the child's row
+    with (
+        ThreadPoolExecutor(max_workers=1) as asks,
+        ops.hub.pool.connection() as judged,
+        judged.transaction(),
+    ):
+        occupancy.lock_alone(judged)
+        before = occupancy.counts(judged, [ops.device.id], locked=False)[ops.device.id]
+        _operation, answer = asks.submit(ops.decide, session, SUBAGENT, dedupe="sub").result(timeout=3)
+        assert ops.desk.rows(
+            "SELECT device_id::text, state FROM hub.session WHERE id = %s", answer["child_session_id"]
+        ) == [(ops.device.id, "requested")]
+    with ops.hub.pool.connection() as later, later.transaction():
+        assert occupancy.counts(later, [ops.device.id])[ops.device.id] == before + 1
 
 
 def _children(ops: Ops, task: str, session: str, states: list[str], depth: int = 1) -> list[str]:

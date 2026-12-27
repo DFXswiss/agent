@@ -44,8 +44,8 @@ never all land on the same device (the burst of ADR-819 section 7 is gone).
 
 **Lock order** (V23 of the hub call inventory, ADR-1191). The placement lock is a lock of its own, so a work start never
 waits for a writer of the audit chain, which holds the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) to its
-commit: in production that lock is held nearly all the time. Every placement takes this one lock before it counts, so
-no two of them ever take the same room. Two kinds of transaction take it:
+commit: in production that lock is held nearly all the time. Every placement that chooses a device takes this one lock
+before it counts, so no two of them ever take the same room. Two kinds of transaction take it:
 
 1. A writer of the audit chain that places work as well - a new session's request, a registration
    (`agent_hub.operations.register`), the placement of a waiting session, a move, a central or an image build, a placed
@@ -65,8 +65,10 @@ itself nor through another transaction for longer than that bound. A writer of t
 lock while it holds the audit lock, so only one of them waits there at a time, for the judgement that runs and at most
 the worker's one after it.
 
-A child bound to its parent's device counts nothing, but it books: `agent_hub.operations.children.create_child` takes
-both locks for it as well. A session that resumes on its own device chooses no room and takes no placement lock.
+A child bound to its parent's device chooses no room: it is booked there whatever the counts say, so its registration
+takes no placement lock (`agent_hub.operations.children.create_child`) and never waits for a judgement. A judgement that
+runs meanwhile counts without it, exactly as if it had committed right before the registration; every later one counts
+it. A session that resumes on its own device chooses no room and takes no placement lock either.
 
 **Completions and changing eligibility** need no bookkeeping of their own: a session that ended (`stopped`, `failed`,
 `suspended`) leaves `OCCUPYING`, a build that ended leaves `BUILD_STATES`, and a device that is not eligible is no

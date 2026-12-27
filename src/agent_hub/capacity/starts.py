@@ -14,14 +14,16 @@ lock until its commit; a start that waited for it stood behind all of them (prod
 to 99 of 100 samples, a median of 0.6 to 3.1 s per request).
 
 No request waits for a lock here (V23 of the hub call inventory, ADR-1191): it only tries the placement lock
-(`occupancy.try_alone`) and the rows. While another transaction holds the lock or a row (`Held`), the savepoint of the
-judgement is rolled back, the request answers that its ticket waits, with `poll_after_ms`, and the ticket is judged
-right after that answer (`agent_hub.capacity.later`): the same `dispatch`, the same order of the locks, in a transaction
-of the hub's own. A held row was a `503` before; now it is a wait like every other. Only a judgement still gives a
-grant. Since a request without the lock opens tickets as well, every new ticket is opened by `opened`, which settles
-first polls that arrive at once without waiting. Only a request opens a ticket, never the worker (`there`): a first
-poll that could not write its row leaves no ticket, a `close` after it finds none and answers `closed`, and nothing may
-start then; without a `close` the runner's next poll opens the ticket.
+(`occupancy.try_alone`) and the rows. A refusal that met its ticket's row held is kept with the grant it gives back
+(`Request.refuses`, `later.left`), so no later poll renews that grant and no newer grant is ever given back for it.
+While another transaction holds the lock or a row (`Held`), the savepoint of the judgement is rolled back, the request
+answers that its ticket waits, with `poll_after_ms`, and the ticket is judged right after that answer
+(`agent_hub.capacity.later`): the same `dispatch`, the same order of the locks, in a transaction of the hub's own. A
+held row was a `503` before; now it is a wait like every other. Only a judgement still gives a grant. Since a request
+without the lock opens tickets as well, every new ticket is opened by `opened`, which settles first polls that arrive at
+once without waiting. Only a request opens a ticket, never the worker (`there`): a first poll that could not write its
+row leaves no ticket, a `close` after it finds none and answers `closed`, and nothing may start then; without a `close`
+the runner's next poll opens the ticket.
 
 A `close` takes neither the lock nor a row of the task or the session: it only ends the caller's own ticket,
 whose row it tries like every other (`_close`). While a judgement or a report of the ticket holds that row the close
@@ -147,7 +149,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import psycopg
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from agent_hub.audit.chain import without_audit_lock
 from agent_hub.auth.fields import ModelId
@@ -280,6 +282,29 @@ class Request(BaseModel):
     """The run's resource declaration (kind `run` only; null without one)."""
     model: RunModel | None = None
     """The model access the run asks for (kind `run` only; absent: none)."""
+    _grant: datetime | None = PrivateAttr(None)
+    """Of a refusal the hub kept because the ticket's row was held (`later.left`): the grant it gives back, by its
+    `hub.work_start.granted_at`, which only a new grant changes, never a renewal. Never part of a request."""
+
+    @property
+    def kept(self) -> bool:
+        """Whether this is a kept refusal, bound to one grant."""
+        return self._grant is not None
+
+    def polling(self) -> Request:
+        """The same start as a poll."""
+        return self.model_copy(update={"action": "poll"})
+
+    def refusing(self, grant: datetime | None) -> Request:
+        """The same start as the refusal of the grant given at `grant`; None: of whatever grant the ticket holds."""
+        changed = self.model_copy(update={"action": "refuse"})
+        changed._grant = grant
+        return changed
+
+    def refuses(self, granted_at: datetime | None) -> bool:
+        """Whether the request refuses the grant its ticket holds (`granted_at`, None without one): a refusal as it
+        comes does, a kept one only the grant it is bound to. For every other grant it is a poll."""
+        return self.action == "refuse" and (self._grant is None or granted_at == self._grant)
 
     def ask(self) -> runplace.Ask | None:
         """`model` as the hub binds it to the operation (`runplace.check_operation`)."""
@@ -1342,7 +1367,7 @@ ticket carries a placement of ML-18 (`placed`: a grant on another device than th
 `work_placement_live`) and whether its VM started on one (`work_placement_ticket`); both are false for every ticket the
 hub never placed, and a kind other than `work` is never placed."""
 TICKET_SQL = (
-    "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool,"
+    "SELECT seq,cpus,memory_mib,kind,target,granted_at,closed_at,expires_at,retry_at,created_at,yield_pool,"
     f" EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = seq AND p.state {_LIVE_PLACEMENT})"
     " FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE SKIP LOCKED"
 )
@@ -1485,7 +1510,7 @@ def _unjudged_locked(
     disk_need = disk.need_mib(req.cpus, vm_class)
     row = ticket(db, TICKET_SQL, key)
     assert row is not None  # the unlocked read found it, and `hub.work_start` keeps its rows
-    seq, cpus, memory, kind, target, closed, expires, retry, created, yielding, live_placement = row
+    seq, cpus, memory, kind, target, _granted, closed, expires, retry, created, yielding, live_placement = row
     if (cpus, kind) != (req.cpus, req.kind) or (memory != need and req.kind != "work"):
         raise HubError("request_invalid")
     if closed is not None:
@@ -1617,6 +1642,8 @@ def dispatch(
     # The switch gates only new placements: a ticket placed while it was on is settled on the path of today's answers
     # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before
     placed = req.kind == "work" and work.anywhere(db, switches, device)
+    if leave and not placed:
+        req = later.refusing(db, device, req)  # a poll never renews a grant whose refusal is still open
     if req.action == "close":
         # only ends the caller's own ticket (and a run's live attempt, or a work VM's placement that has not started):
         # no placement lock (module docstring)
@@ -1738,18 +1765,20 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
             return {"state": "closed"}
         seq, row = first(db, req, key, TICKET_SQL, need=need, disk_need=disk_need, now=now)
         retry, created = now, now  # a new ticket has no grant, so no order to renew
+    refused = req.action == "refuse"
     if row is not None:
-        seq, cpus, memory, kind, target, closed, expires, retry, created, yielding, live_placement = row
+        seq, cpus, memory, kind, target, granted, closed, expires, retry, created, yielding, live_placement = row
         if (cpus, kind) != (req.cpus, req.kind) or (memory != need and req.kind != "work"):
             raise HubError("request_invalid")
         if closed is not None:
             return work.closed_poll(db, seq, now) if req.kind == "work" else {"state": "closed"}
+        refused = req.refuses(granted)  # a kept refusal of an earlier grant is a poll of this one
         foreign = _foreign(req, device, target=target, memory=memory, need=need, live_placement=live_placement)
         if live_placement:
             # placed while `work_vm_anywhere` was on (module docstring, "Room elsewhere"): its unstarted placement is
             # withdrawn - its target deletes the VM - and the ticket is judged anew below in the caller's class
             work.withdraw(db, seq, now)
-        if target is not None and req.action == "poll" and not held and expires > now and not foreign:
+        if target is not None and not refused and not held and expires > now and not foreign:
             # a live grant: the poll renews its lease, so a long physical check does not lose it; it answers the
             # grant's own kind, so a lost `grant_yield` is not repeated as a grant without the order
             db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
@@ -1769,7 +1798,7 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
             return _end(db, seq, MOVING, answer, now)
         db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
         return {"state": "moving"}
-    if retry > now and req.action != "refuse":
+    if retry > now and not refused:
         return {"state": "waiting"}
     # While an older ticket of the same device is due (its retry time passed within the last interval and its runner
     # has not polled since), this ticket leaves the device's next local grant to it: the device's own starts keep their
@@ -1792,7 +1821,7 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         effects=effects,
         pinned=req.kind == "ci" or depth != 0,
         cooling=rebalance.cooling(moved, now),
-        refused=req.action == "refuse",
+        refused=refused,
         turn=ahead is not None,
         reads=reads,
     )
