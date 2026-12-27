@@ -87,7 +87,9 @@
     "task.todo_add": "ask",
     "task.todo_done": "write",
     "task.todo_drop": "write",
-    "task.capture": "ask"
+    "task.capture": "ask",
+    "pull.note": "ask",
+    "pull.note_list": "read"
   },
   "rights": {
     "browser.input": "run"

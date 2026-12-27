@@ -2530,6 +2530,35 @@ def test_a_hub_ready_that_ended_without_the_write_is_told_and_wanted_again(
     assert len(asked) == 2  # a new attempt of the same head
 
 
+@pytest.mark.parametrize("wanted", [True, False])
+def test_a_hub_ready_that_never_left_the_hub_is_wanted_again_and_told_as_no_failure(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, wanted: bool
+) -> None:
+    """The to-do of #2801: such a Ready is no attempt, so a report asks for the next one at once, and its audited event
+    names the code. Once the facts no longer want Ready, the task is told as for any other end."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    asked: list[str] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
+        asked.append(head_key)
+        return readying.RECORDED
+
+    monkeypatch.setattr(readying, "ordered", ordered)
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(readying, "attempts", lambda *_args, **_kwargs: 0)
+    draft = {"draft": True, "checks": "none", "light_missing": True, "guard": "missing", "guard_source": "approval"}
+    full(checkpoints, merge_item(facts(**draft, mergeable=False)))
+    assert len(asked) == 1
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: "refused:unsent_timeout")
+    changed = {} if wanted else {"changes_requested": True}
+    [again] = full(checkpoints, merge_item(facts(**draft, mergeable=False, **changed)))
+    assert len(asked) == (2 if wanted else 1)
+    assert again["tell"]["event"] == ("readied" if wanted else "not_ready")
+    coded = [row[0] for row in events_with_codes(checkpoints) if row[2] == "upstream_error"]
+    assert coded == ["readied" if wanted else "not_ready"]
+
+
 def test_the_hubs_ready_of_one_head_is_bounded_and_its_end_told_once(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:

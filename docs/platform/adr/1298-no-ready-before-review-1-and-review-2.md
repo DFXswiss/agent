@@ -6,6 +6,7 @@ Ready from its own facts at the registration of `github.update_pull_request` and
 writer marks the pull request ready; the runner's Ready rule (`ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, the permit)
 is gone, and the GitHub client refuses every Ready write of a runner.
 Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its review rule now also decides Ready) and the executor of `github.update_pull_request` (HOT-30); it weakens no rule of them.
+Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): for Ready, a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
@@ -78,6 +79,8 @@ Why it passed:
    These names and `markPullRequestReadyForReview` are found as substrings of the raw query text, comments included.
    A deny list of names misses the next mutation that opens or readies a pull request (Review 2 found `revertPullRequest` after `createPullRequest`), so the client sends a GraphQL mutation only from an allowlist of the mutations the runner itself sends (`ready_shapes.ALLOWED_MUTATIONS`, `ready_shapes.mutation_refusal`).
    They are `convertPullRequestToDraft` (`TO_DRAFT`, `src/agent_runner/github/pull_update.py:47`) and `markPullRequestReadyForReview` (`TO_READY`, `src/agent_runner/github/pull_update.py:48`), the latter only under the Ready rule's permit.
+   Amended with #3066: `updateRefs` is on the list as well (`MOVE`, `src/agent_runner/github/rebase.py`), which moves a rebased branch from exactly the commit it names ([ADR-370](370-github-quota.md)); it opens and readies nothing.
+   A `web.request` may not send it: `ready_shapes.WEB_MUTATIONS` is a list of its own.
    No other module of `src/agent_runner` sends a GraphQL mutation (a test reads every text constant that is a mutation document and keeps the allowlist equal to the fields they name).
    Every top-level field of every mutation of the document must be on the list; a lexer and parser after the GraphQL specification read the fields (`graphql_fields.mutation_fields`: comments and strings are no fields, an alias is read through), and a document they cannot classify - a fragment spread at the top of a mutation, a text that does not lex, anything out of form - is refused.
    This judges only writes to a GraphQL endpoint, which is where `graphql` and `graphql_read` post (`ready_shapes.graphql_path`).
@@ -92,7 +95,7 @@ Why it passed:
 7. **The other writers.**
    `web.request` with a vault item never passes the rule: its formal check refuses the same shapes on any host and in every decoded reading of its path, body and query (`vaultuse.web.ready_refusal`), including `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` named in any text.
    A GitHub GraphQL endpoint (`ready_shapes.github_graphql`) is the host `api.github.com` with the path `/graphql`, or any host with the path `/api/graphql`, a GitHub Enterprise server's GraphQL path, in any case and any decoded, normalised reading; a path still escaped after the decoding rounds counts (fail closed).
-   There it also refuses a mutation off the allowlist of point 6 without the Ready mutation (`ready_shapes.WEB_MUTATIONS`, `ready_shapes.web_mutation`), fail closed.
+   There it also refuses a mutation other than `convertPullRequestToDraft` (`ready_shapes.WEB_MUTATIONS`, `ready_shapes.web_mutation`), fail closed.
    It refuses a body whose decoded texts do not read to the end (escapes left after the decoding rounds, JSON nested too deep or with a key twice), and a body that does not parse as strict JSON (`label_names.load`) or nests deeper than `label_names.MAX_DEPTH`.
    It parses every query text of the body (`graphql_fields.mutation_fields`), whatever its raw text names, so a keyword in JSON escapes is read too, and refuses a query text that names another mutation field or cannot be classified; a query text the parser reads as queries only passes.
    It also refuses the word `mutation` in a text outside its body's query texts, and a body whose queries do not read (Review 2 at `acc9a178` found a mutation that passed behind a variable still escaped after the decoding rounds).
@@ -125,7 +128,8 @@ Why it passed:
 
 ## Amendment (2026-12-24): Review 2 follows the merge
 
-- While the hub's switch `hub_self_merge` is on, Review 2 of a pull request into `develop` of DFXswiss/agent follows the merge ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24; `agent_hub.automerge.selfmerge.REVIEW2_AFTER`).
-- For such a pull request the rule of this decision asks for a valid Review 1 of exactly the current head alone (`agent_hub.operations.readying.refusal_of`, `Assessment.review2_after`); Review 2 of that head still runs, and its findings go into a follow-up pull request.
+- While the hub's switch `hub_self_merge` is on, Review 2 follows the merge where the organization's setting says so, as for `develop` of DFXswiss/agent ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendments of 2026-12-24 and 2026-12-26; `agent_hub.automerge.mergerules`).
+- For such a pull request the rule of this decision asks for a valid Review 1 of exactly the current head alone (`agent_hub.operations.readying.refusal_of`, `Assessment.review2_after`); Review 2 of that head still runs, and what it finds after the merge goes into a follow-up pull request.
+  Since 2026-12-27 a Review 2 that already recorded a merge blocker at the head refuses Ready there too (`review2_defects`; ADR-1153, amendment of 2026-12-27).
 - The session rules say so only while the switch is on (`images/harness/RULES.md`, the block of `hub_self_merge`); every other pull request keeps both reviews as above.
 - Since 2026-12-26 the hub takes only an admin's draft out of draft by its own decision ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); a Ready a session asks for is decided by this rule for everybody, as before.

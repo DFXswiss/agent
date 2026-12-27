@@ -23,18 +23,23 @@ operation fails `params_invalid` with the guard's reasons and nothing is posted.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote
 
 from agent_cli.a38_errors import GuardError, RateLimitError
 from agent_cli.a38_review import CommentCheck, check_comment
-from agent_runner.github import ops, review_once
+from agent_runner.github import absent, ops, review_once
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
+CONTENTS_RE = re.compile(r"/repos/(?P<repo>[^/?]+/[^/?]+)/contents/(?P<path>[^?]+)\?ref=(?P<ref>[^&]+)")
+"""The guard's read of a file, which comes over the Git protocol (`absent.contents`, ADR-370 addendum of
+2026-12-26)."""
 CALL_TIMEOUT_S = 120.0
 """Bound of one guard request through the runner's client (the client has its own shorter timeout)."""
 MAX_PAGES = 30
@@ -92,7 +97,12 @@ class GuardApi:
         pull = method == "GET" and path == self.pull_path
         if pull and self.kept is not None:
             return self.kept
+        named = CONTENTS_RE.fullmatch(path) if method == "GET" else None
         try:
+            if named is not None:
+                repo, file, ref = named["repo"], unquote(named["path"]), unquote(named["ref"])
+                read = self._call(lambda: absent.contents(self.client, repo, file, ref))
+                return (404, None, {}) if read is None else (read.status, read.data, {})
             answer = self._call(lambda: self.client.request(method, path))
         except GitHubError as error:
             if error.status is None:

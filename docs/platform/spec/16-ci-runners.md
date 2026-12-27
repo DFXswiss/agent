@@ -2227,6 +2227,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`).
    A pull request that is a draft without the label
    `ci` (compared without case) is not attributed and gets no archive, status or VM.
+   Where the review records decide, a Review 1 record of its head without a merge blocker takes the place of the label, but not for a release rule's head (ADR-889 section 2 point 2).
    A head's light checks are queued
    while its pull request is not a draft or carries the label `ci` (also a release rule's head) and start only once the
    head's Review 1 comment exists (step 5, ADR-902; a release rule's head is not held); setting the label, or
@@ -2498,7 +2499,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`try_audit_lock`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
    The runner on that device neither downloads the archive nor keeps a spool of its own; on macOS it only passes the sealed order's link into the VM's start and relays the reports over the connection it already holds (D-2020-14: macOS gets nothing new).
@@ -2527,6 +2528,7 @@ The acceptance after the release: `agent_hub.ciplace.store.waited_with_room` ove
 A measuring run ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) is a list of VMs the hub places itself; no session and no model takes part.
 The VMs belong to a fixed task of the organization, as a scheduled run does (D-12): they run on the platform's runner devices that serve its workgroup, as the central builds do, never on an organization's own device, and are billed to its newest main session, which need not run.
 An administrator names the task and the share of every device's VM memory that stays free (`PUT /v1/orgs/{org}/measuring-setting`); without it no run starts.
+An administrator starts a run by hand; the hub of production also starts one per repository and night with its job `measuring.night` (every 60 s, `agent_hub.measuring.night`), between 02:00 and 05:00 in Europe/Zurich, once it holds the lists of the newest head of develop.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
@@ -2535,7 +2537,8 @@ An administrator names the task and the share of every device's VM memory that s
    People's work may still arrive beside it; the VM checks itself for a disturbance and reports a disturbed row as not finished.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
-   The VM downloads the commit itself, as that of a placed check does, and gets no credential (`agent_runner.ci.measuring`).
+   Once the VM is there, the device asks the hub for GitHub's download links, which the hub's job `measuring.source` fetches, and the VM downloads the commit itself, as that of a placed check does; it gets no credential (`agent_runner.ci.measuring`).
+   Beside the commit a VM that measures downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
@@ -2549,9 +2552,9 @@ An administrator names the task and the share of every device's VM memory that s
    A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
-   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks still wait for a Review 1 record.
+   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
-   A run that could not write it for six hours after its last VM fails with the reason.
+   A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

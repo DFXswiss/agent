@@ -279,15 +279,16 @@ Pull request #643.
    credit is used up or a model pause holds it (`billing.pause.deferred`, as `Deliverer.wake_session`).
    A wake that
    must be tried again (`retry`) before its request went to the guest (`Resumer.unsent`: the guest or the store
-   cannot be reached now) puts the child back to `suspended` when this wake moved it out of `suspended`: only a window
+   cannot be reached now) puts the child back to `suspended` when the runner moved it to `resuming` and no request of
+   any attempt went to a guest since (`Resumer.opened`): only a window
    drives a wake, and a child left `resuming` after the window closed would wait for the hub's watchdog to end it (a
    child has no checkpoint); the next window or instruction resumes it as any suspended child.
    A `retry` after the
    request went out keeps `resuming`: the guest may have taken it with only its answer lost, and its agent's ready
    report then makes the child `idle`.
    A wake of a child that was `resuming` already keeps `resuming` too, also when
-   its own request never went out: an earlier wake or hand-over may have reached the guest, whose agent would then run
-   under a `suspended` row.
+   its own request never went out, once a request of an earlier attempt went out or the runner restarted since: an earlier
+   wake or hand-over may have reached the guest, whose agent would then run under a `suspended` row.
    What stays as before: a request that went out but never reached the guest, after which the
    window closes, is not tried again; the hub's watchdog ends that child once it waited too long in `resuming`.
    A

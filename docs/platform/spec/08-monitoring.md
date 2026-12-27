@@ -654,11 +654,13 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
   - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
-- **The connections prepared at the start** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
+- **The connections prepared for the device state** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
   - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
   - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
   - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
-  - A connection the pool opens later is not prepared and not counted.
+  - A connection that replaces one that reached its age while the hub serves is prepared before it is lent, within a limit of its own (`RENEW_SECONDS`).
+    It writes the same line for this one connection only when that is a WARNING (`prepared=0 unprepared=1`), so such a line names no start of the hub.
+  - A connection that replaces a broken one, or that a request already waits for, is lent unprepared and not counted.
 - **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
   - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
   - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
@@ -775,6 +777,26 @@ available bytes, the larger pressure, and the offset and CPU time of the first o
 points stay right up to the exit point; a pair is missed only when both points were missed, and a pair with one missed
 point keeps the measured values; the step doubles), so it still covers the whole runtime and keeps the high-water marks
 of a busy VM.
+
+Beside the timeline the helper reads `/proc/diskstats` ten times a second (JOB-DISK, helper version 11), from right before the command starts to its end, and keeps what the virtual disks of the VM did during the job (`disk`):
+
+- `flushes` and `writes`: how many ended, the time they took together, and the slowest reading with its moment.
+  A reading's value is the mean of what ended in it on one disk, rounded down, so the slowest single one took at least that long.
+- `slow_seconds`: the seconds with a reading whose mean reached 100 ms, the bound of one database statement.
+- `stall_ms` and `stall_at_ms`: the longest time in which requests waited at one disk and none ended, and when it began.
+  It is seen between readings, so a stall may be up to two readings (200 ms) longer, and one shorter than that may not show.
+
+The disks of a work VM take no flush requests (ADR-059 addendum 6): `flushes` stays near 0 there, and `writes` and the stall are the figures to read.
+The figures are of the disk the host serves, not of a volume above it.
+The kernel counts a request from the moment the VM queues it, so many writes of the job itself also make the mean longer.
+A stall is the stronger sign: the disk had work and finished nothing.
+Neither proves the cause.
+The record is whole or absent: a missing reading, a thread that could not start, a disk that came or went and a counter that fell leave none.
+A failure of the record never ends or changes the job.
+Nothing is written during the job, and nothing runs on the host for it.
+
+The runner asks for the record on its own (`workvm-job disk <id>`), only while the device state carries `report_job_disk`; a job without one keeps its timeline.
+A test run asks for it while its result files are collected, and only as long as the time before its VM goes allows (`no_time` else).
 
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,

@@ -246,6 +246,7 @@ export const PromptQueue = memo(function PromptQueue({
           className={claude ? 'flex flex-col' : 'flex flex-col gap-1'}
           rowAttributes={claude ? claudeAttributes : promptAttributes}
           rowHeight="sm"
+          byHand
           testId="chat.queue.list"
         />
       </QueueContext.Provider>

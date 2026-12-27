@@ -44,7 +44,11 @@ def test_the_list_pages_and_is_capped(plat: Platform, hub: HubHarness, monkeypat
     """ADR-086 section 2 (KOR-35): `before`/`limit` page newest first (ties by ID); without them at most
     `MAX_LISTED` with `truncated: true` when cut."""
     client = inviter(plat, hub)
-    assert client.get("/v1/platform/invites", params={"limit": "3"}).json() == {"invites": [], "next_before": None}
+    assert client.get("/v1/platform/invites", params={"limit": "3"}).json() == {
+        "invites": [],
+        "next_before": None,
+        "total": 0,
+    }
     older = new_invite_id()
     create(client, hub, older)
     hub.clock.advance(1)
@@ -56,12 +60,17 @@ def test_the_list_pages_and_is_capped(plat: Platform, hub: HubHarness, monkeypat
     assert [item["invite_id"] for item in first["invites"]] == order[:3]
     rest = client.get("/v1/platform/invites", params={"before": first["next_before"]}).json()
     assert ([item["invite_id"] for item in rest["invites"]], rest["next_before"]) == (order[3:], None)
+    assert (first["total"], rest["total"]) == (4, 4)  # every page names the hub's total of the list
     assert set(client.get("/v1/platform/invites").json()) == {"invites"}
     monkeypatch.setattr(platform_invites, "MAX_LISTED", 2)
     capped = client.get("/v1/platform/invites").json()
     assert ([item["invite_id"] for item in capped["invites"]], capped["truncated"]) == (order[:2], True)
-    response = client.get("/v1/platform/invites", params={"limit": "0"}, extensions={"contract": False})
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    # the last one has more digits than Python converts
+    refused = [("before", value) for value in ("", "x", b64u_encode(b"[" * 12000))]
+    refused += [("limit", value) for value in ("", "0", "1" * 4301)]
+    for name, value in refused:
+        response = client.get("/v1/platform/invites", params={name: value}, extensions={"contract": False})
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
 def test_an_inviter_creates_lists_and_revokes(plat: Platform, hub: HubHarness) -> None:
@@ -149,6 +158,9 @@ def test_the_open_switch_lets_every_user_invite_with_their_own_list(plat: Platfo
     assert create(bob, hub, theirs).status_code == 200
     assert [item["invite_id"] for item in alice.get("/v1/platform/invites").json()["invites"]] == [mine]
     assert [item["invite_id"] for item in holder.get("/v1/platform/invites").json()["invites"]] == [theirs, mine]
+    # the total counts what the caller may list: another user's invitation shows in no number either
+    totals = [client.get("/v1/platform/invites", params={"limit": "1"}).json()["total"] for client in (alice, holder)]
+    assert totals == [1, 2]
     refused = alice.post(f"/v1/platform/invites/{theirs}/revoke", json={})
     assert (refused.status_code, refused.json()["error"]) == (404, "not_found")  # another user's invitation
     assert alice.post(f"/v1/platform/invites/{mine}/revoke", json={}).status_code == 200

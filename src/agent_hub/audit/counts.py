@@ -1,8 +1,10 @@
-"""The kept counts of a workgroup's audit rows (V54, ADR-1191; migration `20261226113000_audit_counts`).
+"""The kept counts of a workgroup's audit rows (V54, ADR-1191; migrations `20261226113000_audit_counts` and
+`20261227042009_count_weeks`).
 
 `hub.audit_count` holds, per workgroup, organization, action and result, the number of audit rows of each ten minutes
-(`minutes` 10) and each UTC day (`minutes` 1440) with the smallest and largest `seq` among them. An audit row may name a
-workgroup of another organization or none (`agent_hub.audit.placement`), so every read names both, as the lists do.
+(`minutes` 10), UTC day (1440) and seven days (10080) with the smallest and largest `seq` among them. An
+audit row may name a workgroup of another organization or none (`agent_hub.audit.placement`), so every read names both,
+as the lists do.
 
 The job `audit.counts` (`fold`) takes the rows in the order of `seq`, and `hub.audit_count_cursor` names the last
 row it took: the chain is written in that order under the audit lock, so no row at or below the cursor appears later.
@@ -10,46 +12,51 @@ The rows no list shows (`query.HIDDEN`) and those without a workgroup or an orga
 A step commits without waiting for the disk (`synchronous_commit` off for its transaction only, as a step of
 `agent_hub.reports.projection`): the counts and the cursor change in that one transaction, so a crash of the database
 before the next flush of the write-ahead log forgets the step as a whole, and the job counts the same rows again.
+A pass pauses after each step as long as the step took: steps without a pause filled the buffers of the write-ahead
+log faster than the disk took them, and then a step waited for the disk after all (V54, ADR-1191).
 
-- `grouped` counts a period: whole days and ten minutes from the counts, the rows behind the cursor and the parts of ten
-  minutes at both ends from the audit itself. It reads the cursor first and gives it to the counting statement as a
-  bound of its own: the cursor only moves forward, so the bound leaves no row out, and with it the plan reads only
-  the rows behind it. For the same reason the statement is never prepared (`prepare=False`, as
-  `agent_hub.prflow.view.read`): a plan kept for all values knows neither the bound nor the period and read every
-  row of the period, 83 to 110 ms instead of 4 to 5 ms at 500,000 rows.
+- `grouped` counts a period from the largest parts it holds, so 92 days are at most 13 times seven days, 12 days and
+  286 times ten minutes; the rows behind the cursor and the rest at both ends come from the audit itself. It
+  reads the cursor first and gives it to the counting statement as a bound of its own: the cursor only moves forward,
+  so the bound leaves no row out, and with it the plan reads only the rows behind it. For the same reason the
+  statement is never prepared (`prepare=False`, as `agent_hub.prflow.view.read`): a plan kept for all values knows
+  neither the bound nor the period and read every row of the period, 83 to 110 ms instead of 4 to 5 ms at 500,000 rows.
 - `scoped` counts the rows of a task or a session from the index of that scope alone.
 - `page` reads one page. `hub.audit_prefix_count` holds the counts of each filter a page can have (`''` every row,
   `read.` the action `read` and its group), so the few rows of one prefix tell between which `seq` the rows of the
   period lie and from which `seq` on it holds a page of them (`_PARTS`), however many actions the workgroup has. A rare
   or absent action, or a period far back, reads no row outside of it. `hub.audit_count` then names the actions in just
-  those ten minutes and days, and a page of an action or a group finds its newest rows in an index first
-  (`audit_wg_action`, or that of the task or session) and reads only those from the table.
+  those ten minutes and days (the only two parts it holds), and a page of an action or a group finds its newest rows in
+  an index first (`audit_wg_action`, or that of the task or session) and reads only those from the table.
 
 All answer exactly what the audit holds in the same snapshot."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import time
+from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 
+from agent_hub.audit.period import arms, ceil, ends, floor, named
 from agent_hub.audit.query import COLUMNS, HIDDEN, SEQ_MAX
 
 Connection = psycopg.Connection[Any]
 FOLD_SECONDS = 10.0
 """The interval of the job `audit.counts` (`run_fold`)."""
-FOLD_ROWS = 500
-"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): with over 400 actions a
-step of 1,000 took up to 183 ms on a busy disk (ADR-1191)."""
-FOLD_STEPS = 2_000
-"""At most this many statements per pass of the job, each its own transaction: a million rows, so a restored hub, whose
-counts start empty, catches up within a few passes."""
-_ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
-_END = datetime.max.replace(tzinfo=UTC)
-"""The last time there is: no whole ten minutes or day begin after it."""
+FOLD_ROWS = 100
+"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): each row counts in three
+parts and in those of its prefixes, and a step of 250 rows took up to 158 ms (ADR-1191)."""
+FOLD_STEPS = 10_000
+"""At most this many statements per pass of the job, each its own transaction: a million rows, so the counts catch
+up within a few passes after a standstill of the job. A restore fills them itself (`agent_hub.backup.restore`)."""
 _SMALL = timedelta(minutes=10)
 _DAY = timedelta(days=1)
+WIDTHS = (10, 1440, 10080)
+"""The minutes of the parts `hub.audit_count` holds; `hub.audit_prefix_count` holds the first two."""
+_LARGER = tuple(timedelta(minutes=minutes) for minutes in WIDTHS[1:])
 _ACTION = "(action = %(action)s OR left(action, length(%(action)s) + 1) = %(action)s || '.')"
 """The action or its dotted group, as every audit list filters it (`agent_hub.audit.query.list_audit`)."""
 _FOLDED = "(SELECT seq FROM hub.audit_count_cursor WHERE id = 1)"
@@ -87,32 +94,12 @@ _NAMED = f"""SELECT one.action AS name, greatest(min(one.first_seq), max(parts.r
 _PAGE = ", ".join(f"page.{name.strip()}" for name in COLUMNS.split(","))
 
 
-def _floor(at: datetime, width: timedelta) -> datetime:
-    return at - (at - _ORIGIN) % width
-
-
-def _ceil(at: datetime, width: timedelta) -> datetime:
-    step = (_ORIGIN - at) % width
-    return at + step if step <= _END - at else _END
-
-
-def _days(low: datetime, high: datetime) -> dict[str, datetime]:
-    """The whole days `[day_from, day_to)` between two ends of ten minutes; without one both are `high`."""
-    day_from, day_to = _ceil(low, _DAY), _floor(high, _DAY)
-    if day_from >= day_to:
-        day_from = day_to = high
-    return {"low": low, "high": high, "day_from": day_from, "day_to": day_to}
-
-
-def _kept(columns: str, only: str, table: str = "hub.audit_count") -> str:
-    """The counts of `[low, high)`: ten minutes before and after the whole days, and the days."""
-    arm = (
+def _kept(columns: str, only: str, table: str = "hub.audit_count", parts: Sequence[int] = WIDTHS) -> str:
+    """The counts of the period cut at `parts` (`agent_hub.audit.period.ends`)."""
+    return arms(
         f"SELECT {columns} FROM {table} WHERE wg_id = %(wg)s AND org_id = %(org)s{only}"
-        " AND minutes = {minutes} AND start >= %({low})s AND start < %({high})s"
-    )
-    return " UNION ALL ".join(
-        arm.format(minutes=minutes, low=low, high=high)
-        for minutes, low, high in ((10, "low", "day_from"), (1440, "day_from", "day_to"), (10, "day_to", "high"))
+        " AND minutes = {part} AND start >= {low} AND start < {high}",
+        parts,
     )
 
 
@@ -121,7 +108,7 @@ def grouped(
 ) -> list[tuple[Any, ...]]:
     """The audit rows of the workgroup in `[since, until)` per action and result with their number, largest first (ties
     by the values), at most `limit` (module docstring)."""
-    low, high = _ceil(since, _SMALL), _floor(until, _SMALL)
+    low, high = ceil(since, _SMALL), floor(until, _SMALL)
     if low >= high:  # no whole ten minutes: everything from the audit
         low = high = until
     behind = connection.execute(_FOLDED).fetchone()
@@ -132,17 +119,17 @@ def grouped(
         "SELECT action, result, count(*) AS rows FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s"
         f" AND {HIDDEN}{only} AND {{part}} GROUP BY 1, 2"
     )
-    arms = (
-        raw.format(part="at >= %(since)s AND at < %(low)s"),
-        raw.format(part="at >= %(high)s AND at < %(until)s"),
-        raw.format(part=f"seq > %(behind)s::bigint AND seq > {_FOLDED} AND at >= %(low)s AND at < %(high)s"),
+    every = (
+        raw.format(part="at >= %(since)s AND at < %(low0)s"),
+        raw.format(part="at >= %(high0)s AND at < %(until)s"),
+        raw.format(part=f"seq > %(behind)s::bigint AND seq > {_FOLDED} AND at >= %(low0)s AND at < %(high0)s"),
         _kept('action COLLATE "default", result, rows', only),
     )
     return connection.execute(
         "SELECT action, result, sum(rows)::bigint FROM ("
-        + " UNION ALL ".join(f"({arm})" for arm in arms)
+        + " UNION ALL ".join(f"({arm})" for arm in every)
         + ") AS counted GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT %(limit)s",
-        {**params, **_days(low, high)},
+        {**params, **named(ends(low, high, _LARGER))},
         prepare=False,
     ).fetchall()
 
@@ -169,13 +156,13 @@ def scoped(
     where += "" if task is None else " AND task_id = %(task)s"
     where += "" if session is None else " AND session_id = %(session)s"
     where += "" if action is None else f" AND {_ACTION}"
-    arms = " UNION ALL ".join(
+    every = " UNION ALL ".join(
         f"(SELECT action, result, count(*) AS rows FROM hub.audit WHERE {where} AND {part} GROUP BY 1, 2)"
         for part in ("action <> 'task.rank'", f"action = 'task.rank' AND {HIDDEN}")
     )
     params = {"org": org, "wg": wg, "since": since, "until": until, "task": task, "session": session, "action": action}
     return connection.execute(
-        f"SELECT action, result, sum(rows)::bigint FROM ({arms}) AS counted GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
+        f"SELECT action, result, sum(rows)::bigint FROM ({every}) AS counted GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
         " LIMIT %(limit)s",
         {**params, "limit": limit},
     ).fetchall()
@@ -187,15 +174,15 @@ def _newest(window: str, scope: str) -> str:
     the table."""
     where = f"org_id = %(org)s AND wg_id = %(wg)s{window}{scope} AND seq <= %(folded)s::bigint"
     ranges = "AND seq >= part.low AND seq <= part.high ORDER BY seq DESC"
-    arms = []
-    for named, only in (("<> 'task.rank'", ""), ("= 'task.rank'", f" AND {HIDDEN}")):
+    every = []
+    for which, only in (("<> 'task.rank'", ""), ("= 'task.rank'", f" AND {HIDDEN}")):
         if scope:
-            inner = f"SELECT seq FROM hub.audit WHERE {where} AND {_ACTION} AND action {named}{only} {ranges} OFFSET 0"
-            arms.append(f"SELECT one.seq FROM {_PART} CROSS JOIN LATERAL ({inner}) AS one LIMIT %(limit)s")
+            inner = f"SELECT seq FROM hub.audit WHERE {where} AND {_ACTION} AND action {which}{only} {ranges} OFFSET 0"
+            every.append(f"SELECT one.seq FROM {_PART} CROSS JOIN LATERAL ({inner}) AS one LIMIT %(limit)s")
         else:
             inner = f"SELECT seq FROM hub.audit WHERE {where} AND action = part.name{only} {ranges} LIMIT %(limit)s"
-            arms.append(f"SELECT one.seq FROM {_PART} CROSS JOIN LATERAL ({inner}) AS one WHERE part.name {named}")
-    return " UNION ALL ".join(f"({arm})" for arm in arms)
+            every.append(f"SELECT one.seq FROM {_PART} CROSS JOIN LATERAL ({inner}) AS one WHERE part.name {which}")
+    return " UNION ALL ".join(f"({arm})" for arm in every)
 
 
 def page(
@@ -221,7 +208,7 @@ def page(
     params["before"] = SEQ_MAX + 1 if before is None else before
     params["prefix"] = "" if action is None else f"{action}."
     only = "" if action is None else f" AND {_ACTION}"
-    kept = _kept(_COUNT, " AND prefix = %(prefix)s", "hub.audit_prefix_count")
+    kept = _kept(_COUNT, " AND prefix = %(prefix)s", "hub.audit_prefix_count", (10, 1440))
     whole = "SELECT NULL::text AS name, {low} AS low, max(last_seq) AS high FROM {counts}"
     if task is not None or session is not None:
         # the counts know no task or session, so they tell only where the period lies, not how far the page reaches
@@ -232,7 +219,7 @@ def page(
     ranges = connection.execute(
         f"{parts} SELECT folded.seq, found.name, found.low, found.high FROM hub.audit_count_cursor AS folded"
         f" LEFT JOIN ({ranged}) AS found ON found.low <= found.high WHERE folded.id = 1",
-        {**params, **_days(_floor(since, _SMALL), _ceil(until, _SMALL))},
+        {**params, **named(ends(floor(since, _SMALL), ceil(until, _SMALL), (_DAY,)))},
         prepare=False,
     ).fetchall()
     occurring = [item for item in ranges if item[2] is not None]
@@ -283,14 +270,17 @@ def fold(connection: Connection, rows: int = FOLD_ROWS) -> int:
     return int(row[0])
 
 
-def run_fold(context: Any) -> int:
-    """One pass of the job `audit.counts`: steps until the counts have reached the newest row (at most `FOLD_STEPS`);
-    the number of rows taken."""
+def run_fold(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of the job `audit.counts`: steps until the counts have reached the newest row (at most `FOLD_STEPS`),
+    each with a connection of its own and followed by `sleep` of the seconds it took (module docstring); the number of
+    rows taken."""
     taken = 0
-    with context.pool.connection() as connection:
-        for _ in range(FOLD_STEPS):
+    for _ in range(FOLD_STEPS):
+        started = time.monotonic()
+        with context.pool.connection() as connection:
             step = fold(connection)
-            taken += max(step, 0)
-            if step < FOLD_ROWS:
-                break
+        taken += max(step, 0)
+        if step < FOLD_ROWS:
+            break
+        sleep(time.monotonic() - started)
     return taken

@@ -655,19 +655,25 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
     the hub (`service.withheld`) admits nothing and takes no lock: it judges what is committed by then."""
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
 
-    held: list[bool] = []
-    real = service.gate
+    held: list[tuple[str, bool]] = []
 
-    def checked(connection: Any, values: Any) -> tuple[bool, bool]:
-        row = connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
-            " AND granted AND classid = 0 AND objid = %s)",
-            (AUDIT_LOCK,),
-        ).fetchone()
-        held.append(bool(row and row[0]))
-        return real(connection, values)
+    def watched(name: str) -> None:
+        real = getattr(service, name)
 
-    monkeypatch.setattr(service, "gate", checked)
+        def checked(connection: Any, *arguments: Any) -> Any:
+            answer = real(connection, *arguments)
+            row = connection.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+                " AND granted AND classid = 0 AND objid = %s)",
+                (AUDIT_LOCK,),
+            ).fetchone()
+            held.append((name, bool(row and row[0])))  # in the transaction of the check, after it
+            return answer
+
+        monkeypatch.setattr(service, name, checked)
+
+    watched("gate")
+    watched("withheld")
     _task, session, operation = ready(logs)
     logs.desk.execute(
         "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
@@ -675,5 +681,5 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
         session,
     )
     assert logs.answer(operation, session)["outcome"] == "ok"
-    assert held == [True, False]  # the admission, then the check before the result leaves
+    assert held == [("gate", True), ("withheld", False)]  # the admission, then the check before the result leaves
     assert len(store.requests) == 1

@@ -49,6 +49,13 @@
       "question": "Does the page say that the free capacity of the organization is an average over its devices in which a device counts by its CPU cores?",
       "not_enough": "Saying how a single device's share is computed, or naming the cores without an average over the devices, is not enough.",
       "pass": "yes"
+    },
+    {
+      "id": "page_keeps_the_device_share",
+      "of": "docs/capacity.md",
+      "question": "Does the page say that a single device is free by the product of its free CPU share and its free memory share?",
+      "not_enough": "Explaining only the figure of the organization, or a share of a device without the memory, is not enough.",
+      "pass": "yes"
     }
   ],
   "limit_seconds": 900

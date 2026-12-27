@@ -5,9 +5,9 @@ The hub places a work start of kind `work` on any eligible device with room (`ag
 runs on the target, while the session, its workspace and the records of its VM stay on the session's device (the
 source). Every call the manager makes through `shell(...)` (`Deps.shell_for`) - `jobs.start_argv` of `workvm_exec`,
 `wait`, `kill` and `list`, the `HELPER apply` of `push`, the `HELPER pack` of `workvm_sync` and `pack_into`, `packfile`
-of `fetch_file`, the helper's `version`, `memory` and `crypt`, and the browser helper's `call` and `selftest` - goes
-through `RemoteShell` instead of `limactl shell` and returns the same `jobs.ShellResult`; the manager does not see the
-difference (one device or two makes none, rule E-92).
+of `fetch_file`, the helper's `version`, `memory`, `disk` and `crypt`, and the browser helper's `call` and `selftest` -
+goes through `RemoteShell` instead of `limactl shell` and returns the same `jobs.ShellResult`; the manager does not see
+the difference (one device or two makes none, rule E-92).
 
 **Transport.** The module is independent of the transport: one paired stream of the placement, an abstract `Link`
 that sends and receives whole records, carries the calls of both directions, multiplexed by a call ID. The stream
@@ -236,6 +236,7 @@ def _job_shape(args: Sequence[str]) -> str | None:
         "list": lambda a: not a,
         "version": lambda a: not a,
         "memory": lambda a: len(a) == 1 and bool(JOB_ID.fullmatch(a[0])),
+        "disk": lambda a: len(a) == 1 and bool(JOB_ID.fullmatch(a[0])),
         "crypt": lambda a: len(a) == 1 and _DIGITS.fullmatch(a[0]) is not None,
         "apply": lambda a: len(a) == 1 and _root(a[0]),
         "pack": lambda a: len(a) == 1 and _root(a[0]),
@@ -253,6 +254,7 @@ KINDS = (
     "list",
     "version",
     "memory",
+    "disk",
     "crypt",
     "apply",
     "pack",
