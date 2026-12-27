@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
+import shutil
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -64,8 +67,11 @@ def builder(
 
 def test_a_build_runs_the_phases_and_the_golden_steps_in_order(source: golden.Source) -> None:
     shell = FakeShell(source)
-    made = builder(shell)
+    events: list[tuple[str, dict[str, str | int | bool]]] = []
+    made = builder(shell, events)
     found = made.build(source, "/var/tmp/bundle.tar")
+    assert [fields["step"] for name, fields in events if name == "image.step"] == list(made.steps)
+    assert all(re.fullmatch(r"\d+\.\d{3}", str(fields["seconds"])) for _name, fields in events)
     assert found == chroot.Built(sha256=SHA, size_bytes=1610612736)
     assert shell.phases() == ["open", "put", "run", "run", "run", "run", "run", "run", "close"]
     assert all(call[:2] == ["bash", f"{TREE}/{chroot.SCRIPT}"] for call in shell.calls)
@@ -103,10 +109,21 @@ def test_a_failed_phase_removes_the_build_and_names_its_step(source: golden.Sour
 
 def test_another_claude_than_the_pin_fails_the_build(source: golden.Source) -> None:
     shell = FakeShell(source, claude="0.0.1 (Claude Code)\n")
+    events: list[tuple[str, dict[str, str | int | bool]]] = []
     with pytest.raises(RunnerError) as raised:
-        builder(shell).build(source, "/var/tmp/bundle.tar")
+        builder(shell, events).build(source, "/var/tmp/bundle.tar")
     assert (raised.value.code, raised.value.name) == ("golden_chroot_failed", "claude_version")
+    assert events[-1] == ("image.failed", {"step": "claude_version"})
     assert shell.phases()[-2:] == ["run", "abort"]
+
+
+def test_the_builder_bounds_the_image_it_reports(source: golden.Source) -> None:
+    shell = FakeShell(source)
+    small = chroot.ChrootBuilder(shell=shell, tree=TREE, user="runner", uid=501, max_bytes=1610612735)
+    with pytest.raises(RunnerError) as raised:
+        small.build(source, "/var/tmp/bundle.tar")
+    assert (raised.value.code, raised.value.name) == ("golden_chroot_failed", "close")
+    assert shell.phases()[-2:] == ["close", "abort"]
 
 
 def test_a_shell_that_cannot_run_fails_the_phase(source: golden.Source) -> None:
@@ -123,7 +140,15 @@ def test_a_shell_that_cannot_run_fails_the_phase(source: golden.Source) -> None:
 
 
 @pytest.mark.parametrize(
-    ("user", "uid"), [("Runner", 501), ("", 501), ("a" * 33, 501), ("runner", 0), ("runner", 65534)]
+    ("user", "uid"),
+    [
+        ("Runner", 501),
+        ("", 501),
+        ("a" * 33, 501),
+        ("runner", 0),
+        ("runner", 65534),
+        ("runner", True),
+    ],
 )
 def test_a_default_user_out_of_form_is_refused(user: str, uid: int) -> None:
     with pytest.raises(RunnerError) as raised:
@@ -217,14 +242,104 @@ def test_the_installer_starts_no_service_it_cannot_start_in_a_chroot() -> None:
     assert "systemctl enable nftables.service\nsystemctl restart nftables.service\n" in text
 
 
+def script(*argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", str(SCRIPT), *argv], check=False, capture_output=True, text=True)
+
+
+def test_the_builders_work_directory_has_the_scripts_form() -> None:
+    assert re.fullmatch(r"/(var/)?tmp/agent-golden[A-Za-z0-9_-]*", chroot.WORK)
+    assert '[[ "$WORK" =~ ^/(var/)?tmp/agent-golden[A-Za-z0-9_-]*$ ]]' in SCRIPT.read_text(encoding="utf-8")
+
+
+OWN_WORK = "/tmp/agent-golden-test-refused"
+USER = ["--user", "runner", "--uid", "501"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        ([], "usage: chroot-build.sh"),
+        (["open", "--work"], "--work needs a value"),
+        (["open", *USER], "--work must be"),
+        (["abort", "--work", "/var"], "--work must be"),
+        (["abort", "--work", "/tmp/agent-golden/../../etc"], "--work must be"),
+        (["abort", "--work", "/home/agent-golden"], "--work must be"),
+        (["open", "--work", OWN_WORK, "--user", "Root", "--uid", "501"], "--user must be a user name"),
+        (["open", "--work", OWN_WORK, "--user", "runner", "--uid", "0501"], "--uid must be a user ID"),
+        (["open", "--work", OWN_WORK, "--user", "runner", "--uid", "65534"], "--uid must be a user ID"),
+        (["open", "--work", OWN_WORK, *USER, "more"], "open takes no further argument"),
+        (["put", "--work", OWN_WORK, "/etc/hostname"], "put needs a file and its place"),
+        (["put", "--work", OWN_WORK, "/etc/hostname", "/tmp/.."], "put places a file in /tmp of the root"),
+        (["put", "--work", OWN_WORK, "/etc/hostname", "/etc/hostname"], "put places a file in /tmp of the root"),
+        (["put", "--work", OWN_WORK, "/etc/hostname", "/tmp/a/b"], "put places a file in /tmp of the root"),
+        (["run", "--work", OWN_WORK, "--"], "run needs a command"),
+        (["close", "--work", OWN_WORK, "more"], "close takes no further argument"),
+        (["abort", "--work", OWN_WORK, "more"], "abort takes no further argument"),
+        (["build", "--work", OWN_WORK], "unknown phase build"),
+    ],
+)
+def test_the_script_refuses_arguments_out_of_form_before_anything(argv: list[str], message: str) -> None:
+    done = script(*argv)
+    assert done.returncode == 1
+    assert message in done.stderr
+    assert not Path(OWN_WORK).exists()
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="the refusal of a user other than root")
-def test_the_script_refuses_to_run_without_root(tmp_path: Path) -> None:
-    done = subprocess.run(
-        ["bash", str(SCRIPT), "open", "--work", str(tmp_path / "work"), "--user", "runner", "--uid", "501"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+def test_the_script_refuses_to_run_without_root() -> None:
+    done = script("open", "--work", OWN_WORK, *USER)
     assert done.returncode == 1
     assert "must run as root" in done.stderr
-    assert not (tmp_path / "work").exists()
+    assert not Path(OWN_WORK).exists()
+
+
+@pytest.fixture
+def own_work() -> Iterator[Path]:
+    work = Path(OWN_WORK)
+    assert not work.exists()
+    work.mkdir(mode=0o700)
+    try:
+        yield work
+    finally:
+        subprocess.run(["umount", "-R", str(work / "root")], check=False, capture_output=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="the guards of a build, as root")
+def test_abort_removes_no_directory_open_did_not_make(own_work: Path) -> None:
+    (own_work / "kept").write_text("x", encoding="utf-8")
+    done = script("abort", "--work", OWN_WORK)
+    assert done.returncode == 1
+    assert "is no work directory of a build" in done.stderr
+    assert (own_work / "kept").exists()
+    assert script("abort", "--work", OWN_WORK + "-absent").returncode == 0
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="the guards of a build, as root")
+def test_put_writes_through_no_link_and_abort_removes_the_marked_build(own_work: Path, tmp_path: Path) -> None:
+    (own_work / "agent-golden-chroot").touch()
+    root = own_work / "root"
+    root.mkdir()
+    subprocess.run(["mount", "-t", "tmpfs", "tmpfs", str(root)], check=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "tmp").symlink_to(outside)
+    bundle = tmp_path / "bundle.tar"
+    bundle.write_text("bundle", encoding="utf-8")
+    done = script("put", "--work", OWN_WORK, str(bundle), "/tmp/agent-golden.tar")
+    assert done.returncode == 1
+    assert "put writes through no link" in done.stderr
+    assert not list(outside.iterdir())
+    (root / "tmp").unlink()
+    (root / "tmp").mkdir()
+    (root / "tmp" / "agent-golden.tar").symlink_to(outside / "written")
+    again = script("put", "--work", OWN_WORK, str(bundle), "/tmp/agent-golden.tar")
+    assert "put writes through no link" in again.stderr
+    assert not list(outside.iterdir())
+    (root / "tmp" / "agent-golden.tar").unlink()
+    assert "put copies a regular file" in script("put", "--work", OWN_WORK, str(tmp_path), "/tmp/x").stderr
+    assert script("put", "--work", OWN_WORK, str(bundle), "/tmp/agent-golden.tar").returncode == 0
+    assert (root / "tmp" / "agent-golden.tar").read_text(encoding="utf-8") == "bundle"
+    assert script("abort", "--work", OWN_WORK).returncode == 0
+    assert not own_work.exists()
+    assert bundle.exists()

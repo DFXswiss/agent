@@ -14,6 +14,8 @@
 #   chroot-build.sh close --work DIR                        trimmed, unmounted, a compressed qcow2 DIR/golden.qcow2;
 #                                                           its SHA-256 and size as the last line, JSON
 #   chroot-build.sh abort --work DIR                        everything of the build removed, DIR too
+# DIR is a directory of its own below /var/tmp or /tmp whose name begins with `agent-golden`; `open` makes it and marks
+# it, and `abort` removes only a directory so marked, never one with a mount left below it.
 set -euo pipefail
 umask 022
 
@@ -53,10 +55,26 @@ while [ $# -gt 0 ]; do
   *) break ;;
   esac
 done
+[[ "$WORK" =~ ^/(var/)?tmp/agent-golden[A-Za-z0-9_-]*$ ]] || die "--work must be /var/tmp/agent-golden* or /tmp/agent-golden*"
+# every argument is checked before anything runs as root
+case $PHASE in
+open)
+  [[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "--user must be a user name"
+  if ! [[ "$USER_ID" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$USER_ID" -gt 65533 ]; then die "--uid must be a user ID"; fi
+  [ $# -eq 0 ] || die "open takes no further argument"
+  ;;
+put)
+  [ $# -eq 2 ] || die "put needs a file and its place"
+  [[ "$2" =~ ^/tmp/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die "put places a file in /tmp of the root"
+  ;;
+run) [ $# -ge 1 ] || die "run needs a command" ;;
+close | abort) [ $# -eq 0 ] || die "$PHASE takes no further argument" ;;
+*) die "unknown phase $PHASE" ;;
+esac
 [ "$(id -u)" -eq 0 ] || die "must run as root"
-[[ "$WORK" =~ ^/[A-Za-z0-9._/-]+$ && "$WORK" != *..* && "$WORK" != / ]] || die "--work must be an absolute directory"
 ROOT=$WORK/root
 STATE=$WORK/loop
+MARK=$WORK/agent-golden-chroot
 
 version() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$IMAGES/versions.json" "$1"; }
 
@@ -89,9 +107,7 @@ mount_boot() {
 }
 
 open_disk() {
-  [[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "--user must be a user name"
-  if ! [[ "$USER_ID" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$USER_ID" -gt 65533 ]; then die "--uid must be a user ID"; fi
-  [ ! -e "$WORK" ] || die "$WORK exists: abort the build before"
+  if [ -e "$WORK" ] || [ -L "$WORK" ]; then die "$WORK exists: abort the build before"; fi
   tools
   local url sha disk loop
   url=$(version ubuntu_image_url)
@@ -100,6 +116,7 @@ open_disk() {
   disk=$(sed -n 's/^disk: *\([1-9][0-9]*\)GiB$/\1/p' "$IMAGES/golden.yaml")
   [ -n "$disk" ] || die "images/golden.yaml names no disk in GiB"
   install -d -m 0700 "$WORK" "$ROOT"
+  : >"$MARK"
   log "base image"
   curl -fsSL --retry 3 -o "$WORK/base.img" "$url"
   echo "$sha  $WORK/base.img" | sha256sum -c --status || die "sha256 mismatch for $url"
@@ -164,23 +181,26 @@ close_disk() {
 }
 
 abort_disk() {
-  [ -d "$WORK" ] || return 0
+  if [ ! -e "$WORK" ] && [ ! -L "$WORK" ]; then return 0; fi
+  if [ -L "$WORK" ] || [ ! -d "$WORK" ] || [ ! -f "$MARK" ]; then die "$WORK is no work directory of a build"; fi
   stop_inside
   if mountpoint -q "$ROOT"; then umount -R "$ROOT" 2>/dev/null || umount -R -l "$ROOT"; fi
   if [ -f "$STATE" ]; then losetup -d "$(cat "$STATE")" 2>/dev/null || true; fi
-  rm -rf "${WORK:?}"
+  if awk -v below="$WORK/" 'index($2, below) == 1 { found = 1 } END { exit !found }' /proc/self/mounts; then
+    die "a mount below $WORK remains"
+  fi
+  rm -rf --one-file-system "${WORK:?}"
 }
 
 case $PHASE in
 open) open_disk ;;
 put)
-  [ $# -eq 2 ] || die "put needs a file and its place"
   mounted
-  [[ "$2" =~ ^/tmp/[A-Za-z0-9._-]+$ ]] || die "put places a file in /tmp of the root"
-  install -m 0600 -o root -g root "$1" "$ROOT$2"
+  if [ ! -f "$1" ] || [ -L "$1" ]; then die "put copies a regular file"; fi
+  if [ -L "$ROOT/tmp" ] || [ -L "$ROOT$2" ]; then die "put writes through no link"; fi
+  install -m 0600 -o root -g root -T -- "$1" "$ROOT$2"
   ;;
 run)
-  [ $# -ge 1 ] || die "run needs a command"
   mounted
   exec chroot "$ROOT" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 "$@"
   ;;
