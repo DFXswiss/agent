@@ -1,8 +1,8 @@
 // The full list of the people of a task (06-web.md section 5.2; calm pages C3): route `/o/:org/t/:task/people`, the
 // sub-page of the task page, whose tab "People" shows the first ten and "Show all {n}" to here. Every person as the row
 // of the tab, read in pages of 100 as the list is scrolled.
-import { PEOPLE_READ } from '../../../core/tasks/people';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { PEOPLE_READ } from '../../../core/tasks/task-people';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import {

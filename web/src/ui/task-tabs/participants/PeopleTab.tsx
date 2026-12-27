@@ -1,13 +1,13 @@
 // Tab "People" of a task (the DFX Work design, the prototype's `pages/task.js` `peopleTab`): the people who take part
 // in the task - who created it, its person (the ticket's assignee) and who started its sessions (each session's
 // `triggered_by`, ADR-083) - one row per person with their name and their roles. The hub answers the list with the
-// number of the people (`core/tasks/people.ts`); nothing is counted here, neither sessions per person nor the people
-// (rule E-58). The tab reads and shows the first ten; "Show all {n}" leads to their list page
+// number of the people (`core/tasks/task-people.ts`); nothing is counted here, neither sessions per person nor the
+// people (rule E-58). The tab reads and shows the first ten; "Show all {n}" leads to their list page
 // (`screens/task/PeopleScreen.tsx`), which shows the same rows. The names come from the member directory (`usePeople`,
 // "you" for oneself). The consumption per person is the tab "Costs" (rule E-61).
 import { useCallback, useState } from 'react';
 import type { ListPage } from '../../../core/org/pages';
-import { loadTaskPeople, type TaskPerson } from '../../../core/tasks/people';
+import { loadTaskPeople, type TaskPerson } from '../../../core/tasks/task-people';
 import { Card } from '../../calm/Card';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';

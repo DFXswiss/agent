@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { loadTaskPeople } from '../../src/core/tasks/people';
+import { loadTaskPeople } from '../../src/core/tasks/task-people';
 import { PeopleScreen } from '../../src/ui/screens/task/PeopleScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { tab } from '../../src/ui/task-tabs/participants';
