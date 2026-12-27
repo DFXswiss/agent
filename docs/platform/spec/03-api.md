@@ -5527,7 +5527,7 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
     `id` null with the reason `not_read`: the hub does not know the newest head of develop or its lists yet, or `no_task`: the organization has no setting yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
 - Method and path: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
   - Auth, right: browser, `org:admin`
-  - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`; audit `measuring_run.stop`
+  - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`, one whose pull request the hub writes (`publishing`) `409 conflict`; audit `measuring_run.stop`
 - Method and path: `PUT /v1/orgs/{org}/measuring-setting`
   - Auth, right: browser, `org:admin`
   - Answer: `{task_id, free_percent}` → the same: the task of the organization the VMs belong to and are billed to, and the share (0 to 90 percent) of every device's VM memory they leave free; a task of another organization or without a main session `404 not_found`; audit `measuring_setting.set`, none for an unchanged setting

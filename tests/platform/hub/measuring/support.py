@@ -111,7 +111,10 @@ class GitHub:
         if rest.startswith("git/commits/"):
             commit = rest.removeprefix("git/commits/")
             verification = {"verified": commit not in self.unverified}
-            return found({"tree": {"sha": self._tree(self.commits[commit].files)}, "verification": verification})
+            held = self.commits[commit]
+            parents = [{"sha": sha} for sha in held.parents]
+            tree = {"sha": self._tree(held.files)}
+            return found({"tree": tree, "parents": parents, "message": held.message, "verification": verification})
         if rest.startswith("contents/"):
             text = self.commits[params["ref"]].files[rest.removeprefix("contents/")]
             return found({"sha": base64.urlsafe_b64encode(text.encode()).decode()})

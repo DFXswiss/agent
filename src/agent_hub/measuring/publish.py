@@ -37,6 +37,8 @@ NO_WRITER = frozenset({"not_configured", "environment_refused"})
 but in production also those of a hub that has just started."""
 RUNS = 5
 BOUND_MS = 100.0
+ROUNDED_MS = 1.0
+"""Less than this a repository's script may round a duration it enters."""
 _RUNS = (
     "SELECT m.id, m.org_id, m.repo_id, r.full_name, m.head, m.night IS NOT NULL, m.created_at,"
     " (SELECT max(j.ended_at) FROM hub.measuring_job j WHERE j.run_id = m.id)"
@@ -48,7 +50,8 @@ _OF_PULL = (
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _CHANGES = (
-    "SELECT DISTINCT ON (r.list, r.entry) r.list, r.entry, r.was, r.becomes, r.run_id FROM hub.measuring_row r"
+    "SELECT DISTINCT ON (r.list, r.entry) r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds,"
+    " r.run_id FROM hub.measuring_row r"
     " JOIN hub.measuring_run m ON m.id = r.run_id WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
@@ -92,6 +95,17 @@ def _good(row: lists.Row | None) -> bool:
     return row.result == "pass" if row.duration is None or row.result else row.duration <= BOUND_MS
 
 
+def sound(change: store.Change, verdict: str | None, milliseconds: float | None) -> bool:
+    """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported:
+    another VM enters the lines, and the pull request takes no line that says anything else."""
+    before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
+    if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
+        return False
+    if change.list == lists.TESTS:
+        return after.result == verdict
+    return milliseconds is None or (after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS)
+
+
 def _ms(value: float | None) -> str:
     return "" if value is None else f"{value:.1f} ms"
 
@@ -103,6 +117,9 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
     for name, entry, verdict, milliseconds, was, becomes, entered, held in rows:
+        if was is not None and not sound(store.Change(name, entry, was, becomes), verdict, milliseconds):
+            unfinished.append(text.Row(entry))
+            continue
         if was is None:
             slow = name == lists.TIMES and held is not None and held > BOUND_MS
             if entered and slow and (verdict == "pass" or (milliseconds is not None and milliseconds <= held)):
@@ -140,9 +157,13 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
     rows = connection.execute(_CHANGES, ([run.id, *(row[0] for row in of_pull)],)).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
-    for name, entry, was, becomes, _run in rows:
-        found.setdefault(paths[name], []).append(store.Change(name, entry, was, becomes))
-    return found, sum(row[4] != run.id for row in rows)
+    earlier = 0
+    for *line, verdict, milliseconds, run_id in rows:
+        change = store.Change(*line)
+        if sound(change, verdict, milliseconds):
+            found.setdefault(paths[change.list], []).append(change)
+            earlier += run_id != run.id
+    return found, earlier
 
 
 def _publish(context: Any, run: Run) -> writer.Written:

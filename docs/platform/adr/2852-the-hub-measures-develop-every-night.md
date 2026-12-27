@@ -23,7 +23,8 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
    The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
-   It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute, and from 04:45 it starts without them, so that a night without values ends with its reason on the page.
+   It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute, and from 04:45 the night gets its run all the same, which ends with its reason on the page.
+   A repository whose develop the hub never read has no commit to name, so its night is named in the hub's log alone.
    A run by hand that is under way holds the night back; when it is still going at 05:00, that night has no run of its own.
    A hub that restarts at that hour, as during a release, starts the run when it is back, and a change of the clocks gives neither two runs nor none.
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
@@ -44,6 +45,7 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 8. The hub keeps the names, results and times of the rows, and never a file or an output.
    They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
+   A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished.
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
@@ -51,6 +53,7 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 10. A repository joins by its entry in `src/agent_hub/measuring/repositories.json` and by nothing else.
     A repository is entered once its develop says how it is measured (`.agent/measuring.json`), so that no run starts that cannot end.
 11. An administrator of the organization starts a run for one repository or for all, and stops one; every member reads the runs.
+    A run whose results are entered cannot be stopped any more: the hub writes its pull request outside of any transaction, and a stop in between would leave one without its run.
     A start writes only the run and answers at once, and a job of the hub plans the VMs.
 12. The VMs belong to a fixed task the administrator names, as the scheduled runs have one (D-12 of [16-ci-runners.md](../spec/16-ci-runners.md)), and run on the platform's runner devices that serve its workgroup.
     People come first: a share of every device's VM memory the administrator sets stays free.
