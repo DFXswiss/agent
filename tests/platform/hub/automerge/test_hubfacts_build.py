@@ -856,7 +856,7 @@ def test_merge_methods_out_of_form_are_none(rules: Rules) -> None:
 
 STALE_NOTE = {
     "title": "ci after review 1",
-    "message": f"the branch moved after the gate's check ({'d' * 40} -> {HEAD}); post Review 1 for the new head",
+    "message": f"the branch moved after the gate's check ({'d' * 40} -> {HEAD}); the new head needs its own dispatch",
 }
 
 
