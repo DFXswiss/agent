@@ -47,7 +47,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/w/:wg/pulls/release-keys',
   ],
   starts: ['/o/:org/starts'],
-  'wg-settings': ['/o/:org/w/:wg/settings'],
+  'wg-settings': ['/o/:org/w/:wg/settings', '/o/:org/w/:wg/settings/logs', '/o/:org/w/:wg/settings/profiles'],
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
   'monitoring.runners': ['/o/:org/monitoring/runner-usage'],

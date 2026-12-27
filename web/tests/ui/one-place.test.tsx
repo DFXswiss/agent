@@ -844,6 +844,15 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/workgroups',
     module: 'src/ui/screens/workgroups/OutdatedVmsScreen.tsx',
   },
+  // the log queries and the rights profiles of a workgroup, from the sections of its settings
+  '/o/:org/w/:wg/settings/logs': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/screens/wg-settings/ProductionLogsScreen.tsx',
+  },
+  '/o/:org/w/:wg/settings/profiles': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/screens/wg-settings/ProfilesScreen.tsx',
+  },
   // the list pages of the devices of an organization (06-web.md section 7.3)
   '/o/:org/devices/all': {
     landing: '/o/:org/devices',

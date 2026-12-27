@@ -299,7 +299,7 @@ export async function inviteHints(
     rows: [...page.items],
     nextBefore: page.nextBefore,
     truncated: page.truncated,
-    ...pageTotal(page),
+    ...pageTotal(page.body),
   };
 }
 

@@ -26,5 +26,6 @@
   "task.current": "Rights profile",
   "task.none": "Every right (no profile)",
   "task.change": "Change",
-  "actions": "Actions"
+  "actions": "Actions",
+  "loading": "Loading the rights profiles…"
 }

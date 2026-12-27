@@ -133,6 +133,7 @@ export const LIST_IDS = [
   'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
+  'wg-settings.profiles',
   // who started whom (ADR-715): the start tree of the sessions of an organization
   'starts.tree',
   // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":

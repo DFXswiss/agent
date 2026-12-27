@@ -208,7 +208,7 @@ describe('the detail beside the page', () => {
 describe('the total of a page', () => {
   it('is the number of the hub, and none past the bound of its count or in another form', () => {
     const total = (value: unknown) =>
-      pageTotal({ items: [], nextBefore: null, truncated: false, body: { total: value } });
+      pageTotal({ total: value });
     expect(total(0)).toEqual({ total: 0 });
     expect(total(10_000)).toEqual({ total: 10_000 });
     for (const other of [undefined, null, 10_001, -1, 1.5, '12']) expect(total(other)).toEqual({});

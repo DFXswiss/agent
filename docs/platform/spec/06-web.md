@@ -333,6 +333,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/workgroups/:wg/vms`
   - Screen: every outdated VM of a workgroup with what holds it, `?vm=` one VM, `?kind=` its holds, the sessions that move along or the ones that continue without its state (§7.2)
   - Right: wg:read
+- Route: `/o/:org/w/:wg/settings/logs`
+  - Screen: every production log query of the workgroup (§12.8b)
+  - Right: wg:read
+- Route: `/o/:org/w/:wg/settings/profiles`
+  - Screen: every rights profile usable in the workgroup (§8.0)
+  - Right: wg:read (edit: wg:write, the organization's: admin)
 - Route: `/o/:org/devices`
   - Screen: devices (§7.3)
   - Right: org:member (edit: admin / private-org writer)
@@ -4542,6 +4548,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - The workgroup settings list the rights profiles usable in the workgroup (built-in roles, the organization's and
   the workgroup's own, each with its types and read reach); writers add or delete a workgroup profile, admins an
   organization profile (`GET/PUT/DELETE …/agent-profiles`, 03-api.md §4.13).
+  The section shows the first ten by name and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/profiles`, where they are searched, filtered by where they are defined, and deleted.
 - The settings form has the optional merge rules (passed verdicts of review sessions and their profile, approving
   GitHub reviews, green checks) and "separate duties"; all off by default, saved in `settings.workgroup`.
 - The task page shows the task's rights profile ("Every right (no profile)" without one); writers change or clear it
@@ -7296,6 +7303,7 @@ of them (`14-community.md` §4.2).
   whether the platform holds a login at the log store, and the record of the workgroup's log queries newest first -
   per query its text, start, outcome, number of entries and task, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
+  The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
   The
   answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
   shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.

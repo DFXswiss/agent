@@ -140,6 +140,8 @@ SPA_ROUTES = (
     "/o/{org}/open-pulls/all",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
+    "/o/{org}/w/{wg}/settings/logs",
+    "/o/{org}/w/{wg}/settings/profiles",
     "/o/{org}/devices",
     "/o/{org}/devices/all",
     "/o/{org}/devices/invites",

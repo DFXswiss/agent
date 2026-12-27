@@ -246,7 +246,7 @@ export async function loadOrgDevices(
     rows: page.items.map(hubDevice).filter(asked),
     nextBefore: page.nextBefore,
     truncated: page.truncated,
-    ...pageTotal(page),
+    ...pageTotal(page.body),
   };
 }
 

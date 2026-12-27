@@ -26,5 +26,6 @@
   "task.current": "Rechteprofil",
   "task.none": "Alle Rechte (kein Profil)",
   "task.change": "Ändern",
-  "actions": "Aktionen"
+  "actions": "Aktionen",
+  "loading": "Rechteprofile werden geladen…"
 }

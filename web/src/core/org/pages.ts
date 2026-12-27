@@ -48,8 +48,8 @@ export interface HubPage {
 
 /** The total of a page as `ListPage` carries it: nothing for an answer without one, and for one past the bound of the
  *  hub's count (10 001 means "more than 10 000"), which is no number of the list. */
-export function pageTotal(page: HubPage): { readonly total?: number } {
-  const { total } = page.body;
+export function pageTotal(body: Readonly<Record<string, unknown>>): { readonly total?: number } {
+  const { total } = body;
   return typeof total === 'number' && Number.isSafeInteger(total) && total >= 0 && total <= TOTAL_MAX ? { total } : {};
 }
 
