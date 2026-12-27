@@ -49,6 +49,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 - Since 2026-12-27 they include the status `release gate` on `main` of every repository the organization's setting names, packages as the first ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
 - The declaration is the trusted source; a ruleset is only added to it: on 2026-12-18 the ruleset of `main` of this repository requires no status, contrary to ADR-1065, so a gate read from the ruleset alone would be `none` and let a release through.
 - A run and a status of the same context count the worse of the two.
+  Since 2026-12-27 a release gate, declared or named by the setting, needs its commit status: a check run of the same name alone leaves it `missing`.
 - The release stages of the assessment have the rule `release_gate`: `success` passes, `none` does not apply, a state that did not read is `unknown`, every other fails.
 - The reader also builds the facts of every pull request a live merge request names (`hubfacts._REQUESTED`), so a release pull request no task link names gets its facts.
 

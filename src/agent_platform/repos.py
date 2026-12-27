@@ -28,7 +28,7 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   stored rules and the repositories a rule may name; without a rule the hub merges after both reviews. `set` writes one
   rule (org admins, never a session): `--merge-after review1` (Review 2 follows the merge) or `both`, and with `review1`
   `--pulls` `all` or `admins`; the hub's next decision follows it. For `--base main` the value is `release_gate`: a
-  release waits for the status `release gate` of its head; `both` takes that back.
+  release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -604,7 +604,7 @@ def register(tree: Tree) -> None:
         rules,
         "set",
         lambda account, args, context: merge_rule_set(account, args),
-        "set when the hub merges into a base of a repository (org admins); the hub's next decision follows it",
+        "set when the hub merges into a base of a repository (org admins); the hub follows it within minutes",
         writes=True,
         example="agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both",
         words="merge regel setzen nach review 1 beide reviews rule set change timing",

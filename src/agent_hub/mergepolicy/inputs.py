@@ -118,9 +118,10 @@ def _worst(states: set[str]) -> str:
     return next(state for state in WORST_FIRST if state in states)
 
 
-def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]]) -> str:
+def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]], gate: bool) -> str:
     """The state of one required context on the head: the worse of the newest check run of that name and its newest
-    status (the combined status lists the newest per context first); `missing` without either."""
+    status (the combined status lists the newest per context first); `missing` without either, and for a release gate
+    (`gate`) without its status."""
     found: set[str] = set()
     named = [run for run in runs if run.get("name") == context]
     if named:
@@ -133,17 +134,24 @@ def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Map
     if status is not None:
         state = status.get("state")
         found.add("success" if state == "success" else ("pending" if state == "pending" else "failure"))
+    elif gate:
+        found.add("missing")
     return _worst(found) if found else "missing"
 
 
 def gate_state(
-    contexts: Sequence[str], runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]]
+    contexts: Sequence[str],
+    runs: Sequence[Mapping[str, Any]],
+    statuses: Sequence[Mapping[str, Any]],
+    *,
+    gates: Collection[str] = (),
 ) -> str:
     """The state of the required contexts on the head (`assess.RELEASE_GATE_STATES`): `none` without one, else the
-    worst of `failure`, `missing`, `pending`, `success`."""
+    worst of `failure`, `missing`, `pending`, `success`. `gates` are the release gates among them: each is a commit
+    status of its repository's gate workflow, so a check run of the same name never stands in for it."""
     if not contexts:
         return "none"
-    return _worst({_one(context, runs, statuses) for context in contexts})
+    return _worst({_one(context, runs, statuses, context in gates) for context in contexts})
 
 
 def declared(repo: str, base_ref: str) -> tuple[str, ...]:
@@ -164,8 +172,8 @@ async def release_gate(read: Any, repo: str, base_ref: str, head: str, *, gated:
     try:
         # every page of the rules: a list GitHub would cut beyond `RULE_PAGES` is `invalid_answer`, so not read
         rules = await read.items(f"/repos/{repo}/rules/branches/{base_ref}", max_pages=RULE_PAGES)
-        named = (GATE_STATUS,) if base_ref in gated else ()
-        contexts = tuple(sorted({*declared(repo, base_ref), *named, *required_contexts(rules)}))
+        gates = {*declared(repo, base_ref), *((GATE_STATUS,) if base_ref in gated else ())}
+        contexts = tuple(sorted({*gates, *required_contexts(rules)}))
     except GitHubAppError as error:
         _swallow(error)
         return None
@@ -174,7 +182,7 @@ async def release_gate(read: Any, repo: str, base_ref: str, head: str, *, gated:
     if not contexts:
         return "none"
     lists = await check_lists(read, repo, head)
-    return None if lists is None else gate_state(contexts, *lists)
+    return None if lists is None else gate_state(contexts, *lists, gates=gates)
 
 
 async def with_inputs(read: Any, repo: str, built: Built, *, gated: Collection[str] = ()) -> Built:
