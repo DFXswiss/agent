@@ -20,7 +20,7 @@ from itertools import chain
 
 from agent_runner.crypto.log.state import WG, OrgState, Roster
 from agent_runner.crypto.log.verify import VerifiedLog
-from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, may_wrap, may_wrap_cred
+from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, may_wrap_cred, wrappable
 
 
 def missing_wraps(
@@ -41,7 +41,8 @@ def missing_wraps(
         for epoch in catch_up_epochs(state, scope, scope_id, recipient)
     )
     candidates = set(chain(slots, agent_slots(log, have), support_slots(state, people)))
-    return sorted(slot for slot in candidates if slot not in have and may_wrap(log, slot, wrapper, skip, people))
+    allowed = wrappable(log, wrapper, skip, people)
+    return sorted(slot for slot in candidates if slot not in have and allowed(slot))
 
 
 def support_slots(state: OrgState, roster: Roster) -> set[WrapSlot]:
@@ -59,10 +60,14 @@ def agent_slots(log: VerifiedLog, existing: Iterable[WrapSlot]) -> set[WrapSlot]
     ADR-432), for the epochs since the user's current membership: an epoch at least the one current when the user
     (re)joined."""
     state = log.state
+    agents: dict[str, list[str]] = {}
+    for found in state.principals.values():
+        if found.parent is not None and found.active:
+            agents.setdefault(found.parent, []).append(found.id)
     return {
-        WrapSlot(slot.scope, slot.scope_id, slot.epoch, agent.id)
+        WrapSlot(slot.scope, slot.scope_id, slot.epoch, agent)
         for slot in existing
-        for agent in state.agents_of(slot.recipient)
+        for agent in agents.get(slot.recipient, ())
         if slot.epoch >= log.states[state.principals[slot.recipient].joined_seq].epoch(slot.scope, slot.scope_id)
     }
 

@@ -27,6 +27,7 @@ import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { AppParts } from './app-stand-in';
 import { deviceCard, deviceRow } from './device-detail';
+import { infoTexts } from './explained';
 import { cardValuesOpen, mount as mountWorld, names } from './org-world';
 
 afterEach(() => vi.useRealTimers());
@@ -277,7 +278,7 @@ describe('device list', () => {
   it('names the source of the host values and the unmeasured pressure and swap in German (08-monitoring.md §1.2)', async () => {
     await import('../../src/core/i18n/lazy/device-card');
     const i18n = createI18n('de');
-    expect(i18n.t('device-card.host.source')).toMatch(/^Auf dem Host von seinem Runner gemessen:/);
+    expect(i18n.t('device-card.host.source')).toMatch(/^Vom Runner auf dem physischen Gerät gemessen\./);
     expect(i18n.t('device-card.host.pressure')).toBe('Speicherdruck von macOS: nicht gemessen');
     expect(i18n.t('device-card.host.swap')).toBe('Auslagerung des Hosts: nicht gemessen');
   });
@@ -1083,8 +1084,11 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     // reserve that makes its total smaller, not a second time in the details (06-web.md section 12.3b, ADR-760)
     expect(within(row).getByTestId('devices.item.details')).toHaveTextContent('CPUs: 36');
     expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
-      '512 GiB installed; the bar counts the memory above the reserve the system keeps for itself',
+      /^512 GiB installed; the bar leaves out the reserve of the system$/,
     );
+    expect(infoTexts('devices.item.values.info', row)).toEqual([
+      expect.stringMatching(/^Measured on the physical device by its runner\./),
+    ]);
     // a device at 100 % load has no warning for it, and exactly one figure of its load on its card (E-61)
     expect(within(row).queryByTestId('devices.item.capacity-low')).toBeNull();
     expect(within(row).queryByTestId('devices.item.capacity-low.why')).toBeNull();
@@ -1538,18 +1542,13 @@ describe('the whole organization (ADR-075)', () => {
     expect(item(w.others.dev2.id)).toHaveAttribute('data-assigned-org', 'false');
     expect(within(row).getByTestId('devices.item.org')).toHaveTextContent('Whole organization');
     const details = within(row).getByTestId('devices.item.details');
-    for (const text of [
-      'CPUs: 8',
-      'Free disk: 100.5 GiB',
-      'Running VMs: 2',
-      'Active sessions: 4',
-    ]) {
+    for (const text of ['CPUs: 8', 'Free disk: 100.5 GiB', 'Running VMs: 2', 'Active sessions: 4']) {
       expect(details).toHaveTextContent(text);
     }
     // the installed memory stands beside the memory bar (8 of its 16 GiB above the reserve), not in the details
     expect(details).not.toHaveTextContent('Memory');
     expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
-      '16 GiB installed; the bar counts the memory above the reserve the system keeps for itself',
+      /^16 GiB installed; the bar leaves out the reserve of the system$/,
     );
     // the VMs of the user's workgroups are the drill-down of the card (the overview's, none here)
     expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
@@ -1710,6 +1709,13 @@ describe('retired devices (ADR-1006)', () => {
     devices.push(hubRow(pdev.id, { kind: 'platform', online: false, retired: RETIRED }));
     mount(w, at, `/o/${w.org}/devices`);
     const notice = await screen.findByTestId('devices.retired');
+    // what to do about them stands on the page, the rest behind the (i)
+    expect(within(notice).getByTestId('devices.retired.remove-each')).toHaveTextContent(
+      'Remove each device so that it cannot read new content.',
+    );
+    expect(infoTexts('devices.retired.info', notice)).toEqual([
+      'The platform operator retired these devices: they no longer connect and are not listed.',
+    ]);
     expect(
       screen
         .getAllByTestId('devices.item')

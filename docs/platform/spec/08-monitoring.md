@@ -794,6 +794,7 @@ The hub orders the points by offset and computes what both show of them (E-58, `
 known, never 0) and the `summary` (points, missed points, the largest job bytes, the smallest available bytes, the
 largest pressure, the most cores, the peak - the cgroup's, else the largest measured bytes - and the OOM kill); the web
 and the agent tool only show them.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM job has no card of its own (no `workvm.run` is written); its timeline is read by its ID as before.
 A CI check's job (`j-…`) is named by its `ci.check` event (`job_id`), whose row in the
 task tab "CI" opens the same timeline (06-web.md §5.6a), and by its audit row `ci.job` (stage `ended`, detail
 `job_id`); `agent-platform test show <j-…> --task <task>` gives it with `job` null (a CI job has no `workvm.run`
@@ -1360,8 +1361,7 @@ The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, i
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
 A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.
 The 5-minute rollup keeps these cores as `cpu_ratio_avg` and `cpu_ratio_max`, so the runner usage per person (§6.3), these hours and a task's measured CPU count a work VM as they count a session; a sample with neither value has none, never 0.
-Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`).
-What a core hour is stands behind the i symbol beside the heading (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
+Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), and its i symbol says what a core hour is (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
 A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
 An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
 

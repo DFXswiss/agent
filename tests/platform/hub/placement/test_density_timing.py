@@ -120,8 +120,8 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
             (f"vm-{OWN_FIRST:08x}",),
         )
         owner.execute(
-            "UPDATE hub.device SET capacity = '{\"vm_memory_budget_mib\": 262144, \"memory_free_mib\": 200000,"
-            " \"memory_measured_free_mib\": 200000, \"pool_ready\": 0}'::jsonb WHERE id = %s",
+            'UPDATE hub.device SET capacity = \'{"vm_memory_budget_mib": 262144, "memory_free_mib": 200000,'
+            ' "memory_measured_free_mib": 200000, "pool_ready": 0}\'::jsonb WHERE id = %s',
             (desk.scene.device.id,),
         )
     owner.execute("ANALYZE " + ", ".join(TABLES))

@@ -230,6 +230,7 @@ def room(
     device_id: object,
     now: datetime,
     capacity: Capacity,
+    *,
     vm_class: str | None,
     package: tuple[int, int],
 ) -> Candidate:
@@ -294,6 +295,7 @@ def section(
     held = [(vm.cpus, vm.memory_mib) for vm in vms if crowded(vm) not in (None, *MILD)]
     stored = Capacity.of(capacity)
     new_vm = bool(held) and (
-        stored.pool_ready > 0 or can_start_vm(room(connection, device_id, now, stored, vm_class, max(held)))
+        stored.pool_ready > 0
+        or can_start_vm(room(connection, device_id, now, stored, vm_class=vm_class, package=max(held)))
     )
     return decide(vms, new_vm=new_vm)
