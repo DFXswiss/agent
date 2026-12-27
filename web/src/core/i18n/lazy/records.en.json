@@ -35,7 +35,7 @@
   "decision.blocker.stage": "the hub knows no way to merge this branch into this base",
   "decision.blocker.facts": "the hub has no current data on this head yet",
   "decision.blocker.merge_blockers": "a review of this head names an open merge blocker, or no review is recorded yet",
-  "decision.note": "The decision judges the pull request's own rules. The hub judges them once more right before the merge.",
+  "decision.info.text": "The decision judges the pull request's own rules. The hub judges them once more right before the merge.",
   "reviews.title": "Reviews of the head {head}",
   "reviews.none": "No review is recorded at this head.",
   "counts": "Open merge blockers: {blockers} · To-dos left: {todos}",
