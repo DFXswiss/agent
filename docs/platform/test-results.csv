@@ -65,7 +65,7 @@ hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,20
 
 hub/capacity: work start,2026-12-27T04:30:20Z,515.300,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-27T07:01:29Z,171.841,4,fail,2027-01-10T00:00:00Z
+hub/central,2026-12-27T07:30:45Z,230.585,4,fail,2027-01-10T00:00:00Z
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
@@ -325,7 +325,7 @@ runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
 runner/github: watch,2026-12-27T03:28:32Z,64.970,2,pass,
 
-runner/guest link and inbox,2026-12-27T05:20:43Z,335.255,4,pass,
+runner/guest link and inbox,2026-12-27T07:59:22Z,155.586,4,pass,
 
 runner/install and metrics,2026-12-26T22:25:49Z,73.987,2,pass,
 

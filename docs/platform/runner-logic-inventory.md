@@ -3725,7 +3725,7 @@ covers that.
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
     It holds a placed test run to the models and the token limit the hub bound to it, with at most `PARALLEL` requests at once and a grant that ends with the run and after `LIFETIME` (ADR-2970).
-    What the hub's list withdraws from a run leaves the relay first in each pass (`Runs.withdrawn`), and a request whose usage stays unknown uses up the run's limit (`Call.unread`).
+    What the hub's list withdraws from a run leaves the relay first in each pass (`Runs.withdrawn`) and does not come back (`Runs.end_withdrawn`, `Runs.steady`), and a request whose usage stays unknown uses up the run's limit (`Call.unread`), also over a restart (`Runs._reserve`, `Runs.close`).
     The address of its archive channel (`ARCHIVE_URL`, ADR-538 section 4b point 3) is a setting of a central executor as well, which it only reports to the hub (`central/channel.py`).
   - Package: -
 - ID: MQ-55
