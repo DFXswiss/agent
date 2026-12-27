@@ -14,7 +14,14 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, StoredAudit, verify_chain
+from agent_hub.audit.chain import (
+    AUDIT_LOCK,
+    WAIT_AUDIT_LOCK,
+    AuditRow,
+    StoredAudit,
+    try_append_audits,
+    verify_chain,
+)
 from agent_hub.http import writelog
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import Checkpoints
@@ -75,13 +82,12 @@ def test_while_the_audit_lock_is_held_the_pipeline_writes_the_row(
     """Another writer holds the lock at the end of the report: the report commits without waiting for it, and its row
     follows in the pipeline's transaction before the answer, in the same window."""
     scene(checkpoints)
-    append = writelog.try_append_audits
     answers: list[list[StoredAudit] | None] = []
 
     def held(connection: psycopg.Connection[Any], wanted: Sequence[AuditRow]) -> list[StoredAudit] | None:
         with checkpoints.outbox.hub.pool.connection() as other, other.transaction():
             other.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-            answers.append(append(connection, wanted))
+            answers.append(try_append_audits(connection, wanted))
             return answers[-1]
 
     monkeypatch.setattr(writelog, "try_append_audits", held)

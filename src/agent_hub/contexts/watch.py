@@ -1960,7 +1960,8 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
       while it waits for a link's row;
     - when an item is a conflict (`pr.conflict`) or carries `auto_merge` (`pr.auto_merge`, ADR-695) - only these
       audit here; the route tries the lock for the row of any other report at its end and never waits for it
-      (`agent_hub.http.writelog.append_first`) -, then the audit lock, so the report never holds a link's watch row or its auto-merge state while it waits
+      (`agent_hub.http.writelog.append_first`) -, then the audit lock, so the report never holds a link's watch row or
+      its auto-merge state while it waits
       for the audit lock (`agent_hub.automerge.store.set_link` takes the link's key share and then the audit lock
       before its rows as well).
 
