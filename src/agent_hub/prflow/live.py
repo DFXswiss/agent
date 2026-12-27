@@ -147,7 +147,7 @@ from agent_hub.ghmirror import ci as mirror_ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
 
-from . import measured, runs, store
+from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
 from .plan import CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
@@ -635,8 +635,13 @@ def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: As
         return None
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return None
-    # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review
-    return check(measured.assessed(assessment) if pull.measured else assessment)
+    # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review, and the light
+    # checks of a pull request no task leads wait for none
+    if pull.measured:
+        assessment = measured.assessed(assessment)
+    elif pull.unled:
+        assessment = unled.assessed(pull.view, assessment)
+    return check(assessment)
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
