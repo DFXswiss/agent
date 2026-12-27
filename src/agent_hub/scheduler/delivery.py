@@ -14,13 +14,16 @@ it now, since the later of the session's state and the prompt's arrival at the h
   prompt waits at its terminal for a person and does not count (`watchdog.at_terminal`). A child always has its first
   instruction;
 - an `idle` or `suspended` main session with an undelivered prompt of the queue: the runner delivers it, or begins the
-  resume, at once.
+  resume, at once. The one exception it does not report: a suspended session that may not leave its own full VM waits
+  there for room (`agent_runner.prompts.resume`). It counts as well, since its prompt waits on that device all the same,
+  and the runner's log names the full VM.
 
 Not counted: a `working` session (its next prompt waits for the end of the turn, on purpose), a `resuming` one (the
 runner took the prompt up, its VM starts), one that holds its prompts on purpose, in whatever state (credit, budget,
 model quota: `watchdog.HOLDS_SQL`; an access order that waits, also an urgency hold: `watchdog.ORDER_WAITS`), one
-suspended for model quota, also once its wait was lifted (its organization's credit may hold it still), one held back
-for a move (`prompts.HELD_FOR_MOVE`) and an interrupted one.
+suspended for model quota whose wait was lifted while its organization's credit is used up (`watchdog.QUOTA_PAUSED`, as
+the watchdog judges it: the reason outlives the wait), one held back for a move (`prompts.HELD_FOR_MOVE`) and an
+interrupted one.
 
 **When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`) and keeps the result in the hub
 process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a placement
@@ -62,20 +65,20 @@ FRESH_SECONDS = 45
 ALARM_SECONDS = 240
 """How long a measurement counts for the alarm: four writes of the textfile, whose rule fires after two minutes."""
 READY_SQL = (
-    "SELECT s.device_id::text, s.id::text, s.depth, s.state, n.received_at FROM hub.device_presence p"
+    "SELECT s.device_id::text, s.id::text, s.depth, s.state, n.received_at,"
+    " CASE WHEN {paused} THEN s.org_id::text END FROM hub.device_presence p"
     " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
     " CROSS JOIN LATERAL (SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
     " ORDER BY t.seq DESC LIMIT 1) n"
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
     " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
-    " AND NOT {holds} AND NOT {waits} AND {paused} IS NOT TRUE AND NOT {moving} AND NOT {interrupted}"
+    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted}"
     " AND n.received_at < %(slow)s ORDER BY s.device_id, s.id"
 )
 """The sessions of the connected devices that could take a prompt now and have been able to for longer than
-`SLOW_SECONDS` (module docstring): device, session, depth, state and since when. `{paused}` compares the reason, which
-an ordinary suspended session does not have: that is NULL, so the rule reads `IS NOT TRUE`, never `NOT`. Its cost
-follows the live sessions (the partial index `session_device_open`, the primary key of `hub.session_transition`), never
-the history."""
+`SLOW_SECONDS` (module docstring): device, session, depth, state, since when, and the organization of one
+suspended for model quota, whose credit `measure` still has to ask. Its cost follows the live sessions (the
+partial index `session_device_open`, the primary key of `hub.session_transition`), never the history."""
 
 
 @dataclass(frozen=True)
@@ -154,6 +157,7 @@ def _pending(connection: Connection, mains: Mapping[str, Sequence[str]]) -> dict
 def measure(connection: Connection, now: datetime, online_after: datetime) -> dict[str, Waits]:
     """The devices on which prompts wait longer than `SLOW_SECONDS` at the hub's time `now` (module docstring);
     `online_after`: a device counts as connected with a heartbeat after it (`agent_hub.scheduler.load.online_after`)."""
+    from agent_hub.billing import credit  # noqa: PLC0415 - as below
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
     from agent_hub.sessions import prompts  # noqa: PLC0415 - as above
 
@@ -169,14 +173,18 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
         query, {"after": online_after, "slow": slow, "holding": list(watchdog.HOLDING_REASONS)}
     ).fetchall()
     mains: dict[str, list[str]] = {}
-    for device, session, depth, _state, _since in rows:
+    for device, session, depth, _state, _since, _paused in rows:
         if depth == 0:
             mains.setdefault(device, []).append(session)
     pending = _pending(connection, mains)
+    paused = sorted({org for _device, session, _depth, _state, _since, org in rows if org and session in pending})
+    unpaid = credit.exhausted_orgs(connection, paused, now) if paused else {}
     begins: dict[str, list[datetime]] = {}
-    for device, session, depth, state, since in rows:
+    for device, session, depth, state, since, org in rows:
         waited = pending.get(session)
         if depth == 0 and (waited is None or watchdog.at_terminal(state, depth, waited)):
+            continue
+        if org and unpaid.get(org):
             continue
         began = watchdog.delivering_since(since, waited)
         if began < slow:

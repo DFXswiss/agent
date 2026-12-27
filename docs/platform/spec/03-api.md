@@ -1708,6 +1708,7 @@ least three prompts wait longer than 10 seconds for their delivery is no candida
 passed the points before has fewer than three; when every such device has that many, all stay eligible.
 A move, a child, a placed test run and a placed work VM are tested for their room only after the order, so there such a
 device comes after every other one instead: it still takes the work when no other device has the room for it.
+A move that only evens out idle work (ADR-1452) never goes to such a device.
 A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
 session only with an undelivered prompt of the queue) or an `idle` or `suspended` main session with one, from the
 later of the session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget,

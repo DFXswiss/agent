@@ -82,7 +82,8 @@
 # (agent_hub_device_prompt_wait_seconds of agent_hub.prom, measured by the hub
 # from its own rows, the worst of the last 4 minutes;
 # agent_hub.scheduler.delivery): the runner there is delayed, also while the
-# machine is free. On 2026-12-26 a ready session of a
+# machine is free, or a suspended session waits for room in its own full VM (the
+# runner's log names it). On 2026-12-26 a ready session of a
 # device with 128 sessions got its first prompt after 4 minutes 38 seconds.
 # With 3 such prompts the hub gives no new work there while another device can
 # take it.

@@ -13,7 +13,9 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.billing import credit
 from agent_hub.capacity import room, starts
+from agent_hub.operations import placement
 from agent_hub.scheduler import delivery, health, jobs, load
 from agent_hub.scheduler.core import Candidate, Placement, choose
 from agent_hub.scheduler.reschedule import reschedule
@@ -23,6 +25,7 @@ from agent_hub.workplace import store as workplace
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.failover.test_watchdog import child_of, order_waits, placed_on, waiting_with_a_prompt
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.scheduler import test_symmetric as symmetric
 from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
 from tests.platform.hub.tasks.support import Desk
 
@@ -94,6 +97,35 @@ def test_moves_children_test_runs_and_work_vms_take_a_delayed_device_last() -> N
     assert [item.device_id for item in workplace.ranked(found, NOW)] == [B, C, A]
     both = [late(A, load=60), late(B, LATE + 5)]
     assert [item.device_id for item, _fit in room.eligible(both, NOW)] == [B, A]
+
+
+def test_a_child_takes_a_delayed_device_after_a_strained_one() -> None:
+    """Review 2 of #3095: the order of a child sorts by the strain again, which put a delayed device without strain
+    before every strained one."""
+    slow = replace(symmetric.dev(symmetric.A), prompts_waiting=LATE)
+    strained = symmetric.dev(symmetric.B, queued=1024)
+    ordered = placement.order([slow, strained], symmetric.NOW)
+    assert [item.device_id for item in ordered] == [symmetric.B, symmetric.A]
+    weights = {symmetric.A: 1, symmetric.B: 1}
+    parent = placement.balance_key((slow, slow.fit()), weights)
+    assert parent > placement.balance_key((strained, strained.fit()), weights)
+
+
+def test_a_delayed_device_changes_neither_the_turns_nor_the_weights_of_the_others() -> None:
+    """Review 2 of #3095: the devices left are weighed and ordered as if the delayed one were not there."""
+
+    def chosen(items: list[Candidate], turn: int) -> str:
+        found = choose([replace(item, turn=turn) for item in items], now=symmetric.NOW)
+        assert isinstance(found, Placement)
+        return found.device_id
+
+    first, second = symmetric.A, symmetric.B
+    slow = replace(symmetric.dev(symmetric.C), prompts_waiting=LATE)  # it reports no cores
+    equal = [symmetric.dev(first), symmetric.dev(second)]
+    assert [chosen([*equal, slow], turn) for turn in range(4)] == [first, second, first, second]
+    sized = [symmetric.dev(first, units=6, cores=36), symmetric.dev(second, units=4, cores=12)]
+    assert chosen(sized, 0) == first
+    assert chosen([*sized, slow], 0) == first
 
 
 def test_a_chosen_device_is_left_while_it_is_delayed() -> None:
@@ -217,7 +249,7 @@ def test_a_follow_up_to_an_idle_session_waits_from_its_arrival(two: Desk) -> Non
 def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
     """A prompt during a turn waits for its end, one of a resuming session for its VM, one of a session without credit
     for the credit, and one of a session held back for a move for the move. A suspended session whose resume the runner
-    does not begin waits for the runner, unless it is suspended for model quota."""
+    does not begin waits for the runner."""
     task, session = two.started()
     device = placed_on(two, session)
     two.walk(session, *READY, "working", device=device)
@@ -246,11 +278,35 @@ def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
     two.transition(session, "suspended", device=device)
     pass_time(two, 60)
     assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
-    two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)
-    assert measured(two) == {}
-    two.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", session)
     two.transition(session, "resuming", device=device)
     pass_time(two, 60)
+    assert measured(two) == {}
+
+
+def test_a_session_suspended_for_model_quota_counts_once_nothing_holds_it(
+    two: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3095: the reason `model_quota_exhausted` outlives the wait. Such a session holds its prompt while
+    its access waits and while its organization's credit is used up, as the watchdog judges it; then its prompt waits
+    for the runner like every other one."""
+    unpaid = {"value": True}
+    monkeypatch.setattr(
+        credit, "exhausted_orgs", lambda _connection, orgs, _now: {str(org): unpaid["value"] for org in orgs}
+    )
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    device = placed_on(two, session)
+    two.execute(
+        "UPDATE hub.session SET state_reason = 'model_quota_exhausted', wait_until = %s WHERE id = %s",
+        two.hub.clock() + timedelta(hours=1),
+        session,
+    )
+    pass_time(two, 60)
+    assert measured(two) == {}
+    two.execute("UPDATE hub.session SET wait_until = NULL WHERE id = %s", session)
+    assert measured(two) == {}  # lifted, but the credit is used up
+    unpaid["value"] = False
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    order_waits(two, session)
     assert measured(two) == {}
 
 

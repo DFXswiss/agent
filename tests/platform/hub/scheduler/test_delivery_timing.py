@@ -33,7 +33,7 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any]
 ) -> None:
     desk = Desk(org_device_scene(world))
-    task, _session = _estate(desk, owner)
+    task, session = _estate(desk, owner)
     device, now = UUID(desk.scene.device.id), desk.hub.clock()
     crowd = [
         row[0]
@@ -53,6 +53,10 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     )
     desk.hub.clock.advance(1)
     assert desk.prompt(desk.scene.writer, task).status_code == 200
+    # suspended for a model quota that is back: the credit of its organization is asked as well
+    owner.execute(
+        "UPDATE hub.session SET state = 'suspended', state_reason = 'model_quota_exhausted' WHERE id = %s", (session,)
+    )
     desk.hub.clock.advance(60)
     desk.online(desk.scene.device)
     now = desk.hub.clock()

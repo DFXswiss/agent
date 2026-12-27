@@ -823,9 +823,10 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
 def order(
     eligible: Iterable[tuple[int, Candidate, Fit]], weights: Mapping[str, int], *, strain: bool
 ) -> list[tuple[int, Candidate, Fit]]:
-    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
-    least strained device first (`room_key`; equal for every device that is not strained), then every device whose
-    runner is not delayed before one whose runner is (`delayed`, point 9), then the smallest occupancy once it takes
+    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): every device whose
+    runner is not delayed before one whose runner is (`delayed`, point 9; every caller that orders the devices again
+    keeps this first), then, with `strain`, the least strained device (`room_key`; equal for every device that is not
+    strained), then the smallest occupancy once it takes
     the work (`occupancy.after`), then the lowest stored score - or the highest free figure
     (`free_key`, ML-22) -, then the turn of the decision's round (`occupancy.turn` with `occupancy.round_of`: the hub's
     counter the candidates carry, `Candidate.turn` from `occupancy.next_turn`; for candidates of no database decision
@@ -838,8 +839,8 @@ def order(
     def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:
         value, item, fit = row
         return (
-            room_key(item, fit) if strain else NOT_STRAINED,
             delayed(item),
+            room_key(item, fit) if strain else NOT_STRAINED,
             occupancy.after(item.occupancy, weights.get(item.device_id, 1)),
             free_key(item, value, by_free=by_free),
             occupancy.turn(ranks, round_, item.device_id),
@@ -951,14 +952,17 @@ def _reason_among(items: list[Candidate], now: datetime) -> str:
 
 def _delivering(judged: Judged) -> Judged:
     """`judged` for a new session (point 9): without the delayed devices, each named `delayed(<n>)`, while another
-    eligible one is not delayed."""
+    eligible one is not delayed. The others are weighed and ordered among themselves (`order`), so a device left out
+    decides neither their weights nor whose turn it is."""
     late = [item for _score, item, _fit in judged.eligible if delayed(item)]
     if not late or len(late) == len(judged.eligible):
         return judged
+    kept = [row for row in judged.eligible if not delayed(row[1])]
+    weights = occupancy.weights({row[1].device_id: row[1].cores for row in kept})
     return Judged(
-        tuple(row for row in judged.eligible if not delayed(row[1])),
+        tuple(order(kept, weights, strain=True)),
         (*judged.not_eligible, *((item, f"delayed({item.prompts_waiting})") for item in late)),
-        judged.weights,
+        weights,
     )
 
 
