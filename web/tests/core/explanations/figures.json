@@ -268,6 +268,7 @@
     "subscriptions.address.summary.unreadable": "action",
     "subscriptions.address.summary.unwritable": "action",
     "subscriptions.empty": "empty",
+    "subscriptions.github.none": "state",
     "subscriptions.history.incomplete": "state",
     "subscriptions.history.unprepared": "state",
     "subscriptions.hours.unprepared": "state",

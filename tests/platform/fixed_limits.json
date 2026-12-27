@@ -154,6 +154,11 @@
    "limit": "external",
    "limits": "external"
   },
+  "src/agent_hub/github_budgets/quota.py": {
+   "MAX_IDENTITIES": "answer",
+   "MAX_STEPS": "answer",
+   "limit": "external"
+  },
   "src/agent_hub/github_budgets/defects.py": {
    "SECONDS_MAX": "integer"
   },
@@ -4535,6 +4540,12 @@
    "/properties/by_hour/maxItems": "page",
    "/properties/hours/maximum": "page",
    "/properties/top/maximum": "page"
+  },
+  "contracts/api/platform-github-quota.response.json": {
+   "/$defs/line/properties/values/maxItems": "answer",
+   "/$defs/percent/maximum": "integer",
+   "/properties/lines/maxItems": "answer",
+   "/properties/times/maxItems": "answer"
   },
   "contracts/api/platform-github-capacity.response.json": {
    "/$defs/share/maximum": "integer",

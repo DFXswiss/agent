@@ -1966,6 +1966,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `declared_class` NULL (`bugfix`, `feature_off`, `tests`, `class_declaration`), `declared_switches` text[], `text_seq` NULL, `text_digest` bytea (32), `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; index (`head_sha`)
   - Notes: a pull request of the mirror (ADR-2032 S3a), from `pull_request` deliveries under the order rule of `as_of` (its `updated_at`); its title and text are no columns: `text_seq` names the delivery that holds them and `text_digest` their SHA-256, and the declared auto-merge class is derived from the text at projection (`agent_hub.automerge.declared`);
     class `projection`, not exported
+  - The names of the GitHub quota over time take the login of an account from its newest pull request (`agent_hub.github_budgets.quota.LOGINS`), by the index `gh_pull_author` (`20261227093000_github_quota_names`).
 - Table: `gh_pull_event`
   - Columns: `id` uuid PK, `pull_id`, `repository_id`, `number`, `action`, `at`, `actor_id` NULL, `actor_login` NULL, `detail` NULL, `seq` NULL, `written_at`, `source`, `owner` NULL (an event of before ADR-2032 S3b, which no reader reads); UNIQUE index (`pull_id`, `owner`, `action`, `at`, `actor_id`, `detail`) NULLS NOT DISTINCT
   - Notes: one action of a pull request a delivery named (ADR-2032 S3a), the sender as its actor; the same event over a second hook is one row, and so is an identical action of the same actor in the same second (a limit until the import of S3c reads the timeline);
