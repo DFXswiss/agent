@@ -43,4 +43,8 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   The answer of `POST` keeps a member there, since only a member asks through it.
 - `audit/pr.ci_start.json`: `requested` also comes with the actor kind `hub`; its fields are unchanged.
 - `hub.ci_start.actor_id` (uuid) may be null (migration `20261227174500_ci_start_by_hub`).
+- `api/device-ci-starts.response.json`: the hub's own starts come in the new required list `automatic` (`{id, repo, number, head_sha, created_at}`), apart from the members' `starts`; both together hold at most 20.
+  Each orders every light check of the base's definition and never a heavy one, so it names none.
+  An older runner or controller does not read the list and starts nothing for it.
+- A member's start is no `duplicate` of an open start the hub ordered.
 - A web client from before this change reads a page with such a start as unavailable until it is loaded again.

@@ -9,7 +9,9 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   is still the head of the open pull request, oldest first, at most `STARTS_MAX` (one line of the socket). While the
   hub answers `404 not_found` (the switch is off) the read rests for `OFF_S` and answers none, so a hub without the
   switch is asked once per `OFF_S`, not on every poll; a read with `fresh` asks it also while the read rests, which the
-  controller does only for a new comment command (`Controller.comments_fresh`).
+  controller does only for a new comment command (`Controller.comments_fresh`). The starts the hub ordered itself
+  (ADR-3419) come in a list of their own (`automatic`) without check names: they order the light checks of the base's
+  definition, so a controller that does not know the list starts nothing for them.
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -39,7 +41,8 @@ OUTCOMES = frozenset({"taken", "refused"})
 REASONS = frozenset({"unknown_check"})
 """The one reason the controller refuses a start with; the head and the open pull request the hub judges itself."""
 STARTS_MAX = 20
-"""The most starts one answer of `starts` relays (the hub's `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one
+"""The most starts one answer of `starts` relays in both lists (the hub's `agent_hub.cistart.store.DEVICE_SHOWN`). The
+answer is one
 line of the runner's socket, at most `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
 36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the
 quotes and the comma) = 1110 bytes of values plus about 90 bytes of keys and punctuation, so 20 starts are at most
@@ -58,11 +61,14 @@ class Hub(Protocol):
     async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]: ...
 
 
-def _start(item: object) -> dict[str, Any] | None:
-    """One start of the hub's answer as the controller reads it, None when it does not fit (`STARTS_MAX`)."""
+def _start(item: object, *, automatic: bool = False) -> dict[str, Any] | None:
+    """One start of the hub's answer as the controller reads it, None when it does not fit (`STARTS_MAX`); an
+    `automatic` one of the hub names no checks and is marked so."""
     if not isinstance(item, Mapping):
         return None
     ident, repo, number, sha, checks = (item.get(name) for name in ("id", "repo", "number", "head_sha", "checks"))
+    if automatic:
+        checks = []
     fits = (
         isinstance(ident, str)
         and START_ID.fullmatch(ident) is not None
@@ -81,7 +87,14 @@ def _start(item: object) -> dict[str, Any] | None:
     )
     if not fits:
         return None
-    return {"id": ident, "repo": str(repo).lower(), "number": number, "head_sha": sha, "checks": list(checks or [])}
+    start: dict[str, Any] = {"id": ident, "repo": str(repo).lower(), "number": number, "head_sha": sha}
+    return start if automatic else {**start, "checks": list(checks or [])}
+
+
+def _starts(found: object, *, automatic: bool = False) -> list[dict[str, Any]]:
+    """The starts of one list of the hub's answer that fit (`_start`); none for an answer without the list."""
+    items = found if isinstance(found, list) else []
+    return [start for start in (_start(item, automatic=automatic) for item in items) if start is not None]
 
 
 @dataclass
@@ -95,11 +108,15 @@ class HubStarts:
     on: bool = field(default=False)
     """Whether the hub's last answer offered the starts (its switch `ci_start_action` on); False after `404 not_found`
     and while the read rests. The area relays it as `action`, from which the controller ends the comment command."""
+    automatic: list[dict[str, Any]] = field(default_factory=list)
+    """The hub's own open starts of the last `open` (module docstring), which the area relays as `automatic`."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
-        """The open starts (module docstring); none while the hub has the switch off. `fresh` asks the hub also while
-        the read rests: the controller asks so once before it accepts a comment command (`Controller._orders`), so a
-        command right after the activation never starts checks beside the action."""
+        """The members' open starts, and in `automatic` the hub's own (module docstring); none while the hub has the
+        switch off. `fresh` asks the hub also while the read rests: the controller asks so once before it accepts a
+        comment command (`Controller._orders`), so a command right after the activation never starts checks beside the
+        action."""
+        self.automatic = []
         if not fresh and self.clock() < self.off_until:
             return []
         try:
@@ -116,10 +133,9 @@ class HubStarts:
             raise LinkRefused("hub_unavailable") from None
         self.off_until = 0.0
         self.on = True
-        found = answer.get("starts")
-        if not isinstance(found, list):
-            return []
-        return [start for start in (_start(item) for item in found) if start is not None][:STARTS_MAX]
+        starts = _starts(answer.get("starts"))[:STARTS_MAX]
+        self.automatic = _starts(answer.get("automatic"), automatic=True)[: STARTS_MAX - len(starts)]
+        return starts
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> str:
         """End one start at the hub (module docstring); its state after the end."""

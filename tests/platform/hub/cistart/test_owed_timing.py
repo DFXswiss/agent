@@ -11,13 +11,12 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from typing import Any
-from uuid import UUID
 
 import psycopg
 import pytest
 
-from agent_hub.cistart import jobs, store
-from agent_hub.coordinator import light
+from agent_hub.cistart import jobs
+from agent_hub.coordinator import light, light_begun
 from agent_hub.db.pool import transaction
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS
 from tests.platform.hub.cistart.test_routes_timing import REPO, SEEDED, seed
@@ -65,18 +64,21 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
 def test_the_job_and_each_start_it_orders_stay_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    hub = checkpoints.outbox.hub
     values = seed(checkpoints, owner) | {"pulls": OPEN, "checks": CHECKS, "status": light.STATUS}
     for statement in OWING:
         owner.execute(statement, values)
     monkeypatch.setattr(light, "PLATFORM", {REPO: ("checks", "format")})
     quiet(migrated_db, *SEEDED, "hub.core_check", "hub.core_review")
     now = hub.clock()
-    rows = owner.execute("EXPLAIN " + jobs.OWED[True], jobs.params(now)).fetchall()
-    plan = "\n".join(str(row[0]) for row in rows)
-    print(plan)
-    assert "seq scan on ci_start" not in plan.lower(), plan
-    assert "seq scan on core_check" not in plan.lower(), plan
+
+    def planned(statement: str, asked: dict[str, Any]) -> None:
+        plan = "\n".join(str(row[0]) for row in owner.execute("EXPLAIN " + statement, asked).fetchall())
+        print(plan)
+        assert "seq scan on ci_start" not in plan.lower(), plan
+        assert "seq scan on core_check" not in plan.lower(), plan
+
+    planned(jobs.OWED[True], jobs.params(now))
 
     def owed() -> list[Any]:
         with transaction(hub.pool) as connection:
@@ -85,14 +87,20 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
     found = owed()
     assert len(found) == jobs.PASS_LIMIT
     _each_call("the heads owed a start", owed)
+    org, wg, repo, number, head = found[0]
+    one = {"org": org, "wg": wg, "repo": repo, "number": number, "head": head}
+    planned(jobs.STILL[True], jobs.params(now) | one)
     heads = iter(found)
 
     def ordered() -> None:
-        _org, _wg, repo, number, head = next(heads)
-        org, wg = UUID(str(scene_.org)), UUID(str(scene_.wg))
         with transaction(hub.pool) as connection:
-            assert store.order(
-                connection, org=org, wg=wg, repo=repo, number=number, head_sha=head, checks=("checks",), now=now
-            )
+            assert jobs.order(connection, next(heads), now, records=True)
 
     _each_call("a start ordered", ordered)
+    [(kept,)] = owner.execute(f"SELECT {MINE}", values).fetchall()
+
+    def begun() -> None:
+        with transaction(hub.pool) as connection:
+            assert light_begun.has_begun(connection, kept, 2, now, records=True)
+
+    _each_call("whether the light checks of a head have begun", begun)

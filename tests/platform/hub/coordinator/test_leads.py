@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, light, machine, store
+from agent_hub.coordinator import enrol, light, light_begun, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import handoff
@@ -558,6 +558,45 @@ def test_a_start_that_is_late_is_logged_audited_and_named_once(ops: Ops, caplog:
     assert [record.message for record in caplog.records if "light_late" in record.message] == [
         f"coordinator task={task} pull={REPO}#{NUMBER} light_late cause=light_missing"
     ]
+
+
+def test_a_pending_status_of_a_stopped_controller_ends_no_late_start(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-3419: where the platform runs the light checks, `agent/ci` posted before the Review 1 only says that the
+    controller had seen the head, and one pending for `PENDING_FOR_S` without a change that it stopped: the start stays
+    late until the checks have begun."""
+    monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",)})
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+
+    def posted(at: datetime) -> None:
+        ops.desk.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, started_at,"
+            " read_at) SELECT gen_random_uuid(), org_id, id, %s, 'status', %s, 'pending', 5, %s, %s FROM hub.core_repo"
+            " WHERE id = %s ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE"
+            " SET started_at = EXCLUDED.started_at",
+            HEAD,
+            light.STATUS,
+            at,
+            at,
+            repo,
+        )
+
+    def late(at: datetime) -> str | None:
+        _checks(ops, repo, "none", built=at, light_missing=True)
+        _sweep(ops, at)
+        found: str | None = _state(ops, task).late
+        return found
+
+    posted(now - timedelta(minutes=1))
+    assert late(now) is None
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+    assert late(after) == "light_missing"
+    posted(after)
+    assert late(after + timedelta(minutes=1)) is None
+    assert late(after + timedelta(seconds=light_begun.PENDING_FOR_S)) == "light_missing"
 
 
 BOTH = ["platform-pr-check", "platform-static"]
