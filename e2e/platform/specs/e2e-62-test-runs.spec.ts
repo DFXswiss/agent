@@ -1,7 +1,7 @@
 // E2E-62 (KOR-43; docs/platform/spec/13-work-vm.md section 12, ADR-080): test runs as platform operations. The runner
 // offers work VMs in self mode (TEST_MODE, no fixed number of VMs, a warm pool of two) from the run's work image cache. The
-// session checks out a repository through the platform, runs one command in its work VM (an implicit start that
-// announces itself), then runs the tests with the operation `test.run`: the first run fails and prints more than
+// session checks out a repository through the platform, runs one command in its work VM (an implicit
+// start), then runs the tests with the operation `test.run`: the first run fails and prints more than
 // 1 MiB, the session fixes the code, the second run passes in a fresh VM, and the session opens a draft pull request.
 // Both run VMs are gone right after their runs; the hub stores no full log (ADR-080, addendum of 2026-12-12): the result
 // names the size of the output, kept nowhere, the hub holds no object of kind `log`, the chat card says "Full log not
@@ -166,13 +166,14 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, no 
   );
   expect(runs.map((row) => row.state)).toEqual(['failed', 'passed']);
 
-  // The implicit start of the work VM announced itself (the panel's countdown), then it was created.
+  // The work VM started implicitly, by the runner's own record; no event names it (ADR-3022).
   expect(
-    (await taskBodies(page, orchestrator, onboarded, task, 'workvm.state')).map((body) => [body.state, body.implicit]),
-  ).toEqual([
-    ['starting', true],
-    ['created', true],
-  ]);
+    await runnerStore<{ implicit: boolean }>(
+      orchestrator,
+      `SELECT implicit FROM runner.workvm WHERE scope = 'task' AND task_id = '${uuid(task)}'`,
+    ),
+  ).toEqual([{ implicit: true }]);
+  expect(await taskBodies(page, orchestrator, onboarded, task, 'workvm.state')).toEqual([]);
 
   // The chat shows both runs; the red run says that the hub keeps no full log (no viewer, no error).
   await expect(page.getByTestId('chat.test.run')).toHaveCount(2, { timeout: 30_000 });

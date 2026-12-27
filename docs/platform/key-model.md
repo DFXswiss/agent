@@ -234,7 +234,7 @@ workgroup → task, [Grundprinzip](KONZEPT.md#k-gp)).
   - Delivered by: granting batch or catch-up
 - Trigger (log entry or action): `role` → admin
   - Receives: new admin: every epoch of every workgroup it reads by inheritance and every epoch of the organization's credential key (KM-35; never `CK` of others)
-  - Delivered by: appointing batch, then catch-up of all epochs
+  - Delivered by: appointing batch, then catch-up of all epochs; the organization's credential key by catch-up alone
 - Trigger (log entry or action): `wg_create`
   - Receives: creator, every admin, granted members: `WK_1`
   - Delivered by: the creating batch (refused without these wraps)
@@ -1449,7 +1449,7 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-98](KONZEPT.md#e-98)
-  - Bearing on the key model: Sessions work their task through and ask a person only for one of four reasons ([ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md)): a rule on how a session works, not on keys.
+  - Bearing on the key model: Sessions work their task through and ask nothing; what only a person can do is an open step ([ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), [ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)): a rule on how a session works, not on keys.
     The early-stop check reads a session's final text and a person's instruction only in the guest of the session's VM, as the moved-target check does; the hub receives the rule's version and the kind of an early stop, never the text, so no sealed content is opened.
     No new key, no new key holder.
   - Status: none

@@ -22,7 +22,8 @@
     "(wg_id, category, since)",
     "(owner_id, category, wg_id)",
     "(count_xid) WHERE (count_xid IS NOT NULL)",
-    "(wg_id, ((count_xid + 0))) WHERE (count_xid IS NOT NULL)"
+    "(wg_id, ((count_xid + 0))) WHERE (count_xid IS NOT NULL)",
+    "(ref_id, since, task_id) WHERE (reason = 'assigned'::text)"
   ],
   "closed": [
     ["category", ["needs_decision", "blocked", "working", "done"]],
@@ -39,6 +40,9 @@
       "KOR-50, migration 0025 (ADR-081)",
       "ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions",
       "count_xid: the transaction that last changed category, reason or since (ADR-108 section 1b, migration 20261223094944_task_counts_kept)"
+    ],
+    "indexes": [
+      "the open steps of a person (ADR-2911, migration 20261226140000_open_steps)"
     ],
     "closed": [
       "ADR-351"

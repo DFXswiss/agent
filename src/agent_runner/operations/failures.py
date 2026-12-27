@@ -84,6 +84,8 @@ HUB_REASONS = {
     " head (ADR-983).",
     "review_duplicate": "The hub refused this review comment: it repeats one of the same kind for the same head with"
     " the same result; a Review 2 of another known model is no repetition (ADR-1145).",
+    "question_needs_reason": "The hub refused it: a session asks no question. Decide it yourself, record the decision"
+    " and its reason and go on; what only a person can do is an open step (person.request).",
     "params_lost": "The hub could not hand this operation to the central executor that checked it: that executor no"
     " longer serves the session, so it lost the parameters. Nothing was done; ask again.",
 }

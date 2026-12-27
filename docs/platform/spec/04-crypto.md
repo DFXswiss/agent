@@ -561,9 +561,12 @@ A **company record** has an organization as `owner`
 and lives in the `cred` scope of that organization (`scope_id` = the organization): W2 for such a scope names as
 readers **only the devices** that are active members of the organization and assigned to one of its workgroups (key
 model KM-35); an active admin of the organization may wrap (it creates each epoch) without being a reader.
+*Amended by [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md):* the active admins of the organization
+and their agents that are not revoked are readers of this scope too (KM-35), so an admin can open these records; an
+admin added later gets every epoch by catch-up (§5.11).
 Every
 version is written by an admin under a fresh epoch (current + 1) with the wraps for every reader device in the same
-request; the admin forgets the key and cannot read the record back, and readers refuse a company record whose author
+request (before ADR-1892 the admin could not read the record back), and readers refuse a company record whose author
 is not an active admin.
 Devices holding an epoch wrap it to devices entitled later (§5.11).
 After a `CK` rotation a

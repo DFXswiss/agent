@@ -21,8 +21,8 @@ the owner's connection before the call and outside the timer (`Bench.resets`):
 
 - `POST /v1/workgroups/{wg}/ci-starts`: a new start stored (the head's earlier start ended by the reset), and the
   `duplicate` refusal with its audit row in a transaction of its own;
-- `GET /v1/workgroups/{wg}/ci-starts`: the newest starts of the measured pull request (`cut`), and a page `before`
-  one of them deep in its history;
+- `GET /v1/workgroups/{wg}/ci-starts`: the newest starts of the measured pull request (`cut`), a page `before` one of
+  them deep in its history and the largest page (`limit`), each with the total of its starts;
 - `GET /v1/device/ci-starts`: the oldest open starts of the current heads in the device's workgroups (`cut`);
 - `POST /v1/device/ci-starts/{start}`: the first end (`taken`), the same end again (the lost answer), and the end of a
   start whose head was pushed over (`409 not_the_head`, read by the second statement).
@@ -101,6 +101,7 @@ ROUTES = {
     "POST /v1/workgroups/{wg}/ci-starts (duplicate)": ("duplicate", "opened"),
     "GET /v1/workgroups/{wg}/ci-starts": ("listed", "ended_open"),
     "GET /v1/workgroups/{wg}/ci-starts (before)": ("listed_before", "ended_open"),
+    "GET /v1/workgroups/{wg}/ci-starts (limit)": ("listed_most", "ended_open"),
     "GET /v1/device/ci-starts": ("device_open", "ended_open"),
     "POST /v1/device/ci-starts/{start} (taken)": ("taken", "opened"),
     "POST /v1/device/ci-starts/{start} (repeated)": ("taken", "taken_before"),
@@ -176,6 +177,13 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         page = ok(reader.get(path, params=query, extensions=NOT_CONTRACT))
         assert (len(page["starts"]), page["cut"]) == (store.SHOWN, True)
 
+    def listed_most() -> Any:
+        hub.clock.advance(1)
+        query = {"repo": REPO, "number": str(NUMBER), "limit": str(store.SHOWN_MAX)}
+        page = ok(reader.get(path, params=query, extensions=NOT_CONTRACT))
+        assert (len(page["starts"]), page["cut"]) == (store.SHOWN_MAX, True)
+        assert page["total"] >= MINE
+
     def device_open() -> Any:
         hub.clock.advance(1)
         page = ok(device.get("/v1/device/ci-starts", extensions=NOT_CONTRACT))
@@ -191,7 +199,7 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
         assert (answer.status_code, answer.json()["detail"]["reason"]) == (409, "not_the_head"), answer.text
 
-    named = (create, duplicate, listed, listed_before, device_open, taken, superseded_end)
+    named = (create, duplicate, listed, listed_before, listed_most, device_open, taken, superseded_end)
     return {call.__name__: call for call in named}
 
 
@@ -267,6 +275,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
         "ANCHOR": (store.ANCHOR, (ident, wg, REPO, NUMBER)),
         "OF_PULL": (store.OF_PULL, (wg, REPO, NUMBER, store.SHOWN + 1)),
         "OF_PULL_BEFORE": (store.OF_PULL_BEFORE, (wg, REPO, NUMBER, at, ident, store.SHOWN + 1)),
+        "TOTAL": (store.TOTAL, (wg, REPO, NUMBER, store.STARTS_TOTAL_MAX + 1)),
         "OPEN_OF_WGS": (store.OPEN_OF_WGS, ([wg], since, store.DEVICE_SHOWN + 1)),
         "END": (store.END, ("taken", None, now, device, ident, [wg], since)),
         "ONE": (store.ONE, (ident, [wg])),
