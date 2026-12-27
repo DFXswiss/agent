@@ -933,14 +933,14 @@ def test_a_record_of_the_second_program_withdrawn_after_the_walk_leaves_the_sess
     org_further(keys, keys.bill.scene.admin, 99.0, SECOND)
     keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_RECORDS)
     assert _figure(keys, keys.org, OPENAI) == pytest.approx(5.5)
-    walked = access._walked
+    walked = access._program_order  # the walk of a session of the second program
 
     def withdrawn_after_the_walk(*args: Any, **kwargs: Any) -> Any:
         found = walked(*args, **kwargs)
         keys.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", new_id(), record)
         return found
 
-    monkeypatch.setattr(access, "_walked", withdrawn_after_the_walk)
+    monkeypatch.setattr(access, "_program_order", withdrawn_after_the_walk)
     assert _placed(keys, session) == Order("subscription", SHARED, record)
     assert keys.rows("SELECT count(*) FROM hub.urgency_hold WHERE session_id = %s", session) == [(0,)]
     assert _figure(keys, keys.org, OPENAI) == pytest.approx(1.0)  # the admin's organization would still hold it
@@ -995,6 +995,7 @@ def test_the_volume_bound_keeps_the_second_programs_subscriptions_of_the_admins_
     program's subscriptions of the organizations it is served for beside its own; above the bound its own alone."""
     _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
     private = _private_org(keys, keys.device)
+    _admits(keys, keys.device)
     theirs = _low(keys, program=OPENAI)
     own = _program_record(keys, private)
 

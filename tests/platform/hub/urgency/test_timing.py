@@ -252,7 +252,10 @@ def test_every_call_and_statement_holds_the_bound(
         def decide(session: str = decided) -> None:
             with keys.hub.pool.connection() as connection, connection.transaction():
                 at = keys.hub.clock()
-                access.decide_again(connection, [UUID(session)], at, trigger=access.TIMER, effects=Effects())
+                # as the jobs decide it, which begin the hold
+                access.decide_again(
+                    connection, [UUID(session)], at, trigger=access.TIMER, effects=Effects(), after_answer=True
+                )
 
         figures[f"access.decide_again (one session, {variant})"] = measured(decide)
         assert keys.rows("SELECT variant FROM hub.urgency_hold WHERE session_id = %s", decided) == [(variant,)]
