@@ -688,7 +688,7 @@ const recordAnswer = (context: RequestsContext, item: Listed): Promise<unknown> 
 export const RECORD_READS = 6;
 
 /** `work` for every item, at most `limit` at once, the results in the order of `items`. */
-async function inTurn<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+export async function inTurn<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array<R>(items.length);
   let next = 0;
   const lane = async (): Promise<void> => {
@@ -878,6 +878,16 @@ export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source'>): string 
 /** The search parameter of the page "Model access" that opens its login of the first program at once ("Log in again"):
  *  links written before keep working. */
 export const RENEW_PARAM = 'renew';
+
+/** The value of `RENEW_PARAM` that opens the own ChatGPT login; every other value opens the first program's. */
+export const RENEW_OPENAI = 'openai';
+
+/** Where one click starts a login (an action, a notification): `loginPath`, for the own login of the second program
+ *  with `RENEW_PARAM`, so it opens at once on "Model access" (its way to manage it stays `loginPath`). */
+export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source'>): string {
+  if (row.source !== 'program') return loginPath(row);
+  return `/subscriptions/access?${RENEW_PARAM}=${RENEW_OPENAI}#settings-credentials`;
+}
 
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */
 export const freeLevel = (freePercent: number): 'ok' | 'warn' | 'low' =>

@@ -1,23 +1,25 @@
-// One Claude subscription with its actions (KOR-69, ADR-090), one row of "Manage subscriptions" (calm pages,
+// One subscription of either provider with its actions (KOR-69, ADR-090), one row of "Manage subscriptions" (calm pages,
 // ADR-796): one line with its name and address, its state in one word with a tone and its use in one word; the long
 // explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens below
 // that line. The actions are one group
 // (`ActionGroup`): one primary action – "Log in now" for a subscription that needs a login –, the harmless ones in the
 // quiet menu (log in again, label and note, use, mailbox) and the destructive ones in its separated last group (log
 // out, remove; remove asks for confirmation as before). Every own subscription is changed here alike, also one that
-// serves the own sessions, which is one of its uses. No token is ever shown. KOR-73 (ADR-100 section 1): its own
-// mailbox (address shown, set, removed, checked); a subscription with one logs in automatically from it.
+// serves the own sessions, which is one of its uses; only the second program's own login, one per person, is shown
+// and links to "Model access", where it is logged in and changed. No token is ever shown. KOR-73 (ADR-100 section 1):
+// its own mailbox (address shown, set, removed, checked); a subscription with one logs in automatically from it.
 // Every form opens below the row and works as before.
 // ADR-1882 as amended on 2026-12-25: the same card is every subscription of an organization of either agent program
-// (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it: its program beside
-// the state, no use (an organization's subscription serves its own sessions), a mailbox for the first program only, and
+// (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it: no use (an organization's
+// subscription serves its own sessions), a mailbox for the first program only, and
 // "Move back to me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`).
 import { type FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { removeSubscription, type Subscription, type SubscriptionStatus } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
 import { needsLogin, usesOf } from '../../core/subscriptions/manage-view';
 import { logoutManaged, noteManaged, programOf, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
-import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { loginPath, providerName, startLoginPath, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
@@ -48,11 +50,12 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
 };
 
 /** A managed subscription as a row of the one naming rule (`subscriptionNames`): an own record that does not verify
- *  says so, one not checked yet says that its address is not loaded (with the reload), every other one names the
- *  address its record holds. */
+ *  says so, one not checked yet whose address nobody read says that it is not loaded (with the reload), every other one
+ *  names the address its record holds. */
 export function cardRow(item: Subscription): SubscriptionRow {
   const broken = item.status === 'unverifiable';
-  const unchecked = item.status === 'unchecked';
+  // a login whose need is not read yet is named by the address its record holds, like every other one
+  const unchecked = item.status === 'unchecked' && item.email === null;
   return {
     key: item.id,
     provider: programOf(item),
@@ -169,8 +172,11 @@ export function SubscriptionCard({
   const title = names.title(row);
   const detail = names.detail(row);
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
-  const changeable = item.status !== 'unverifiable' && item.status !== 'unchecked';
-  const removable = item.status === 'unverifiable';
+  // the second program's own login is logged in and changed on "Model access" (`source` `program` of its links)
+  const elsewhere = owned === undefined && programOf(item) === 'openai';
+  const access = { ...row, source: 'program' as const };
+  const changeable = !elsewhere && item.status !== 'unverifiable' && item.status !== 'unchecked';
+  const removable = !elsewhere && item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
   const uses = owned === undefined ? usesOf(item) : [];
   // "logged in" and "not logged in" say everything in their word; the other states have a sentence of explanation
@@ -215,11 +221,9 @@ export function SubscriptionCard({
             testId="subcard.state"
           />
         </span>
-        {owned !== undefined && (
-          <span className="text-sm text-gray-700" data-testid="subcard.program" data-program={owned.program}>
-            {providerName(owned.program)}
-          </span>
-        )}
+        <span className="text-sm text-gray-700" data-testid="subcard.program" data-program={programOf(item)}>
+          {providerName(programOf(item))}
+        </span>
         {uses.length > 0 && (
           <span className="text-sm text-gray-700" data-testid="subcard.use-kind" data-use={uses.join(' ')}>
             {uses.map((use) => t(`subscription-login.use.kind.${use}`)).join(', ')}
@@ -250,6 +254,16 @@ export function SubscriptionCard({
               )}
             </div>
           </Disclosure>
+        )}
+        {elsewhere && (
+          // one that needs a login starts it there at once
+          <Link
+            className="ml-auto inline-flex min-h-11 items-center text-blue-700 underline"
+            to={asksLogin ? startLoginPath(access) : loginPath(access)}
+            data-testid="subcard.access"
+          >
+            {t(asksLogin ? 'subscription-login.login-now' : 'shell.page.access')}
+          </Link>
         )}
         {open === 'none' && (changeable || removable) && (
           // at the end of the row, also where the row breaks: the actions of every subscription stand in one column

@@ -22,7 +22,6 @@ import { needsUnlock } from '../../src/ui/shell/guard';
 import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
 import { REFRESH_MS, useSubscriptions, useSummary } from '../../src/ui/subscriptions/useSubscriptions';
 import { withFiles } from '../../src/core/subscriptions/summary';
-import { notificationTarget } from '../../src/core/notifications/text';
 import { receive } from '../../src/core/store/slices/notifications';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';

@@ -428,7 +428,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: one subscription: its people, their tokens and their sessions (§4.0, ADR-796)
   - Right: user
 - Route: `/subscriptions/manage`
-  - Screen: manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, move to an organization, remove (§8.2)
+  - Screen: manage the Claude and ChatGPT subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, move to an organization, remove (§8.2)
     For an active admin of an organization also its subscriptions of both agent programs, with the same actions (§8.2, ADR-1882)
   - Right: user
 - Route: `/subscriptions/manage/all`
@@ -979,8 +979,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Whether one waits says the hub's `org_subscription_requests` of `GET /v1/me/attention/summary` alone; the page compares no two counters.
   A number that is not known (its newest read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
   The number of the organizations counts only for an active admin: once that role ended, the one read before warns of nothing.
-  Every number, figure and failure belongs to the newest answered read made with the right the reader has now (`useRead`, for the number of the organizations `loadAcross`): a late answer of an earlier read changes nothing.
+  A read that answers after a later one has answered changes nothing, neither with its figures nor with its failure (`useRead`, for the number of the organizations `loadAcross`).
+  After a later read that failed, a late answer still brings its figures; the number of the organizations takes none then.
   What was read before the role `operator` began or ended is dropped: it is not shown again either when the role comes back, before a new read answered.
+  A page that shows the list reads it again at once then, so a failure of before does not hold the figures until the next minute.
   A first part of new figures that does not replace complete ones shown ends no failure; the figures taken over do.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
   One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
@@ -1035,7 +1037,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
   Without a choice it orders the rows as the hub's order "least free first".
   It says "No subscription is waiting for your login or check." when the hub's newest answer names none, and "No entry matches this selection." when a search or a filter finds none of them.
-  Without a row to show and without that answer (the newest read of the list or of the figures failed, an older hub, or the hub names one the list does not hold) it says "It is not known right now whether a subscription is waiting for your login or check." and no number of rows.
+  While the newest read of the list or of the figures failed, and without a row to show also with an older hub or while the hub names one the list does not hold, it says "It is not known right now whether a subscription is waiting for your login or check." and no number of rows; the rows of an earlier read stay.
+  That sentence and the number stand in one live region, so a screen reader hears each change.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without an action.
   With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
@@ -1062,7 +1065,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   parameter `?charts=1` that opened the charts from 2026-12-08 to 2026-12-11 is no longer read: the charts are always
   open, so an older link with it shows the page as it is.
   An address of `/subscriptions` that named something of the list while it stood there keeps working: `?login=<id>`, `?waiting=1`, `?sort=` and `?list=` lead at once, before anything is read, to `/subscriptions/all` with every parameter that page reads, `?fable=1` included (`movedToList`; `list` and `charts` are dropped).
-  `?login=<id>` opens that login on `/subscriptions/all` at once and is then removed from the address.
+  `?login=<id>` opens that login on `/subscriptions/all` at once and is then removed from the address; the own ChatGPT login opens on "Model access".
   Every percentage follows the locale
   ("23,5 %" in German).
   The pages show every subscription of the user, measured centrally, showing everywhere what is
@@ -1268,8 +1271,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      for a login); the provider line names how many of them ask their owner ("action needed: 2", the hub's `asking`
      of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
-     provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
-     in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
+     provider's check for humans is shown right there (`HumanCheck`), else link and code; the own ChatGPT login is
+     on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
@@ -3171,9 +3174,8 @@ The other task of a link row that the browser has not loaded is looked up once (
   The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
 - The composer is one box (`chat.composer.box`): the field, below it a bar with "Ctrl+Enter to send" on the left and on the right "Attach file", the session menu, "Stop" while the session works and "Send" last as the primary action.
 - The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
-- When the main session failed with `model_access_unavailable`, the task's owner sees a card "Connect your Claude
-  subscription – the task continues by itself once it is connected" that leads to the connection (§8.2); others see
-  that the owner was asked.
+- When the main session failed with `model_access_unavailable`, the task's owner sees a card that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
+  Others see that the owner was asked.
   The hub continues the task when a model credential is stored (ADR-079 §4, E-05).
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
@@ -4755,14 +4757,21 @@ own) – and at most ten subscriptions (seven beside the section of an organizat
 (a login the provider asks for, one never logged in, then the ones not verifiable or not checked yet, then the
 logged-in ones with the most room first); "Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list
 `subscriptions.manage`) with a search (name, address, note, mailbox), the orders "needs attention first", name and
-"most room", and the filters use and state.
-A subscription is one line: its name and address, its state in one word
+"most room", and the filters provider, use and state.
+The list and every count cover the own subscriptions of both providers (owner order of 2026-12-27): the Claude records and, while the hub has `multi_agent` on, the ChatGPT login of the person (`core/subscriptions/ownmanage.ts`).
+Whether that login has to be renewed is the hub's answer (`need` of `GET /v1/me/subscriptions/summary`); until it is there, and when it cannot be read, the row says "Not checked yet", never "Logged in".
+Each row appears as soon as it is read, so neither provider waits for the other, and a record that cannot be read is a row "Not checked yet" beside the others, with "Try again" above the list.
+When it cannot be read which subscriptions of a provider there are, the rows of the other provider stay below "Not all subscriptions could be loaded" with "Try again".
+Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
+A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
 measured).
 Its actions are one group: one primary button "Log in now" where a login is needed; "Log in again", "Name
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
+A Claude subscription is changed on its line whatever it is used for, the own sessions included (ADR-1882, amendment of 2026-12-27).
+The one ChatGPT login of the person is managed on the page "Model access": its line has the link "Model access" there, or "Log in now", which opens that login at once, when a login is needed.
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
@@ -4829,8 +4838,8 @@ German addresses the person as "du" and says "Session".
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
-- **The second agent program's subscription** (only while the hub has `multi_agent` on; the owner decision of
-  2026-12-14): "Sign in on a device" offers only devices that run this login (`programLoginDevices`:
+- **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
+  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`programLoginDevices`:
   `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program`; when the user's devices can't,
   the section says that a newer release of the device is needed) and sends the device request
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
@@ -4854,8 +4863,11 @@ German addresses the person as "du" and says "Session".
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
-  An expired token also says why the platform cannot renew it, and the section's one control of the subscription login ("Connect again") then reads "Log in again".
-  A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once; the mark is taken once and the section's anchor stays.
+  A `claude_subscription` and an `openai_subscription` record both name the e-mail address of their account, or say that it is unknown.
+  An expired `claude_subscription` token also says why the platform cannot renew it.
+  The one control of each subscription login is named alike for both providers (`loginLabel`): "Connect subscription", "Connect again" once one is stored, "Log in again" once the stored one has expired.
+  A link with `?renew=1` opens the login of the `claude_subscription` at once (no page links it any more; links written before keep working); the mark is taken once and the section's anchor stays.
+  `?renew=openai` (the action of "My subscriptions" and "Manage subscriptions" for the own ChatGPT login and the notification `subscription.attention` of it) does the same for that login; a login of it that is already running stays.
   A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
   instead of "Delete".
   The link names the section's anchor (`/settings/connections#settings-telegram`, the ID of its
@@ -4951,8 +4963,8 @@ The card says that every active admin can store, show and delete the login; its 
 
 **Claude and ChatGPT subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
-"Claude and ChatGPT subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
-(`core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
+"Claude and ChatGPT subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription of both providers
+(`core/subscriptions/ownmanage.ts` over `core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
@@ -4986,13 +4998,13 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 
 - One list holds the organization's subscriptions of both agent programs, each an equal row.
   It is read with one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`), and every record is verified and opened in the browser with the organization's key; a token is never shown.
-  "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters program and state.
+  "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters provider and state.
   With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
 - The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
-- A row is the row of an own subscription (`SubscriptionCard`) with its program in words.
+- A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists.
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
-- "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
+- "Add a subscription" asks for the provider, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
   The first subscription of the second program without a name and note takes a plain `program.login`, which a device of every version carries out; every other one is logged in by its new record ID.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
@@ -5355,7 +5367,8 @@ the client shows nothing of this section and sends no `handling`.
   log plus the rows of the open cards).
   An open card shows the first ten of these rows, and "Show all {n}" leads to their list page (§12.3c C3).
   On the subpage the unassigned VMs and sessions are shown the same way as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered.
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 150 rendered (`TREE_MAX_ROWS`, ADR-086 §1
+  "Weight, not only rows"): 200 rows measured 6 258 elements, over the page budget of 6 000 (KOR-35).
   Rows are memoized on their
   content.
   The ages ("Updated 5 s ago") count in their
@@ -5389,7 +5402,7 @@ the client shows nothing of this section and sends no `handling`.
   View type of the UI health report: `monitoring.runners`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.
 - Used device capacity per hour (`08-monitoring.md` §6.3a, feature `start_device_capacity`, ADR-1291): while the switch is on, the page shows below the two charts "Used device capacity per hour", closed until asked for like them (`hours`, its range `hours_range`).
-  Opened, one range switch (as above) and two stacked bar charts of `GET /v1/monitoring/runner-hours`, one bar per UTC hour in core hours: "Per hour by person" (each person named by the member list, "you" for oneself; beyond four people the three who used most and "n further people") and "Per hour by kind" ("Claude sessions", "Ubuntu VMs", "CI").
+  Opened, one range switch (as above) and two stacked bar charts of `GET /v1/monitoring/runner-hours`, one bar per UTC hour in core hours: "Per hour by person" (each person named by the member list, "you" for oneself; beyond four people the three who used most and "n further people") and "Per hour by kind" ("Agent sessions", "Ubuntu VMs", "CI").
   No figure of their own stands above them (C14); the tooltip and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet is a gap, and one sentence names from when the hours are complete.
   The same component stands open on the start page of net free (§4.0, ADR-1291).
 
@@ -6143,8 +6156,9 @@ The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/
   A row's menu of these pages opens above its button where below it it would end under the phone's bottom navigation,
   the viewport's lower edge or the lower edge of the scroll frame that clips it, and only where above it, 8 px from
   the button, it stays inside that frame (`opensUp` of `ui/calm/ActionGroup.tsx`), so no entry is covered or clipped.
-  It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only these rows set; every other
-  menu of the client opens below as before, also while the switch is off.
+  It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that these rows, those of a topic's
+  settings and the rows of the pull requests (`PullRow`, #3485) set; every other menu of the client opens below as
+  before, also while the switch is off.
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, the four routes are the not-found page, the two navigation entries do not render and
   nothing of them is read.

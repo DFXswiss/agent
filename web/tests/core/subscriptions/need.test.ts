@@ -13,6 +13,8 @@ import {
   needStatus,
   ownerAsks,
   ownerRequests,
+  RENEW_PARAM,
+  startLoginPath,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
 import { notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
@@ -146,6 +148,12 @@ describe('the need of a subscription', () => {
     expect(loginPath({ key: 'a b', source: 'record' })).toBe('/subscriptions/all?login=a%20b');
     expect(loginPath({ key: 'operator:x', source: 'operator' })).toBe('/subscriptions/all');
     expect(loginPath({ key: 'p', source: 'program' })).toBe('/subscriptions/access#settings-credentials');
+    // a click that starts a login opens the second program's own login at once ("Log in again"); every other way is
+    // `loginPath`
+    expect(startLoginPath({ key: 'p', source: 'program' })).toBe(
+      `/subscriptions/access?${RENEW_PARAM}=openai#settings-credentials`,
+    );
+    expect(startLoginPath({ key: 'a b', source: 'record' })).toBe('/subscriptions/all?login=a%20b');
   });
 });
 

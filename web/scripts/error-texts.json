@@ -26,12 +26,12 @@
   "agent_exited": {
     "en": {
       "title": "Agent stopped",
-      "body": "Claude Code ended unexpectedly.",
+      "body": "The agent program ended unexpectedly.",
       "action": "Retry the task."
     },
     "de": {
       "title": "Agent beendet",
-      "body": "Claude Code wurde unerwartet beendet.",
+      "body": "Das Agentenprogramm wurde unerwartet beendet.",
       "action": "Starte den Task noch einmal."
     }
   },
@@ -50,12 +50,12 @@
   "agent_start_failed": {
     "en": {
       "title": "Agent did not start",
-      "body": "Claude Code could not be started.",
+      "body": "The agent program could not be started.",
       "action": "Retry the task."
     },
     "de": {
       "title": "Agent nicht gestartet",
-      "body": "Claude Code konnte nicht gestartet werden.",
+      "body": "Das Agentenprogramm konnte nicht gestartet werden.",
       "action": "Starte den Task noch einmal."
     }
   },

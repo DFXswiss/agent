@@ -256,6 +256,52 @@ def test_the_first_credit_of_an_organization_without_any_fills_it_up(bill: Bill)
     assert _refilled(bill) == bill.hub.clock()
 
 
+def _opened(bill: Bill) -> datetime | None:
+    [(found,)] = bill.rows("SELECT opened_at FROM hub.credit_account WHERE org_id = %s", bill.org)
+    return cast(datetime | None, found)
+
+
+OPEN_BY_HAND = (
+    "INSERT INTO hub.credit_account (org_id, balance_micro_usd) VALUES (%s, %s)"
+    " ON CONFLICT (org_id) DO UPDATE SET balance_micro_usd = EXCLUDED.balance_micro_usd"
+)
+"""How the runbook `credit.md` sets a balance in the database."""
+
+
+def test_an_account_opened_by_hand_keeps_when(bill: Bill) -> None:
+    """Review 2 of #3481: the first credit by hand is an INSERT, which the trigger of a changed balance never saw."""
+    bill.add_prices()
+    bill.execute(OPEN_BY_HAND, bill.org, 7000)
+    found = _opened(bill)
+    assert found is not None
+    [(late,)] = bill.rows("SELECT now() - %s::timestamptz", found)
+    assert timedelta(0) <= late < timedelta(minutes=5)
+    bill.execute(OPEN_BY_HAND, bill.org, 0)
+    bill.settle()
+    bill.execute(OPEN_BY_HAND, bill.org, 7000)
+    assert _opened(bill) == found  # a later credit fills the account up again
+    refilled = _refilled(bill)
+    assert refilled is not None
+    assert refilled > found
+
+
+@pytest.mark.parametrize("how", ["by the hub", "without prices", "with nothing on it", "with less than is pending"])
+def test_an_account_opened_otherwise_keeps_no_time(bill: Bill, how: str) -> None:
+    bill.platform()
+    if how != "without prices":
+        bill.add_prices()
+    if how == "with less than is pending":
+        _task, session = bill.meter.session("platform")
+        assert bill.runtime(session, 30_000) == ("ok", None)
+        assert bill.pending() == 3000
+    if how == "by the hub":
+        bill.settle()
+    else:
+        bill.execute(OPEN_BY_HAND, bill.org, 0 if how == "with nothing on it" else 2000)
+    assert _opened(bill) is None
+    assert _refilled(bill) is None
+
+
 def test_a_balance_changed_late_in_its_transaction_keeps_the_time_of_the_change(bill: Bill) -> None:
     """Review 2 of #3290: the trigger wrote the start of the transaction, before the credit was there."""
     bill.add_prices()
