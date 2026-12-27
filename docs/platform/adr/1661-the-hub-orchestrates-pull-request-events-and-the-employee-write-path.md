@@ -436,6 +436,7 @@ DEV and STG cannot give it, since they have no access to the core repositories (
   - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
 - Every case is one of four results:
   - `agree`, with the cause `own_write` where the hub carried the intent out itself, which shows the write and not that another path decided the same;
+    an intent whose own write ended `stale`, refused or failed never agrees with a fact and is judged by that end;
   - `explained`, only by an entry of the closed catalogue `parity.EXPLAINED`, which names the rule that intends the difference and which the kept rows must prove;
   - `unexplained`, every other difference;
   - `not_judged`, where the hub keeps no fact that decides, never counted as agreement.
@@ -444,7 +445,8 @@ DEV and STG cannot give it, since they have no access to the core repositories (
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
 - The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
   - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
-  - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged; neither is parity.
+  - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
+  - Any other error records nothing: the repository's day stays due, and a later pass compares it whole, up to seven days back.
 - Limits: the mirror does not keep who started, re-ran or cancelled a run, so such an act without an intent stays unexplained where no rule covers it, and a session's act under a person's account reads as the person's.
 
 ## Consequences

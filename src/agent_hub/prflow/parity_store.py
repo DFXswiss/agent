@@ -8,7 +8,8 @@ after the last one it recorded, at most `BACK` days back, else the newest such d
 Each pull request that was open at any time of the day is read and judged in a transaction of its own, outside every
 request, each statement by an index and at most a page of rows (ADR-1191). It reads the hub's own tables alone and
 writes nothing but its audit rows: nothing on GitHub, no intent, no decision. A pull request with more rows than a
-statement reads, or whose read fails, is counted as `unread` and never judged on a part of its rows.
+statement reads (`TooMany`) is counted as `unread` and never judged on a part of its rows. Any other error records
+nothing of the repository's day: the day stays due and a later pass compares it whole, up to `BACK` days back.
 
 The result of a repository's day is one transaction of audit rows in the default workgroup of the repository's
 organization, whose readers are members of it that read the same intents (`GET /v1/orgs/{org}/pr-intents`).
@@ -348,8 +349,8 @@ def compare(pool: Any, repo: Repo, day: date, now: datetime, *, mirrored: bool) 
             with transaction(pool) as connection:
                 history = read(connection, repo, number, since, until, now=now, mirrored=mirrored)
             cases += [(number, case) for case in parity.judge(history, since, until)]
-        except Exception:  # one pull request that does not read is counted as unread and never stops the others
-            LOG.exception("prflow.parity repo=%s number=%d day=%s not read", repo.id, number, day)
+        except TooMany:  # it would not read whole the next time either; every other error leaves the day due (`run`)
+            LOG.warning("prflow.parity repo=%s number=%d day=%s has too many rows", repo.id, number, day)
             unread.append(number)
     rows = rows_of(repo, day, now, cases, judged=len(numbers) - len(unread), unread=unread)
     with transaction(pool) as connection:

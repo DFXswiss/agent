@@ -4,8 +4,9 @@
 Every scenario seeds the rows the planner, the reader, the mirror, the coordinator and the executor write, runs the job
 `prflow.parity` and reads its result from the audit as a session of the default workgroup reads it. Covered: an
 agreement of every judged kind, every entry of the catalogue of explained differences, an unexplained difference in both
-directions, every reason a case is not judged, a day without data, a pull request that does not read, the days a pass
-goes back, a result recorded once, and the switch.
+directions, an intent whose own write ended without being carried out, every reason a case is not judged, every state of
+the mirror that gives no runs, a day without data, a pull request that does not read whole, an error that leaves the day
+due, more rows than one page, the days a pass goes back, a result recorded once, and the switch.
 """
 
 from __future__ import annotations
@@ -572,11 +573,119 @@ NOT_JUDGED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
         {("ci_cancel", "not_judged", "canceller_not_kept")},
     ),
 }
+LIVE = {"mode": "live", "records": "true"}
+OWN_OUTCOME: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
+    "a stale Ready before the one that was sent": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready"),
+            lambda s: s.intent("ready", _at(0.5), "stale", mode="hub"),
+            lambda s: s.intent("ready", _at(5), "claimed", "done", mode="hub"),
+            lambda s: s.change("draft", _at(6), "true", "false"),
+        ),
+        {("ready", "explained", "stale"), ("ready", "agree", "own_write")},
+    ),
+    "a throttled Ready before the one that was sent": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready", AT, "claimed", "refused:unsent_throttled", mode="hub"),
+            lambda s: s.intent("ready", _at(5), "claimed", "done", mode="hub"),
+            lambda s: s.change("draft", _at(6), "true", "false"),
+        ),
+        {("ready", "unexplained", "write_failed"), ("ready", "agree", "own_write")},
+    ),
+    "a person's Ready after a refused one of the hub": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready", AT, "claimed", "refused:github_422", mode="hub"),
+            lambda s: s.change("draft", _at(6), "true", "false"),
+            lambda s: s.mirrored("ready_for_review", _at(5)),
+        ),
+        {("ready", "unexplained", "write_failed"), ("ready", "explained", "person_ready")},
+    ),
+    "a Ready of another path the planner recorded after a refused one of the hub": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready"),
+            lambda s: s.intent("ready", _at(0.5), "claimed", "refused:github_422", mode="hub"),
+            lambda s: s.change("draft", _at(6), "true", "false"),
+        ),
+        {("ready", "unexplained", "write_failed"), ("ready", "agree", "matched")},
+    ),
+    "a refused Ready beside the planner's record": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready"),
+            lambda s: s.intent("ready", _at(0.5), "claimed", "refused:github_422", mode="hub"),
+        ),
+        {("ready", "unexplained", "write_failed")},
+    ),
+    "a person's Ready long before the hub's own": (
+        OWN,
+        _steps(
+            lambda s: s.change("draft", _at(1), "true", "false"),
+            lambda s: s.mirrored("ready_for_review", _at(1)),
+            lambda s: s.change("draft", _at(20), "false", "true"),
+            lambda s: s.intent("ready", _at(30), "claimed", "done", mode="hub"),
+            lambda s: s.change("draft", _at(31), "true", "false"),
+        ),
+        {
+            ("ready", "explained", "person_ready"),
+            ("draft_hold", "unexplained", "no_intent"),
+            ("ready", "agree", "own_write"),
+        },
+    ),
+    "a stale start before the one that was sent": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ci_dispatch", AT, "stale", **LIVE),
+            lambda s: s.intent("ci_dispatch", _at(5), "claimed", "done", **LIVE),
+            lambda s: s.run(1, _at(6), _at(9)),
+        ),
+        {("ci_dispatch", "explained", "stale"), ("ci_dispatch", "agree", "own_write")},
+    ),
+    "a start of another path after a refused one of the hub": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ci_dispatch", AT, "claimed", "refused:github_422", **LIVE),
+            lambda s: s.run(1, _at(20), _at(29)),
+        ),
+        {("ci_dispatch", "unexplained", "write_failed"), ("ci_dispatch", "unexplained", "no_intent")},
+    ),
+    "a stale re-run before the one that was sent": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ci_rerun", AT, "stale", mode="live"),
+            lambda s: s.intent("ci_rerun", _at(5), "claimed", "done", mode="live"),
+            lambda s: s.run(1, _at(-20), _at(9), attempt=2, event="pull_request"),
+        ),
+        {("ci_rerun", "agree", "own_write")},
+    ),
+    "a re-run of another path after a refused one of the hub": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ci_rerun", AT, "claimed", "refused:github_403", mode="live"),
+            lambda s: s.run(1, _at(-20), _at(9), attempt=2, event="pull_request"),
+        ),
+        {("ci_rerun", "unexplained", "write_failed")},
+    ),
+    "a cancel of another path after a refused one of the hub": (
+        OWN,
+        _steps(
+            lambda s: s.move(AT),
+            lambda s: s.intent("ci_cancel", _at(1), "claimed", "refused:github_403", mode="live"),
+            lambda s: s.run(1, _at(-5), _at(5), "cancelled", event="pull_request"),
+        ),
+        {("ci_cancel", "unexplained", "write_failed")},
+    ),
+}
+"""An intent whose write by the hub ended is judged by that end; only one that was carried out stands for a fact."""
 EVERY = {
     **{f"agree: {name}": found for name, found in AGREEMENTS.items()},
     **{f"explained: {name}": found for name, found in EXPLAINED.items()},
     **{f"unexplained: {name}": found for name, found in UNEXPLAINED.items()},
     **{f"not judged: {name}": found for name, found in NOT_JUDGED.items()},
+    **{f"own outcome: {name}": found for name, found in OWN_OUTCOME.items()},
 }
 
 
@@ -662,6 +771,154 @@ def test_a_pull_request_that_does_not_read_whole_is_unread(
     unread, last = found.details()
     assert (unread["event"], unread["number"]) == ("unread", 7)
     assert (last["pulls"], last["unread"], last["no_data"]) == (0, 1, True)
+
+
+def test_an_error_of_a_read_leaves_the_day_due(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A brief error of the database is no `unread` pull request: nothing is recorded, and a later pass compares it."""
+    found = scene(OWN)
+    found.pull()
+    found.pull(8)
+    found.intent("status", description="assessment_pending")
+    whole = parity_store.read
+
+    def broken(connection: Any, repo: parity_store.Repo, number: int, *args: Any, **kwargs: Any) -> parity.History:
+        if number == 8:
+            raise psycopg.OperationalError("invented")
+        return whole(connection, repo, number, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(parity_store, "read", broken)
+        assert _pass(hub_pool, clock()) == {"failed": 1}
+    assert found.details() == []
+    _pass(hub_pool, clock())
+    last = found.details()[-1]
+    assert (last["day"], last["pulls"], last["unread"]) == ("2026-11-20", 2, 0)
+
+
+def test_a_repository_that_fails_stops_no_other_one_and_its_day_stays_due(
+    scene: Callable[[str], Scene], hub_pool: Pool, owner: Any, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = scene(OWN)
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-other', 71, now(), 'ok', 60, false)",
+        (uuid7(), found.org),
+    )
+    whole = parity_store.compare
+
+    def broken(pool: Pool, repo: parity_store.Repo, *args: Any, **kwargs: Any) -> dict[str, int]:
+        if repo.full_name == OWN:
+            raise psycopg.OperationalError("invented")
+        return whole(pool, repo, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(parity_store, "compare", broken)
+        counted = _pass(hub_pool, clock())
+    assert (counted["failed"], counted["days"]) == (1, 1)
+    assert [d["repository"] for d in found.details()] == ["invented-org/invented-other"]
+    assert "failed" not in _pass(hub_pool, clock())
+    assert [(d["repository"], d["day"]) for d in found.details()][1:] == [(OWN, "2026-11-20")]
+
+
+def test_a_repository_without_a_default_workgroup_is_compared_once_it_has_one(
+    scene: Callable[[str], Scene], hub_pool: Pool, migrated_db: HubDatabase, clock: FixedClock
+) -> None:
+    found = scene(OWN)
+    _default(migrated_db, False)
+    assert _pass(hub_pool, clock()) == {}
+    assert found.details() == []
+    _default(migrated_db, True)
+    _pass(hub_pool, clock())
+    assert [d["day"] for d in found.details()] == ["2026-11-20"]
+
+
+def _default(database: HubDatabase, default: bool) -> None:
+    with database.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute("UPDATE hub.wg SET is_default = %s", (default,))
+
+
+def test_every_page_of_pull_requests_is_read(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More open and more ended pull requests than a page, those that ended at the same time included."""
+    found = scene(OWN)
+    for number in range(1, 6):
+        found.pull(number)
+    for number in range(6, 11):
+        found.pull(number, state="closed", closed_at=_at(5 if number < 9 else 6))
+    monkeypatch.setattr(parity_store, "PAGE", 2)
+    _pass(hub_pool, clock())
+    assert found.details()[-1]["pulls"] == 10
+
+
+def test_the_runs_of_every_head_are_read(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More heads than one statement takes; a run that names another pull request alone is not counted."""
+    found = scene(OWN)
+    found.pull()
+    for number, head in enumerate((A, B, C)):
+        found.intent("ci_dispatch", _at(20 * number), head=head)
+        found.run(number + 1, _at(20 * number + 1), _at(20 * number + 9), head=head)
+    found.run(9, _at(45), _at(49), head=C, numbers="{8}")
+    found.move(_at(19))
+    found.move(_at(39), B, C)
+    monkeypatch.setattr(parity_store, "HEADS", 2)
+    _pass(hub_pool, clock())
+    counted = [d for d in found.details() if d["event"] == "counted"]
+    assert [(d["kind"], d["cause"], d["cases"]) for d in counted] == [("ci_dispatch", "matched", 3)]
+
+
+DELIVERY = (
+    "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, owner, headers, body, size, digest,"
+    " received_at) VALUES (1, 'invented-delivery', gen_random_uuid(), 'pull_request', 'invented-org', '{}',"
+    " '{}'::bytea, 2, sha256('{}'::bytea), '2026-11-21T12:00:00Z'::timestamptz - interval '"
+)
+POSITIONS = {
+    "a rebuild was requested": "UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'",
+    "a rebuild clears the tables": (
+        "UPDATE hub.gh_position SET clearing = true, clear_table = 'gh_pull', cleared_through = 0"
+        " WHERE name = 'projector'"
+    ),
+    "a rebuild replays": "UPDATE hub.gh_position SET replay_until = 5 WHERE name = 'projector'",
+    "the runs do not follow the position": "UPDATE hub.gh_position SET seq = 5 WHERE name = 'projector'",
+    "the runs begin after the first delivery": (
+        "UPDATE hub.gh_position SET seq = 5, checks_through = 5, checks_since = 3 WHERE name = 'projector'"
+    ),
+    "a delivery waits for more than an hour": f"{DELIVERY}61 minutes')",
+}
+CURRENT = {"a delivery waits for less than an hour": f"{DELIVERY}59 minutes')"}
+
+
+@pytest.mark.parametrize("state", [*POSITIONS, *CURRENT])
+def test_the_runs_are_judged_only_while_the_mirror_is_current(
+    state: str, scene: Callable[[str], Scene], hub_pool: Pool, owner: Any, clock: FixedClock
+) -> None:
+    found = _started(scene)
+    owner.execute(POSITIONS.get(state) or CURRENT[state])
+    _pass(hub_pool, clock())
+    judged = ("agree", "matched") if state in CURRENT else ("not_judged", "mirror_not_current")
+    assert _cases(found.details()) == {("ci_dispatch", *judged)}
+
+
+@pytest.mark.parametrize("switch", [features.GITHUB_MIRROR, features.GITHUB_MIRROR_CHECKS_MODEL])
+def test_the_runs_are_not_judged_while_a_switch_of_the_mirror_is_off(
+    switch: str, scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock
+) -> None:
+    found = _started(scene)
+    _pass(hub_pool, clock(), SWITCHES - {switch})
+    assert _cases(found.details()) == {("ci_dispatch", "not_judged", "mirror_not_current")}
+
+
+def _started(scene: Callable[[str], Scene]) -> Scene:
+    found = scene(OWN)
+    found.pull()
+    found.intent("ci_dispatch")
+    found.run(1, _at(1), _at(9))
+    return found
 
 
 def _limited(most: int) -> Callable[..., Any]:

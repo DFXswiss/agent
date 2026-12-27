@@ -22,6 +22,12 @@ What stands against an intent, by kind:
 - `merge_request`: the merge of exactly the head.
 - `status`, `ask`, `ci_approve`: nothing (`NO_FACT`).
 
+An intent the hub tried to write itself is judged by what became of it. One it carried out (`done`) stands for the
+first fact after it, and for the planner's own record of the same step. One that ended otherwise (`stale`, refused or
+failed) never stands for a fact, whoever did the same afterwards: it is judged by its own outcome. Every other intent, a
+record of the planner nobody ran or one without a recorded end, stands for a remaining fact in its order (`matched`). So
+a write that failed for the hub but reached GitHub all the same shows as a difference, never as an agreement.
+
 A case belongs to the period its intent was recorded in, or, without an intent, the period of the fact; the counterpart
 may lie outside it. One head has one case of a kind, but one for each start of the light checks and each transition.
 """
@@ -216,12 +222,24 @@ def _human(login: str | None) -> bool:
     return login is not None and not login.endswith("[bot]")
 
 
-def _unfollowed(history: History, intent: Intent) -> tuple[str, str]:
-    """The result of an intent nothing followed, as far as every kind shares it."""
+def _done(intent: Intent) -> bool:
+    return "done" in intent.outcomes
+
+
+def _lost(intent: Intent) -> tuple[str, str] | None:
+    """The result of an intent whose write by the hub ended without being carried out; None for every other one."""
+    if _done(intent):
+        return None
     if any(o == "failed" or o.startswith("refused:") for o in intent.outcomes):
         return UNEXPLAINED, WRITE_FAILED
-    if "stale" in intent.outcomes:
-        return EXPLAINED_RESULT, "stale"
+    return (EXPLAINED_RESULT, "stale") if "stale" in intent.outcomes else None
+
+
+def _unfollowed(history: History, intent: Intent) -> tuple[str, str]:
+    """The result of an intent nothing followed, as far as every kind shares it."""
+    lost = _lost(intent)
+    if lost is not None:
+        return lost
     left = _left(history, intent.head, intent.at)
     if left is not None and left - intent.at <= LEFT_WITHIN:
         return EXPLAINED_RESULT, "head_left"
@@ -237,15 +255,35 @@ def _first(items: Iterable[tuple[str, datetime]]) -> dict[str, datetime]:
 
 
 def _once(intents: Iterable[Intent]) -> dict[str, Intent]:
-    """The first intent of each head."""
+    """One intent of each head: the first one carried out, else the first without an end, else the first."""
     found: dict[str, Intent] = {}
-    for intent in intents:
+    for intent in sorted(intents, key=lambda i: 0 if _done(i) else 1 if _lost(i) is None else 2):
         found.setdefault(intent.head, intent)
     return found
 
 
 def _own(intent: Intent) -> str:
-    return OWN_WRITE if intent.mode != "shadow" and "done" in intent.outcomes else MATCHED
+    return OWN_WRITE if _done(intent) else MATCHED
+
+
+def _waiting(intent: Intent) -> bool:
+    """No write of the hub ended for the intent: only another path, or a write without a recorded end, can follow."""
+    return not _done(intent) and _lost(intent) is None
+
+
+def _paired(intents: Sequence[Intent], times: Sequence[datetime]) -> dict[int, Intent]:
+    """The intent each of the facts at `times` (in their order) stands against, by the place of the fact (module
+    docstring)."""
+    free = list(range(len(times)))
+    found: dict[int, Intent] = {}
+    for intent in intents:
+        if _done(intent):
+            place = next((n for n in free if times[n] >= intent.at - CLOCKS), None)
+            if place is not None:
+                free.remove(place)
+                found[place] = intent
+    found.update(zip(free, filter(_waiting, intents), strict=False))
+    return found
 
 
 def _orders(history: History, kind: str) -> list[Case]:
@@ -286,8 +324,8 @@ def _unread(history: History) -> str | None:
 
 
 def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
-    """The starts of the light checks of each head: its intents and its dispatched runs, each in their order. While the
-    review records decide, only the marked intents start anything (`plan.RECORDS`)."""
+    """The starts of the light checks of each head: its intents and its dispatched runs, paired by `_paired`. While
+    the review records decide, only the marked intents start anything (`plan.RECORDS`)."""
     planned: dict[str, list[Intent]] = {}
     for intent in history.intents:
         if intent.kind in STARTS:
@@ -304,10 +342,14 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
         # one start dispatches every light workflow, so the n-th start is the first of their n-th runs
         files = [sorted(times) for times in begun.get(head, {}).values()]
         starts = [min(t[n] for t in files if len(t) > n) for n in range(max((len(t) for t in files), default=0))]
-        for n, intent in enumerate(intents):
-            result = (AGREE, _own(intent)) if n < len(starts) else _unfollowed(history, intent)
+        paired = _paired(intents, starts)
+        met = {id(intent) for intent in paired.values()}
+        for intent in intents:
+            result = (AGREE, _own(intent)) if id(intent) in met else _unfollowed(history, intent)
             cases.append(Case(intent.kind, head, intent.at, *result))
-        for n, at in enumerate(starts[len(intents) :], len(intents)):
+        for n, at in enumerate(starts):
+            if n in paired:
+                continue
             if n and history.person_retries:
                 cases.append(Case("ci_recover", head, at, EXPLAINED_RESULT, "person_retry"))
             else:
@@ -320,7 +362,8 @@ def _reruns(history: History, runs: Sequence[Run]) -> list[Case]:
     again = _first((run.head, run.ended) for run in runs if run.attempt > 1)
     cases = []
     for head, intent in planned.items():
-        result = (AGREE, _own(intent)) if head in again else _unfollowed(history, intent)
+        followed = head in again and _lost(intent) is None
+        result = (AGREE, _own(intent)) if followed else _unfollowed(history, intent)
         cases.append(Case("ci_rerun", head, intent.at, *result))
     for head, at in again.items():
         if head not in planned:
@@ -355,7 +398,8 @@ def _gone(history: History, run: Run) -> bool:
 
 
 def _cancel(history: History, intent: Intent, runs: Sequence[Run], followed: bool) -> tuple[str, str]:
-    if followed:
+    lost = _lost(intent)
+    if followed and lost is None:
         return AGREE, _own(intent)
     going = [
         run
@@ -368,36 +412,42 @@ def _cancel(history: History, intent: Intent, runs: Sequence[Run], followed: boo
         return EXPLAINED_RESULT, "nothing_to_cancel"
     if all(run.dispatched for run in going):
         return EXPLAINED_RESULT, "run_starter"
-    if any(o == "failed" or o.startswith("refused:") for o in intent.outcomes):
-        return UNEXPLAINED, WRITE_FAILED
-    return UNEXPLAINED, NOTHING_FOLLOWED
+    return lost or (UNEXPLAINED, NOTHING_FOLLOWED)
 
 
 def _transitions(history: History, kind: str) -> list[Case]:
-    """`ready` or `draft_hold`: the draft changes of each head and its intents, each in their order. The hub's own
-    write (mode `hub`) and the planner's record of the same transition stand for one change."""
+    """`ready` or `draft_hold`: the draft changes of each head and its intents, paired by `_paired`. The hub's own write
+    (mode `hub`) and the planner's record nearest to it are one transition, judged once."""
     into = kind == "draft_hold"
     changes: dict[str, list[datetime]] = {}
     for change in history.changes:
         if change.kind == "draft" and (change.new == "true") == into:
             changes.setdefault(head_at(history, change.at), []).append(change.at)
-    planned: dict[str, tuple[list[Intent], list[Intent]]] = {}
+    planned: dict[str, list[Intent]] = {}
     for intent in history.intents:
         if intent.kind == kind:
-            planned.setdefault(intent.head, ([], []))[intent.mode == "hub"].append(intent)
+            planned.setdefault(intent.head, []).append(intent)
     cases = []
     for head in dict.fromkeys([*planned, *changes]):
-        records, own = planned.get(head, ([], []))
-        times = changes.get(head, [])
+        intents, times = planned.get(head, []), changes.get(head, [])
+        own = [intent for intent in intents if intent.mode == "hub"]
+        records = [intent for intent in intents if intent.mode != "hub"]
+        for intent in own:
+            waiting = [record for record in records if _waiting(record)]
+            if waiting and _lost(intent) is None:
+                records.remove(min(waiting, key=lambda record: abs(record.at - intent.at)))
+        paired = _paired(sorted([*own, *records], key=lambda i: i.at), times)
+        met = {id(intent) for intent in paired.values()}
         for n, at in enumerate(times):
-            if n < len(own):
-                cases.append(Case(kind, head, own[n].at, AGREE, OWN_WRITE))
-            elif n < len(records):
-                cases.append(Case(kind, head, records[n].at, AGREE, _own(records[n])))
+            if n in paired:
+                cases.append(Case(kind, head, paired[n].at, AGREE, _own(paired[n])))
             else:
                 cases.append(Case(kind, head, at, *_unplanned_transition(history, into, at)))
-        # a record beyond the changes whose transition the hub's own intent stands for is judged once, by that intent
-        for intent in [*own[len(times) :], *records[max(len(times), len(own)) :]]:
+        # a record nothing followed whose transition an ended write of the hub stands for is judged once, by that write
+        alone = [intent for intent in [*own, *records] if id(intent) not in met]
+        waiting = [intent for intent in alone if intent.mode != "hub" and _waiting(intent)]
+        stood_for = {id(intent) for intent in waiting[: sum(_lost(intent) is not None for intent in own)]}
+        for intent in (intent for intent in alone if id(intent) not in stood_for):
             cases.append(Case(kind, head, intent.at, *_unfollowed(history, intent)))
     return cases
 
