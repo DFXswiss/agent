@@ -38,17 +38,19 @@ runner proposed one,
 `usage_counter` row (null before the first `usage` item). `summary` counts what the screen warns about, over every
 entity the member sees and before the session cap: the devices with `capacity_low`, the VMs and work VMs whose fresh
 memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale one counts no more), and the entries
-assigned to no listed device or VM (VMs of an unlisted device, sessions without a listed VM).
+assigned to no listed device or VM (VMs of an unlisted device, sessions without a listed VM; a device the cap of the
+device list cut is no unlisted one, `_UNKNOWN_DEVICE`).
 
 **Unassigned entries.** `part=unassigned` answers only those entries, page by page (`unassigned`): first the VMs of an
 unlisted device, newest first, then the sessions without a listed VM, the most recently active first. `limit` (at most
 `agent_hub.events.paging.LIST_MAX`) counts these entries, `before` is the opaque cursor of the last one (`next_before`),
-`total` is the number of all of them, the same as `summary.unassigned`. A page carries what hangs below its entries: the
-visible sessions on its VMs, the most recently active first and at most `CHILDREN_MAX` (`truncated` when that cut them),
-and the work VMs of its sessions. `devices` is empty and the figures of the whole overview are left out. The order
-follows live values: between two pages an entry that moves up (a session that becomes active) can be on neither page and
-one that moves down (a session whose listed VM is deleted) on both, so a client keeps one row per ID and reads the first
-page again for the present order.
+`total` is the number of all of them, the same as `summary.unassigned`. The statements of a page read one snapshot
+(`REPEATABLE READ`), so its entries, its total and what hangs below them belong together. A page carries what hangs
+below its entries: the visible sessions on its VMs, the most recently active first and at most `CHILDREN_MAX`
+(`truncated` when that cut them), and the work VMs of its sessions. `devices` is empty and the figures of the whole
+overview are left out. The order follows live values: between two pages an entry that moves up (a session that becomes
+active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both, so a client keeps
+one row per ID and reads the first page again for the present order.
 
 **Series.** `entity_kind`, `entity_id`, `metric` and either `range` (one of `RANGES`: the hub answers the window of
 that range that ends with the bucket holding its clock, `[to - length, to)` with the range's step) or `from`, `to`,
@@ -482,6 +484,9 @@ class OrgView:
     """`(session_id, task_id, wg_id, state, vm_id)`, the most recently active first (at most `SESSIONS_MAX`)."""
     sessions_total: int
     """The number of sessions shown without the cap."""
+    vms_unassigned: int = 0
+    """The listed VMs of a device that is no device of the org (`_UNKNOWN_DEVICE`), whatever the cap of the device
+    list."""
     sessions_unassigned: int = 0
     """The sessions without a listed VM (no VM, or one the member does not see), counted without the cap."""
     workvms_alarmed: int | None = 0
@@ -516,23 +521,32 @@ _LISTED_VM = (
     "EXISTS (SELECT 1 FROM hub.vm v WHERE v.id = {vm} AND v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted')"
 )
 """SQL: the VM `{vm}` is one the member sees (a listed VM: of a readable workgroup and not deleted)."""
+_UNKNOWN_DEVICE = (
+    "NOT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id WHERE m.org_id = %(org)s"
+    " AND m.principal_id = v.device_id AND m.kind = 'device' AND m.removed_seq IS NULL AND d.retired_at IS NULL)"
+)
+"""SQL: the device of the VM `v` is no device of the org's device list, or a retired one. The one rule of the VMs that
+count as unassigned (`summary.unassigned` and the pages of `unassigned`): the cap of the device list cuts devices the
+org has, so a VM of such a device is not unassigned."""
 _SESSION_COLUMNS = "s.id, s.task_id, s.wg_id, s.state, s.vm_id, s.active_at"
 _LISTED_COLUMNS = "{t}.id, {t}.task_id, {t}.wg_id, {t}.state, {t}.vm_id, {t}.active_at"
 """The columns of a listed session in the derived tables of `_SESSIONS_SQL` (`{t}` the alias), named instead of `*`
 (`tests/platform/migrations/test_positions.py`: no code depends on the position of a column)."""
 _ENDED_CTE = (
     # the ended sessions `_VISIBLE_SESSION` keeps: ended within the grace (index `session_wg_ended`) or kept by a
-    # running work VM (`hub.metric_latest`, index `metric_latest_recent`); few, whatever the history of the org
+    # running work VM (`hub.metric_latest`, index `metric_latest_recent`), each probed by its key (`OFFSET 0`: as a
+    # semi-join the planner read the whole session table, which grows with the history); few, whatever the history
     f"ended AS (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.org_id = %(org)s"
     " AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at > %(grace)s"
-    f" UNION SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.id IN (SELECT session_id FROM hub.metric_latest"
-    " WHERE entity_kind = 'workvm' AND ts > %(grace)s AND state IN ('starting', 'running')) AND s.org_id = %(org)s"
-    " AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at IS NOT NULL)"
+    f" UNION SELECT {_LISTED_COLUMNS.format(t='k')} FROM (SELECT DISTINCT l.session_id FROM hub.metric_latest l"
+    " WHERE l.entity_kind = 'workvm' AND l.ts > %(grace)s AND l.state IN ('starting', 'running')) r"
+    f" CROSS JOIN LATERAL (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.id = r.session_id"
+    " AND s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at IS NOT NULL OFFSET 0) k)"
 )
 _COUNTED_CTE = (
     # the open sessions per VM of the readable workgroups: the folded totals and the deltas not folded yet
-    "counted AS (SELECT c.vm_id, c.sessions FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[])"
-    " UNION ALL SELECT d.vm_id, d.sessions FROM hub.session_open_delta d WHERE d.wg_id = ANY(%(wgs)s::uuid[]))"
+    "counted AS (SELECT c.wg_id, c.vm_id, c.sessions FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[])"
+    " UNION ALL SELECT d.wg_id, d.vm_id, d.sessions FROM hub.session_open_delta d WHERE d.wg_id = ANY(%(wgs)s::uuid[]))"
 )
 _UNASSIGNED_COUNT = (
     f"(SELECT COALESCE(sum(c.sessions), 0) FROM counted c WHERE NOT {_LISTED_VM.format(vm='c.vm_id')})"
@@ -590,9 +604,9 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     # ADR-1006: a retired device is no capacity of the org any more (its VM rows are deleted already)
     devices = [device for device in listed["devices"] if device["retired"] is None]
     vms = connection.execute(
-        "SELECT id, device_id, wg_id, state FROM hub.vm WHERE wg_id = ANY(%s::uuid[]) AND state <> 'deleted'"
-        " ORDER BY created_at DESC, id DESC",
-        (wgs,),
+        f"SELECT v.id, v.device_id, v.wg_id, v.state, {_UNKNOWN_DEVICE} FROM hub.vm v"
+        " WHERE v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted' ORDER BY v.created_at DESC, v.id DESC",
+        {"org": org, "wgs": wgs},
     ).fetchall()
     # an ended session stays while a work VM it requested still runs (the task VM other sessions use); a stopped work
     # VM, which a runner keeps reporting with its sizes for the platform overview, keeps nothing
@@ -625,6 +639,7 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         sessions=listed_sessions,
         workvms=workvms,
         sessions_total=total,
+        vms_unassigned=sum(1 for row in vms if row[4]),
         sessions_unassigned=int(sessions[0][6]) if sessions else 0,
         workvms_alarmed=alarmed,
         devices_truncated=listed.get("truncated", False),
@@ -785,7 +800,6 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     vms = [_vm_json(vm, vm_latest, is_old) for vm in view.vms]
     sessions = [_session_json(session, session_latest, usage, is_old) for session in view.sessions]
     workvms = _workvms_json(view.workvms, view.sessions, workvm_latest, is_old)
-    listed = {device["device_id"] for device in devices}
     return {
         "devices": devices,
         "vms": vms,
@@ -798,7 +812,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
             "capacity_low": sum(1 for device in devices if device["capacity_low"]),
             # the VMs are not capped; the work VMs are counted in the database over every visible session
             "memory_alarms": memory_alarmed(vms) + workvms_alarmed,
-            "unassigned": sum(1 for vm in vms if vm["device_id"] not in listed) + view.sessions_unassigned,
+            "unassigned": view.vms_unassigned + view.sessions_unassigned,
         },
     }
 
@@ -807,38 +821,33 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
 
 _LOOSE_VMS_SQL = (
     "WITH loose AS MATERIALIZED (SELECT v.id, v.device_id, v.wg_id, v.state, v.created_at FROM hub.vm v"
-    " WHERE v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted' AND NOT EXISTS (SELECT 1 FROM hub.org_member m"
-    " JOIN hub.device d ON d.id = m.principal_id WHERE m.org_id = %(org)s AND m.principal_id = v.device_id"
-    " AND m.kind = 'device' AND m.removed_seq IS NULL AND d.retired_at IS NULL))"
+    f" WHERE v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted' AND {_UNKNOWN_DEVICE})"
     " SELECT t.total, p.id, p.device_id::text, p.wg_id::text, p.state, p.created_at"
     " FROM (SELECT count(*) AS total FROM loose) t LEFT JOIN LATERAL"
     " (SELECT l.id, l.device_id, l.wg_id, l.state, l.created_at FROM loose l WHERE {after}"
     " ORDER BY l.created_at DESC, l.id DESC LIMIT %(limit)s) p ON true ORDER BY p.created_at DESC, p.id DESC"
 )
-"""The listed VMs of a device the overview does not list (`org_view`: the org's devices without the retired ones),
-newest first: at most `limit` of those `{after}` the cursor, each row with the number of all of them; one row of nulls
-beside that number when none follows."""
-
-_LOOSE = (
-    "(s.vm_id IS NULL OR s.vm_id NOT IN (SELECT v.id FROM hub.vm v WHERE v.wg_id = ANY(%(wgs)s::uuid[])"
-    " AND v.state <> 'deleted'))"
-)
-"""SQL: the session `s` has no listed VM, as `NOT _LISTED_VM`, but by one hashed set of the listed VMs: the walk of
-`_LOOSE_SESSIONS_SQL` may pass every open session on a listed VM (at 20,000 of them 38 ms with a probe of `hub.vm` per
-session)."""
+"""The listed VMs of a device that is no device of the org (`_UNKNOWN_DEVICE`), newest first: at most `limit` of
+those `{after}` the cursor, each row with the number of all of them; one row of nulls beside that number when none
+follows."""
 
 _LOOSE_SESSIONS_SQL = (
     f"WITH {_ENDED_CTE}, {_COUNTED_CTE},"
-    # the open sessions without a listed VM in the order of the index `session_wg_active`, at most `limit` of each
-    # readable workgroup; the walk passes the sessions on a listed VM
-    f" open AS (SELECT {_LISTED_COLUMNS.format(t='o')} FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL"
-    f" (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = w.id AND s.ended_at IS NULL AND s.org_id = %(org)s"
-    f" AND {{after}} AND {_LOOSE}"
+    # the VMs that are not listed and carry open sessions, by workgroup ('' for the sessions without a VM): from the
+    # counts, so no session on a listed VM is read
+    " unlisted AS (SELECT c.wg_id, c.vm_id, sum(c.sessions) AS sessions FROM counted c"
+    f" WHERE NOT {_LISTED_VM.format(vm='c.vm_id')} GROUP BY c.wg_id, c.vm_id HAVING sum(c.sessions) > 0),"
+    # the open sessions of each in the order of the index `session_wg_vm_active`, at most `limit` of each
+    f" open AS (SELECT {_LISTED_COLUMNS.format(t='o')} FROM unlisted u CROSS JOIN LATERAL"
+    f" (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = u.wg_id AND COALESCE(s.vm_id, '') = u.vm_id"
+    " AND s.ended_at IS NULL AND s.org_id = %(org)s AND {after}"
     " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) o),"
+    f" loose AS (SELECT {_LISTED_COLUMNS.format(t='e')} FROM ended e WHERE NOT {_LISTED_VM.format(vm='e.vm_id')}),"
     f" page AS (SELECT {_LISTED_COLUMNS.format(t='x')} FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM open p"
-    f" UNION ALL SELECT {_LISTED_COLUMNS.format(t='s')} FROM ended s WHERE {{after}}"
-    f" AND {_LOOSE}) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s)"
-    f" SELECT p.id::text, p.task_id::text, p.wg_id::text, p.state, p.vm_id, p.active_at, {_UNASSIGNED_COUNT}"
+    f" UNION ALL SELECT {_LISTED_COLUMNS.format(t='s')} FROM loose s WHERE {{after}}) x"
+    " ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s)"
+    " SELECT p.id::text, p.task_id::text, p.wg_id::text, p.state, p.vm_id, p.active_at,"
+    " (SELECT COALESCE(sum(u.sessions), 0) FROM unlisted u) + (SELECT count(*) FROM loose)"
     " FROM (SELECT 1) one LEFT JOIN page p ON true ORDER BY p.active_at DESC, p.id DESC"
 )
 """The visible sessions without a listed VM, the most recently active first: at most `limit` of those `{after}` the
@@ -847,7 +856,7 @@ when none follows."""
 
 _CHILD_SESSIONS_SQL = (
     f"WITH {_ENDED_CTE}, on_vm AS (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = ANY(%(vm_wgs)s::uuid[])"
-    " AND s.ended_at IS NULL AND s.org_id = %(org)s AND s.vm_id = ANY(%(vms)s))"
+    " AND s.ended_at IS NULL AND s.org_id = %(org)s AND COALESCE(s.vm_id, '') = ANY(%(vms)s))"
     " SELECT x.id::text, x.task_id::text, x.wg_id::text, x.state, x.vm_id"
     f" FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM on_vm p UNION ALL SELECT {_LISTED_COLUMNS.format(t='q')}"
     " FROM ended q WHERE q.vm_id = ANY(%(vms)s)) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
@@ -891,6 +900,9 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, pag
     at, key = page.before if page.before is not None else (None, None)
     of_session = isinstance(key, UUID)
     with connection.transaction():
+        # one snapshot of every statement: a VM deleted between the read of the VMs and that of the sessions would else
+        # leave its sessions out of the page and the total, or count it and them
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         connection.execute("SET LOCAL jit = off")  # as `overview`
         wgs = readable_wgs(connection, org, user)
         params: dict[str, Any] = {"org": org, "wgs": wgs, "grace": now - SESSION_GRACE}
