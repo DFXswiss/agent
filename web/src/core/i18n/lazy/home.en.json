@@ -49,8 +49,6 @@
   "availability.none": "No workspace quota readings yet.",
   "availability.usable": "{n} of {total} subscriptions usable",
   "availability.release": "Frees up {time}",
-  "availability.ahead": "+24 h",
-  "availability.trend": "DFX Workspace over the last 24 hours, {percent} free now",
   "deploys.title": "Production deploys waiting for your approval",
   "deploys.item": "Workgroup “{wg}”",
   "deploys.open": "Review and sign",
