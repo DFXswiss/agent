@@ -24,6 +24,7 @@ from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.health import restarts
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, fleet_state, fleet_store, routes
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
 from agent_runner.sync import ws as runner_ws
@@ -1545,15 +1546,11 @@ def test_the_central_executor_is_no_device_of_the_list(
             assert [vm["vm_id"] for vm in by_query[0]] == [vm["vm_id"] for vm in by_ids[0]]
 
 
-DECIDED_IN_THE_DATABASE = {"offline", "paused", "not_active", "below_minimum_version"}
-"""The reasons the database decides for a device a cut answer does not list (`fleet.UNLISTED_STATES_SQL`)."""
-
-
 @pytest.mark.parametrize("cut", [False, True])
 def test_one_state_per_device_and_the_states_add_up(watch: Watch, monkeypatch: pytest.MonkeyPatch, cut: bool) -> None:
     """ADR-3035: every device has one state with every reason that applies, and `summary.states` adds up to
-    `summary.devices`, also when the answer cuts the device list (`cut`): the listed devices by their own status, the
-    others by the reasons the database decides."""
+    `summary.devices`, also when the answer cuts the device list (`cut`): every device by the same classification,
+    whether the answer lists it or not, so cutting the list keeps the state totals of the whole answer."""
     reader = admin(watch)
     watch.sample("device", watch.own.id, watch.own)
     watch.desk.execute(
@@ -1580,14 +1577,45 @@ def test_one_state_per_device_and_the_states_add_up(watch: Watch, monkeypatch: p
     monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
     found = read(reader)
     assert found["devices_truncated"] is True
-    listed = {item["device_id"] for item in found["devices"]}
-    expected = fleet_state.counts_of(found["devices"])
-    for item in whole["devices"]:
-        if item["device_id"] not in listed:
-            decided = {reason["code"] for reason in item["status"]["reasons"]} & DECIDED_IN_THE_DATABASE
-            expected[fleet_state.state_of(decided)] += 1
-    assert found["summary"]["states"] == expected
+    assert found["summary"]["states"] == states
     assert sum(found["summary"]["states"].values()) == found["summary"]["devices"] == whole["summary"]["devices"]
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """Review 2 of #3035: a device the cut answer does not list is classified exactly as a listed one - by its capacity,
+    its start failures and its newest sample too, never only by the reasons of its device row -, so a restricted device
+    beyond the bound never counts as online, and the totals of a cut answer are those of the whole one. `limit` 1 also
+    reads the unlisted devices page by page (`fleet.unlisted_states`)."""
+    reader = admin(watch)
+    low, failing, unreachable = (watch.world.device("platform") for _ in range(3))
+    watch.desk.online(low, M6)  # two VMs waiting in its queue: `capacity_low`
+    watch.desk.online(failing)
+    watch.desk.online(unreachable)
+    watch.sample("device", unreachable.id, unreachable, reachable=False)
+    stored = health.failures
+    # the start failures the hub counted in the window (`health.failures`): the threshold on the failing device
+    monkeypatch.setattr(
+        health,
+        "failures",
+        lambda connection, now, devices=None: {
+            **stored(connection, now, devices),
+            **({failing.id: health.FAILING_THRESHOLD} if devices is None or failing.id in devices else {}),
+        },
+    )
+    whole = read(reader)
+    devices = {item["device_id"]: item for item in whole["devices"]}
+    for key, code in ((low.id, "capacity_low"), (failing.id, "start_failures"), (unreachable.id, "not_reachable")):
+        assert code in [item["code"] for item in devices[key]["status"]["reasons"]]
+        assert devices[key]["status"]["state"] == "restricted"
+    monkeypatch.setattr(fleet, "DEVICES_MAX", limit)
+    found = read(reader)
+    assert found["devices_truncated"] is True
+    assert len(found["devices"]) == limit
+    assert found["summary"]["states"] == whole["summary"]["states"] == fleet_state.counts_of(whole["devices"])
+    assert sum(found["summary"]["states"].values()) == found["summary"]["devices"]
 
 
 def test_every_device_carries_its_load_figure(watch: Watch) -> None:

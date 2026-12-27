@@ -4,18 +4,21 @@
 //
 // - the state (`StateOf`): exactly one label in words from the hub's `status.state` - online, restricted, paused or
 //   offline -, never a second label beside it; what made it so (paused by an operator, the runner below the minimum
-//   version, its starts failing, a device state other than active, the capacity with what is short in the words of the
-//   devices pages' capacity badge, not reachable) and since when are
-//   the hint of the label (its title, read by a screen reader after it) and the words of the page of one device (`StateReasons`);
+//   version, its starts failing with their count, window and what they mean for the placement, a device state other
+//   than active named as waiting for certification or decertified, the capacity with what is short in the words of the
+//   devices pages' capacity badge, not reachable) and since when are the hint of the label (its title, read by a screen
+//   reader after it) and the words of the page of one device (`StateReasons`);
 // - the load (`LoadOf`): the hub's `load_use` as one percentage with one bar, the resource that binds in its hint,
 //   greyed as the last report while the measurement is not current or the device is offline (as the host values are).
 //
 // An older hub that sends neither reads "Not known" and a dash, never a state or a figure of the page's own (rule E-58).
+import '../../../core/i18n/lazy/device-card';
 import '../../../core/i18n/lazy/platform-fleet';
 import type { ReactNode } from 'react';
 import { logTime } from '../../../core/calm/time';
 import { localTimeZone } from '../../../core/i18n';
 import { freshness } from '../../../core/monitoring/overview';
+import { startFailing } from '../../../core/org/start-failures';
 import type { FleetDevice } from '../../../core/platform/fleet';
 import type { DeviceState, DeviceStatus, LoadUse, StateReason } from '../../../core/platform/fleet-status';
 import { Meter } from '../../calm/Meter';
@@ -45,38 +48,66 @@ export const REASONS: readonly string[] = [
   'not_reachable',
 ];
 
-/** What the hub found short on the host of a device (`capacity_reasons`, CAPACITY-STATE) with its capacity figures:
- *  the words of the reason `capacity_low`. */
-export type CapacityOf = Pick<FleetDevice, 'capacity' | 'capacity_reasons'>;
+/** The fields of a device the hub serves that tell what lies behind a reason (`useReasonTexts`): what it found short on
+ *  the host (`capacity_reasons`, CAPACITY-STATE) with its capacity figures, its start failures in the hub's window
+ *  (`start_failures`, rule E-78 point 6) and its device state (`state`). */
+export type ReasonsOf = Pick<FleetDevice, 'capacity' | 'capacity_reasons' | 'start_failures' | 'state'>;
 
-/** The words of the reasons with their time ("Paused by an operator, since 08:00"), in the hub's order. The reason
- *  `capacity_low` names what is short in the words of the capacity badge of the devices pages (`useCapacityText`:
- *  the memory or the slots of the host, all VM places promised, the VMs queued with their number) when the hub names it
- *  (`capacity`), else its plain words. */
-export function useReasonTexts(): (reasons: readonly StateReason[], capacity?: CapacityOf) => string[] {
+/** The device states other than `active` the page names in words (`platform-fleet.state.<state>`); any other reads
+ *  "another state", never its code. */
+const DEVICE_STATES: readonly string[] = ['pending_certification', 'decertified'];
+
+/** The words of the reasons with their time ("Paused by an operator, since 08:00"), in the hub's order, each with what
+ *  lies behind it where the hub serves it (`device`):
+ *
+ *  - `capacity_low` names what is short in the words of the capacity badge of the devices pages (`useCapacityText`: the
+ *    memory or the slots of the host, all VM places promised, the VMs queued with their number), else its plain words;
+ *  - `start_failures` names the failed starts, the window they were counted in and what that means for the placement,
+ *    in the words of the devices pages' "Starts failing" (`device-card.start-failing.detail`), while the hub takes the
+ *    device out of the placement for them;
+ *  - `not_active` names the device state: waiting for certification apart from decertified (the words of the device
+ *    state of the page before the one state). */
+export function useReasonTexts(): (reasons: readonly StateReason[], device?: ReasonsOf) => string[] {
   const { t, locale } = useI18n();
   const capacityText = useCapacityText();
-  return (reasons, capacity) =>
+  const detail = (reason: string, words: string) => t('platform-fleet.reason.detail', { reason, detail: words });
+  const behind = (code: string, device: ReasonsOf): string | null => {
+    if (code === 'capacity_low') {
+      return capacityText(device.capacity, device.capacity_reasons, 'platform-fleet.reason.capacity_low');
+    }
+    const plain = t(`platform-fleet.reason.${code}`);
+    if (code === 'start_failures') {
+      const failing = startFailing(device.start_failures);
+      if (failing === null) return null;
+      const minutes = String(Math.round(failing.window_seconds / 60));
+      return detail(plain, t('device-card.start-failing.detail', { count: String(failing.count), minutes }));
+    }
+    if (code === 'not_active') {
+      const state = DEVICE_STATES.includes(device.state) ? device.state : 'other';
+      return detail(plain, t(`platform-fleet.state.${state}`));
+    }
+    return null;
+  };
+  return (reasons, device) =>
     reasons.map((reason) => {
+      const known = REASONS.includes(reason.code);
       const words =
-        reason.code === 'capacity_low' && capacity !== undefined
-          ? capacityText(capacity.capacity, capacity.capacity_reasons, 'platform-fleet.reason.capacity_low')
-          : t(REASONS.includes(reason.code) ? `platform-fleet.reason.${reason.code}` : 'platform-fleet.reason.other');
+        (known && device !== undefined ? behind(reason.code, device) : null) ??
+        t(known ? `platform-fleet.reason.${reason.code}` : 'platform-fleet.reason.other');
       if (reason.since === null) return words;
       const since = logTime(Date.parse(reason.since), { locale, timeZone: localTimeZone(), now: Date.now() });
       return t('platform-fleet.reason.since', { reason: words, since });
     });
 }
 
-/** The one state of a device: its label, its reasons as the label's hint (a low capacity with what is short,
- *  `capacity`). */
+/** The one state of a device: its label, its reasons as the label's hint (with what lies behind them, `device`). */
 export function StateOf({
   status,
-  capacity,
+  device,
   testId,
 }: {
   readonly status: DeviceStatus | null | undefined;
-  readonly capacity?: CapacityOf;
+  readonly device?: ReasonsOf;
   readonly testId: string;
 }) {
   const { t } = useI18n();
@@ -88,7 +119,7 @@ export function StateOf({
       </span>
     );
   }
-  const hint = texts(status.reasons, capacity).join(' · ');
+  const hint = texts(status.reasons, device).join(' · ');
   return (
     <span
       className="inline-flex min-w-0 items-center"
@@ -112,19 +143,19 @@ export function StateOf({
   );
 }
 
-/** The reasons of a device's state in words, one per line, each with since when (the page of one device; a low
- *  capacity with what is short, `capacity`). */
+/** The reasons of a device's state in words, one per line, each with since when and what lies behind it (the page of
+ *  one device, `device`). */
 export function StateReasons({
   status,
-  capacity,
+  device,
 }: {
   readonly status: DeviceStatus | null | undefined;
-  readonly capacity?: CapacityOf;
+  readonly device?: ReasonsOf;
 }) {
   const { t } = useI18n();
   const texts = useReasonTexts();
   if (status == null) return null;
-  const lines = texts(status.reasons, capacity);
+  const lines = texts(status.reasons, device);
   if (lines.length === 0) return null;
   return (
     <ul

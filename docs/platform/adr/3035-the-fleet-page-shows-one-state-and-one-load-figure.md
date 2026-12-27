@@ -23,9 +23,10 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    `status.reasons` names every reason that applies, each with its code and, where known, the time since it holds.
    The codes are `offline`, `paused`, `capacity_low`, `below_minimum_version`, `start_failures`, `not_active` and `not_reachable`; every code except `offline` and `paused` makes a device `restricted`.
    The existing fields of a device stay as they are.
+   The page says what lies behind a reason from those fields: the failed starts with their count and window and what they mean for the placement (`start_failures`), and the device state behind `not_active`, waiting for certification apart from decertified.
 2. **The states add up.**
    `summary.states` counts the devices per state and always adds up to `summary.devices`, also in an answer cut by the bound of the list.
-   A device beyond the bound is counted by the reasons the database decides alone: `offline`, `paused`, `not_active` and `below_minimum_version`.
+   A device beyond the bound is classified exactly as a listed one, from the data the hub stores (its capacity, start failures, runner version, device state, pause, presence and newest sample): the hub reads its row as the list would, page by page of at most the bound and in the same parts (`fleet.unlisted_states`), so every statement stays as bounded as the device read of the answer.
 3. **One load figure.**
    `load_use` is `{pct, binding, measured_at, fresh}` or null.
    `pct` is 100 less the stored free figure in percent, rounded up to a whole percent; `binding` names the resource that set it (`cpu`, `memory` or `disk`).
@@ -44,6 +45,8 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    The range switch stands on the line of the section's heading while the charts are open.
    The device counts of each step stand in the data table of the load chart, as columns without a line.
    The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.
+   "Show all" takes the chosen search, state, kind and order along, so each filtered match is reached on the full list.
+   The full list keeps the filter "needs attention" and the orders by hardware and by CPU, memory and disk use it had before, under their old address values; no row shows a column of them, and the landing page offers neither.
    Measured in the volume gate (`web/e2e/volume/calm.ts`, volume data and the app shell, desktop 1470 × 923, limit 1 385 px; phone 390 × 844, limit 2 532 px):
 
    | Tree | Desktop | Phone | Run |

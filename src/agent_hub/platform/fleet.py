@@ -575,6 +575,13 @@ def _devices(
     keys, more = paging.cut(
         [row[0] for row in connection.execute(DEVICE_KEYS_SQL, (hidden, DEVICES_MAX + 1)).fetchall()], DEVICES_MAX
     )
+    return device_rows(connection, now, online_seconds, keys), more
+
+
+def device_rows(connection: Connection, now: datetime, online_seconds: int, keys: list[str]) -> list[dict[str, Any]]:
+    """The device rows of the answer for the device keys `keys`, in their order, each with its one state (`with_state`):
+    the listed devices of `_devices`, and the devices a cut answer leaves out, which `unlisted_states` judges by the
+    very same rows (FLEET-STATE)."""
     # the IDs as text from the database (no UUID object per value); their newest samples by their keys in parts
     # (`newest_samples`)
     rows: list[tuple[Any, ...]] = []
@@ -627,7 +634,7 @@ def _devices(
             }
         )
         with_state(devices[-1], stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)
-    return devices, more
+    return devices
 
 
 def with_state(device: dict[str, Any], measured: Load | None, now: datetime) -> None:
@@ -713,22 +720,39 @@ def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     }
 
 
-UNLISTED_STATES_SQL = (
-    "WITH u AS (SELECT p.disconnected_at IS NULL AND coalesce(p.last_heartbeat_at > %(online)s, false) AS present,"
-    " d.placement_paused_at IS NOT NULL AS paused,"
-    f" (d.state <> 'active' OR NOT {runner_version.meets_sql('d')}) AS limited"
-    " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-    " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[])) AND NOT (d.id = ANY(%(listed)s::uuid[])))"
-    " SELECT count(*) FILTER (WHERE present AND NOT paused AND NOT limited),"
-    " count(*) FILTER (WHERE present AND paused),"
-    " count(*) FILTER (WHERE present AND NOT paused AND limited),"
-    " count(*) FILTER (WHERE NOT present) FROM u"
+UNLISTED_KEYS_SQL = (
+    "SELECT d.id::text FROM hub.device d WHERE d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[]))"
+    " AND NOT (d.id = ANY(%(listed)s::uuid[])) AND d.id > %(after)s::uuid ORDER BY d.id LIMIT %(limit)s"
 )
-"""`summary.states` of the devices an answer that cut its device list does not list (`_summary`, FLEET-STATE): offline
-and paused by the rule of `agent_hub.platform.fleet_state`, restricted for the reasons the device row alone decides (a
-device state other than `active`, a runner below the minimum version); a device the cut leaves out is never judged by
-its capacity, start failures or sample, which only the listed devices' reads carry. Each device counts in exactly one
-state, so with the listed devices' states the four add up to `summary.devices`."""
+"""One page of the keys of the devices an answer that cut its device list does not list (`unlisted_states`): not
+removed, not a central executor's host of `hidden`, not one of the `listed`, by the primary key after `after`."""
+NO_KEY = "00000000-0000-0000-0000-000000000000"
+"""The key before every device key (`UNLISTED_KEYS_SQL`'s first page)."""
+
+
+def unlisted_states(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str], listed: list[str]
+) -> dict[str, int]:
+    """`summary.states` of the devices an answer that cut its device list does not list (`_summary`, FLEET-STATE), by
+    the same classification as the listed ones: their device rows from the data the hub stores (`device_rows`: the
+    capacity, the start failures, the runner version, the device state, the pause, the presence and the newest
+    sample), read page by page of at most `DEVICES_MAX` keys and each page in the parts of `device_rows`, so every
+    statement stays as bounded as the device read of the answer. Each device counts in exactly one state, so with the
+    listed devices' states the four add up to `summary.devices`."""
+    found = dict.fromkeys(fleet_state.STATES, 0)
+    after = NO_KEY
+    while True:
+        keys = [
+            row[0]
+            for row in connection.execute(
+                UNLISTED_KEYS_SQL, {"hidden": hidden, "listed": listed, "after": after, "limit": DEVICES_MAX}
+            ).fetchall()
+        ]
+        for name, value in fleet_state.counts_of(device_rows(connection, now, online_seconds, keys)).items():
+            found[name] += value
+        if len(keys) < DEVICES_MAX:
+            return found
+        after = keys[-1]
 
 
 def _summary(
@@ -740,7 +764,7 @@ def _summary(
 ) -> dict[str, Any]:
     """`summary` (module docstring): counted over the whole platform, before any cap, without the central executors'
     hosts `hidden` (`central_hosts`, read here when the caller has not); `summary.states` of the `listed` device rows
-    from their own `status`, of every other device by `UNLISTED_STATES_SQL`."""
+    from their own `status`, of every other device by the same classification (`unlisted_states`)."""
     hidden = central_hosts(connection) if hidden is None else hidden
     listed = [] if listed is None else listed
     found = connection.execute(
@@ -751,19 +775,9 @@ def _summary(
         " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))",
         (online_after(now, online_seconds), hidden),
     ).fetchone()
-    unlisted = connection.execute(
-        UNLISTED_STATES_SQL,
-        {
-            "online": online_after(now, online_seconds),
-            "hidden": hidden,
-            "listed": [device["device_id"] for device in listed],
-        },
-    ).fetchone()
-    assert unlisted is not None  # an aggregate always answers one row
-    states = fleet_state.counts_of(listed)
-    names = (fleet_state.ONLINE, fleet_state.PAUSED, fleet_state.RESTRICTED, fleet_state.OFFLINE)
-    for name, value in zip(names, unlisted, strict=True):
-        states[name] += int(value)
+    unlisted = unlisted_states(connection, now, online_seconds, hidden, [device["device_id"] for device in listed])
+    counted_listed = fleet_state.counts_of(listed)
+    states = {name: counted_listed[name] + unlisted[name] for name in counted_listed}
     # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`, `test_run`),
     # `open` an agent VM that is not stopping or stopped, or a running work or test VM (`is_active` before the
     # freshness and the state `broken` of the sample); `sessions` its occupying sessions; `grp` its group by the rule

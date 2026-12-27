@@ -14,9 +14,11 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.monitoring import capacity
+from agent_hub.monitoring import jobs as monitoring_jobs
 from agent_hub.monitoring.rollup import ROLLUP_RETENTION
 from agent_hub.platform import fleet_series, fleet_steps
 from agent_hub.platform.fleet_steps import LONGEST, ceil_to, floor_to
+from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 
@@ -172,6 +174,36 @@ def test_the_central_executor_counts_for_nothing(watch: Watch, removed: bool) ->
     reader = admin(watch)
     response = get(reader, f"/v1/platform/fleet/{executor.id}/series", range="1h")
     assert (response.status_code, response.json()["error"]) == (404, "not_found")
+
+
+def test_the_registered_job_stores_the_steps_every_300_seconds(watch: Watch) -> None:
+    """Review 2 of #3035: the job `monitoring.fleet_steps` is registered with the hub's jobs at the interval of a pass
+    (`fleet_steps.PASS_SECONDS`, 300 s), and its own function, run with the real hub context on the hub clock, stores
+    the steps of a device and of the platform."""
+    (job,) = [job for job in concat_sequences(JOBS) if job.name == "monitoring.fleet_steps"]
+    assert job in monitoring_jobs.JOBS
+    assert (job.interval_seconds, fleet_steps.PASS_SECONDS, job.initial_delay_seconds) == (300.0, 300.0, 60.0)
+    context = watch.hub.app.state.hub
+    watch.hub.clock.advance(24 * 3600)  # a day on: the scene's own heartbeat measurements lie in no step read here
+    now = context.clock()
+    step = floor_to(now, 300) - timedelta(seconds=300)  # the newest whole 300-s step
+    own = watch.own.id
+    _cores(watch, own, 4)
+    measure(watch, own, step + timedelta(seconds=10), 50, 80, free=200, binding="memory", disk=700)
+    measure(watch, own, step + timedelta(seconds=25), 30, 60, free=400, binding="memory", disk=900)
+    found = job.run(context)
+    assert isinstance(found, fleet_steps.FleetPass)
+    assert found.fine >= 1
+    assert found.platform >= 1
+    assert rows(
+        watch,
+        "SELECT measurements, figures, cores FROM hub.fleet_device_step"
+        " WHERE device_id = %s AND step = 300 AND ts = %s",
+        own,
+        step,
+    ) == [(2, 2, 4)]
+    assert rows(watch, "SELECT count(*) FROM hub.fleet_platform_step WHERE step = 300 AND ts = %s", step) == [(1,)]
+    assert rows(watch, "SELECT computed_through > %s FROM hub.fleet_step_cursor WHERE id = 1", step) == [(True,)]
 
 
 def test_an_empty_platform_and_the_first_pass(watch: Watch) -> None:

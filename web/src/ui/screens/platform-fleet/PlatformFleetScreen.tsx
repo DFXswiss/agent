@@ -62,7 +62,7 @@ import '../../../core/i18n/lazy/vm-memory';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
-import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
+import { addressWith, SEARCH_KEY, searchMatches, SORT_KEY } from '../../../core/calm/query';
 import { netRates } from '../../../core/monitoring/overview';
 import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
@@ -96,6 +96,7 @@ import {
   deviceOrder,
   type DeviceSort,
   fleetCounts,
+  FULL_LIST_SORTS,
   groupNeedsAttention,
   hardwareHint,
   hostValues,
@@ -648,6 +649,25 @@ const stateTileTone = (state: HubState, count: number | null): Tone =>
  *  filters and an order chosen work on all of them. */
 export const LANDING_ROWS = 5;
 
+/** The address of "Show all" with the landing page's filters and order taken along (ADR-796 C4: a link leads to the
+ *  same view): the search text in the fragment (`#q=`), the state, the kind and the column of the order in the query
+ *  under the full list's own keys (`state`, `kind`, `sort`), each only while it is chosen. The full list orders a
+ *  column in one direction (a number with the most first), so a landing order turned round opens there in that one
+ *  direction. */
+export function showAllAddress(chosen: {
+  readonly search: string;
+  readonly state: HubState | null;
+  readonly kind: string;
+  readonly sort: TableSort | null;
+}): string {
+  return addressWith(`${FLEET}/all`, {
+    [SEARCH_KEY]: chosen.search.trim(),
+    state: chosen.state,
+    kind: chosen.kind,
+    [SORT_KEY]: chosen.sort?.column ?? null,
+  });
+}
+
 /** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (the
  *  devices per state, active sessions, VMs), the charts of the platform (open at load, the C6 exception of the owner's
  *  order of 2026-12-26; a click closes them, kept in the address), the filters (search, sort, state, kind - each
@@ -710,7 +730,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       header: t('platform-fleet.col.state'),
       kind: 'status',
       cell: (item) => (
-        <StateOf status={item.device.status} capacity={item.device} testId="platform-fleet.device.status" />
+        <StateOf status={item.device.status} device={item.device} testId="platform-fleet.device.status" />
       ),
       sortable: true,
     },
@@ -974,13 +994,19 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* "Show all" once the page shows fewer rows than there are (`LANDING_ROWS`): every device stays reachable */}
+        {/* "Show all" once the page shows fewer rows than there are (`LANDING_ROWS`): every device stays reachable, and
+            the link takes the search, the state, the kind and the order along, so the full list opens with the same
+            rows (`showAllAddress`) */}
         {rows.length > LANDING_ROWS && (
           <div
             className="flex min-w-0 flex-wrap items-center justify-end border-t border-gray-200 px-4 py-2"
             data-testid="platform-fleet.devices.footer"
           >
-            <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">
+            <Link
+              className={LINK}
+              to={showAllAddress({ search, state, kind, sort })}
+              data-testid="platform-fleet.show-all"
+            >
               {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
             </Link>
           </div>
@@ -1154,7 +1180,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
   return (
     <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,2fr)_minmax(7rem,2fr)_minmax(0,3fr)_minmax(0,3fr)]">
       <DeviceName item={item} />
-      <StateOf status={device.status} capacity={device} testId="platform-fleet.device.status" />
+      <StateOf status={device.status} device={device} testId="platform-fleet.device.status" />
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('platform-fleet.col.load')}
         <LoadOf device={device} name={item.name} />
@@ -1175,7 +1201,8 @@ const deviceText = (item: DeviceItem): string =>
   [item.name, item.shown.full ?? '', item.device.name_hint ?? '', item.device.device_id].join(' ');
 const matchesDevice = (item: DeviceItem, values: Readonly<Record<string, string>>): boolean =>
   (values.state === '' || item.device.status?.state === values.state) &&
-  (values.kind === '' || item.device.kind === values.kind);
+  (values.kind === '' || item.device.kind === values.kind) &&
+  (values.attention === '' || deviceNeedsAttention(item.device));
 
 /** The keys of an older address of the full list: its filter `online` (online, offline or paused) became the filter of
  *  the one state (`state`). */
@@ -1203,8 +1230,9 @@ export function PlatformFleetAllScreen() {
     () => [
       // the default (ADR-796 C4, 06-web.md section 7.6): the hub's order, the newest enrolment first, as it is
       { id: 'newest', label: t('platform-fleet.sort.newest'), compare: () => 0 },
-      // then the choices: by state in the hub's precedence first, and the columns – a number with the most first
-      ...(['state', ...DEVICE_SORTS.filter((column) => column !== 'state')] as const).map((column) => {
+      // then the choices: by state in the hub's precedence first, the columns of the rows, and the orders the list had
+      // before the one state with their address values (`FULL_LIST_SORTS`) – a number with the most first
+      ...(['state', ...FULL_LIST_SORTS.filter((column) => column !== 'state')] as const).map((column) => {
         const compare = itemOrder(column, items, locale);
         const turn = NUMERIC_SORTS.includes(column) ? -1 : 1;
         return {
@@ -1231,6 +1259,12 @@ export function PlatformFleetAllScreen() {
           { value: 'platform', label: t('platform-fleet.kind.platform') },
           { value: 'org', label: t('platform-fleet.kind.org') },
         ],
+      },
+      {
+        // the devices whose host needs attention (`deviceNeedsAttention`), as before the one state (`?attention=yes`)
+        key: 'attention',
+        label: t('platform-fleet.col.warning'),
+        options: [{ value: 'yes', label: t('platform-fleet.filter.attention') }],
       },
     ],
     [t],
@@ -1801,7 +1835,7 @@ function DeviceDetail({
             {t(`platform-fleet.kind.${device.kind}`)}
           </span>
           {/* the one state of the hub; its reasons stand in words below (`DeviceResources`) */}
-          <StateOf status={device.status} capacity={device} testId="platform-fleet.device.status" />
+          <StateOf status={device.status} device={device} testId="platform-fleet.device.status" />
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
         {/* the details the overview leaves out: the reasons of the state, the load with what binds, CPU, memory and

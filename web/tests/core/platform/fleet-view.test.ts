@@ -10,6 +10,7 @@ import {
   deviceNeedsAttention,
   deviceOrder,
   fleetCounts,
+  FULL_LIST_SORTS,
   groupNeedsAttention,
   hardwareHint,
   hardwareOf,
@@ -306,9 +307,65 @@ describe('the orders of the devices', () => {
     ]);
   });
 
-  it('names the columns of the rows and those that hold a number – no hardware, CPU, memory or disk column', () => {
+  it('names the columns of the rows, the further orders of the full list and those that hold a number', () => {
+    // the landing page's table: its columns only, no hardware, CPU, memory or disk column
     expect(DEVICE_SORTS).toEqual(['name', 'state', 'load', 'active', 'vms']);
-    expect(NUMERIC_SORTS).toEqual(['load', 'active', 'vms']);
+    // the full list: those, then the orders it had before the one state, under their old address values
+    expect(FULL_LIST_SORTS).toEqual([
+      ...DEVICE_SORTS,
+      'type',
+      'model',
+      'chip',
+      'variant',
+      'cores',
+      'ram',
+      'disk',
+      'cpu',
+      'memory',
+      'disk_use',
+    ]);
+    expect(NUMERIC_SORTS).toEqual(['load', 'active', 'vms', 'cores', 'ram', 'disk', 'cpu', 'memory', 'disk_use']);
+  });
+
+  it('orders the full list by the hardware and by the use of CPU, memory and disk, a device without the value first', () => {
+    const at = '2026-12-01T10:00:00.000Z';
+    const base = deviceJson().capacity as Record<string, unknown>;
+    const capacity = (cpus: number, memory?: number) => ({ ...base, cpus, memory_total_mib: memory });
+    const listed = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({
+          name_hint: 'Mac Studio M10 Ultra',
+          capacity: capacity(32, 262_144),
+          cpu_share: 0.5,
+          latest: sample(at, { mem_share: 0.3, disk_share: 0.9, disk_limit_bytes: 2000 * GIB }),
+        }),
+        deviceJson({
+          device_id: OTHER,
+          name_hint: 'MacBook Air M3',
+          capacity: capacity(8, 16_384),
+          cpu_share: 0.9,
+          latest: sample(at, { mem_share: 0.8, disk_share: 0.2, disk_limit_bytes: 500 * GIB }),
+        }),
+        // a name not of a Mac's form, no figures and no sample: before every other in each order of a value
+        deviceJson({ device_id: THIRD, name_hint: 'Linux box', capacity: capacity(0), cpu_share: null, latest: null }),
+      ],
+    }).devices;
+    const sorted = (column: (typeof FULL_LIST_SORTS)[number]) =>
+      [...listed].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
+    expect(sorted('type')).toEqual([THIRD, DEVICE, OTHER]);
+    // the model of a Mac's name, a name of another form whole
+    expect(sorted('model')).toEqual([OTHER, THIRD, DEVICE]);
+    // the chips by their number: M3 before M10
+    expect(sorted('chip')).toEqual([THIRD, OTHER, DEVICE]);
+    // two devices without a variant keep the hub's order
+    expect(sorted('variant')).toEqual([OTHER, THIRD, DEVICE]);
+    expect(sorted('cores')).toEqual([THIRD, OTHER, DEVICE]);
+    expect(sorted('ram')).toEqual([THIRD, OTHER, DEVICE]);
+    expect(sorted('disk')).toEqual([THIRD, OTHER, DEVICE]);
+    expect(sorted('cpu')).toEqual([THIRD, DEVICE, OTHER]);
+    expect(sorted('memory')).toEqual([THIRD, DEVICE, OTHER]);
+    expect(sorted('disk_use')).toEqual([THIRD, OTHER, DEVICE]);
   });
 
   it('orders by the active work – sessions, then VMs, a device without the hub’s figure first – and a paused device after an open one', () => {

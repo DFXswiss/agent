@@ -437,7 +437,7 @@ describe('platform overview: the landing page', () => {
     expect(status).toHaveAttribute(
       'title',
       expect.stringMatching(
-        /^The device does not report to the hub · Paused for new sessions, since .+ · Its device state is not active · Capacity low: VM places$/,
+        /^The device does not report to the hub · Paused for new sessions, since .+ · Its device state is not active: Waiting for certification · Capacity low: VM places$/,
       ),
     );
     expect(within(other).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
@@ -686,12 +686,52 @@ describe('platform overview: the landing page', () => {
         .slice(0, 4)
         .map((row) => within(row).getByTestId('platform-fleet.device.link').textContent),
     ).toEqual(['Device 00', 'Device 01', 'Device 02', 'Device 03']);
-    // the further orders: by state (offline first), name, highest load, most active sessions and most VMs
+    // the further orders: by state (offline first), name, highest load, most active sessions and most VMs, then the
+    // orders the list had before the one state, by the hardware and by the use of CPU, memory and disk
     expect(
       within(sort)
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['newest first', 'by state, offline first', 'name', 'highest load', 'most active sessions', 'most VMs']);
+    ).toEqual([
+      'newest first',
+      'by state, offline first',
+      'name',
+      'highest load',
+      'most active sessions',
+      'most VMs',
+      'type',
+      'model',
+      'chip',
+      'variant',
+      'most CPU cores',
+      'most memory',
+      'largest disk',
+      'highest CPU use',
+      'highest memory use',
+      'highest disk use',
+    ]);
+    expect(
+      within(sort)
+        .getAllByRole('option')
+        .map((option) => option.getAttribute('value')),
+    ).toEqual([
+      'newest',
+      'state',
+      'name',
+      'load',
+      'active',
+      'vms',
+      'type',
+      'model',
+      'chip',
+      'variant',
+      'cores',
+      'ram',
+      'disk',
+      'cpu',
+      'memory',
+      'disk_use',
+    ]);
     fireEvent.change(sort, { target: { value: 'state' } });
     expect(address(router)).toBe('/platform/fleet/all?sort=state');
     expect(devices()[0]).toHaveAttribute('data-state', 'offline');
@@ -717,13 +757,24 @@ describe('platform overview: the landing page', () => {
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
     expect(screen.queryAllByTestId('platform-fleet.device')).toHaveLength(0);
     fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
-    // the search, the state and the kind are three controls: all fit, so no "More filters" (`VISIBLE_CONTROLS`)
-    expect(screen.queryByTestId('calm.filter.more')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'org' } });
+    // the search, the state, "More filters" (`VISIBLE_CONTROLS`): the kind and "needs attention" stand behind it
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
+    const sheet = screen.getByRole('dialog', { name: 'More filters' });
+    fireEvent.change(within(sheet).getByLabelText('Kind'), { target: { value: 'org' } });
     expect(devices().map((row) => row.dataset.kind)).toEqual(['org']);
-    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: '' } });
-    // no filter "needs attention": the state says it
-    expect(screen.queryByLabelText('Notice')).toBeNull();
+    expect(address(router)).toBe('/platform/fleet/all?kind=org');
+    fireEvent.change(within(sheet).getByLabelText('Kind'), { target: { value: '' } });
+    // "needs attention" as before the one state (`?attention=yes`): the device whose host needs it, here the offline one
+    expect(
+      within(within(sheet).getByLabelText('Notice'))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['All', 'needs attention']);
+    fireEvent.change(within(sheet).getByLabelText('Notice'), { target: { value: 'yes' } });
+    expect(devices().map((row) => row.dataset.device)).toEqual(['01930014-0000-7000-8000-000000000103']);
+    expect(address(router)).toBe('/platform/fleet/all?attention=yes');
+    fireEvent.change(within(sheet).getByLabelText('Notice'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('calm.filter.done'));
     // no filter is set any more, so the bar offers no reset
     expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
     fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'name' } });
@@ -743,6 +794,63 @@ describe('platform overview: the landing page', () => {
     expect(row).toHaveTextContent(/Load75 %/);
     expect(within(row).queryByTestId('platform-fleet.device.cpu')).toBeNull();
     expect(within(row).queryByTestId('platform-fleet.device.hardware')).toBeNull();
+  });
+
+  it('takes the search, the state, the kind and the order along to every device, so each filtered match is reached', async () => {
+    const w = await adminWorld();
+    const many = Array.from({ length: 12 }, (_, index) =>
+      deviceJson({
+        device_id: `01930014-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+        name_hint: `Device ${String(index).padStart(2, '0')}`,
+        online: index !== 3,
+        kind: index === 5 ? 'org' : 'platform',
+        ...(index === 3 && { status: statusJson('offline', ['offline']) }),
+      }),
+    );
+    w.client.on(GET, () => ({
+      devices: many,
+      vms: [],
+      orgs: [],
+      summary: {
+        ...EMPTY_SUMMARY,
+        devices: 12,
+        online: 11,
+        states: { offline: 1, paused: 0, restricted: 0, online: 11 },
+      },
+    }));
+    const { router } = mount(w, at, '/platform/fleet');
+    // the page holds the hub's first ten
+    await waitFor(() => expect(devices()).toHaveLength(10));
+    // without a filter the link names the full list alone
+    expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all');
+    // eight of the ten online platform devices match here: five stand on the page, every match on the full list
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.search'), { target: { value: 'device' } });
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: 'online' } });
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.kind'), { target: { value: 'platform' } });
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'name' } });
+    const shown = devices().filter((row) => row.dataset.shown === 'true');
+    expect(shown).toHaveLength(5);
+    const all = screen.getByTestId('platform-fleet.show-all');
+    // the search text in the fragment, which a browser never sends (D-796-4); the rest under the full list's keys
+    expect(all).toHaveAttribute('href', '/platform/fleet/all?state=online&kind=platform&sort=name#q=device');
+    fireEvent.click(all);
+    expect(address(router)).toBe('/platform/fleet/all?state=online&kind=platform&sort=name#q=device');
+    // the full list opens with the same filters and order: all ten matches of the twelve devices, in the same order
+    await waitFor(() => expect(devices()).toHaveLength(10));
+    expect(devices().map((row) => within(row).getByTestId('platform-fleet.device.link').textContent)).toEqual(
+      [0, 1, 2, 4, 6, 7, 8, 9, 10, 11].map((index) => `Device ${String(index).padStart(2, '0')}`),
+    );
+    expect(screen.getByRole('searchbox', { name: 'Search devices' })).toHaveValue('device');
+    expect(screen.getByLabelText('State')).toHaveValue('online');
+    expect(screen.getByTestId('platform-fleet.all.sort')).toHaveValue('name');
+    // the kind behind "More filters", chosen there as well
+    expect(screen.getByTestId('calm.filter.more')).toHaveAttribute('data-active', '1');
+    // an order alone is taken along as well: the full list orders its column in its one direction (the most VMs first)
+    await act(() => router.navigate('/platform/fleet'));
+    await waitFor(() => expect(devices()).toHaveLength(10));
+    const sort = screen.getByTestId('platform-fleet.filter.sort');
+    fireEvent.change(sort, { target: { value: 'vms' } });
+    expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all?sort=vms');
   });
 
   it('says that the hub listed only the newest device', async () => {
@@ -1311,7 +1419,10 @@ describe('platform overview: one device', () => {
         .map((item) => item.dataset.code),
     ).toEqual(['offline', 'paused', 'not_active', 'capacity_low']);
     expect(within(reasons).getAllByRole('listitem')[1]).toHaveTextContent(/^Paused for new sessions, since .+$/);
-    expect(within(reasons).getAllByRole('listitem')[2]).toHaveTextContent(/^Its device state is not active$/);
+    // the device state behind `not_active`: waiting for certification, apart from decertified
+    expect(within(reasons).getAllByRole('listitem')[2]).toHaveTextContent(
+      /^Its device state is not active: Waiting for certification$/,
+    );
     for (const gone of ['state', 'online', 'reachable', 'capacity-low']) {
       expect(within(other).queryByTestId(`platform-fleet.device.${gone}`)).toBeNull();
     }
@@ -2965,10 +3076,11 @@ describe('platform overview: short names, the model below them and the rows of a
     sortBy('load');
     expect(devices().find((item) => item.dataset.device === id(0))).toHaveAttribute('data-shown', 'true');
     expect(devices().find((item) => item.dataset.device === id(8))).toHaveAttribute('data-shown', 'false');
-    // every device stays reachable through the full list, at every size (there is no total row any more)
+    // every device stays reachable through the full list, at every size (there is no total row any more), which opens
+    // in the order chosen here
     const footer = screen.getByTestId('platform-fleet.devices.footer');
     expect(footer).toContainElement(screen.getByTestId('platform-fleet.show-all'));
-    expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all');
+    expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all?sort=load');
     expect(footer).not.toHaveClass('md:hidden');
     expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
   });

@@ -395,6 +395,63 @@ describe('the one state of a device', () => {
     }
   });
 
+  it('names the failed starts with their window and the device state behind its reasons, in English and German', async () => {
+    const DECERTIFIED = '01930014-0000-7000-8000-000000000399';
+    // the hub takes the device out of the placement for 4 failed starts in its 30 minutes (rule E-78 point 6); one
+    // device waits for its certification, another was decertified (both `not_active`)
+    const failing = { count: 4, failing: true, threshold: 3, window_seconds: 1800 };
+    const devices = [
+      { device_id: DEVICE, status: statusJson('restricted', ['start_failures']), start_failures: failing },
+      { status: statusJson('restricted', ['not_active']), state: 'pending_certification' },
+      { device_id: DECERTIFIED, status: statusJson('offline', ['offline', 'not_active']), state: 'decertified' },
+      // a device state the page does not know reads as one, never as its code
+      { status: statusJson('restricted', ['not_active']), state: 'a_state_of_a_newer_hub' },
+    ];
+    for (const [locale, starts, pending, decertified, other] of [
+      [
+        'en',
+        'Its VMs fail to start: 4 failed starts in the last 30 minutes – gets no new sessions while another device can take them',
+        'Its device state is not active: Waiting for certification',
+        'Its device state is not active: Decertified',
+        'Its device state is not active: Another state',
+      ],
+      [
+        'de',
+        'Seine VMs starten nicht: 4 gescheiterte Starts in den letzten 30 Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann',
+        'Sein Gerätezustand ist nicht aktiv: Wartet auf Zertifizierung',
+        'Sein Gerätezustand ist nicht aktiv: Dezertifiziert',
+        'Sein Gerätezustand ist nicht aktiv: Anderer Zustand',
+      ],
+    ] as const) {
+      cleanup();
+      const w = await adminWorld(() => fleetBody(devices, { offline: 1, paused: 0, restricted: 3, online: 0 }));
+      const { router } = mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(4));
+      // the hint of the one state, as its title and for a screen reader
+      const titles = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.title);
+      expect(titles).toEqual([starts, pending, expect.stringMatching(new RegExp(` · ${decertified}$`)), other]);
+      expect(titles[2]).not.toContain(pending);
+      expect(screen.getAllByTestId('platform-fleet.device.status.hint')[0]).toHaveTextContent(`: ${starts}`);
+      // the page of the device says the same in words, one reason per line
+      for (const [device, line] of [
+        [DEVICE, starts],
+        [DECERTIFIED, decertified],
+      ] as const) {
+        await act(async () => {
+          await router.navigate(`/platform/fleet/${device}`);
+        });
+        await waitFor(() =>
+          expect(
+            within(screen.getByTestId('platform-fleet.device.reasons'))
+              .getAllByRole('listitem')
+              .map((item) => item.textContent)
+              .at(-1),
+          ).toBe(line),
+        );
+      }
+    }
+  });
+
   it('counts the tiles from the hub and filters to exactly one of its four states', async () => {
     const w = await adminWorld(() =>
       fleetBody(
