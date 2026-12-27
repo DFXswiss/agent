@@ -6,7 +6,7 @@
 // pane; the browser follows one of the 30 terminals).
 //
 // Preparation: the workgroup VMs the earlier specs of the iteration left running are stopped first (`/perf/quiesce`),
-// then the device's VM memory budget and its free VM slots must hold the 30 VMs (07-testing.md section 7,
+// then the device's VM memory budget and its free RAM must hold the 30 VMs (07-testing.md section 7,
 // 05-runner.md section 3.4). The warm pool (fixed at 1) is full, so 29 sessions take the clone path at the same time.
 //
 // Also measured here (AUD-01, PFM-01): A-30 – two first tasks: the first empties the pool, the second needs a clone
@@ -64,7 +64,7 @@ interface Started {
 }
 
 interface Capacity {
-  readonly vm_slots_free: number;
+  readonly memory_free_mib: number;
   readonly pool_ready: number;
 }
 
@@ -87,7 +87,7 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
   const capacity = async () =>
     (
       await orchestrator.hubQuery<Capacity>(
-        `SELECT (capacity->>'vm_slots_free')::int AS vm_slots_free, (capacity->>'pool_ready')::int AS pool_ready
+        `SELECT (capacity->>'memory_free_mib')::int AS memory_free_mib, (capacity->>'pool_ready')::int AS pool_ready
            FROM hub.device WHERE id = '${uuid(device)}'`,
       )
     )[0]!;
@@ -141,7 +141,7 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
   expect(probeEstimates[POOL], 'estimate of a first task after the pool emptied').toBe(CLONE_ESTIMATE_MS);
   await evaluate(orchestrator, 'A-30 pool emptied', probeTasks, PARALLEL_CEILING_S);
 
-  // Budget and slots for the burst.
+  // Budget and free RAM for the burst.
   await poolFull();
   const before = await load(orchestrator, 'before the PERF-05 burst');
   expect(before.vms, 'Lima on the runner device').not.toBeNull();
@@ -150,7 +150,10 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
     vms.running_memory_mib + (PARALLEL - POOL) * vms.vm_memory_mib,
     'running VM memory plus the burst within the VM memory budget',
   ).toBeLessThanOrEqual(vms.budget_mib);
-  expect((await capacity()).vm_slots_free, 'free VM slots for the burst').toBeGreaterThanOrEqual(PARALLEL - POOL);
+  // The free RAM counts what the warm pool VM gives back (05-runner.md section 3.4), so it must hold all of them.
+  expect((await capacity()).memory_free_mib, 'free RAM for the burst').toBeGreaterThanOrEqual(
+    PARALLEL * vms.vm_footprint_mib,
+  );
 
   // B-20 baseline: membership appends and hub health on the idle org.
   const idleAppends: number[] = [];

@@ -5,8 +5,8 @@
 (`contracts/outbox/objects.json#/$defs/metric_sample`):
 
 - device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
-  from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); free VM slots and
-  free VM memory budget from the capacity; `vm_queue`, the VM start queue of the device's admission (VM-QUEUE), when the
+  from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); the free VM memory
+  budget from the capacity; `vm_queue`, the VM start queue of the device's admission (VM-QUEUE), when the
   snapshot has it.
 - vm: CPU (guest delta or VZ `%cpu`), host physical footprint (VZ and hostagent) / configured memory, disk file
   blocks / disk size, hostagent bytes, VZ elapsed time, configured vCPUs (`cpus`); `reachable` = the guest answered;
@@ -99,7 +99,6 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
         "uptime_seconds": None,
         "reachable": True,
         "state": "active",
-        "free_vm_slots": None,
         "free_mem_bytes": None,
         "disk_host_probe": None,
         "disk_avail_bytes": None,
@@ -184,7 +183,6 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             net_tx_bytes=values.net_tx_bytes,
             uptime_seconds=values.uptime_seconds,
             state="sync_fatal" if device.sync_fatal else "active",
-            free_vm_slots=capacity.slots_free,
             # the device's own volume (`device.values`): read or not, never a silent gap (#1865)
             disk_host_probe=guestdisk.HOST_FAILED if values.disk_used_bytes is None else guestdisk.HOST_OK,
             disk_avail_bytes=values.disk_avail_bytes,

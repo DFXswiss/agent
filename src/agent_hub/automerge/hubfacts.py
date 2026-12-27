@@ -150,6 +150,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import (
     admins,
+    buildhours,
     check_details,
     declared,
     heldchecks,
@@ -1850,10 +1851,16 @@ _DUE_ASKED = _DUE_BODY.replace(" AND (f.repo_id IS NULL", f" AND ({_ASKED} OR f.
 _LAGGING = f"({_CHANGED} AND NOT coalesce({_FAILED}, false))"
 """The kept facts are older than the pull request's newest change and no build failed since (`Due.changed`): the
 builds whose lag after the change is measured (`_take`, `waiting`)."""
+_TRIGGER = (
+    f"(CASE WHEN {_FAILED} THEN '{buildhours.RETRY}' WHEN {_MOVED} THEN '{buildhours.MOVED}'"
+    f" WHEN {_CHANGED} THEN '{buildhours.CHANGED}' WHEN f.built_at < {_STALE} AND {_RENEWABLE}"
+    f" THEN '{buildhours.RENEWAL}' WHEN f.built_at < {_STALE} THEN '{buildhours.AGED}' ELSE '{buildhours.ASKED}' END)"
+)
+"""Why the pull request is due (`Due.trigger`), for the count of the builds (`buildhours`); it decides nothing."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
     f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL,"
-    f" {_FIRST}"
+    f" {_FIRST}, {_TRIGGER}"
     + _DUE_BODY
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
     + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
@@ -1901,7 +1908,8 @@ class Due:
     the triage of its red checks (`build`, ADR-1467); `conflicted` whether its build also lists the files both sides
     changed (`_CONFLICTED`, ADR-1469); `changed_at` the reader's time of its newest change, `changed` whether the
     kept facts are older than it and no build failed since (`_LAGGING`) rather than only aged, and `unbuilt` whether it
-    has no build at all, for the lag (`_take`); `first` whether it comes first on either turn (`_FIRST`)."""
+    has no build at all, for the lag (`_take`); `first` whether it comes first on either turn (`_FIRST`);
+    `trigger` why it is due, in the words of `buildhours`, for the count of the builds alone."""
 
     repo_id: UUID
     number: int
@@ -1913,6 +1921,15 @@ class Due:
     changed: bool = False
     unbuilt: bool = False
     first: bool = False
+    trigger: str = buildhours.CHANGED
+
+
+def _why(trigger: str, *, renew: bool, asked: bool) -> str:
+    """`_TRIGGER` as the job took the pull request: a renewal only on a renewal's turn, and a failed build that is asked
+    for once more is no retry of its own."""
+    if trigger == buildhours.RENEWAL and not renew:
+        return buildhours.AGED
+    return buildhours.ASKED if trigger == buildhours.RETRY and asked else trigger
 
 
 def _params(now: datetime) -> dict[str, Any]:
@@ -1982,11 +1999,12 @@ def due(
             str(row[2]),
             cast(datetime, row[3]),
             row[4] is True,
-            prepared and bool(row[9]),
+            prepared and bool(row[10]),
             cast(datetime | None, row[5]),
             row[6] is True,
             row[7] is True,
             row[8] is True,
+            _why(str(row[9]), renew=renew, asked=(row[0], row[1]) in asked),
         )
         for row in rows
     ]
@@ -2125,12 +2143,13 @@ only a build or two when each takes long (`PASS_S`)."""
 
 def reset() -> None:
     """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
-    (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`):
-    the state a process starts with, for a test."""
+    and cost (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `buildhours.BUILDS`, `_SEEN`, `_LOOKED`,
+    `_RENEW_TURN`, `SHAPES`, `_IN_LANE`): the state a process starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     standing.STANDING.clear()
     unchanged.UNCHANGED.clear()
+    buildhours.BUILDS.clear()
     _SEEN.clear()
     _LOOKED.clear()
     _RENEW_TURN.clear()
@@ -2258,9 +2277,10 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 state.flying += 1
                 state.most = max(state.most, state.flying)
                 try:
-                    job = await _mirror(context, job)
-                    if not _renew(context, state, job):
-                        await _build_one(context, read, org_of, state, job, records=review_columns.records())
+                    with buildhours.measured(buildhours.READ, job.pull.trigger):
+                        job = await _mirror(context, job)
+                        if not _renew(context, state, job):
+                            await _build_one(context, read, org_of, state, job, records=review_columns.records())
                 finally:
                     state.flying -= 1
             except Exception as error:  # kept to end the other builds, raised once every builder ended
@@ -2374,28 +2394,36 @@ pull request among them; then GitHub is asked as before."""
 PROJECTED_POLL_S = 0.05
 
 
+def _unproven(job: _Job, proof: buildhours.Proof) -> _Job:
+    """`job` as it was taken, without the pull request from the mirror; `proof` says whether the checks of a draft's
+    head came from the hub's rows all the same (`heldchecks`)."""
+    if job.held is not None:
+        proof.mirror = buildhours.CHECKS
+    return job
+
+
 async def _mirror(context: Any, job: _Job) -> _Job:
     """`job` with the pull request as GitHub's deliveries hold it (`mirrored.load`), where they prove it: the switches
     of the mirror's checks are on and the hub compares its webhooks (`deliveryledger`)."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
-    switches = context.config.features
-    if switches is None or not mirror_checks.enabled_in(switches):
-        return job
-    hooks = ledger.current_hooks(context.config)
+    switches, proof = context.config.features, buildhours.proof()
+    on = switches is not None and mirror_checks.enabled_in(switches)
+    hooks = ledger.current_hooks(context.config) if on else ()
     if not hooks:
-        return job
+        proof.nothing(buildhours.OFF)
+        return _unproven(job, proof)
     began, through = _monotonic(), None
     while True:
         with transaction(context.pool) as connection:
             found = mirrored.load(
                 context.pool, connection, job.pull.repo_id, job.pull.number, context.clock(), hooks=hooks,
-                through=through,
+                through=through, proof=proof,
             )  # fmt: skip
         if not isinstance(found, mirrored.Projecting):
-            return job if found is None else replace(job, held=found)
+            return _unproven(job, proof) if found is None else replace(job, held=found)
         if _monotonic() - began >= PROJECTED_S:
-            return job
+            return _unproven(job, proof)
         through = found.through if through is None else through
         await asyncio.sleep(PROJECTED_POLL_S)
 
@@ -2501,9 +2529,20 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
         wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
     state.kept += 1
     state.renewed += 1
+    buildhours.ended(buildhours.RENEWED)
     if seen.finished:
         state.finished.append(key)
     return True
+
+
+def _keep(connection: Connection, job: _Job, built: Built | None, failure: str | None) -> bool:
+    """`keep` for a build that ended, and how it ended for the count of the builds (`buildhours`)."""
+    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure)
+    outcome = buildhours.KEPT if built is not None else buildhours.FAILED
+    if failure == "moved":
+        outcome = buildhours.MOVED
+    buildhours.ended(outcome if done else buildhours.SUPERSEDED)
+    return done
 
 
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
@@ -2557,7 +2596,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         # the build's own read of it, never a request: a failure here would lose the finished build
         learn(pull.full_name, pull.number, _obj(read.known(f"/repos/{pull.full_name}/pulls/{pull.number}")), asks)
     with transaction(context.pool) as connection:
-        if not keep(connection, job.org_id, pull, job.at, built=built, failure=failure):
+        if not _keep(connection, job, built, failure):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
     finished = built is not None and hubdecide.finished_of(built, records=records)
@@ -2673,10 +2712,11 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
         _IN_LANE.add(key)
         try:
             before = state.kept
-            job = await _mirror(context, job)
-            if not _renew(context, state, job):
-                await _warm(read, job)
-                await _build_one(context, read, org_of, state, job, records=review_columns.records())
+            with buildhours.measured(buildhours.READY, job.pull.trigger):
+                job = await _mirror(context, job)
+                if not _renew(context, state, job):
+                    await _warm(read, job)
+                    await _build_one(context, read, org_of, state, job, records=review_columns.records())
             TOLD.served(key, state.knew[key])
             if key in state.missing:
                 state.missing.remove(key)
