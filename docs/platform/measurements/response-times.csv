@@ -409,7 +409,7 @@ POST /v1/device/contexts/{object}/commit,9.9,2026-12-26T10:32:54.748Z,
 
 GET /v1/device/core-local-ci/{owner}/{name}/{number},5.2,2026-12-26T10:15:24.188Z,
 
-GET /v1/device/core-pulls/{owner}/{name}/{number},6.3,2026-12-25T01:24:59.111Z,
+GET /v1/device/core-pulls/{owner}/{name}/{number},6.7,2026-12-26T22:19:57.285Z,
 
 GET /v1/device/core-repos,148.9,2026-12-24T08:58:09.199Z,2027-01-24T00:00:00Z
 
@@ -429,7 +429,7 @@ POST /v1/device/fix-orders/{id},4.1,2026-12-26T11:12:03.850Z,
 
 POST /v1/device/github-budgets,187.0,2026-12-24T08:58:08.426Z,2027-01-24T00:00:00Z
 
-GET /v1/device/github-events,188.1,2026-12-24T08:58:01.462Z,2027-01-24T00:00:00Z
+GET /v1/device/github-events,3.1,2026-12-26T22:20:58.835Z,
 
 GET /v1/device/github-identities,4.5,2026-12-26T11:10:29.073Z,
 
@@ -567,7 +567,7 @@ GET /v1/device/tasks/{task},8.6,2026-12-25T07:39:00.674Z,
 
 GET /v1/device/tasks/{task}/ci,4.3,2026-12-25T07:39:05.644Z,
 
-PUT /v1/device/tasks/{task}/modes/{mode},8.4,2026-12-26T22:17:44.507Z,
+PUT /v1/device/tasks/{task}/modes/{mode},3.5,2026-12-26T09:29:16.344Z,
 
 PUT /v1/device/tasks/{task}/modes/{mode}/driver,2.7,2026-12-26T10:55:59.026Z,
 
@@ -645,7 +645,7 @@ PUT /v1/github-identities/{id}/primary,1.9,2026-12-26T09:27:00.135Z,
 
 PUT /v1/github-identities/{id}/workgroups,2.5,2026-12-26T09:27:00.924Z,
 
-POST /v1/github/webhooks,2.8,2026-12-26T11:11:32.758Z,
+POST /v1/github/webhooks,3.8,2026-12-26T22:22:09.774Z,
 
 POST /v1/guest/enroll,2.2,2026-12-26T09:30:38.724Z,
 
@@ -753,7 +753,7 @@ POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05
 
 GET /v1/me/subscriptions,4.0,2026-12-25T07:40:06.900Z,
 
-GET /v1/me/subscriptions/summary,25.9,2026-12-26T19:03:45.294Z,
+GET /v1/me/subscriptions/summary,36.7,2026-12-27T00:28:58.010Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
@@ -1199,7 +1199,7 @@ GET /v1/sessions/{session}/orchestrator,2.9,2026-12-26T10:55:24.326Z,
 
 POST /v1/sessions/{session}/orchestrator,4.8,2026-12-26T11:05:25.566Z,
 
-GET /v1/sessions/{session}/terminal/{request},8.2,2026-12-26T22:18:03.243Z,
+GET /v1/sessions/{session}/terminal/{request},11.8,2026-12-26T10:20:09.135Z,
 
 GET /v1/stream,5.7,2026-12-26T11:10:32.194Z,
 
@@ -1261,7 +1261,7 @@ POST /v1/tasks/{task}/model-consent,7.0,2026-12-26T10:21:00.747Z,
 
 DELETE /v1/tasks/{task}/modes/{mode},73.9,2026-12-26T14:01:31.829Z,
 
-PUT /v1/tasks/{task}/modes/{mode},7.8,2026-12-26T22:17:35.168Z,
+PUT /v1/tasks/{task}/modes/{mode},6.2,2026-12-26T11:12:09.893Z,
 
 GET /v1/tasks/{task}/monitor,4.2,2026-12-26T11:11:10.623Z,
 
