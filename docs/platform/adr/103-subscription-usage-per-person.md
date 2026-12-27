@@ -296,7 +296,7 @@ Reading 20 subscriptions per statement brought it to 141.7 ms; what was left was
   The sums name no organization, so whose use a member sees (ADR-896) is decided by the session's organization, from which the hub writes that of the five-minute rows.
 - **Open: a long span over all subscriptions.**
   At the volume of production the running windows, one subscription and one task are answered within 100 ms.
-  `period=range` over all subscriptions still grows with the sessions of its span and took up to 231.9 ms for 30 days and 892.7 ms for 91 days ([V-PR3222](../hub-call-inventory/V-PR3222.md)); one subscription took at most 75.2 ms for 91 days.
+  `period=range` over all subscriptions still grows with the sessions of its span and took up to 233.0 ms for 30 days and 902.2 ms for 91 days ([V-PR3222](../hub-call-inventory/V-PR3222.md)); one subscription took at most 60.6 ms for 91 days.
   It needs sums per day and a count of distinct sessions that does not read each of them; that repair follows on its own.
 - **The clients**: the page of a subscription asks for its subscription, `subscriptions usage --subscription <id>` as well.
   Without one of the three the tool shows `by_session` as null and says how to get it.
