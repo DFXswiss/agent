@@ -48,7 +48,7 @@ When a task nevertheless already holds a signed task commit, or has already writ
 
 Where the draft is opened:
 
-- **Task sessions of agent.dfx.swiss** follow the session rules ([`images/harness/topics/pull-requests.md`](../images/harness/topics/pull-requests.md)): `github.create_branch`, `github.commit` with `allow_empty: true`, `github.push`, `github.create_pull_request` with `draft: true`.
+- **Task sessions of agent.dfx.swiss** follow the session rules (`images/harness/RULES.md`, section "A task that changes a repository"): `github.create_branch`, `github.commit` with `allow_empty: true`, `github.push`, `github.create_pull_request` with `draft: true`.
   The platform enforces it (contracts/changes/DRAFT-PR.md): the first time a main session writes a file in a repository checkout (also with `workvm_sync` from the work VM), or requests a `github.commit` that changes files and is not refused (also one still pending), while no pull request of its task is known to the session for that repository, it gets the instruction to open the draft at once.
   A subagent is not told: it works for its main session, which opens the task's draft; the subagent's first change still counts for the mark.
   Ten minutes after the task's first change (`agent_hub.sessions.rows.NO_PR_AFTER`) the open task is marked "no PR" in the task list while it has no linked pull request of its own that is open or merged.
@@ -79,7 +79,7 @@ Early draft publication via `pr.open` is allowed independently of that checklist
 Work continues on the same draft.
 Proposal measurement for A38 migrations or bootstrap may follow publication; it is not a precondition for opening the draft.
 
-What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
+What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
 That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
@@ -91,7 +91,7 @@ The heavy suites run only on an explicit manual start (`workflow_dispatch` or th
 The one exception is the platform CI controller on the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main` ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
 While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.
 The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there, and the entry of this repository never names `release=staging>main` ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-What the releases need instead says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md); how this repository starts and checks it stands in [CONTRIBUTING.md](../CONTRIBUTING.md).
+What the releases need instead says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); how this repository starts and checks it stands in [CONTRIBUTING.md](../CONTRIBUTING.md).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -211,7 +211,7 @@ Checks and the local CI report stay bound to that exact clean signed final head.
 Leaving draft for a merge into `develop` of `DFXswiss/agent` before Review 2 follows the [amendment of 2026-12-24 of ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) instead of the Review 2 condition of this section.
 The review follows item 4:
 
-1. The runs and measurements [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) asks for.
+1. The runs and measurements [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) asks for.
 2. For A38 adopters: author report publication (unless waived because the author or the latest human Ready actor currently has write/maintain/admin on the target, **or** the change set is independently markdown-only **or** independently confirmed guard-docs, **or** the target is public and its trusted `.github/pr-guard.json` sets `public_ci_on_github`),
    current-base (or exact approved head) policy checks, and the live join required by [a38.md](a38.md) and [a38-guard.md](a38-guard.md).
 3. Independently required GitHub checks on this head (`skipped` and `cancelled` are not green unless the workflow documents that skip).
