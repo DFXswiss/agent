@@ -16,6 +16,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { idOf } from '../core/log/world';
 import { auditRow, iso, T0 } from '../core/monitoring/fixtures';
+import { choices, choose } from './lists/choose';
 import { mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
@@ -219,7 +220,7 @@ describe('audit view', () => {
     expect(field('task')).toHaveAttribute('aria-invalid', 'true');
     fireEvent.submit(screen.getByTestId('audit.filters'));
     expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6500))}`);
-    fireEvent.change(field('action'), { target: { value: 'operation' } });
+    choose(field('action'), 'operation');
     fireEvent.change(field('task'), { target: { value: TASK } });
     fireEvent.change(field('session'), { target: { value: SESSION } });
     fireEvent.change(field('actor'), { target: { value: w.others.ada.id } });
@@ -247,14 +248,14 @@ describe('audit view', () => {
     expect((field('action') as HTMLInputElement).value).toBe('log');
     expect((field('task') as HTMLInputElement).value).toBe('');
     // applying empty fields filters by nothing
-    fireEvent.change(field('action'), { target: { value: '' } });
+    choose(field('action'), 'All');
     expect(router.state.location.search).toBe('');
     await act(async () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
     });
     fireEvent.click(field('reset'));
     expect(router.state.location.search).toBe('');
-    expect((field('action') as HTMLInputElement).value).toBe('');
+    expect(field('action')).toHaveAttribute('data-value', '');
   });
 
   it('pages, and shows the load, error and empty states', async () => {
@@ -745,6 +746,75 @@ describe('agent actors (ADR-095 section 4)', () => {
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('');
     expect(screen.getByTestId('audit.filter.period')).toHaveValue('');
+    // "All" takes the window away again
+    fireEvent.change(screen.getByTestId('audit.filter.period'), { target: { value: 'day' } });
+    expect(new URLSearchParams(router.state.location.search).get('from')).not.toBeNull();
+    fireEvent.change(screen.getByTestId('audit.filter.period'), { target: { value: '' } });
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('applies no period while a typed field is not well-formed, and applies the whole form on Enter', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    const start = `?from=${encodeURIComponent(iso(T0 + 6500))}`;
+    const { router } = mountScreen(w, start);
+    await screen.findAllByTestId('audit.row');
+    const field = (name: string) => screen.getByTestId(`audit.filter.${name}`);
+    fireEvent.change(field('session'), { target: { value: 'nope' } });
+    fireEvent.change(field('period'), { target: { value: 'week' } });
+    expect(field('invalid')).toHaveAttribute('role', 'alert');
+    expect(router.state.location.search).toBe(start);
+    // once the field is well-formed the period chosen meanwhile counts too
+    fireEvent.change(field('session'), { target: { value: SESSION } });
+    const query = new URLSearchParams(router.state.location.search);
+    expect(query.get('session')).toBe(SESSION);
+    expect(Date.now() - Date.parse(query.get('from')!)).toBeGreaterThan(6 * 86_400_000);
+    expect(Date.parse(query.get('from')!)).toBeGreaterThan(T0 + 6500);
+    // a link names milliseconds, the form whole seconds: Enter in the form applies what the form shows
+    await act(async () => {
+      await router.navigate(`/o/${w.org}/audit${start}`);
+    });
+    fireEvent.submit(screen.getByTestId('audit.filters'));
+    expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6000))}`);
+  });
+
+  it('keeps an action of a link chosen that is no known one, and offers it no more once another is chosen', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    const { router } = mountScreen(w, '?action=future.thing');
+    await screen.findAllByTestId('audit.row');
+    expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain('action=future.thing');
+    const action = screen.getByTestId('audit.filter.action');
+    expect(action).toHaveValue('future.thing');
+    const offered = () => {
+      fireEvent.click(action);
+      fireEvent.change(action, { target: { value: 'future' } });
+      return choices(action).map((option) => option.dataset.value);
+    };
+    expect(offered()).toContain('future.thing');
+    choose(action, 'log');
+    expect(action).toHaveAttribute('data-value', 'log');
+    expect(router.state.location.search).toBe('?action=log');
+    expect(offered()).not.toContain('future.thing');
+  });
+
+  it('orders the rows by the words each column shows, rows without a workgroup last', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    mountScreen(w);
+    await screen.findAllByTestId('audit.row');
+    const order = (column: string) => {
+      const heads = screen.getAllByTestId('audit.rows.sort');
+      fireEvent.click(heads.find((head) => head.dataset.column === column)!);
+      return screen.getAllByTestId('audit.row').map((node) => Number(node.dataset.seq));
+    };
+    expect(order('action')).toEqual([5, 9, 7, 6, 8]);
+    // Failed before Passed
+    expect(order('result')[0]).toBe(8);
+    // Ada, Device without a name, Hub, Mac Studio, Name not known yet
+    expect(order('actor')).toEqual([9, 5, 7, 8, 6]);
+    // Default, Workgroup without a name, then the rows of none
+    expect(order('wg').slice(0, 2)).toEqual([9, 8]);
   });
 
   it('keeps the further filters open while the person clears the last of them', async () => {
