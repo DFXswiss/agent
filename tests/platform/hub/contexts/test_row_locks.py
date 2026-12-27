@@ -616,11 +616,6 @@ AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
         "a handler of the outbox (`HANDLERS`) behind the base handler of the kind `audit` in the same savepoint, which"
         " appends the item's audit row and so takes the audit lock first (`outbox.handlers_audit`)"
     ),
-    ("costs/openers.py", "step"): (
-        "the one statement of a transaction of the job `costs.openers` (`run`, by reference): it takes the tasks"
-        " `SKIP LOCKED` before it writes `opener_id`, so it waits for no row, and the transaction ends right after it"
-        " without the audit lock, so it never waits for that lock while it holds them"
-    ),
     ("records/store.py", "insert_visual"): (
         "no caller in the hub's code (the tests store visual records with it): the registration stores a visual record"
         " through `insert_record` under its audit lock"
