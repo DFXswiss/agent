@@ -27,8 +27,7 @@ from uuid import UUID
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import relay
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, SessionFacts
 from agent_hub.runplace.store import lease_floor
@@ -115,20 +114,11 @@ def _refused(row: Any, item: Mapping[str, str], executor: UUID) -> str | None:
     return None
 
 
-def _opened(items: Iterable[Mapping[str, str]]) -> list[tuple[Mapping[str, str], bytes]]:
-    """Each item with the bytes of its ciphertext, before anything is read or written: the pattern of the route admits
-    text that is no canonical base64url."""
-    try:
-        return [(item, b64u_decode(item["sealed"])) for item in items]
-    except CryptoError:
-        raise HubError("request_invalid") from None
-
-
 def store_grants(
     connection: Connection, executor: UUID, root_key: bytes, items: Iterable[Mapping[str, str]], online: relay.Online
 ) -> dict[str, Any]:
     """Store the grants a central executor issued for runs (module docstring); `{stored, refused}`."""
-    entries = _opened(items)
+    entries = relay.opened(items)
     if not relay.serves(connection, executor, root_key, online):
         recorder.unchanged()
         refused = [{"grant_id": item["grant_id"], "reason": relay.NOT_CENTRAL} for item, _ in entries]

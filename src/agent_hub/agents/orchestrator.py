@@ -84,7 +84,9 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
+from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import taskstate
@@ -553,6 +555,11 @@ _WORK = (
 NULL). The bound comes before the state of the session, so the cost never follows the device's history."""
 
 
+def work_read(device: UUID) -> Read:
+    """The read of what `pending` looks at (`_WORK`)."""
+    return Read(_WORK, {"device": device})
+
+
 def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[str, Any]]:
     """The orchestrator work of the device's sessions for `GET /v1/device/state` (`orchestrators`, the reconcile of a
     missed hint). First the pairings the hub revoked on this device, oldest first, whose session runs or has ended
@@ -566,7 +573,7 @@ def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[st
     again, a repeat of a done restore changes nothing in the guest)."""
     work: list[dict[str, Any]] = []
     listed: set[UUID] = set()
-    rows = connection.execute(_WORK, {"device": device}).fetchall()
+    rows = kept.rows(connection, work_read(device))
     read = _facts_and_newest(connection, [session_id for session_id, withdrawn in rows if withdrawn is None])
     for session_id, withdrawn in rows:
         if withdrawn is not None:
