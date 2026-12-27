@@ -52,7 +52,8 @@ DUTIES = "\n".join(
         "Do one pass as the topic `hosted-orchestrator` of the rules says, with the tool `run` of the server"
         " `orchestrator`:",
         '1. Read who leads what (`["mission", "lead", "list"]`) and the watched tasks'
-        ' (`["mission", "watch", "list"]`).',
+        ' (`["mission", "watch", "list"]`). When this pass goes on after a pause, first take the claim'
+        ' (`["mission", "claim", "take"]`) and end it without a further write when another orchestrator holds it.',
         "2. Look after the work of the mission in this order: red checks on `develop` or `staging`, missing heavy"
         " suites where the user's standing instructions allow them, questions of tasks, pull requests with red checks,"
         " a conflict or open findings, merge blockers, stuck tasks, finished tasks to close, finished pull requests to"
