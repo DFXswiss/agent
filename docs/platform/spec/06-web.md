@@ -223,7 +223,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     The work VM time reads "at least" when the hub cut its list of the task's work VMs (1,000), since it is counted from the listed ones alone; it is a dash when none of the listed ones belongs to the session.
   - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines.
   - The page of the task's main session has the task's composer above its chat for writers (§5.2), since a prompt to the task goes to its main session; a subagent's page has no composer, a person does not prompt a subagent.
-  - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
+  - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the subscriptions that served it, each named as in §5.2c with its provider, tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
     below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure the hub decided with, written as "My subscriptions" writes a figure
     (`free_percent`: for an eligible candidate the selection figure of ADR-818 §3, the product of its 5-hour and week share, since 2026-12-16);
     "the most" only when the hub says so (`most_free`); for a decision logged before the amendment of 2026-12-16 of ADR-818 whose starts in flight decided (`in_flight`, false for every newer one) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it";
@@ -1330,6 +1330,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   minute), and only while one is open; "My subscriptions" itself reads only the hourly sums of its bar chart
   (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`).
   They load lazily.
+  A chosen span is ordered and its answer fetched (ADR-103 §9, SUB-USAGE-ORDER); the page says "Loading" until the figures are there.
   The period is the running 5-hour window, the
   running week or a span of days the user chooses (at most 92; an invalid span is refused before any request); it
   stands in the address (`?period=week`, a chosen span as `&from=&to=`, nothing for the 5-hour window) and the links
@@ -1368,12 +1369,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     every person as the same row, the hub's order (most consumed) first, with a search by name and the orders most
     consumed, most tokens and name.
   - **The view per subscription** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`), reached only
-    through the secondary link: every subscription of the answer, one row each – the name (one of another owner
+    through the secondary link: every subscription of the answer, one row each – the name with the provider beside it (one of another owner
     outside the user's workspace marked "your use only"; one of the workspace, `workspace` of the hub, shows everybody
     of its organizations, ADR-896), the used share of the measured window as a bar ("no measurement of this window"
     without a reading; coloured as the share left is on "My subscriptions", no level of its own, rule E-58), the time
     to its reset and the three people who used most of it with their share of the tokens, the others as "+n" –, the
-    fullest first, with a search (names of subscriptions and people), the orders fullest, most tokens and name, and
+    fullest first, with a search (names of subscriptions, providers and people), the orders fullest, most tokens and name, and
     the filters use (in use, unused) and owner (my subscriptions, other people's: the hub's `own`); a row leads to the
     page of its subscription.
   - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
@@ -3118,7 +3119,7 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
 - **Sessions** (`consumption.sessions`, in the same card, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime.
   The card shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.sessions`.
   The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
-  The sheet also names the Claude subscriptions that served the session (`consumption.session.subscriptions`, ADR-103 §5).
+  The sheet also names the subscriptions that served the session, each with its provider (`consumption.session.subscriptions`, ADR-103 §5).
   An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
@@ -5615,8 +5616,8 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
   The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
   No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
-  Each row also shows its stored tier, when its record was created, its active days, its cost and why it is counted.
-  The search filters by that name.
+  Each row also shows its provider, its stored tier, when its record was created, its active days, its cost and why it is counted.
+  The search filters by that name and the provider.
   An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
   The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
   A member is told that only an admin sees the single subscriptions.

@@ -291,7 +291,7 @@
             "$ref": "#/$defs/equivalent"
           },
           "subscriptions": {
-            "description": "the Claude subscriptions that served the session (ADR-103 section 5); absent from an older hub",
+            "description": "the subscriptions that served the session (ADR-103 section 5); absent from an older hub",
             "$ref": "objects.json#/$defs/session_subscriptions"
           }
         },
