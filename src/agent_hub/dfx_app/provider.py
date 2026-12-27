@@ -444,8 +444,8 @@ class DfxAppProvider:
         self._further_asks: dict[int, int] = {}
         """The number of the last check of each further installation, given before it asks GitHub."""
         self._further_decided: dict[int, int] = {}
-        """The number of the last check whose definite result was taken, or the next one's when the organization took the
-        installation off its list: the result of an earlier check comes too late."""
+        """The number of the last check whose definite result was taken, or the next one's when the organization took
+        the installation off its list: the result of an earlier check comes too late."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each further installation (`guard_of`), kept over its verifications."""
         self._refusals = 0
