@@ -559,10 +559,12 @@ HEAD_WRITES = ("github.push", "github.rebase", "github.create_pull_request")
 """The operations that write a head and leave no link before they end."""
 ELSEWHERE = ""
 """The work of a subagent that is no review and has written no pull request yet: it holds none (`Touches.on`)."""
+LINKS_MAX = 1000
+"""The most links of a task one read of `_WRITTEN` takes; a read that reached it may miss earlier ones (`_cut`)."""
 _WRITTEN = (
     "SELECT ct.session_id, r.full_name, ct.number, ct.at FROM hub.core_pull_task ct"
     " JOIN hub.core_repo r ON r.id = ct.repo_id WHERE ct.task_id = %s AND ct.role = ANY(%s)"
-    " ORDER BY ct.at DESC, ct.id DESC LIMIT 1000"
+    f" ORDER BY ct.at DESC, ct.id DESC LIMIT {LINKS_MAX}"
 )
 """The pull requests the task's sessions wrote to, the newest first, through the index `core_pull_task_task`."""
 READING_ROLES = ("read", "reviewed")
@@ -613,10 +615,16 @@ class Touches:
     """The touches of a task and its subagents, sorted once, so that each question is one search (`on`)."""
 
     def __init__(
-        self, touches: list[Touch], subagents: Mapping[UUID, Subagent], read: Mapping[UUID, set[str]] | None = None
+        self,
+        touches: list[Touch],
+        subagents: Mapping[UUID, Subagent],
+        read: Mapping[UUID, set[str]] | None = None,
+        cut: datetime | None = None,
     ) -> None:
-        """`read` the pull requests each session read or reviewed (`READING_ROLES`)."""
+        """`read` the pull requests each session read or reviewed (`READING_ROLES`), only of sessions whose reads are
+        all known; `cut` the time before which writes may be missing among the touches (`_cut`)."""
         self._read = read or {}
+        self._from = cut
         self._all = sorted(touches, key=_at)
         self.jobs = [touch for touch in self._all if touch.job]
         self._own: dict[UUID | None, list[Touch]] = {}
@@ -629,13 +637,16 @@ class Touches:
         until then. A subagent that did neither: a review (`reviews`) works on the job that was the task's newest turn
         to a pull request when the subagent was created, any other one on nothing the hub knows as a head
         (`ELSEWHERE`), since only a push makes it one. Else the hub cannot tell (None): `every` then asks what a review
-        read."""
+        read. Nor can it where a write that decides may be missing (`cut`): for a review created until then, and for
+        what the main session did last before it."""
         own = _last(self._own.get(session, []), at)
-        if own is not None:
+        if own is not None and (self._from is None or own.at >= self._from):
             return own.pull
         subagent = self._subagents.get(session)
         if subagent is not None and not self.reviews(session):
             return ELSEWHERE
+        if self._from is not None and (subagent is None or subagent.at <= self._from):
+            return None
         newest = _last(self._all, at if subagent is None else subagent.at)
         return newest.pull if newest is not None and newest.job else None
 
@@ -643,7 +654,7 @@ class Touches:
         """The pull requests the work of `session` at `at` counts for: the one of `on`, or, for a review no job ties to
         one, each it read or reviewed (ADR-3364). A device registers only the first read of each pull request, so the
         newest read does not tell which one it reviews; one it has not read yet does not count. [None]: the hub cannot
-        tell."""
+        tell, also because reads of it may be missing (`working_of`), so its work counts for every pull request."""
         pull = self.on(session, at)
         if pull is None and session in self._subagents:
             return [*sorted(self._read.get(session, ()))] or [None]
@@ -667,6 +678,12 @@ def _last(touches: list[Touch], at: datetime | None) -> Touch | None:
     """The newest of the sorted `touches` until `at` (None: now)."""
     until = len(touches) if at is None else bisect_right(touches, at, key=_at)
     return touches[until - 1] if until else None
+
+
+def _cut(links: list[tuple[Any, ...]]) -> datetime | None:
+    """The time of the oldest of the `links` (rows of `_WRITTEN`) when the read reached `LINKS_MAX`: links until then
+    may be missing, so all that a subagent did is known only when it was created later. None: all links are there."""
+    return cast(datetime, links[-1][3]) if len(links) >= LINKS_MAX else None
 
 
 def _given(stored: dict[str, Any] | None) -> list[Touch]:
@@ -710,7 +727,8 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     """The operations and subagents of the task, each with its pull request, read only while the hub leads and once for
     the task's other open pull requests together (`others`). The parameters of an operation are sealed for the hub, so
     a test run names no pull request: it belongs to the one its session worked on when it started (`Touches.every`). A
-    write of a head that runs may go to any pull request."""
+    write of a head that runs may go to any pull request. A read of links that reached its bound is never taken for
+    complete: the reads of a review whose earlier links may be missing are left out, so it holds every pull request."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
     subagents = {
@@ -728,9 +746,13 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     found = [Touch(session, key_of(str(repo), int(number)), at) for session, repo, number, at in written]
     read: dict[UUID, set[str]] = {}
     if any(subagent.reviews for subagent in subagents.values()):
-        for session, repo, number, _when in connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall():
-            read.setdefault(session, set()).add(key_of(str(repo), int(number)))
-    touches = Touches(found + _given(None if driver is None else driver[0]), subagents, read)
+        links = connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall()
+        cuts = [cut for cut in (_cut(written), _cut(links)) if cut is not None]
+        known = {session for session, subagent in subagents.items() if all(subagent.at > cut for cut in cuts)}
+        for session, repo, number, _when in links:
+            if session in known:
+                read.setdefault(session, set()).add(key_of(str(repo), int(number)))
+    touches = Touches(found + _given(None if driver is None else driver[0]), subagents, read, _cut(written))
     items = [
         Item(pull, subagent=subagent, reviews=touches.reviews(session))
         for session, subagent in subagents.items()

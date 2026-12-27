@@ -45,7 +45,10 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 6. A review subagent counts for the pull request of the job it was started for, whatever else it reads.
    One without such a job counts for every pull request it read or reviewed: a device registers only a session's first read of each, so the newest read does not tell which one it reviews.
    The limit of this: a review that read only another pull request so far does not count for the one it reviews until it reads or reviews that one.
-   Only one that read none yet counts for every pull request of the task, as before.
+   One that read none yet counts for every pull request of the task, as before.
+   So does a review whose earlier links may be missing: the hub reads at most the newest 1,000 reads and the newest 1,000 pushes of a task (`store.LINKS_MAX`).
+   When one of these reads reaches its bound, only a review created after the oldest link it returned is tied to single pull requests.
+   Work a session began before the oldest push such a read returned also counts for every pull request, except work of a subagent that is no review: decision 1 holds the job for that.
 
 There is no feature switch of its own: the rule holds wherever the hub leads the pull requests.
 
@@ -53,7 +56,7 @@ There is no feature switch of its own: the rule holds wherever the hub leads the
 
 - A pull request whose session cannot solve it costs one turn of its session every two hours until it is merged, closed or solved.
   The owner's order wants that instead of a silent end.
-- In a task whose subagents always work on something, a job its session dropped comes again only after 6 hours.
+- In a task whose subagents always work on something, or whose session always has an operation running, a job its session dropped comes again only after 6 hours.
   A second job beside a running fix would be worse.
 - The driver's pass reads one statement more for a task that has review subagents (the task's links by the index `core_pull_task_task`), outside every request.
 - No table, column, route or audit field changes.

@@ -342,6 +342,49 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
 
 
+@pytest.mark.parametrize(("newer", "other"), [(997, False), (999, True)])
+def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: Ops, newer: int, other: bool) -> None:
+    """A review without a job read its pull request, then another one that is not the task's. With 997 newer links of
+    another session the hub reads fewer than `store.LINKS_MAX` and ties it to what it read. With 999 its first read is
+    cut off: it holds every pull request, so the hub orders no second review beside it. Red on the old state: only the
+    second read counted, and the pull request it reviews had no work."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    for minute in (0, 1):  # the quick checks, then Review 1
+        _sweep(ops, now + timedelta(minutes=minute))
+        [job] = _jobs(ops)
+        _post(ops, job["id"], session)
+        _turn(ops, session)
+    [older] = _driver(ops, task)["others"].values()
+    given = older["order"]
+    assert (older["number"], given["kind"]) == (NUMBER, "review_1")
+    began = datetime.fromisoformat(given["delivered_at"])
+
+    def at(second: int) -> datetime:
+        return began + timedelta(seconds=second)
+
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    _wrote(ops, task, session, repo, number=NUMBER + 1, at=at(1))  # so no job is the newest turn: the review has none
+    reviewer = _helper(ops, session, at(2))
+    for second, number in ((3, NUMBER), (4, NUMBER + 2)):
+        _wrote(ops, task, reviewer, repo, number=number, at=at(second), role="read")
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) SELECT v.id, %s, %s, 1000 + v.n, %s, %s, v.id, 'read', 'operation', %s"
+        " FROM (SELECT gen_random_uuid() AS id, n FROM generate_series(1, %s) n) v",
+        *(ops.desk.org, repo, task, session, at(5), newer),
+    )
+    later = max(now, began) + timedelta(minutes=30)
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), later)
+    works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER, NUMBER + 1)]
+    assert [work.helping for work in works] == [True, other]
+    _sweep(ops, later)
+    [older] = _driver(ops, task)["others"].values()
+    assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
+
+
 @pytest.mark.parametrize("case", ["no_push", "pushed_another", "its_test_run", "own_test_run", "own_earlier_run"])
 def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case: str) -> None:
     """The hub ties a fix to its pull request only by its push: a fixer without one counted for none, and one that had
@@ -500,6 +543,33 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
     without = store.Touches(touches, subagents, read)
     assert without.every(reviewer, None) == ["o/r#4", "o/r#5"]
     assert without.every(main, at(0)) == written.every(reviewer, None) == [None]
+
+
+def test_writes_that_may_be_missing_leave_the_hub_unable_to_tell() -> None:
+    """The read of the task's writes reached its bound, its oldest one at minute 5: an earlier one may be missing."""
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    main, early, late, writer = UUID(int=1), UUID(int=2), UUID(int=3), UUID(int=4)
+
+    def at(minute: int) -> datetime:
+        return now + timedelta(minutes=minute)
+
+    subagents = {
+        early: store.Subagent(at(4), runs=True, reviews=True),
+        late: store.Subagent(at(8), runs=True, reviews=True),
+        writer: store.Subagent(at(4), runs=True, reviews=False),
+    }
+    touches = [
+        store.Touch(main, "o/r#1", at(3), job=True),
+        store.Touch(main, "o/r#3", at(5)),
+        store.Touch(main, "o/r#2", at(7), job=True),
+    ]
+    whole, cut = store.Touches(touches, subagents), store.Touches(touches, subagents, cut=at(5))
+    assert (whole.every(early, None), cut.every(early, None)) == (["o/r#1"], [None])
+    assert (whole.on(main, at(4)), cut.on(main, at(4))) == ("o/r#1", None)
+    for found in (whole, cut):  # what happened since then is all known
+        assert found.every(late, None) == ["o/r#2"]
+        assert (found.on(main, at(6)), found.on(main, None)) == ("o/r#3", "o/r#2")
+        assert found.on(writer, None) == store.ELSEWHERE  # `_may_work` counts it wherever it is
 
 
 def test_a_push_that_runs_names_no_pull_request(ops: Ops) -> None:

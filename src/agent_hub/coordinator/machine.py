@@ -1368,10 +1368,11 @@ def _rests(facts: Facts, state: State) -> bool:
 
 def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     """Nobody works on the delivered job `order`: the session's turn ended, no subagent, operation or check run of the
-    pull request runs, and the bound passed since the job's delivery and since the newest end of any of them. The bound
-    is `REVIEW_IDLE`, doubled with every time the job was ordered again for that (`Order.rested`), at most
-    `FIX_WAIT`. Work the hub ties to another pull request counts as well while it may be for the job
-    (`Facts.may_work`): a second job beside a running fix is worse than a late one."""
+    pull request runs, and the bound passed since the job's delivery and since the newest end of a turn or a check run.
+    The bound is `REVIEW_IDLE`, doubled with every time the job was ordered again for that (`Order.rested`), at most
+    `FIX_WAIT`. An operation that ended holds the job only for `DELIVERY_BOUND`, as long as `Facts.operated_at` names
+    it, and does not start the growing bound again. Work the hub ties to another pull request counts as well while it
+    may be for the job (`Facts.may_work`): a second job beside a running fix is worse than a late one."""
     working = facts.operating or facts.helping or facts.checking or facts.helper_busy_since is not None
     if working or facts.may_work or not facts.turn_ended or not facts.helpers_read:
         return False
