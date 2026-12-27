@@ -9,11 +9,16 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
   - Where another device may take the start, it is placed there or waits for it as before.
   - Where no other device could ever take it, the ticket ends with the answer `closed`.
 - Otherwise the hub answers such a poll like a `close`: no ticket opens, and a grant the caller holds for it goes back.
-- On any other kind the field is `400 request_invalid`.
-- No migration and no statement more on the route (ADR-1191).
+  - A placement whose VM has not started ends with it.
+  - A ticket whose VM already started on a placement answers that placement, like every poll of such a closed ticket, so the session keeps a VM that runs when the switch goes off.
+- On any other kind, and with `refuse` or `close`, the field is `400 request_invalid`.
+- A poll left to the hub's worker (`poll_after_ms`) is judged with the `unready` of the ticket's newest poll, and keeps its place.
+- No migration; only the poll answered like a `close` sends one read more, by the ticket's unique key (ADR-1191).
 - The runner sends the field only while its connection announced `work.placed`, which no runner does yet.
   Without it nothing changes: the hub is not asked, and the refusal keeps its code, its message and its wait for the volume.
-  After `closed`, or a grant to this device, the runner's own checks answer as before.
+  When the start gets no VM on another device, its ticket and its placement are ended and the runner's own checks answer: with the true reason, or with a start here by a new ticket if the device can start again.
+  - This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.
+  - A cancelled or withdrawn start, one whose VM was given up meanwhile, and one whose VM started elsewhere and was lost end as such.
 - **Deploy order: the hub first, then the runners.**
   An older hub refuses the unknown field; an older runner never sends it.
   The runner part raises the runner version (`runner_raises/PR-3328.json`, kind `rule`); the minimum does not rise.

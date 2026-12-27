@@ -518,7 +518,9 @@ def after(context: HubContext, device: UUID, req: starts.Request, answer: Mappin
 def queue(context: HubContext, device: UUID, req: starts.Request) -> None:
     """The ticket's request pending once on the worker, at the place it has already: a poll never takes the place of a
     refusal that waits there, a refusal takes that of a poll. A `close` takes the place of either, goes first and stays
-    (module docstring). While a refusal is kept each poll and refusal is queued as that one."""
+    (module docstring). While a refusal is kept each poll and refusal is queued as that one. What waits there is judged
+    with the `unready` of the ticket's newest poll, the one word in which two polls of a ticket differ (ML-18): the
+    caller's device may have lost or got back what it needs since."""
     key = _key(device, req)
     with _lock:
         refused = _refused.get(key)
@@ -529,6 +531,8 @@ def queue(context: HubContext, device: UUID, req: starts.Request) -> None:
         stays = kept is not None and (req.action == "poll" or kept.req.action == CLOSE)
         chosen = kept.req if kept is not None and stays else req
         closes = chosen.action == CLOSE
+        if not closes and chosen.unready != req.unready:
+            chosen = chosen.model_copy(update={"unready": req.unready})
         _pending[key] = Entry(context, device, chosen, math.inf if closes else time.monotonic() + GIVE_UP_S)
         if closes:
             _pending.move_to_end(key, last=False)

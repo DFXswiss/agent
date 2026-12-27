@@ -23,7 +23,7 @@ from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records
 from agent_runner.workvm.manager import WorkVms
 
-from .kit import CHILD, ORG, World, session
+from .kit import CHILD, ORG, TASK, World, session
 from .test_lifetime import HUB as LIFETIME
 from .test_lifetime import Host, bound, ctx
 from .test_placed_source import HubSide, answer, rows, wire
@@ -129,12 +129,13 @@ def test_the_default_dependencies_ask_nobody(world: World) -> None:
 
 
 @REASONS
-@pytest.mark.parametrize("last", ["closed", "grant"])
+@pytest.mark.parametrize("last", ["closed", "impossible", "grant"])
 def test_a_start_the_hub_places_nowhere_else_is_refused_with_the_devices_reason(
     world: World, reason: str, last: str
 ) -> None:
-    """`closed` (the switch off, no other device) or a grant to this device, which still cannot start: the ticket
-    closes and the device's own checks answer as before, the volume waited for as before."""
+    """`closed` (the switch off, no other device), `impossible` (also the hub's end of a wait for an eligible device
+    that never had room) or a grant to this device, which still cannot start: the ticket closes and the device's own
+    checks answer as before, the volume waited for as before."""
     lack(world, reason)
 
     async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
@@ -178,21 +179,152 @@ def test_a_device_that_can_start_again_names_nothing_and_takes_the_start(world: 
     assert "clone" in {name for name, _ in world.calls}
 
 
-def test_a_start_that_ends_after_its_placement_ends_retryable(world: World) -> None:
-    """The hub placed the start and then ended the ticket: another request may be placed, so the end is retryable, not
-    the device's refusal; the placement ends with it."""
+@REASONS
+@pytest.mark.parametrize("standing", ["waiting", answer("accepted")], ids=["no-room", "never-started"])
+def test_a_start_no_other_device_takes_in_time_is_refused_with_the_devices_reason(
+    world: World, reason: str, standing: Any
+) -> None:
+    """The queue's time ends while the hub finds no room, or while the other device never starts the VM."""
+    lack(world, reason)
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
+        hub = HubSide(standing=standing)
+        asking(world, vms, hub)
+        return await refused(vms), hub
+
+    failed, hub = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", False, MESSAGES[reason])
+    assert len({asked["ticket"] for asked in hub.asked}) == 1
+    assert hub.actions[-1] == "close"
+    waited = manager_module.VOLUME_WAIT / manager_module.VOLUME_POLL if reason == "volume" else 0
+    assert world.sleeps.count(manager_module.VOLUME_POLL) == waited
+    placed = standing != "waiting"
+    assert hub.cancelled == ([(PLACEMENT, "stopped")] if placed else [])
+    assert rows(world) == ([("deleted", "failed", PLACEMENT, False)] if placed else [])
+    assert world.calls == []
+
+
+@REASONS
+@pytest.mark.parametrize("last", ["closed", "impossible"])
+def test_a_start_that_ends_after_its_placement_is_refused_with_the_devices_reason(
+    world: World, reason: str, last: str
+) -> None:
+    """The hub placed the start and then ended its ticket: the placement ends first, then the device's checks answer."""
+    lack(world, reason)
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
+        hub = HubSide(answer("placed"), last)
+        asking(world, vms, hub)
+        return await refused(vms), hub
+
+    failed, hub = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", False, MESSAGES[reason])
+    assert hub.actions == ["poll", "poll", "close"]
+    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+def test_a_device_that_recovered_starts_the_vm_here_only_by_a_grant_of_its_own(world: World) -> None:
+    """The boundary holds again when the hub ends the placed start of a tool call: the device's checks pass, a new
+    ticket gets the grant, and the VM starts here under the ID the call was told."""
+    world.boundary = False
+
+    async def body(vms: WorkVms) -> tuple[HubSide, list[str]]:
+        hub = HubSide(answer("placed"), "closed", "waiting", standing="grant")
+        told: list[str] = []
+
+        async def back() -> None:
+            told.extend(vm.id for vm in await records.placed(vms.deps.db))
+            world.boundary = True
+
+        hub.on_poll = {2: back}
+        asking(world, vms, hub)
+        arguments = {"cpus": 4, "command": "true", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)
+        while vms.starting:
+            await asyncio.sleep(0.01)
+        [vm] = await records.live(vms.deps.db)
+        assert (vm.implicit, vm.state, vm.remote_placement) == (True, "running", None)
+        return hub, [*told, vm.id]
+
+    hub, ids = world.run(body)
+    assert len(ids) == 2
+    assert len(set(ids)) == 1
+    assert hub.actions == ["poll", "poll", "close", "poll", "poll", "close"]
+    first, second = hub.asked[0]["ticket"], hub.asked[3]["ticket"]
+    assert first != second
+    assert [asked["ticket"] for asked in hub.asked] == [first] * 3 + [second] * 3
+    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("running", None, None, False)]
+
+
+def test_a_vm_that_started_elsewhere_and_was_lost_ends_the_start_retryable(world: World) -> None:
+    """The reason lies on the other device, so this one does not name its own; the next request may be placed again."""
     world.boundary = False
 
     async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
-        hub = HubSide(answer("placed"), "closed")
+        hub = HubSide(answer("placed"), answer("lost"))
         asking(world, vms, hub)
         return await refused(vms), hub
 
     failed, hub = world.run(body)
     assert (failed.code, failed.retryable) == ("workvm_unavailable", True)
     assert failed.message != MESSAGES["boundary"]
+    assert hub.actions == ["poll", "poll", "close"]
+
+
+@pytest.mark.parametrize("end", ["cancelled", "withdrawn", "given-up"])
+def test_a_start_nobody_wants_any_more_stays_ended_on_a_device_that_recovered(
+    world: World, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """The caller cancels it, a cut withdraws it while its placement ends, or its VM is released before it started: no
+    second ticket, no check and no VM here, though the device could start one again."""
+    world.boundary = False
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), "closed", standing="grant")
+        entered = asyncio.Event()
+        asking(world, vms, hub)
+
+        async def second_poll() -> None:
+            world.boundary = True
+            entered.set()
+            if end == "cancelled":
+                await asyncio.Event().wait()
+            if end == "given-up":
+                [row] = await records.placed(vms.deps.db)
+                assert await vms.delete(row, reason="released")
+
+        hub.on_poll = {2: second_poll}
+        source = vms.deps.placed
+        assert source is not None
+        abandon = source.abandon
+
+        async def cut(manager: WorkVms, waiter: Any) -> None:
+            await abandon(manager, waiter)
+            if end == "withdrawn":
+                assert await manager.withdraw(TASK, set()) == [waiter]
+
+        monkeypatch.setattr(source, "abandon", cut)
+        pending = asyncio.create_task(vms.request(session(), {"cpus": 4}))
+        async with asyncio.timeout(10):
+            await entered.wait()
+        if end == "cancelled":
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            return hub
+        with pytest.raises(OperationFailed) as caught:
+            await pending
+        expected = ("device_short", False) if end == "withdrawn" else ("workvm_unavailable", True)
+        assert (caught.value.code, caught.value.retryable) == expected
+        return hub
+
+    hub = world.run(body)
+    assert hub.actions == ["poll", "poll", "close"]
     assert len({asked["ticket"] for asked in hub.asked}) == 1
-    assert [placement for placement, _ in hub.cancelled] == [PLACEMENT]
+    assert [state for state, *_ in rows(world)] == ["deleted"]
+    assert world.calls == []
 
 
 def test_the_checks_of_the_request_come_before_the_hub(world: World) -> None:

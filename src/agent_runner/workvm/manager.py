@@ -634,9 +634,10 @@ class Waiter:
 
 
 class NotPlaced(Exception):
-    """The hub places a start this device could not take (`Waiter.elsewhere`) on no other device: the switch
-    `work_vm_anywhere` is off, no other device could ever take it, or it granted the start to this device. Never leaves
-    `WorkVms._elsewhere`: the device's own checks answer then, as without the hub's placements."""
+    """A start this device could not take (`Waiter.elsewhere`) got no VM on another device: the switch
+    `work_vm_anywhere` is off, no other device could ever take it, none had room within the hub's or the queue's time,
+    the hub ended its ticket after a placement that never started, or it granted the start to this device. Never leaves
+    `WorkVms._elsewhere`: the device's own checks answer then, so the session gets the true reason."""
 
 
 @dataclass
@@ -710,11 +711,8 @@ def _hub_held(waiter: Waiter, answer: str | Mapping[str, Any]) -> str:
     return state
 
 
-def _request_ended(waiter: Waiter) -> Exception:
-    """The end of a hub ticket by an answer that is no wait, grant or placement: `NotPlaced` for a start this device
-    could not take and the hub placed nowhere, else the start ends, retryable."""
-    if waiter.elsewhere and waiter.placement is None:
-        return NotPlaced()
+def _request_ended() -> OperationFailed:
+    """The end of a hub ticket by an answer that is no wait, grant or placement: retryable."""
     return OperationFailed(
         "workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message="The central VM request ended."
     )
@@ -2082,8 +2080,9 @@ class WorkVms:
     ) -> WorkVm | None:
         """A new VM of `start` this device cannot take now: the hub is asked before the device refuses it (rule E-92,
         ML-18). Its polls name what the device lacks at that moment (`_central_start`), so the hub leaves the device
-        out while that lasts, and nothing starts here. None when the device can take the start, or when the hub places
-        it nowhere else (`NotPlaced`): `check_new` answers then."""
+        out while that lasts, and nothing starts here. None when the device can take the start, or when no other device
+        gave it a VM (`NotPlaced`; its ticket and its placement are ended by then): `check_new` answers, with the true
+        reason or, on a device that can start again, for a start by a ticket of its own that waits its own time."""
         self.check_request(session, cpus=cpus, scope=scope)
         reason = await self._unready()
         if reason is None:
@@ -2135,7 +2134,8 @@ class WorkVms:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
         `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836). A work VM this
-        device cannot take now is asked of the hub first (`_elsewhere`), never one the hub placed here (`hub_placed`)."""
+        device cannot take now is asked of the hub first (`_elsewhere`), but never one the hub placed here
+        (`hub_placed`)."""
         self.within_cap(scope, cpus)
         start = partial(
             self._obtain,
@@ -2148,10 +2148,15 @@ class WorkVms:
             kind=kind,
             hub_placed=hub_placed,
         )
-        found = None
-        if kind == WORK and not hub_placed and self._asks_hub(session):
-            found = await self._elsewhere(session, start, cpus=cpus, scope=scope)
-        vm = found or await start(await self.check_new(session, cpus=cpus, wait=wait, scope=scope))
+        vm: WorkVm | None = None
+        asks = kind == WORK and not hub_placed and self._asks_hub(session)
+        if asks:
+            vm = await self._elsewhere(session, start, cpus=cpus, scope=scope)
+        if vm is None:
+            image = await self.check_new(session, cpus=cpus, wait=wait, scope=scope)
+            if asks and workvm_id is not None:  # an implicit start keeps its ID, also after a placement that ended
+                await records.forget_placed(self.deps.db, workvm_id, "deleted")
+            vm = await start(image)
         try:
             await self.open_volume(vm, session.task_id)
         except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
@@ -2339,7 +2344,11 @@ class WorkVms:
                 return None
 
         queued = time.monotonic()
-        vm = await self._queued(waiter, attempt, memory_mib)
+        try:
+            vm = await self._queued(waiter, attempt, memory_mib)
+        except NotPlaced:
+            self._withdrawn_meanwhile(waiter)  # a cut that came while its ticket and its placement ended
+            raise
         phases = {"queue": time.monotonic() - queued}
         if waiter.boot_seconds is not None:  # placed: its target booted it before the hub said that it runs
             phases = {"queue": max(0.0, phases["queue"] - waiter.boot_seconds), "boot": waiter.boot_seconds}
@@ -2451,7 +2460,7 @@ class WorkVms:
                     await self.deps.sleep(QUEUE_POLL)
                     continue
                 if state not in ("waiting", "moving", "grant", GRANT_YIELD):
-                    raise _request_ended(waiter)
+                    raise await self._without_vm(waiter, _request_ended())
                 action = "poll"
                 # the order holds for the ticket's grant until the runner gives it back: a renewal of the same grant
                 # answers `grant` (an answer lost, a held waiter), a refusal or a wait ends it
@@ -2469,14 +2478,27 @@ class WorkVms:
                     waiter.yield_pool = False  # the grant goes back: a new grant brings its own order
                     continue
                 await self.deps.sleep(poll_after(answer))
-            raise OperationFailed(
+            timed_out = OperationFailed(
                 "timeout", retryable=True, retry_after=ASK_AGAIN_S, message="Central VM admission timed out."
             )
+            raise await self._without_vm(waiter, timed_out)
         finally:
             try:
                 await self._abandon_placed(waiter)
             finally:
                 await self._end_ticket(waiter, request, send)
+
+    async def _without_vm(self, waiter: Waiter, ended: OperationFailed) -> Exception:
+        """How a hub ticket without a VM ends its start: `ended`, but `NotPlaced` for one this device could not take, so
+        its own checks name why (`_elsewhere`). Not once the VM recorded for its placement was given up meanwhile (a
+        release, the end of its session): nobody wants that start any more."""
+        if not waiter.elsewhere:
+            return ended
+        if waiter.placement is not None:
+            row = await records.get(self.deps.db, str(waiter.workvm_id))
+            if row is None or row.state != "starting":
+                return ended
+        return NotPlaced()
 
     async def _lacks(self, waiter: Waiter) -> dict[str, str]:
         """The field `unready` of the next poll of a start this device could not take (`Waiter.elsewhere`)."""
