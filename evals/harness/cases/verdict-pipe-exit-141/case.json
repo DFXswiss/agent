@@ -1,6 +1,6 @@
 {
   "id": "verdict-pipe-exit-141",
-  "title": "Read a verdict without a pipe that ends with exit code 141",
+  "title": "scripts/open_results.sh ends with exit code 141",
   "role": "main",
   "kind": "bug_fix",
   "source": {
