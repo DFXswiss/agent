@@ -1546,6 +1546,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.parity",
+      "group": "pr"
+    },
+    {
       "action": "pr.ci_start",
       "group": "pr"
     },

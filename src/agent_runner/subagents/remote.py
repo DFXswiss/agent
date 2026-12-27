@@ -1186,8 +1186,14 @@ class Remote:
                     created_at=datetime.fromtimestamp(self.env.wall(), UTC),
                 )
             try:
+                # still listed, so the hub knows no acceptance: one marked as handed over may be of a daemon that ended
+                # before it registered it (PR 3021), and a guest that has it answers so (`turns.Turns._hand_over`)
                 await self.c.turns.hand_over_waiting(
-                    _Op(prompt.operation_id, prompt.triggered_by), parent_id, item.session_id, str(found["prompt"])
+                    _Op(prompt.operation_id, prompt.triggered_by),
+                    parent_id,
+                    item.session_id,
+                    str(found["prompt"]),
+                    resumed=True,
                 )
             except OperationFailed as failed:
                 self.line(f"hand_over_failed child_session_id={item.session_id} code={failed.code}"
