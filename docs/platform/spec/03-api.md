@@ -8802,7 +8802,8 @@ Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
 `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6), `device_short` (the device released the session so that its task moves to a device with room, `stopping` and `stopped`, never `failed`; ADR-631, §4.6.3;
+`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6, and by its coordinator for a resting session that never took its job, ADR-3370),
+`device_short` (the device released the session so that its task moves to a device with room, `stopping` and `stopped`, never `failed`; ADR-631, §4.6.3;
 also the operation code with which a cut turn's waiting `workvm.request` ends), `skills_unavailable` (the organization's skill source could not be resolved, read or validated, or the guest lacks the change `ADR-433-skills`; ADR-433 §5 - no automatic next attempt, the admins are notified with `skills.failed`).
 Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,

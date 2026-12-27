@@ -39,6 +39,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    - a wait for a person the hub keeps (ADR-1517): such a pull request gets no job until that wait ends;
    - another job of the task whose turn may still run: a task has one job at a time (`store._one_job`), so the repeat waits behind it.
 4. When what the job `ask` came for is there by now - the checks ended, or the review run has a valid result - the head's steps go on without a new head.
+   After any other reason, such as `rounds` or `no_push`, the job comes again until there is a new head.
 5. The job says that it came before.
    The job `ask` no longer tells the session to stop at the second time: it takes another way.
    What is technically impossible for the session it says in its answer in one plain sentence (ADR-2911 as amended by #3282), and that ends no work of the hub.
@@ -47,7 +48,8 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    The limit of this: a review that read only another pull request so far does not count for the one it reviews until it reads or reviews that one.
    One that read none yet counts for every pull request of the task, as before.
    So does a review whose earlier links may be missing: the hub reads at most the newest 1,000 reads and the newest 1,000 pushes of a task (`store.LINKS_MAX`).
-   When one of these reads reaches its bound, only a review created after the oldest link it returned is tied to single pull requests.
+   When the read of the pushes reaches its bound, a review created before the oldest push it returned counts for every pull request, unless it wrote a head since.
+   When either read reaches its bound, the same holds for a review without a job created before the oldest link that read returned.
    Work a session began before the oldest push such a read returned also counts for every pull request, except work of a subagent that is no review: decision 1 holds the job for that.
 
 There is no feature switch of its own: the rule holds wherever the hub leads the pull requests.
