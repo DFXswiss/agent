@@ -175,9 +175,10 @@ class Stamp:
     and another one moved in - are two provisionings (ADR-1882 amendment). None for every other access."""
     opened: str | None = field(default=None, compare=False)
     """The ID of the owner's own first-program record the provisioning was opened from (`ordered._own`,
-    `cache.opened_header`), read only by `record_present`: a resume delivers it only while this very record is cached,
-    never a record of the same kind cached after its purge (Review 2 of #2365). Neither compared by the refresh nor part
-    of the holder (`holder_of`)."""
+    `model.gateways._opened_target`, `cache.opened_header`), read by `record_present` - a resume delivers it only while
+    this very record is cached, never a record of the same kind cached after its purge (Review 2 of #2365) - and by
+    `model.served.record_of`, which names it to the guest for the usage of the requests it serves. Neither compared by
+    the refresh nor part of the holder (`holder_of`)."""
 
 
 @dataclass
@@ -307,12 +308,6 @@ def _line(env: Any, text: str) -> None:
 
 MISSING = "missing"
 UNUSABLE = "unusable"
-
-
-async def owner_secret(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | None:
-    """`(secret, record version)` of the owner's credential when it opens on this device, else None (`owner_status`)."""
-    found = await owner_status(env, owner, credential_kind)
-    return None if isinstance(found, str) else found
 
 
 def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str | None = None) -> dict[str, Any]:

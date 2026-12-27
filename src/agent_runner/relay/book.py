@@ -124,6 +124,9 @@ class Served:
     secret: families.Secret | None = None
     upstream: str | None = None
     refusal: str | None = None
+    record_id: str | None = None
+    """The subscription record `secret` was opened from, the owner's own included (`subscription_id` names only the one
+    an order names); the relay's answers name it (`server`)."""
     run: Meter | None = None
     """The limits of a placed test run (`runs`, ADR-2970); None for a session."""
     run_access: Access | None = None

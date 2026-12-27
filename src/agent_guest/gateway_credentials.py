@@ -50,6 +50,7 @@ Interface:
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -61,6 +62,11 @@ from agent_guest.catalog import ModelPolicy, policy_from
 OAUTH_BETA = "oauth-2025-04-20"
 DIRECT_WIRES = frozenset({"openai-responses"})
 """The program wires a direct provisioning may name (``wire``, ``relay.DIRECT_WIRES``)."""
+SUBSCRIPTION_HEADER = "x-agent-subscription-id"
+"""The answer header in which the central model relay names the subscription record that served the request
+(``agent_runner.relay.server``); never passed on to the session."""
+RECORD_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+"""The ID of a credential record (``common.json#/$defs/uuid``)."""
 RESERVED_HEADERS = frozenset(
     {
         "authorization",
@@ -102,9 +108,19 @@ class Credential:
     """The program wire of a direct provisioning of a further program's family (``openai-responses``; owner decision
     of 2026-12-14): only that program's route forwards it (``relay_gateway``), the first program's route never does
     (``gateway.Gateway._admit``). None: the first program's credential."""
+    subscription_id: str | None = None
+    """The ID of the subscription record a direct provisioning was opened from; None when the runner named none."""
 
     def __repr__(self) -> str:
         return f"Credential(access={self.policy.access!r}, upstream={self.scheme}://{self.host}, auth=<redacted>)"
+
+    def served_by(self, named: str | None = None) -> str | None:
+        """The subscription record that serves a request sent with this very credential, for its ``usage`` record: the
+        record the provisioning was opened from, in the relay form the one the relay's answer ``named``
+        (``SUBSCRIPTION_HEADER``: the relay follows the session's newest order under one grant). None: not known."""
+        if not self.relay:
+            return self.subscription_id
+        return named if named is not None and RECORD_ID_RE.fullmatch(named) else None
 
     def upstream_headers(self, incoming: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
         pairs = list(incoming)
@@ -171,6 +187,7 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
         policy=policy_from(body),
         relay=relay,
         wire=None if wire is None else str(wire),
+        subscription_id=body.get("subscription_id"),
     )
 
 

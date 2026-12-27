@@ -163,6 +163,28 @@ def test_a_grant_is_issued_posted_and_served_for_a_listed_session(store_dsn: str
     asyncio.run(main())
 
 
+@pytest.mark.parametrize(
+    ("access", "opened", "expected"),
+    [
+        (order(source="shared", subscription_id=SECOND), None, SECOND),  # the one the order names
+        (order(), SESSION, SESSION),  # the owner's own: the one the resolver opened, no matter what a device caches
+        (order(), None, None),
+        (order(), "no record", None),
+        (order(kind="api_key"), SESSION, None),  # no subscription
+    ],
+)
+def test_the_record_the_relay_serves_a_session_from(
+    access: dict[str, Any], opened: str | None, expected: str | None
+) -> None:
+    fields = {"owner_id": OWNER} | ({} if opened is None else {"record_id": opened})
+    resolver = Resolver({SESSION: families.Secret("SECRETMARKER", fields)})
+    [item] = books.listed(desired(entry(access=access))).values()
+    served = asyncio.run(loop.resolve(item, "grant", resolver))
+    assert (served.refusal, served.record_id) == (None, expected)
+    # the observations keep their key: the record only an order names, never the owner's own
+    assert served.subscription_id == access.get("subscription_id")
+
+
 def test_the_grant_ends_with_the_session_the_key_or_a_newer_grant(store_dsn: str) -> None:
     rig = make(store_dsn)
 

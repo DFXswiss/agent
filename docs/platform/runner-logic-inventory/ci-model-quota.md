@@ -648,13 +648,13 @@
 - risk: low
 
 ### MQ-46  Which subscription and origin a request is booked to
-- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (198-256)
-- names: `agent_runner.model.served:subscription`, `agent_runner.model.served:_own_access`, `agent_runner.model.served:_pooled`, `agent_runner.model.usage:handle`
+- where: `src/agent_runner/model/served.py` `record_of`, `marked`, `named`; `src/agent_runner/model/usage.py` `handle`
+- names: `agent_runner.model.served:record_of`, `agent_runner.model.served:marked`, `agent_runner.model.served:named`, `agent_runner.model.usage:handle`
 - kind: estimate, fallback
-- decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
-- inputs: `runner.operator_binding`, `runner.session`, `runner.operator_origin`, the credential cache.
+- decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item: the record each delivered credential was opened from, as the guest's usage record names it.
+- inputs: the stamp of the delivery, the guest's usage record; for the origin `runner.session` and `runner.operator_binding`.
 - hub knows today: what the device reports; it charges by it.
-- two devices differ: usage handed over after a binding was pruned is booked to another record or to none.
+- two devices differ: a guest without the change `USAGE-SERVED-BY` names no record, so its usage is booked to none.
 - verdict: moves
 - why: the party that chose the access (MQ-21, MQ-25) knows it and should stamp the usage.
 - adr538: P3

@@ -210,7 +210,8 @@ def test_a_hub_failure_while_fetching_refuses_the_order_and_never_falls_back_sil
         assert "error=HubRefusal" in "\n".join(found.lines)
         assert credentials(found) == []
         assert await found.of_kind("access_refused") == [{"session_id": session_id(), "seq": 1, "reason": "unreadable"}]
-        assert await access.owner_secret(found.session_env, desired().owner_id, "claude_subscription") is None
+        found_secret = await access.owner_status(found.session_env, desired().owner_id, "claude_subscription")
+        assert found_secret == access.UNUSABLE
 
     run(store_dsn, body)
 

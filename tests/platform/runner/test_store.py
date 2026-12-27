@@ -165,7 +165,7 @@ TABLES = {
         "held_access",
         # 20261224013500_session_held_holder_backfill (#2371): the mark of a holder the upgrade guessed
         "held_backfilled",
-        # 20261227103522_session_served_record (ADR-103, ADR-1882 amendment): the record the session's order runs it on
+        # 20261227103522_session_served_record (ADR-1882 amendment): the record of the last order; no longer used
         "served_record",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts

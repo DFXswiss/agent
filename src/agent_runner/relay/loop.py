@@ -100,12 +100,16 @@ async def resolve(item: books.Listed, grant_id: str, resolver: Resolver) -> book
     if isinstance(found, str):
         return _with(served, refusal=found)
     owner = found.fields.get("owner_id")
+    # the record the secret was opened from: the one the order names, for the owner's own the one the resolver opened
+    record = served.subscription_id or found.fields.get("record_id")
+    named = item.kind == "subscription" and isinstance(record, str) and books.UUID_RE.fullmatch(record) is not None
     return _with(
         served,
         injection=injection,
         secret=found,
         upstream=upstream,
         owner_id=owner if isinstance(owner, str) else item.owner_id,
+        record_id=record if named else None,
     )
 
 

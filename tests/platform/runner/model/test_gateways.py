@@ -400,10 +400,10 @@ def test_a_version_that_changes_while_the_record_is_opened_is_not_claimed(
 
         monkeypatch.setattr(cache, "opened_header", opened)
         changes.append("UPDATE runner.credential_cache SET version = 2")
-        found_secret = await access.owner_secret(found.session_env, desired().owner_id, "anthropic_api_key")
+        found_secret = await access.owner_status(found.session_env, desired().owner_id, "anthropic_api_key")
         assert found_secret == (API_KEY, access.UNKNOWN_VERSION)
         changes.append("DELETE FROM runner.credential_cache")
-        found_secret = await access.owner_secret(found.session_env, desired().owner_id, "anthropic_api_key")
+        found_secret = await access.owner_status(found.session_env, desired().owner_id, "anthropic_api_key")
         assert found_secret == (API_KEY, access.UNKNOWN_VERSION)
 
     run(store_dsn, body)

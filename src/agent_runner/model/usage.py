@@ -28,7 +28,8 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   whose instruction the request follows from, `credentials.acting.stamp` when the record is handled (a main session:
   the acting user of its turn; a child: the acting user of its `subagent.request`); null when unknown.
 - `subscription_id` (ADR-103), only towards a hub whose device state has `subscriptions.api >= 2`: the
-  subscription record that served the request (`model.served`); null for any other access.
+  subscription record that served the request, as the guest's record names it (`model.served.named`) - never the one
+  the session runs on when the record is handled; null when the record names none.
 
 **The hub keeps the limits** (KONZEPT E-73, ADR-818 section 6): this device marks no access used up, blocked or
 deferred and moves no session - the pool's refusals and the exhaustion check, which did that here until ADR-818, are
@@ -209,7 +210,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     if hub_queue.api(journal.env.desired):
         item["triggered_by"] = await acting.stamp(conn, session)
     if served.api(journal.env.desired):
-        item["subscription_id"] = await served.subscription(conn, session)
+        item["subscription_id"] = served.named(body)
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
     _foreign(journal.env, session, body.get("status"), body.get("model"))
