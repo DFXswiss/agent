@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-27T09:15:25Z,436.820,2,pass,
 
-hub/coordinator,2026-12-27T09:04:30Z,586.729,4,pass,
+hub/coordinator,2026-12-27T11:27:16Z,441.482,4,pass,
 
 hub/core,2026-12-27T08:23:32Z,408.161,8,fail,2027-01-10T00:00:00Z
 
@@ -287,7 +287,7 @@ repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
 repository/basics,2026-12-27T09:23:39Z,77.431,4,fail,2027-01-10T00:00:00Z
 
-repository/ci rules,2026-12-27T07:28:33Z,374.421,2,pass,
+repository/ci rules,2026-12-27T11:21:43Z,265.391,4,fail,2027-01-03T00:00:00Z
 
 repository/contracts,2026-12-27T09:22:42Z,61.817,4,pass,
 

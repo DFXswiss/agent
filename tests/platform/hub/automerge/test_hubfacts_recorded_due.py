@@ -77,11 +77,11 @@ def test_the_record_s_probe_reads_its_unique_index(scene: Scene, owner: psycopg.
     status, body = setting(scene.checkpoints, "off")
     assert status == 200, body
     _record(scene, HEAD, 1)
-    # the records of 400 other pull requests of the repository, analysed, so the planner chooses by the head as on a
-    # hub with many records (on a handful of rows any index costs the same)
+    # the records of ten heads each of 40 other pull requests of the repository, analysed, so the planner chooses by the
+    # head as on a hub with many records (with one record per pull request an index without the head costs the same)
     scene.desk.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
-        " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), %s, %s, %s, n, 'review',"
+        " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), %s, %s, %s, 101 + n %% 40, 'review',"
         " lpad(to_hex(n), 40, '0'), gen_random_uuid(), gen_random_uuid(), now(), 1, 1, ARRAY['model-lane'], 0, 0, 0"
         " FROM generate_series(101, 500) n",
         scene.desk.org,
