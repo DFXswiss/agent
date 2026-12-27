@@ -85,7 +85,7 @@ function Confirm({ url, userCode }: { readonly url: string; readonly userCode: s
     <div className="flex flex-col gap-2" data-testid={`${id}.authorize`}>
       <InfoRow
         info={
-          <Info topic={t('credentials.program-login.title')} testId={`${id}.info`}>
+          <Info topic={t('credentials.program-login.title')} testId="openai-login.info">
             {t('credentials.program-login.stored')}
           </Info>
         }
