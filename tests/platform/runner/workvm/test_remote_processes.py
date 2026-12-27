@@ -523,25 +523,81 @@ def test_a_process_that_cannot_start_and_one_beyond_the_bound_fail_at_once(
 
 
 def test_a_start_that_takes_too_long_is_given_up_and_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The source gives up after `START_SECONDS`; the process that starts later all the same is ended by the
-    `call.end` the source sent."""
+    """The source gives up after `START_SECONDS`; the `call.end` it sends cancels the start on the target, and the
+    stream stays good for the next one."""
     monkeypatch.setattr(remote, "START_SECONDS", 0.1)
-    program = Program(DEAF)
+    program = Program(ECHO)
 
     async def body() -> None:
-        going = asyncio.Event()
+        cancelled: list[bool] = []
 
-        async def late(argv: Sequence[str]) -> Any:
-            await going.wait()
-            return await program(argv)
+        async def late(_argv: Sequence[str]) -> Any:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.append(True)
 
         shell, hub = scene(tmp_path, late)
         with pytest.raises(remote.SpawnFailed, match="timeout"):
             await shell.spawn(AGENT)
-        going.set()
-        await until(lambda: bool(program.processes) and hub.server.processes == 0)
-        assert program.processes[0].returncode is not None
+        await until(lambda: hub.server.processes == 0)
+        assert cancelled == [True]
+        monkeypatch.setattr(remote, "START_SECONDS", 10.0)
+        hub.server.spawn = program
+        assert await drive(await shell.spawn(AGENT), b"x") == (b"xtotal 1", 3)
+        assert hub.streams == 1
         await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_process_whose_stream_has_ended_is_not_started(tmp_path: Path) -> None:
+    """The stream ended between the `call.open` and the start: nothing starts in the VM."""
+
+    async def body() -> None:
+        program = Program(DEAF)
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=program)
+        sent: list[int] = []
+
+        async def put(_call: str, number: int, _plain: bytes) -> None:
+            sent.append(number)
+
+        served = server._opened({"call": CALL, "kind": "agent", "argv": AGENT}, put, lambda _done: None)
+        served.stop()
+        await until(lambda: not server._served_tasks)
+        assert (program.argvs, server.processes, sent) == ([], 0, [0])
+
+    asyncio.run(body())
+
+
+def test_a_process_that_starts_after_its_placement_ended_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that goes on although it was cancelled holds the end of the placement no longer than `END_SECONDS`, and
+    the process it brings ends."""
+    monkeypatch.setattr(remote, "END_SECONDS", 0.1)
+
+    async def body() -> None:
+        program, going, begun = Program(DEAF), asyncio.Event(), asyncio.Event()
+
+        async def stubborn(argv: Sequence[str]) -> Any:
+            begun.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+            await going.wait()
+            return await program(argv)
+
+        async def put(_call: str, _number: int, _plain: bytes) -> None:
+            """The stream has gone."""
+
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=stubborn)
+        served = server._opened({"call": CALL, "kind": "agent", "argv": AGENT}, put, lambda _done: None)
+        await asyncio.wait_for(begun.wait(), 10.0)
+        served.stop()
+        await asyncio.wait_for(server.close(), 10.0)
+        assert (program.processes, server.processes) == ([], 0)
+        going.set()
+        await until(lambda: bool(program.processes) and program.processes[0].returncode is not None)
 
     asyncio.run(body())
 
@@ -614,8 +670,9 @@ def test_the_target_ends_a_stream_that_breaks_the_rules(tmp_path: Path, records:
         for kind, header, content, number in [opening, *records]:
             named = {"call": CALL, **header}
             to_target.put_nowait(remote.sealed(server.seal, "source", number, kind, named, body=content))
+            await until(lambda: bool(program.processes))  # a stream that ended before would start none
         await asyncio.wait_for(serving, 10.0)  # the target left the stream by itself
-        await until(lambda: bool(program.processes) and server.processes == 0)
+        await until(lambda: server.processes == 0)
         assert program.processes[0].returncode is not None
 
     asyncio.run(body())

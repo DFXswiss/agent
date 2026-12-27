@@ -224,10 +224,9 @@ def test_the_end_of_a_placement_the_target_does_not_hold_changes_nothing(tmp_pat
     asyncio.run(scene())
 
 
-def test_the_end_of_a_placement_ends_what_still_runs_in_its_vm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`Calls.remove` alone: a call that hangs, a process that runs and one whose start hangs are over when it returns,
-    the last one after `END_SECONDS`."""
-    monkeypatch.setattr(remote, "END_SECONDS", 0.3)
+def test_the_end_of_a_placement_ends_what_still_runs_in_its_vm(tmp_path: Path) -> None:
+    """`Calls.remove` alone: a call that hangs, a process that runs and one whose start hangs are over when it
+    returns."""
 
     async def scene() -> None:
         hub = Hub()

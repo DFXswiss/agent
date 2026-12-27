@@ -57,7 +57,7 @@ like those of a call; the source's records of all kinds share one count, and so 
 - `i` call.data: `{call, more}`, up to `PIECE_BYTES` of its stdin while `more` is true; `more` false closes its stdin.
 - `u` call.out: `{call, more}`, up to `PIECE_BYTES` of its stdout while `more` is true; `more` false is its end.
 - `g` call.grant (both ways): `{call, n}`, the sender took `n` bytes and the other end may send as many more.
-- `k` call.end (source to target, its last record): kill the process.
+- `k` call.end (source to target, its last record): kill the process, or give up its start.
 - `c` call.close (target to source, its last record): `{call, returncode}`, the process ended.
 
 *Bounds.* Each direction of each process has a window of `WINDOW_BYTES`: a sender never has more than that on its way
@@ -1182,13 +1182,38 @@ class _Served:
         self._over = True
         self._input = asyncio.Queue()
 
+    async def _start(self) -> Any:
+        """The started process; None once `stop` came first: nothing is started then, and a start in progress is
+        cancelled. One that starts all the same is ended (`_unwanted`), also when this task is cancelled meanwhile."""
+        assert self.server.spawn is not None  # `RemoteServer.refusal`
+        if self._stopped.is_set():
+            return None
+        starting = asyncio.ensure_future(self.server.spawn(self.header["argv"]))
+        stopped = asyncio.ensure_future(self._stopped.wait())
+        try:
+            await asyncio.wait({starting, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            if starting.done():
+                return starting.result()
+        except asyncio.CancelledError:
+            starting.add_done_callback(_unwanted)
+            starting.cancel()
+            raise
+        finally:
+            stopped.cancel()
+        starting.add_done_callback(_unwanted)
+        starting.cancel()
+        await asyncio.wait({starting})
+        return None
+
     async def _process(self) -> int | None:
         """Run the process to its end; its return code, None when it did not start (the source has its refusal)."""
-        assert self.server.spawn is not None  # `RemoteServer.refusal`
         try:
-            process = await self.server.spawn(self.header["argv"])
+            process = await self._start()
         except Exception as error:
             await self._send(REFUSED, {"error": FAILED, "detail": type(error).__name__})
+            return None
+        if process is None:
+            await self._send(REFUSED, {"error": FAILED, "detail": "stopped"})
             return None
         over = asyncio.Event()
         tasks: list[asyncio.Future[Any]] = [
@@ -1246,6 +1271,12 @@ class _Served:
         async with self._sending:
             number, self._number = self._number, self._number + 1
             await self.put(self.call, number, record(kind, {"call": self.call, **header}, body))
+
+
+def _unwanted(starting: asyncio.Future[Any]) -> None:
+    """A start given up (`_Served._start`) is over: a process it started all the same ends."""
+    if not starting.cancelled() and starting.exception() is None:
+        spawner.end(starting.result())
 
 
 def _forget(inputs: dict[str, Any], call: str, _done: object) -> None:

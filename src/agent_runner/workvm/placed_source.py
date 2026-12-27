@@ -125,6 +125,10 @@ class _Output:
         self.file.close()
 
 
+class _Unconnected(Exception):
+    """This device or the target cannot take part, or the store cannot say so; logged by `PlacedShell._connected`."""
+
+
 class PlacedShell:
     """The `jobs.Shell` of a placed VM: `remote.RemoteShell`, opened with the first call, with the answers of
     `shell.VmShell` where no VM answers - `EXIT_TIMEOUT` after the call's time or while the target cannot be reached -,
@@ -173,10 +177,18 @@ class PlacedShell:
                 raise WorkVmError("workvm_unavailable")
             found = call.result()
             return found if sent.refused is None else dataclasses.replace(found, lost=Lost(sent.ran, False))
-        except (remote.LinkBroken, remote.CallFailed, TimeoutError, CryptoError, WorkVmError) as error:
+        except (
+            _Unconnected,
+            remote.LinkBroken,
+            remote.CallFailed,
+            TimeoutError,
+            CryptoError,
+            WorkVmError,
+        ) as error:
             await _stopped(call)
             ended = watch.result() if watch.done() else await self._ended()
-            self.log(f"error={type(error).__name__}")
+            if not isinstance(error, _Unconnected):  # logged with its own type
+                self.log(f"error={type(error).__name__}")
             return ShellResult(EXIT_TIMEOUT, b"", False, Lost(sent.ran, ended))
         finally:
             try:
@@ -212,19 +224,26 @@ class PlacedShell:
 
     async def spawn(self, argv: Sequence[str]) -> remote.RemoteProcess:
         """A long-lived process in the VM (`remote.PROCESSES`); `remote.SpawnFailed` when it does not start, also while
-        this device or the target cannot take part."""
+        this device or the target cannot take part. The connection and the start share one `START_SECONDS`."""
         try:
             async with asyncio.timeout(remote.START_SECONDS):
                 shell = await self._connected()
-        except (CryptoError, WorkVmError, TimeoutError) as error:
+                return await shell.spawn(argv)
+        except _Unconnected:
+            raise remote.SpawnFailed("workvm_unavailable") from None
+        except TimeoutError as error:
             self.log(f"error={type(error).__name__}")
             raise remote.SpawnFailed("workvm_unavailable") from None
-        return await shell.spawn(argv)
 
     async def _connected(self) -> remote.RemoteShell:
+        """The one shell of the placement's stream; `_Unconnected` for whatever failed, logged by its type alone."""
         async with self.lock:
             if self.remote is None:
-                self.remote = await self.connect()
+                try:
+                    self.remote = await self.connect()
+                except Exception as error:
+                    self.log(f"error={type(error).__name__}")
+                    raise _Unconnected from None
             return self.remote
 
     async def close(self) -> None:

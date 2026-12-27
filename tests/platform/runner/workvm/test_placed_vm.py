@@ -589,6 +589,75 @@ def test_a_long_lived_process_keeps_its_vm_in_use_and_ends_with_its_placement(wo
     world.run(body)
 
 
+def test_a_process_started_while_the_idle_pass_looks_keeps_its_vm(world: World) -> None:
+    """The pass counted the VM as unused and asks for its jobs; before the answer a person opens a process there, which
+    is no call in progress and in no job list."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, listed, relays = vms.deps.shell_for, vms._jobs, list[Any]()
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        shell = source_shell(link)
+
+        async def busy_meanwhile(vm: records.WorkVm) -> list[dict[str, Any]]:
+            relays.append(await shell.spawn(AGENT))
+            await until(lambda: vm.id not in vms.calls)
+            return await listed(vm)
+
+        vms._jobs = busy_meanwhile  # type: ignore[method-assign]
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert await vms.idle_pass() == []
+        assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+        (relay,) = relays
+        await echoed(relay)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("case", ["the-vm-does-not-start", "the-process-does-not-start"])
+def test_a_process_that_fails_to_start_on_the_target_leaves_no_use(world: World, case: str) -> None:
+    """The source hears `SpawnFailed`; the target counts no process and no call, and the next start works."""
+
+    class Broken(Machine):
+        def argv(self, _argv: Sequence[str]) -> list[str]:
+            raise OSError(2, "secret")
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        shell = source_shell(link)
+        if case == "the-vm-does-not-start":
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await vms.idle_pass() == [vm.id]
+            world.exhausted.add(ORG)  # never started without the organization's credit
+        else:
+            vms.deps.shell_for = lambda found: Broken(plain(found), [])
+        with pytest.raises(remote.SpawnFailed) as failed:
+            await shell.spawn(AGENT)
+        assert "secret" not in str(failed.value)
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        assert vm.id not in vms.calls
+        world.exhausted.clear()
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        await echoed(await shell.spawn(AGENT))
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 def test_a_last_use_that_cannot_be_written_takes_no_answer(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """The call ran and the process runs: both reach the session although the VM's row could not be written."""
 
