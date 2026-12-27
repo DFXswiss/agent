@@ -72,8 +72,11 @@ def test_the_stream_lock_and_the_reads_of_the_runtime_items_wait_once(outbox: Ou
     # a push without a `runtime` item sends the lock alone, without a pipeline
     outbox.ok(outbox.output(5, session))
     assert sent[1] == process.POSITION
-    assert sent.count(timing.PIPELINE_WAIT) == 1  # the end of the push, which stores its event
-    assert sent.index(timing.PIPELINE_WAIT) > sent.index(process.RECEIPTS)
+    waits = [place for place, statement in enumerate(sent) if statement == timing.PIPELINE_WAIT]
+    # what the checks of its event read, and the end of the push, which stores the event
+    assert len(waits) == 2
+    assert sent[waits[0] - 1] == store.EPOCHS
+    assert waits[1] > sent.index(process.RECEIPTS)
 
 
 def _waiting(outbox: Outbox, table: str = "device_stream") -> bool:
@@ -95,7 +98,8 @@ def test_the_checks_of_the_events_and_the_writes_of_the_metrics_wait_once_each(o
     session = outbox.session()[1]
     made, vm = Runtime(outbox), new_vm()
     outbox.ok(outbox.vm(1, vm))
-    metrics = item(4, "metrics", {"samples": [sample("vm", vm, outbox.now()), sample("session", session, outbox.now())]})
+    samples = [sample("vm", vm, outbox.now()), sample("session", session, outbox.now())]
+    metrics = item(4, "metrics", {"samples": samples})
     outbox.ok(outbox.output(2, session), outbox.output(3, session), metrics, made(5, session))
     first = sent.index(store.STORED_EVENTS)
     assert _shared(sent[first + 1])
@@ -146,12 +150,12 @@ def test_the_reads_run_once_the_lock_is_held_and_an_overtaken_item_counts_once(
     outbox.ok(made(1, session))
     outbox.desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", outbox.device.id)
     seen: list[str | None] = []
-    early = process.early_then_events
+    run_items = process._run_items
 
-    def noted(push: Any, *args: Any) -> Any:
+    def noted(push: Any, *args: Any, **kwargs: Any) -> Any:
         row = push.device_row()
         seen.append(None if row is None else row.vm_class)
-        return early(push, *args)
+        return run_items(push, *args, **kwargs)
 
     items = [made(2, session), made(3, session), made(4, session)]
     outbox.hub.clock.advance(0.3)
@@ -162,7 +166,7 @@ def test_the_reads_run_once_the_lock_is_held_and_an_overtaken_item_counts_once(
         # another push of the device holds the stream row and stores the first two of the items
         raw = [RawItem.model_validate(found) for found in items[:2]]
         process.process(connection, UUID(outbox.device.id), raw, now=outbox.hub.clock(), root_key=root)
-        monkeypatch.setattr(process, "early_then_events", noted)
+        monkeypatch.setattr(process, "_run_items", noted)
         pushing.start()
         until = time.monotonic() + 30
         while not _waiting(outbox):

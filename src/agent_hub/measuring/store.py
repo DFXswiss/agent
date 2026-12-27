@@ -1,5 +1,5 @@
-"""The rows of the measuring runs (ADR-2852, migrations `20261226105500_measuring_runs` and
-`20261226190000_measuring_placements`).
+"""The rows of the measuring runs (ADR-2852, migrations `20261226105500_measuring_runs`,
+`20261226190000_measuring_placements` and `20261227073000_measuring_sources`).
 
 Every function writes in the transaction of its caller. **Locks:** what a device reports locks the row of its own job
 and nothing of the run, so the reports of one run never wait for each other; the job of the hub alone moves a run on
@@ -115,10 +115,11 @@ def start(
     now: datetime,
     person: UUID | None = None,
     night: date | None = None,
+    beside: Sequence[tuple[UUID, str]] = (),
 ) -> Started:
     """Start a run of the repository at `head`, by hand (`person`) or for a night; `lists` are the blob IDs of its two
-    lists at that commit. While one runs, the start joins it; a night that had its run already gets no second one. The
-    job `measuring.plan` plans its VMs."""
+    lists at that commit, `beside` the repositories its VMs need next to it, each with its commit. While one runs, the
+    start joins it; a night that had its run already gets no second one. The job `measuring.plan` plans its VMs."""
     connection.execute("SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))", (LOCK, str(repo_id)))
     held = connection.execute(
         "SELECT id FROM hub.measuring_run WHERE repo_id = %s AND (ended_at IS NULL OR night = %s)"
@@ -129,9 +130,14 @@ def start(
         return Started(held[0], joined=True)
     run_id = UUID(uuid7())
     connection.execute(
-        "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, lists, night, started_by, state, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (run_id, org_id, repo_id, head, list(lists), night, person, rules.LISTING, now),
+        "INSERT INTO hub.measuring_run"
+        " (id, org_id, repo_id, head, lists, night, started_by, state, created_at, beside, beside_heads)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid[], %s::text[])",
+        (
+            *(run_id, org_id, repo_id, head, list(lists), night, person, rules.LISTING, now),
+            [ident for ident, _head in beside],
+            [commit for _ident, commit in beside],
+        ),
     )
     return Started(run_id, joined=False)
 
@@ -235,6 +241,12 @@ def claim(connection: Connection, placement: Placement, ident: UUID, now: dateti
         return "again"
     _lose(connection, placement, held.losses, "runner_restarted", now)
     return None
+
+
+def started(connection: Connection, placement: Placement, ident: UUID) -> bool:
+    """Whether the job is placed right now as `placement` says and its device started it with this `ident`."""
+    held = _held(connection, placement)
+    return held is not None and held.claim == ident
 
 
 def finished(

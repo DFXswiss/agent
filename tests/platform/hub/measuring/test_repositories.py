@@ -25,6 +25,11 @@ def test_an_entry_names_a_repository_or_its_alias() -> None:
     )
 
 
+def test_an_entry_names_the_repositories_its_vms_need() -> None:
+    [found] = repositories.parse({"repositories": [{**ENTRY, "beside": ["DFXswiss/wallet-api", "alias:api"]}]})
+    assert found.beside == ("dfxswiss/wallet-api", "alias:api")
+
+
 @pytest.mark.parametrize(
     "document",
     [
@@ -39,6 +44,11 @@ def test_an_entry_names_a_repository_or_its_alias() -> None:
         {"repositories": [{**ENTRY, "endpoints_per_vm": rules.MAX_ROWS + 1}]},
         {"repositories": [{**ENTRY, "seconds_per_endpoint": True}]},
         {"repositories": [ENTRY, ENTRY]},
+        {"repositories": [{**ENTRY, "beside": "alias:api"}]},
+        {"repositories": [{**ENTRY, "beside": [1]}]},
+        {"repositories": [{**ENTRY, "beside": ["DFXswiss/agent"]}]},
+        {"repositories": [{**ENTRY, "beside": ["invented-org/unknown"]}]},
+        {"repositories": [{**ENTRY, "beside": ["alias:api", "alias:api"]}]},
     ],
 )
 def test_a_file_out_of_form_is_refused(document: Any) -> None:
