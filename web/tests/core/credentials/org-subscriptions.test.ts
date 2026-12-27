@@ -293,12 +293,12 @@ describe("an organization's subscriptions in an admin's browser", () => {
       { plain: { org_id: t.org }, body: { code: 'the-code', owner: t.org } },
       { plain: { org_id: t.org }, body: { relay: true, owner: t.org } },
     ]);
-    // a record of the organization is never written from here, and a follow-up never names another organization
+    // an account is never registered for the organization, and a follow-up never names another organization
     await expect(
       startSubscriptionLogin(
         t.context,
         t.device.id,
-        { subscriptionId: A, mode: 'manual', create: { name: 'x' } },
+        { subscriptionId: A, mode: 'manual', account: { name: 'x' } },
         true,
         t.org,
       ),

@@ -302,7 +302,7 @@ def test_a_new_version_of_a_record_nobody_named_waits_until_the_round_has_an_ans
         assert (waits(record, 2), waits(other, 1)) == (True, True)  # new here: read after this round
         listing = routes.listing
         if silent is None:
-            routes.listing = lambda _owner: (503, {"error": "unavailable"})  # type: ignore[method-assign]
+            routes.listing = lambda _owner: (503, {"error": "unavailable"})  # type: ignore[assignment, method-assign]
         await writer.tick(takes, [ALICE], NOW + 30)
         assert (waits(record, 2), waits(other, 1)) == (True, False)
         assert need.unnamed(env.context) == {ALICE: {record: 1}}

@@ -115,8 +115,7 @@ from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import SUBSCRIPTION_ADDRESSES
-from agent_hub.device.features import PROGRAM_RECORDS, TELEGRAM, outdated_devices
+from agent_hub.device.features import PROGRAM_RECORDS, SUBSCRIPTION_ADDRESSES, TELEGRAM, outdated_devices
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches

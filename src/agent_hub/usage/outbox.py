@@ -335,6 +335,27 @@ def _program_need(item: ItemContext, body: QuotaBody, record: UUID, fetched: dat
     )
 
 
+def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscription: UUID | None) -> None:
+    """Store the second program's reading and its sample for the course of "My subscriptions", under the record the
+    reading belongs to."""
+    owner, fetched = UUID(body.owner_id), moment(body.fetched_at)
+    windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
+    store_family_reading(
+        item.connection,
+        owner=owner,
+        family=family,
+        windows=windows,
+        fetched_at=fetched,
+        device=item.device,
+        record=subscription,
+    )
+    if subscription is None:
+        history.record_family_reading(item.connection, owner, family)
+        return
+    _program_need(item, body, subscription, fetched)
+    history.record_program_reading(item.connection, owner, family, subscription)
+
+
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
@@ -353,23 +374,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if _gave_none(item, body, subscription, fetched):
         return  # the stored reading, limit and need stay as they are
     if body.family is not None:
-        windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
-        store_family_reading(
-            item.connection,
-            owner=UUID(body.owner_id),
-            family=body.family,
-            windows=windows,
-            fetched_at=fetched,
-            device=item.device,
-            record=subscription,
-        )
-        if subscription is not None:
-            _program_need(item, body, subscription, fetched)
-        # its sample for the course of "My subscriptions", under the record the reading belongs to
-        if subscription is None:
-            history.record_family_reading(item.connection, UUID(body.owner_id), body.family)
-        else:
-            history.record_program_reading(item.connection, UUID(body.owner_id), body.family, subscription)
+        _program_reading(item, body, body.family, subscription)
         return
     if body.account_ref is not None:
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)

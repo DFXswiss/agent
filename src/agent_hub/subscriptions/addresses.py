@@ -423,18 +423,6 @@ def _same(stored: Current | None, version: int, epoch: int, sealed: str) -> bool
     return stored is not None and (stored.version, stored.epoch, stored.sealed) == (version, epoch, sealed)
 
 
-def _insert(
-    connection: Connection, record: UUID, author: UUID, version: int, addresses: Iterable[Item], now: datetime
-) -> None:
-    """Append the addresses in one statement, sorted by organization (`INSERT`)."""
-    fresh = sorted(addresses, key=lambda item: UUID(item[0]))
-    if not fresh:
-        return
-    names = {"record": record, "author": author, "now": now, "version": version}
-    orgs, epochs, sealed = ([item[place] for item in fresh] for place in range(3))
-    connection.execute(INSERT, {**names, "orgs": orgs, "epochs": epochs, "sealed": sealed})
-
-
 @dataclass(frozen=True)
 class Record:
     """The record version a write just stored, and who wrote it (`with_record`)."""
@@ -443,6 +431,16 @@ class Record:
     version: int
     author: UUID
     at: datetime
+
+
+def _insert(connection: Connection, stored: Record, addresses: Iterable[Item]) -> None:
+    """Append the addresses in one statement, sorted by organization (`INSERT`)."""
+    fresh = sorted(addresses, key=lambda item: UUID(item[0]))
+    if not fresh:
+        return
+    names = {"record": stored.id, "author": stored.author, "now": stored.at, "version": stored.version}
+    orgs, epochs, sealed = ([item[place] for item in fresh] for place in range(3))
+    connection.execute(INSERT, {**names, "orgs": orgs, "epochs": epochs, "sealed": sealed})
 
 
 def with_record(
@@ -473,7 +471,7 @@ def with_record(
             if org in epochs and epoch > epochs[org]:
                 raise HubError("request_invalid", detail={"pointers": [f"/addresses/{index}/epoch"]})
         kept = [item for item in addresses if item[0] in epochs]
-        _insert(connection, stored.id, stored.author, stored.version, kept, stored.at)
+        _insert(connection, stored, kept)
     asked = _uuids(required)
     held = current(connection, [stored.id], asked).get(str(stored.id), {})
     if any(org not in held or held[org].sealed is None for org in asked):
@@ -565,7 +563,7 @@ def _write(
         stored = connection.execute(OWNER_ADDRESS, {"id": record, "epoch": own[0], "sealed": own[1]}).rowcount
     held = current(connection, [record], (org for org, _epoch, _sealed in addresses)).get(str(record), {})
     fresh = [item for item in addresses if not _same(held.get(item[0]), opened.version, item[1], item[2])]
-    _insert(connection, record, author, opened.version, fresh, now)
+    _insert(connection, Record(record, opened.version, author, now), fresh)
     named = len(addresses) + (own is not None)
     return Written(len(fresh) + stored, named - len(fresh) - stored)
 

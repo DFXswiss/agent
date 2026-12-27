@@ -263,8 +263,10 @@ class Renewer:
         waiting = await pending(self.context, item.id)
         if waiting:
             return await self._flush(waiting[0], now)
-        if force and item.id in self.forced:
-            return False
+        return not (force and item.id in self.forced) and await self._renew(item, now, force=force)
+
+    async def _renew(self, item: Subscription, now: float, *, force: bool) -> bool:
+        """`renew` of a record without a pending renewal."""
         try:
             current = await subscriptions.fetch(self.context, item.id)
             if current is None or current.primary:
