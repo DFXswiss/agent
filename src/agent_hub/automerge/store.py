@@ -44,7 +44,7 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   needs a class (`Conditions.self_merge`), the class stays in the audit as information, and a draft is marked ready at
   once, also while a session still works; the hub's own pass keeps that Ready as well (`agent_hub.automerge.hubdecide`).
   Where Review 2 follows the merge (`selfmerge.review2_after`, `_of_pull`), a clean Review 1 and the green checks are
-  enough.
+  enough while no review of the head has recorded a merge blocker (owner decision of 2026-12-27).
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the hub's own facts
   (`hubfacts.build`, ADR-1316 P5) carry the facts of the owner's rule besides those of ADR-695 section 10:
   `head_release`, `review1`, `guard_source`, `migration_files`, `wording`, `merge_methods`, `light_missing` and
@@ -220,6 +220,7 @@ from agent_hub.automerge.conditions import (
     first_missing,
     method_of,
     ready_wanted,
+    review2_holds,
 )
 from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.automerge.rules import policy
@@ -966,9 +967,12 @@ def finished_reviews(facts: Facts | None, given: Conditions | None = None) -> bo
     """Both reviews of the head are clean (`review1` and `review2` clean; `waived`, the word of an older runner, is no
     clean Review 2, ADR-1153): the pull request is finished as far as the reviews go, so a reason that holds it is told
     (module docstring, "Told") in words that say both reviews were clean. Where Review 2 follows the merge
-    (`Conditions.review2_after` of the link's conditions `given`), a clean Review 1 finishes them."""
+    (`Conditions.review2_after` of the link's conditions `given`), a clean Review 1 finishes them while no Review 2 of
+    the head is there yet; one with a merge blocker never does (`review2_holds`)."""
+    if facts is None or facts.review1 != "clean":
+        return False
     follows = given is not None and given.review2_after is True
-    return facts is not None and facts.review1 == "clean" and (follows or facts.review2 == "clean")
+    return facts.review2 == "clean" or (follows and not review2_holds(facts.review2, after=True))
 
 
 def _told(reason: str | None, facts: Facts | None, given: Conditions | None = None) -> bool:
