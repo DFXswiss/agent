@@ -9,7 +9,7 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
 import { BUTTON } from '../screens/members/ActionDialog';
-import { PersonName, Reason, ringOf } from './parts';
+import { PersonName, Reason, STATE_RING } from './parts';
 import { pullListPath } from './place';
 import '../../core/i18n/lazy/merge';
 
@@ -41,7 +41,7 @@ export function useHistoryColumns(): readonly Column<HistoryItem>[] {
       cell: ({ event }) => (
         <StateLabel
           label={t(`merge.state.${event.state}`)}
-          ring={ringOf(event.state)}
+          ring={STATE_RING[event.state]}
           wrap
           testId="merge.history.state"
         />

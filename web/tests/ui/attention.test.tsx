@@ -248,6 +248,17 @@ describe('situation view', () => {
     expect(await screen.findByTestId('overview')).toBeInTheDocument();
   });
 
+  it('waits on Home as well while the signed-in user is not known yet', async () => {
+    const t = await world(() => ({}));
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    mount(t, `/o/${t.org}`);
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.screen')).toBeNull();
+    act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
+    expect(await screen.findByTestId('home.screen')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.loading')).toBeNull();
+  });
+
   it('shows the list of each tile with its entries', async () => {
     const t = await world((w) => ({
       needs_decision: [item(w, 'q', { reason: 'question' })],
@@ -1653,6 +1664,10 @@ describe('the one overview of all tasks', () => {
     fireEvent.click(count('answer'));
     expect(router.state.location.search).toBe('');
     expect(await screen.findByTestId('attention.group.situation:answer')).toBeInTheDocument();
+    // the chosen "By situation" leads nowhere
+    fireEvent.click(screen.getByTestId('agents.switch.situation'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`);
+    expect(screen.getByTestId('agents.switch.situation')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByTestId('agents.switch.person'));
     expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
   });

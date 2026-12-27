@@ -304,7 +304,7 @@ function SituationScope({
 }) {
   const { t, locale } = useI18n();
   const across = useAcross();
-  const { line, here } = tileScope(t, locale, show, org, across, true);
+  const { line, here } = tileScope(t, locale, show, org, across);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
   const { own, orgs } = show === 'decision' ? waiting : { own: 0, orgs: 0 };
   const some = requests > 0;
@@ -428,7 +428,6 @@ function SituationPage({ org }: { readonly org: string }) {
             org={org}
             show={show}
             onShow={choose}
-            by="situation"
             onBy={(by) => {
               if (by === 'person') navigate(`/o/${encodeURIComponent(org)}/people`);
             }}

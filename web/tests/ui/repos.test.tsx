@@ -321,6 +321,47 @@ describe('the repository overview', () => {
     expect(screen.getByTestId('repos.blocked')).toHaveTextContent('dfxswiss/x');
   });
 
+  it('narrows the table by a tile until it is pressed again, asks the hub for the order of a column and leads to every repository', async () => {
+    const t = await taskWorld();
+    const id = (n: number) => `0190f000-0000-7000-8000-00000000a0${String(n).padStart(2, '0')}`;
+    // eleven repositories: one is known only by its alias, one was never read (no open issues), one has a superseded one
+    const state = serveSummary(t, () =>
+      summary(
+        Array.from({ length: 11 }, (_, index) =>
+          summaryRepo({
+            id: id(index),
+            ...(index === 3 ? { repo: null, alias: 'aaa' } : { repo: `dfxswiss/r${index}` }),
+            blocked: false,
+            counts: { ...ZERO, open: index === 7 ? 40 : index, superseded: index === 5 ? 2 : 0, open_issues: null },
+          }),
+        ),
+      ),
+    );
+    mount(t, `/o/${t.org}/repos`);
+    const rows = () => screen.queryAllByTestId('repos.table.row').map((row) => row.dataset.repo);
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    // the table holds ten rows: the way to all of them with their number
+    const all = screen.getByTestId('repos.overview.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/all`);
+    const tile = screen.getByTestId('repos.filter.superseded');
+    fireEvent.click(tile);
+    await waitFor(() => expect(rows()).toEqual([id(5)]));
+    fireEvent.click(tile);
+    expect(tile).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    // a column orders over all eleven, so the hub does it
+    const sortBy = (column: string) =>
+      fireEvent.click(screen.getAllByTestId('repos.table.sort').find((button) => button.dataset.column === column)!);
+    sortBy('repo');
+    await waitFor(() => expect(state.queries.at(-1)!.get('sort')).toMatch(/^name_/));
+    sortBy('open');
+    await waitFor(() => expect(rows().slice(0, 3)).toEqual([id(7), id(10), id(9)]));
+    sortBy('open');
+    await waitFor(() => expect(rows().slice(0, 3)).toEqual([id(0), id(1), id(2)]));
+    expect(state.queries.at(-1)!.toString()).toBe('sort=open_asc&limit=10');
+  });
+
   it('shows the empty landing page', async () => {
     const t = await taskWorld();
     serveSummary(t, () => summary([]));

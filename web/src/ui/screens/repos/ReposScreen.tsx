@@ -142,7 +142,7 @@ function Repositories({
       id: 'superseded',
       label: t('repos.figure.superseded'),
       ring: 'warn',
-      value: press('superseded', summary.totals.superseded ?? 0),
+      value: press('superseded', summary.totals.superseded),
     },
   ];
   return (

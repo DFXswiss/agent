@@ -56,7 +56,7 @@ import { useAppEnv } from '../shell/context';
 import { ConditionTree } from './ConditionTree';
 import { ConfirmDanger } from './ConfirmDanger';
 import { type HistoryLoad, MergeHistory } from './MergeHistory';
-import { Reason, ringOf, STATE_RING } from './parts';
+import { Reason, STATE_RING } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
@@ -212,7 +212,7 @@ function Current({
           data-state={request.state}
           data-origin={request.origin}
         >
-          {!said && <StateLabel label={t(`merge.state.${request.state}`)} ring={ringOf(request.state)} wrap />}
+          {!said && <StateLabel label={t(`merge.state.${request.state}`)} ring={STATE_RING[request.state]} wrap />}
           <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
           {request.cancel_requested && live && (
             <span className="basis-full text-gray-600" data-testid="merge.request.cancel_requested">

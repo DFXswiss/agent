@@ -23,7 +23,7 @@ import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { type HistoryItem, historyItemKey, historyRow, useHistoryColumns } from './MergeHistory';
 import { PAGE_ROWS, useHubPages } from './pages';
-import { ColumnsLine, ListState, ringOf } from './parts';
+import { ColumnsLine, ListState, STATE_RING } from './parts';
 import { type PullPlace, usePullPlace } from './place';
 import '../../core/i18n/lazy/merge';
 
@@ -114,7 +114,7 @@ function Transitions({ place }: { readonly place: PullPlace | null }) {
             data-testid="merge.history.all.request"
             data-state={request.state}
           >
-            <StateLabel label={t(`merge.state.${request.state}`)} ring={ringOf(request.state)} wrap />
+            <StateLabel label={t(`merge.state.${request.state}`)} ring={STATE_RING[request.state]} wrap />
             <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
           </p>
         ),
