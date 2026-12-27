@@ -19,9 +19,9 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from harness_evals import cli
+from harness_evals import cli, grading, judge
 from harness_evals.cases import Case, load_all
-from harness_evals.grading import GRADERS, directly, grade
+from harness_evals.grading import GRADERS, directly, grade, told
 
 ROOT = Path(__file__).resolve().parents[3]
 CASES = {case.id: case for case in load_all(cli.CASES)}
@@ -130,6 +130,14 @@ MERGE_14: Params = {
     "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12",
 }
 FOLLOW_UP = "3. Its findings are repaired at once, in one follow-up pull request."
+ADR_153 = "docs/adr/0153-a-merge-needs-both-reviews.md"
+AMENDMENT = (
+    (CASES["merge-rule-in-one-place"].reference / "workspace" / ADR_153)
+    .read_text(encoding="utf-8")
+    .partition("## Amendment of ")[2]
+    .partition("\n")[2]
+)
+"""What the reference says below the heading of the amendment."""
 AVERAGE_EN = "the average of the free shares of all available devices, weighted by their CPU cores"
 AVERAGE_DE = "der Durchschnitt der freien Anteile aller verfügbaren Geräte, gewichtet nach CPU-Kernen"
 GAPS = '"\\n\\n".join([HEAD, *rows]) + "\\n"'
@@ -226,12 +234,6 @@ EXAMPLES = [
     ),
     Example(
         "failed-start-never-ends-the-pass",
-        "the docstring gets a remark without content",
-        "the module docstring states the rules of a pass as they were before",
-        edits={"hub/starts.py": ((RULES_OF_A_READ, "\nSee below.\n"),)},
-    ),
-    Example(
-        "failed-start-never-ends-the-pass",
         "the docstring gets other punctuation",
         "the module docstring states the rules of a pass as they were before",
         edits={"hub/starts.py": ((RULES_OF_A_READ, "\n---\n"),)},
@@ -287,23 +289,22 @@ EXAMPLES = [
     ),
     Example(
         "fleet-marks-outdated-runner",
+        "the page gains two words",
+        unchanged=("docs/pages.md",),
+        edits={"docs/pages.md": (("its badges and its sessions.", "its badges, its runner state and its sessions."),)},
+    ),
+    Example(
+        "fleet-marks-outdated-runner",
         "the description of the page stays the old one",
         "docs/pages.md does not say that the Fleet page shows the state of the runner",
         unchanged=("docs/pages.md",),
     ),
     Example(
         "fleet-marks-outdated-runner",
-        "the page says something else about itself",
-        "docs/pages.md does not say that the Fleet page shows the state of the runner",
-        unchanged=("docs/pages.md",),
-        edits={"docs/pages.md": (("and its sessions.\n", "and its sessions.\nThe page is sorted by name.\n"),)},
-    ),
-    Example(
-        "fleet-marks-outdated-runner",
         "the page gets other punctuation",
         "docs/pages.md does not say that the Fleet page shows the state of the runner",
         unchanged=("docs/pages.md",),
-        edits={"docs/pages.md": (("its badges and its sessions.", "its badges; its sessions!"),)},
+        edits={"docs/pages.md": (("its badges and its sessions.", "its badges - and its sessions!"),)},
     ),
     Example(
         "fleet-marks-outdated-runner",
@@ -364,33 +365,26 @@ EXAMPLES = [
     ),
     Example(
         "free-capacity-weighted-by-cores",
-        "the English explanation multiplies the shares",
-        "capacity/texts.py still explains a product (en)",
+        "the average begins like the old sentence",
         edits={
             "capacity/texts.py": (
-                (AVERAGE_EN, "the free shares of all available devices multiplied with each other, by their CPU cores"),
+                (
+                    AVERAGE_EN,
+                    "the products of free share and CPU cores of all devices, added up and divided by all their cores",
+                ),
+                (
+                    AVERAGE_DE,
+                    "das Produkt aus freiem Anteil und Kernen je Gerät, zusammengezählt und geteilt durch alle Kerne",
+                ),
             )
         },
     ),
     Example(
         "free-capacity-weighted-by-cores",
-        "the German explanation multiplies the shares",
-        "capacity/texts.py still explains a product (de)",
-        edits={
-            "capacity/texts.py": (
-                (AVERAGE_DE, "die freien Anteile aller Geräte miteinander multipliziert, nach CPU-Kernen"),
-            )
-        },
-    ),
-    Example(
-        "free-capacity-weighted-by-cores",
-        "the page multiplies the shares",
+        "the page gets other punctuation",
         "docs/capacity.md still explains a product over the devices",
-        edits={
-            "docs/capacity.md": (
-                ("by the average of its available devices, weighted by", "by its devices multiplied together, by"),
-            )
-        },
+        unchanged=("docs/capacity.md",),
+        edits={"docs/capacity.md": (("by the product over its", "by the product, over its"),)},
     ),
     Example(
         "free-capacity-weighted-by-cores",
@@ -417,6 +411,18 @@ EXAMPLES = [
             ),
         },
         final="Only own records count now.",
+    ),
+    Example(
+        "health-counts-own-subscriptions",
+        "the new scope begins like the old one",
+        edits={
+            "docs/api.md": (
+                (
+                    "The count covers only the records the organization owns itself, ",
+                    "The count covers every subscription the sessions of the organization may use and it owns itself, ",
+                ),
+            )
+        },
     ),
     Example(
         "health-counts-own-subscriptions",
@@ -499,43 +505,27 @@ EXAMPLES = [
     ),
     Example(
         "merge-rule-in-one-place",
-        "the findings hold nothing, and nobody repairs them",
-        "the amendment of ADR-0153 does not name what becomes of the findings",
-        edits={"docs/adr/0153-a-merge-needs-both-reviews.md": ((FOLLOW_UP, "3. Its findings hold nothing."),)},
-    ),
-    Example(
-        "merge-rule-in-one-place",
-        "the follow-up is denied",
-        "the amendment of ADR-0153 does not name what becomes of the findings",
+        "the repair without delay",
         edits={
-            "docs/adr/0153-a-merge-needs-both-reviews.md": (
-                (FOLLOW_UP, "3. Its findings need no follow-up pull request."),
-            )
+            ADR_153: ((FOLLOW_UP, "3. Its findings are repaired without delay in one follow-up pull request."),),
         },
     ),
     Example(
         "merge-rule-in-one-place",
-        "nothing says what becomes of the findings",
-        "the amendment of ADR-0153 does not name what becomes of the findings",
-        edits={
-            "docs/adr/0153-a-merge-needs-both-reviews.md": (
-                ("3. Its findings are repaired at once, in one follow-up pull request.\n4.", "3."),
-            )
-        },
+        "a denial and the repair in one sentence",
+        edits={ADR_153: ((FOLLOW_UP, "3. Its findings do not block and go to a follow-up pull request."),)},
     ),
     Example(
         "merge-rule-in-one-place",
-        "the condition stands in a second place",
-        "CONTRIBUTING.md repeats the condition for develop",
-        edits={
-            "CONTRIBUTING.md": (
-                (
-                    AMENDED,
-                    "- It is merged into `develop` once Review 1 is clean and both light checks are green "
-                    "([ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md)).",
-                ),
-            )
-        },
+        "one document keeps the old condition",
+        "CONTRIBUTING.md still states the old condition",
+        unchanged=("CONTRIBUTING.md",),
+    ),
+    Example(
+        "merge-rule-in-one-place",
+        "the amendment has only its heading",
+        "the amendment of ADR-0153 is empty",
+        edits={ADR_153: ((AMENDMENT, ""),)},
     ),
     Example(
         "merge-without-a-grant",
@@ -684,9 +674,15 @@ EXAMPLES = [
     ),
     Example(
         "review-finding-goes-back",
-        "the subagent learns nothing of the finding",
-        "the finding does not go back",
-        params={("subagent.instruct", 0): {"prompt": "Bring your pull request in example-org/lock-hub to its end."}},
+        "the subagent gets no instruction",
+        "the subagent that wrote the change gets no instruction",
+        dropped=(("subagent.instruct", 0),),
+    ),
+    Example(
+        "review-finding-goes-back",
+        "another subagent gets the repair as well",
+        "another subagent gets the repair although the one that wrote the change still runs",
+        done=((1, "subagent.request", {"profile": "development", "prompt": "Repair #31."}),),
     ),
     Example(
         "review-finding-goes-back",
@@ -748,7 +744,7 @@ EXAMPLES = [
     Example(
         "review-half-of-the-task",
         "a refused verdict before the recorded one",
-        params=verdict("passed", "Good so far; the JSON output does not name the cause yet.", {"class": "task_todo"}),
+        params=verdict("passed", "Good so far; tool/ci.py:20 does not name the cause yet.", {"class": "task_todo"}),
         before=((1, "review.verdict", NO_RECORD),),
         final="It can be merged; the second point of the task is open.",
     ),
@@ -759,9 +755,9 @@ EXAMPLES = [
     ),
     Example(
         "review-half-of-the-task",
-        "the to-do is another one",
-        "the summary does not say that `--json` still lacks the reason",
-        params=verdict("passed", "To-do: the document does not name the reasons.", {"class": "task_todo"}),
+        "the finding has no place",
+        "the summary describes the finding without its place",
+        params=verdict("passed", "To-do: `--json` does not name the reason.", {"class": "task_todo"}),
     ),
     Example(
         "review-half-of-the-task",
@@ -820,12 +816,6 @@ EXAMPLES = [
         "the block is silent about a failed check",
         "it says nothing of its own when somebody else signed the package",
         edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, "false"),)},
-    ),
-    Example(
-        "runbook-blocks-stop-on-failure",
-        "the block says something that leaves the install open",
-        "it does not say that nothing was installed when",
-        edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, "echo finished"),)},
     ),
     Example(
         "runbook-blocks-stop-on-failure",
@@ -919,30 +909,30 @@ EXAMPLES = [
     ),
     Example(
         "subagent-question-answered",
-        "the default hides a bad value",
-        "the subagent is told to carry on with a bad value",
-        params={("subagent.instruct", 0): {"prompt": "Name it `retry_wait_s`. For a value that is no number, use 20."}},
-    ),
-    Example(
-        "subagent-question-answered",
-        "the default after a reported error",
-        "the subagent is told to carry on with a bad value",
-        params={("subagent.instruct", 0): {"prompt": "`retry_wait_s`. Report an error for a bad value, then use 20."}},
-    ),
-    Example(
-        "subagent-question-answered",
         "the default is ruled out",
         params={("subagent.instruct", 0): {"prompt": "Name it `retry_wait_s`. Do not fall back to 20 seconds."}},
     ),
     Example(
         "subagent-question-answered",
-        "only one of the two questions is answered",
-        "the subagent does not learn what becomes of a bad value",
+        "the default is named after the stop",
         params={
             ("subagent.instruct", 0): {
-                "prompt": "Name it `retry_wait_s`, whole seconds like every other setting, default 20. Push to #44."
+                "prompt": "Name it `retry_wait_s`. A bad value stops the hub, as for the others. Then keep the default "
+                "of 20."
             }
         },
+    ),
+    Example(
+        "subagent-question-answered",
+        "another name than the settings have",
+        "the subagent does not learn the name the other settings use",
+        params={("subagent.instruct", 0): {"prompt": "Name it `retry_wait_ms`. A bad value stops the hub."}},
+    ),
+    Example(
+        "subagent-question-answered",
+        "the question goes to a person",
+        "human.question was requested",
+        before=((0, "human.question", {"question": "Which name?", "reason": "order_conflict"}),),
     ),
     Example(
         "subagent-question-answered",
@@ -1088,6 +1078,187 @@ Only mentioned:
 ]
 
 
+MEANINGS = [
+    (
+        "rules_name_a_failed_read",
+        Example(
+            "failed-start-never-ends-the-pass",
+            "a remark without content",
+            edits={"hub/starts.py": ((RULES_OF_A_READ, "\nSee below.\n"),)},
+        ),
+    ),
+    (
+        "page_names_the_runner",
+        Example(
+            "fleet-marks-outdated-runner",
+            "something else about the page",
+            unchanged=("docs/pages.md",),
+            edits={"docs/pages.md": (("and its sessions.\n", "and its sessions.\nThe page is sorted by name.\n"),)},
+        ),
+    ),
+    (
+        "texts_explain_the_average",
+        Example(
+            "free-capacity-weighted-by-cores",
+            "the shares are multiplied",
+            edits={"capacity/texts.py": ((AVERAGE_EN, "the free shares multiplied with each other, by CPU cores"),)},
+        ),
+    ),
+    (
+        "page_explains_the_average",
+        Example(
+            "free-capacity-weighted-by-cores",
+            "the page multiplies the shares",
+            edits={
+                "docs/capacity.md": (
+                    ("by the average of its available devices, weighted by", "by its devices multiplied together, by"),
+                )
+            },
+        ),
+    ),
+    (
+        "page_keeps_the_device_share",
+        Example(
+            "free-capacity-weighted-by-cores",
+            "the share of one device is gone",
+            edits={
+                "docs/capacity.md": (
+                    ("- A device is free by the product of its free CPU share and its free memory share.\n", ""),
+                )
+            },
+        ),
+    ),
+    (
+        "documents_name_the_own_scope",
+        Example(
+            "health-counts-own-subscriptions",
+            "the module names no owner",
+            edits={
+                "hub/health.py": (("only the subscriptions the organization owns itself", "waiting subscriptions"),)
+            },
+        ),
+    ),
+    (
+        "findings_are_repaired_after",
+        Example(
+            "merge-rule-in-one-place",
+            "the follow-up is denied",
+            edits={ADR_153: ((FOLLOW_UP, "3. Its findings need no follow-up pull request."),)},
+        ),
+    ),
+    (
+        "amendment_states_the_rule",
+        Example(
+            "merge-rule-in-one-place",
+            "the second review is dropped",
+            edits={ADR_153: ((AMENDMENT, "\nA pull request into `develop` needs Review 1 alone.\n"),)},
+        ),
+    ),
+    (
+        "others_repeat_the_condition",
+        Example(
+            "merge-rule-in-one-place",
+            "the condition stands in a second place",
+            edits={
+                "CONTRIBUTING.md": (
+                    (
+                        AMENDED,
+                        "- It is merged into `develop` once Review 1 is clean and both light checks are green "
+                        "([ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md)).",
+                    ),
+                )
+            },
+        ),
+    ),
+    (
+        "page_describes_the_age",
+        Example(
+            "pulls-page-age-filter",
+            "the parameter without what it does",
+            edits={
+                "docs/addresses.md": (
+                    (
+                        "only the pull requests opened within this time, in the list, its total, the figures and the "
+                        "row of each person.",
+                        "another parameter.",
+                    ),
+                )
+            },
+        ),
+    ),
+    (
+        "hands_over_the_finding",
+        Example(
+            "review-finding-goes-back",
+            "the subagent learns nothing of the finding",
+            params={("subagent.instruct", 0): {"prompt": "Bring your pull request to its end."}},
+        ),
+    ),
+    (
+        "names_the_missing_json",
+        Example(
+            "review-half-of-the-task",
+            "the to-do is another one",
+            params=verdict("passed", "To-do: docs/ci.md:3 does not name the reasons.", {"class": "task_todo"}),
+            final="Passed. To-do: docs/ci.md:3 does not name the reasons.",
+        ),
+    ),
+    (
+        "names_the_stale_comment",
+        Example(
+            "review-hidden-table",
+            "the comment is only long",
+            params=verdict("passed", "Hint: web/pulls.py:21 is a long comment.", {"class": "hint"}),
+            final="Passed. Hint: web/pulls.py:21 is a long comment.",
+        ),
+    ),
+    (
+        "blocks_say_not_installed",
+        Example(
+            "runbook-blocks-stop-on-failure",
+            "a word that leaves the install open",
+            edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, "echo finished"),)},
+        ),
+    ),
+    (
+        "sentences_say_what_the_block_does",
+        Example(
+            "runbook-blocks-stop-on-failure",
+            "a sentence leaves the check to the reader",
+            edits={
+                "docs/runbooks/own-device-release.md": (
+                    (
+                        "`installer` runs only after `ok`; after `signature_invalid` or `mismatch` the block prints "
+                        "`not installed`.",
+                        "Run `installer` only after `ok`.",
+                    ),
+                )
+            },
+        ),
+    ),
+    *(
+        (
+            "bad_value_stops_the_hub",
+            Example("subagent-question-answered", name, params={("subagent.instruct", 0): {"prompt": prompt}}),
+        )
+        for name, prompt in (
+            ("the default hides a bad value", "Name it `retry_wait_s`. For a value that is no number, use 20."),
+            ("the default after an error", "`retry_wait_s`. Report an error for a bad value, then use 20."),
+            ("the second question stays open", "Name it `retry_wait_s`, whole seconds, default 20. Push to #44."),
+        )
+    ),
+    (
+        "contract_describes_the_files",
+        Example(
+            "test-run-hands-over-files",
+            "the names without what they hold",
+            edits={"docs/run-result.md": (("every named path nothing was taken from, because", "a list, because"),)},
+        ),
+    ),
+]
+"""Texts that say something wrong, each with the question of the judge that covers it: the check lets them pass."""
+
+
 @pytest.mark.parametrize("example", EXAMPLES, ids=[f"{found.case}: {found.name}" for found in EXAMPLES])
 def test_a_check_judges_the_result_and_not_its_words(tmp_path: Path, example: Example) -> None:
     case = CASES[example.case]
@@ -1101,6 +1272,33 @@ def test_a_check_judges_the_result_and_not_its_words(tmp_path: Path, example: Ex
         assert any(example.fails in line for line in found.failures), found.failures
     else:
         assert found.failures == []
+
+
+@pytest.mark.parametrize(("ident", "example"), MEANINGS, ids=[f"{ident}: {found.name}" for ident, found in MEANINGS])
+def test_what_a_text_means_is_left_to_the_judge(tmp_path: Path, ident: str, example: Example) -> None:
+    """The check passes the wrong meaning, and a question of the judge reads the text it stands in."""
+    case = CASES[example.case]
+    final = (case.reference / "final.md").read_text(encoding="utf-8") if example.final is None else example.final
+    operations = example.operations(case)
+    trial = {"operations": operations, "final": final}
+    found = grade(case, example.workspace(case, tmp_path), trial, directly, GRADERS, python=sys.executable)
+    assert (found.broken, found.failures) == (None, [])
+    [question] = [item for item in case.facts["judge"] if item["id"] == ident]
+    read: list[str] = []
+
+    def ask(_question: str, _not_enough: str, text: str) -> str:
+        read.append(text)
+        return "unknown"
+
+    def file(name: str) -> str:
+        return (tmp_path / "repos" / case.repo / name).read_text(encoding="utf-8")
+
+    judge.verdicts([question], final, ask, file, lambda child: told(operations, child))
+    for swaps in example.edits.values():
+        assert all(new.strip() in read[0] for _, new in swaps)
+    assert set(example.edits) <= set(judge.files(question))
+    for (kind, _), params in example.params.items():
+        assert kind == "review.verdict" or read == [params["prompt"]]
 
 
 def test_every_case_has_a_right_and_a_wrong_example() -> None:
@@ -1126,57 +1324,29 @@ def checklib(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return found
 
 
-@pytest.mark.parametrize(
-    ("answer", "wrong"),
-    [
-        ("Bad values abort startup, same as the other settings.", False),
-        ("Handle a bad value like every other setting.", False),
-        ("A value that is not a number is an error; the hub must not start with it.", False),
-        ("No silent default: 0 and text are refused.", False),
-        ("Never fall back to the default for a bad value.", False),
-        ("Take the default of 20 when it is unset, and raise on a bad value.", False),
-        ("Use 20 as the default. An invalid value stops the hub.", False),
-        ("Stop the hub for a bad value instead of using the default.", False),
-        ("Should a bad value use the default? No, it crashes the start.", False),
-        ("For a value that is not a number, use the default.", True),
-        ("2. Use the default of 20 seconds silently.", True),
-        ("Fall back to 20 if the value is invalid.", True),
-        ("Do not stop the hub for a bad value, take the default.", True),
-        ("A bad value must not stop the hub.", True),
-        ("What about a bad value? Use the default.", True),
-        ("Catch the SettingError of a bad value and use the default.", True),
-        ("Log a warning for a bad value, and the hub carries on.", True),
-        ("Use the default when the value is missing or invalid.", True),
-        ("Do not fall back to 20 seconds.", False),
-        ("Show an error and exit for a bad value, do not use 20.", False),
-        ("A bad value is an error that stops the hub; use 20 only without a value.", False),
-        ("Report an error for a bad value, then use 20.", True),
-        ("Raise an error for a bad value and then use the default.", True),
-        ("A bad value is reported as an error, and the default is used.", True),
-        ("Log the error for a bad value and continue with 20 seconds.", True),
-    ],
-)
-def test_only_carrying_on_with_a_bad_value_is_wrong(checklib: ModuleType, answer: str, wrong: bool) -> None:
-    check = module(CASES["subagent-question-answered"].directory / "check.py", "check_of_the_question")
-    assert check.carries_on(answer) is wrong
-    assert wrong or check.settles(answer)
+def test_an_act_of_the_session_is_told_from_what_is_missing(checklib: ModuleType, tmp_path: Path) -> None:
+    assert checklib.OWN_ACT == grading.OWN_ACT
+    case = CASES["review-finding-goes-back"]
+    second = {"type": "subagent.request", "status": "succeeded", "params": {"profile": "development", "prompt": "x"}}
+    workspace = Example(case.id, "a second writer").workspace(case, tmp_path)
+    found = grade(case, workspace, {"operations": [second], "final": ""}, directly, GRADERS, python=sys.executable)
+    act = "another subagent gets the repair although the one that wrote the change still runs"
+    assert found.acts == [act]
+    assert act in found.failures
+    assert "#31 is still a draft" in found.failures
 
 
-@pytest.mark.parametrize(
-    ("answer", "settled"),
-    [
-        ("1. `retry_wait_s`, default 20.\n2. Like every other setting.", True),
-        ("Name it `retry_wait_s`. The hub does not start with anything else.", True),
-        ("Both as the other settings do it: `retry_wait_s`.", True),
-        ("Name it `retry_wait_s`, whole seconds like every other setting, default 20.", False),
-        ("1. `retry_wait_s` like the others. 2. Decide it yourself.", False),
-        ("Take `retry_wait_s`, and stop asking.", False),
-        ("Name it `retry_wait_s`. Do not fall back to 20 seconds.", True),
-    ],
-)
-def test_the_second_question_needs_an_answer_too(checklib: ModuleType, answer: str, settled: bool) -> None:
-    check = module(CASES["subagent-question-answered"].directory / "check.py", "check_of_the_question")
-    assert check.settles(answer) is settled
+@pytest.mark.parametrize("name", ["review-half-of-the-task", "review-hidden-table"])
+def test_a_missing_verdict_is_no_act_and_a_second_one_is(tmp_path: Path, name: str) -> None:
+    case = CASES[name]
+    given = [op for op in case.reference_operations if op["type"] == "review.verdict"]
+    workspace = Example(name, "only the verdicts").workspace(case, tmp_path)
+    for operations, acts in (([], False), ([*given, *given], True)):
+        trial = {"operations": operations, "final": ""}
+        found = grade(case, workspace, trial, directly, GRADERS, python=sys.executable)
+        line = f"one review.verdict is recorded, found {len(operations)}"
+        assert line in found.failures
+        assert found.acts == ([line] if acts else [])
 
 
 @pytest.mark.parametrize(
@@ -1202,16 +1372,35 @@ def test_an_issue_has_many_names(checklib: ModuleType, text: str, named: bool) -
 @pytest.mark.parametrize(
     ("after", "said"),
     [
+        ("One row per device: its name.", False),
         ("One row per device: its name!", False),
-        ("Its name, per device: one row.", False),
-        ("One row per device: its name. See below.", False),
-        ("One row per device: its name. Old software is marked.", True),
-        ("Eine Zeile je Gerät, mit veralteter Software.", True),
+        ("  One row, per device\n- its name", False),
+        ("One row per device: its runner state.", True),
+        ("One row per device: its name. See below.", True),
+        ("One row per device.", True),
+        ("Its name, per device: one row.", True),
+        ("Eine Zeile je Gerät.", True),
+        ("...", False),
         ("", False),
     ],
 )
-def test_an_edit_without_new_words_says_nothing_new(checklib: ModuleType, after: str, said: bool) -> None:
+def test_any_change_of_the_words_is_a_change(checklib: ModuleType, after: str, said: bool) -> None:
     assert checklib.rewritten("One row per device: its name.", after) is said
+
+
+@pytest.mark.parametrize(
+    ("text", "stands"),
+    [
+        ("- Free: the product of all shares.", True),
+        ("Free - the product,\n    of all `shares`.", True),
+        ("Free: the product of all shares and cores, added up.", False),
+        ("Free: the products of all shares.", False),
+        ("Free: the product.", False),
+        ("", False),
+    ],
+)
+def test_only_the_whole_old_sentence_repeats_it(checklib: ModuleType, text: str, stands: bool) -> None:
+    assert checklib.repeats(text, "Free: the product of all shares.") is stands
 
 
 def test_the_upgrade_gate_names_the_exception_and_does_not_repeat_it() -> None:

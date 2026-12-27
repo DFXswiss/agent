@@ -388,6 +388,10 @@ The key epoch does not need the row either; it is guarded by the lock of the org
 It is written in `src/agent_hub/events/store.py`, in [HUB-06](../decisions/HUB-06.md) (11a) and, since #2562, in `src/agent_hub/sessions/taskstate.py`.
 The device's stream row comes before all of them (`outbox/process.py`, rule 1); only pushes of the same device take it.
 
+Since #3075 the order is another one: organization rows, the global audit lock, scope heads.
+No transaction waits for the audit lock while it holds a scope head, because the audit lock is held by the writers of every scope.
+The two ways below describe the order before #3075; the first of them is gone with it.
+
 **As the very last statement it would make deadlocks possible**, in two ways:
 
 - Behind the audit lock: such a push holds the audit lock and waits for the head, while `POST /v1/events` or the registration of an operation holds the head and waits for the audit lock.
@@ -400,10 +404,12 @@ The device's stream row comes before all of them (`outbox/process.py`, rule 1); 
 3. One pipeline sends the head together with the events, then the receipts, then the consumption rows.
 4. The commit.
 
-The order of the locks stays the one above.
+The order of the locks stayed the one of that time; since #3075 the audit rows of refused items come before the head in this pipeline.
 
-It applies only to a push that takes no other shared lock before its end (`takes_heads_last`): events without an audit row of their own, `metrics`, `runtime` items that run no statement, and `usage` items that book no charge.
+It applies only to a push that takes no other shared lock before its end: events without an audit row of their own, `metrics`, `runtime` items that run no statement, and `usage` items that book no charge.
 Every other push keeps the earlier order, because its items need the audit lock or write rows that others write under the head.
+Since #3075 such a push is split where an event meets such an item: it runs in consecutive parts, each complete in one transaction, so no item whose handler may wait shares a transaction with the head (`outbox/process.py`, rule 2).
+The consumption rows of step 3 still stand behind the head, so a push may wait there for another device's push that writes the same row.
 
 **What must be true for the events:**
 

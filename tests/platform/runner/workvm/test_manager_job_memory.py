@@ -28,6 +28,15 @@ TIMELINE: dict[str, Any] = {
 }
 
 
+DISK: dict[str, Any] = {
+    "flushes": {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None},
+    "writes": {"count": 2, "total_ms": 400, "slowest_ms": 200, "slowest_at_ms": 900},
+    "slow_seconds": 1,
+    "stall_ms": 100,
+    "stall_at_ms": 700,
+}
+
+
 @pytest.fixture
 def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     assert migrate(runner_dsn).status == "applied"
@@ -63,6 +72,27 @@ def test_an_ended_command_and_a_lost_one_report_their_timelines(world: World) ->
         assert (item["run_id"], item["session_id"], item["peak_bytes"]) == (None, SESSION, 4096)
         assert item["samples"] == TIMELINE["samples"]
     assert len([call for call in world.shell_calls if call[1] == "memory"]) == 2
+
+
+@pytest.mark.parametrize("taken", [True, False])
+def test_the_disk_record_goes_along_while_the_hub_takes_it(world: World, taken: bool) -> None:
+    """JOB-DISK: `report_job_disk` of the device state decides at the end of each command."""
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+    world.disk_record = DISK
+    world.scripts["make"] = (b"ok\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.reports_job_disk = lambda: taken
+        await vms.request(session(), {"cpus": 4})
+        made = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make", "sync": "none"})
+        await vms.call(None, session(), "workvm_output", {"job_id": made["job_id"]})
+        await vms.release(session(), {})
+
+    world.run(body)
+    (item,) = world.reported
+    assert item.get("disk") == (DISK if taken else None)
+    assert len([call for call in world.shell_calls if call[1] == "disk"]) == int(taken)
 
 
 def test_without_a_reporter_no_timeline_is_read(world: World) -> None:

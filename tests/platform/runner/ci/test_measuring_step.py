@@ -27,10 +27,12 @@ ORDER = {
     "cpus": 4,
     "timeout_seconds": 5280,
     "head": "a" * 40,
-    "url": f"https://codeload.github.com/invented-org/core/tar.gz/{'a' * 40}",
     "rows": [{"list": "test-results", "entry": "hub/tasks"}],
     "results": [],
 }
+LINK = "https://codeload.github.com/invented-org/core/legacy.tar.gz/abc?token=t"
+READY = {"state": "ready", "links": [{"folder": None, "url": LINK}, {"folder": "api", "url": LINK}]}
+WAITING = {"state": "waiting", "links": []}
 ROW = {"list": "test-results", "entry": "hub/tasks", "line": "one line", "verdict": "pass", "milliseconds": None}
 CHANGE = {"list": "test-results", "entry": "hub/tasks", "was": "a line", "becomes": "another"}
 
@@ -43,18 +45,21 @@ def check(report: Any = None, reason: str | None = None, state: str = "passed") 
 
 
 class Hub:
-    """The two calls of a job; `answers` are given to the starts in their order, the last one again and again."""
+    """The two calls of a job; `answers` are given to the starts in their order, the last one again and again, and so
+    are `sources` to those that ask for the source."""
 
-    def __init__(self, *answers: Any) -> None:
+    def __init__(self, *answers: Any, sources: tuple[Any, ...] = (READY,)) -> None:
         self.answers = list(answers) or [{"order": ORDER}]
+        self.sources = [{"order": None, "sources": one} if isinstance(one, dict) else one for one in sources]
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
     async def request(self, _method: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        what = path.rsplit("/", 1)[1]
+        what = "sources" if body.get("sources") else path.rsplit("/", 1)[1]
         self.calls.append((what, body))
         if what == "end":
             return {"taken": True}
-        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        answers = self.sources if what == "sources" else self.answers
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if isinstance(answer, Exception):
             raise answer
         return dict(answer)
@@ -69,8 +74,8 @@ class Area:
         self.asked: list[dict[str, Any]] = []
         self.cancelled = False
 
-    async def measure(self, owner: Any, url: str, **values: Any) -> Any:
-        self.asked.append({"owner": owner, "url": url, **values})
+    async def measure(self, owner: Any, sources: Any, **values: Any) -> Any:
+        self.asked.append({"owner": owner, "sources": await sources(), **values})
         try:
             if self.forever:
                 await asyncio.Event().wait()
@@ -107,7 +112,9 @@ def test_a_job_is_started_once_and_its_end_is_reported_until_the_hub_lists_it_no
     end = {"placement": 1, "outcome": "done", "reason": None, "rows": [ROW], "changes": [CHANGE]}
     assert hub.of("end") == [end] * 2
     [asked] = area.asked
-    assert (asked["url"], asked["cpus"], asked["timeout_seconds"]) == (ORDER["url"], 4, 5280)
+    assert (asked["cpus"], asked["timeout_seconds"]) == (4, 5280)
+    assert asked["sources"] == [(None, LINK), ("api", LINK)]
+    assert hub.of("sources") == [{**start, "sources": True}]  # the claim of the start
     assert json.loads(asked["order"]) == {
         name: ORDER[name] for name in ("kind", "timeout_seconds", "head", "rows", "results")
     }
@@ -149,11 +156,31 @@ def test_a_lost_answer_is_asked_again_with_the_same_claim(monkeypatch: pytest.Mo
     assert len(area.asked) == 1
 
 
-def test_only_an_archive_of_github_is_downloaded() -> None:
-    area, hub = Area(), Hub({"order": {**ORDER, "url": "https://example.com/a.tar.gz"}})
+def test_the_source_is_asked_for_until_the_hub_has_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(measuring, "RETRY_S", 0)
+    area = Area(check({"outcome": "done", "reason": None, "rows": []}))
+    hub = Hub(sources=(WAITING, HubTransportError("unreachable"), HubRefusal(503, "unavailable"), READY))
     asyncio.run(passes(area, hub, [KEY]))
-    assert area.asked == []
-    assert hub.of("end") == [{"placement": 1, "outcome": "lost", "reason": "url_refused"}]
+    assert len(hub.of("sources")) == 4
+    assert area.asked[0]["sources"] == [(None, LINK), ("api", LINK)]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"state": "gone", "links": []},
+        {"state": "ready", "links": [{"folder": None, "url": "https://example.com/a.tar.gz"}]},
+        {"state": "ready", "links": [{"folder": "../etc", "url": LINK}]},
+        {"state": "ready", "links": [{"folder": 1, "url": LINK}]},
+        {"state": "ready"},
+        HubRefusal(404, "not_found"),
+    ],
+)
+def test_only_an_archive_of_github_is_downloaded(answer: Any) -> None:
+    area, hub = Area(check(None, "no_source", "error")), Hub(sources=(answer,))
+    asyncio.run(passes(area, hub, [KEY]))
+    assert area.asked[0]["sources"] is None
+    assert hub.of("end") == [{"placement": 1, "outcome": "lost", "reason": "no_source"}]
 
 
 @pytest.mark.parametrize(
@@ -265,7 +292,7 @@ def test_the_step_reads_the_jobs_of_the_desired_state_and_audits_each(monkeypatc
         await reconcile({"measuring": []})
 
     asyncio.run(main())
-    assert [what for what, _body in hub.calls] == ["start", "end"]
+    assert [what for what, _body in hub.calls] == ["start", "sources", "end"]
     assert [(item["detail"]["stage"], item["detail"]["event"]) for item in items] == [
         ("accepted", "measuring"),
         ("ended", "measuring"),

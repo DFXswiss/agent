@@ -77,6 +77,30 @@ def test_export_writes_a_private_file_and_restore_reads_it(
     assert capsys.readouterr().err == "failed not_empty\n"
 
 
+def test_a_restore_whose_vacuum_fails_has_restored_everything(
+    estate: Estate,
+    target: HubDatabase,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = [tmp_path / "org.jsonl", tmp_path / "other.jsonl"]
+    for file, org in zip(files, (estate.org, estate.other_org), strict=True):
+        file.write_bytes(estate.export(org))
+
+    def full(_connection: Any) -> None:
+        raise psycopg.errors.DiskFull("a message that is never shown")
+
+    monkeypatch.setattr(cli, "settle", full)
+    use(monkeypatch, {**hub_environ(target), OWNER_VARIABLE: target.owner_url})
+    assert main_cli.main(["restore", *(part for file in files for part in ("--in", str(file)))]) == 1
+    told = capsys.readouterr()
+    assert told.out.startswith("restored ")
+    assert told.err == "failed vacuum\n"
+    with target.admin() as connection:
+        assert connection.execute("SELECT count(*) > 0 FROM hub.audit_count").fetchone() == (True,)
+
+
 def test_export_to_stdout(estate: Estate, source_env: None, capsysbinary: pytest.CaptureFixture[bytes]) -> None:
     assert main_cli.main(["export", "--org", estate.org]) == 0
     captured = capsysbinary.readouterr()

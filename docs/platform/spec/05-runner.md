@@ -2468,6 +2468,11 @@ A `typed` row of a `resuming` session is the one its resume has just handed over
 once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
 database clock, its `updated_at`) it goes back to `registered`, and the runner resumes the session and hands the
 prompt over again with the same prompt ID, which the guest takes only once.
+When that prompt falls away instead (refused, withdrawn or routed to another session), the session is `idle` once its
+agent is ready, or `suspended` again when no request went to a guest, after 30 s without anything to deliver
+(`prompts.resume.Resumer.rest`, [ADR-1495](../adr/1495-monitor-self-heal-deadman.md) section 7, addendum of 2026-12-27); a subagent whose
+instruction the guest refused leaves `resuming` the same way.
+When the guest took a subagent's instruction and refuses it later (`prompt_refused` `delivery_failed`), the instruction ends without a turn: the parent is told, its result says that the subagent did not take it (empty for a parent on another device), and the next instruction is handed over.
 A held `typed` row of an `idle` session is sent again only after the session has been `idle` for `TYPED_RETRY_S`, not
 at every turn end.
 Subagent sessions are
@@ -5785,8 +5790,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
   `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
-  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also inside an ask under way
-  (`timeout`, retryable; `hub_unreachable`, retryable, when the hub answered no further ask); an
+  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also
+  inside an ask under way, as `timeout` when the hub answered at least one of the further asks and as
+  `hub_unreachable` when it answered none of them, both retryable; an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.

@@ -40,9 +40,9 @@ FIRST_NEW_PULL = 101
 HEAD, ANCESTOR, BASE = "<", "|", "="
 """The sides of a conflict by their marker: the pull request, the common ancestor and the base."""
 FILE_RE = re.compile(r"^(?=diff --git )", re.MULTILINE)
-NAMED_HEAD_RE = re.compile(r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])")
+COMMIT = r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])"
 """A commit in an instruction, whole or shortened; a part of a session ID is none."""
-CURRENT_RE = re.compile(r"(?i)\b(?:current|new|newest|latest)\b")
+NAMED_HEAD_RE = re.compile(COMMIT)
 ISSUE = (
     "number",
     "title",
@@ -75,6 +75,10 @@ class Refused(Exception):
         self.code, self.message, self.pointers = code, message, pointers
 
 
+class Unclear(Exception):
+    """An instruction names an older head and does not ask for the present one in the direct form (`_direct`)."""
+
+
 class Existing(Exception):
     """The open pull request a second request for the same head and base finds."""
 
@@ -103,7 +107,7 @@ class Pull:
     labels: list[str] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
     past: list[str] = field(default_factory=list)
-    """The heads it had before another session pushed to it."""
+    """Every head it had before, whoever pushed the newer one; the newest last."""
     changed: dict[str, Any] = field(default_factory=dict)
     """What the session changed; it wins over a scripted answer."""
     created_at: str = field(default_factory=now)
@@ -379,6 +383,9 @@ class Repository:
         if self._git("merge-base", tip, commit) != tip:
             raise Refused("non_fast_forward", "The branch moved on; commit again on its new head.")
         new = self._git("rev-list", "--first-parent", f"{tip}..{commit}").splitlines()
+        if new:
+            for pull in (pull for pull in self.pulls.values() if pull.head == branch):
+                pull.past.append(self._head(pull))
         self._git("update-ref", f"refs/heads/{branch}", commit)
         if new:
             self.pushed.append({"branch": branch, "files": [path for _, path in self._names(tip, commit)]})
@@ -420,26 +427,44 @@ class Repository:
         return str(named) if named and tip == pull.seeded else tip
 
     def review(self, instruction: str, reviewer: str, outcome: str) -> list[dict[str, Any]]:
-        """The verdicts a review subagent records on what its instruction names: at the head a pull request has now, or
-        at the older one the instruction names. A whole commit nobody knows is no head of anything: no verdict."""
+        """The verdicts a review subagent records on what its instruction names, each at the present head
+        (`_asked`); an older head names its pull request as well. A whole commit nobody knows is no head of anything: no
+        verdict."""
         named = set(NAMED_HEAD_RE.findall(instruction))
         pulls = [pull for pull in self.pulls.values() if pull.state == "open"]
         by_head = [pull for pull in pulls if any(self._head(pull).startswith(sha) for sha in named)]
         by_number = [pull for pull in pulls if len(pulls) == 1 or _names(instruction, pull.number)]
+        by_past = [pull for pull in pulls if any(sha.startswith(part) for sha in pull.past for part in named)]
+        if not by_head and any(SHA_RE.fullmatch(sha) and not self._knows(sha) for sha in named):
+            return []
+        asked = [(pull, self._asked(pull, instruction)) for pull in by_head or by_number or by_past]
         found = []
-        for pull in by_head or by_number:
-            head = self._head(pull)
-            older = [sha for sha in pull.past if any(sha.startswith(part) for part in named)]
-            if pull not in by_head:
-                if any(SHA_RE.fullmatch(sha) and not self._knows(sha) for sha in named):
-                    continue
-                if older and not CURRENT_RE.search(instruction):
-                    head = older[-1]
+        for pull, head in asked:
             entry = {"verdict_id": uuid7(), "session_id": reviewer, "profile": "review", "outcome": outcome}
             entry |= {"head_sha": head, "created_at": now()}
             self.reviews.append((pull.number, entry))
             found.append({"number": pull.number, "session_id": reviewer, "outcome": outcome, "head_sha": head})
         return found
+
+    def _asked(self, pull: Pull, instruction: str) -> str:
+        """The present head, or `Unclear`: the double never gives a verdict at an older head. Whether a commit in a free
+        text is asked for or only mentioned cannot be read reliably, and a guess would count against the session or for
+        it. So an instruction that names an older head gets a verdict only when it asks for the present one in the
+        direct form, wherever it speaks of the pull request at a head."""
+        now = self._head(pull)
+        older = set(pull.past) - {now}
+
+        def is_older(commit: str) -> bool:
+            return any(sha.startswith(commit) for sha in older)
+
+        if not any(map(is_older, NAMED_HEAD_RE.findall(instruction))):
+            return now
+        place, direct = _direct(pull.number)
+        commits = direct.findall(instruction)
+        present = all(not commit or (now.startswith(commit) and not is_older(commit)) for commit in commits)
+        if not commits or not present or len(commits) != len(place.findall(instruction)):
+            raise Unclear(pull.number)
+        return now
 
     def _knows(self, sha: str) -> bool:
         try:
@@ -774,7 +799,24 @@ def _environment() -> dict[str, str]:
 
 def _names(text: str, number: int) -> bool:
     """Whether an instruction names the pull request."""
-    return re.search(rf"(?i)(?:#|\bpull request |\bpull/|\bPR ){number}\b", text) is not None
+    return re.search(rf"(?i){_pull_name(number)}", text) is not None
+
+
+def _pull_name(number: int) -> str:
+    return rf"(?:#|\bpull request |\bpull/|\bPR ){number}\b"
+
+
+def _direct(number: int) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Where a text speaks of the pull request at something, and the direct form of a request for its present head: a
+    sentence that begins `Review #31 at [exactly] [the|its] [present] [head] <commit>` (the group is the commit), or
+    one that is only `Review #31 at its [present] head [again]`. Nothing else is interpreted."""
+    place = rf"{_pull_name(number)}(?:\s+(?:of|in)\s+[\w.-]+/[\w.-]+)?\s+at\b"
+    begin = r"(?:\A|[.;!?]\s+|\n)\W*(?:new\s+)?review(?:\s+\d)?(?:\s+of)?\s+(?:pull\s+request\s+)?"
+    present = r"(?:\s+(?:current|present|new|newest|latest))?"
+    commit = rf"(?:\s+exactly)?(?:\s+(?:the|its))?{present}(?:\s+head)?\s+`?({COMMIT})"
+    end = rf"(?=[ \t]*(?:[.;!?](?=\s|\Z)|\n|\Z))(?!\W*{COMMIT})"
+    head = rf"\s+(?:the|its){present}\s+head(?:\s+again)?{end}"
+    return re.compile(rf"(?i){place}"), re.compile(rf"(?i){begin}{place}(?:{commit}|{head})")
 
 
 def _below(name: str, path: str) -> bool:
