@@ -394,6 +394,20 @@ JOB_ENDED = (
     " It did not finish. Start it again; workvm_exec obtains a work VM."
 )
 """The tool error of `workvm_output` / `workvm_kill` for a job that ended with its VM (`Ended`)."""
+JOB_LOST = (
+    "The work VM {workvm_id} of the job {job_id} ended on its device before the end of the job was known. It is not"
+    " known whether the job finished: check what it did outside the work VM before you start it again; workvm_exec"
+    " obtains a work VM."
+)
+"""`JOB_ENDED` for a job whose VM on another device ended there (`Ended.lost`)."""
+COMMAND: dict[bool | None, str] = {
+    True: "The command ran, but its result is lost",
+    False: "The command did not run",
+    None: "It is not known whether the command ran",
+}
+"""What the session hears of a command whose call got no answer from another device (`jobs.Lost.ran`)."""
+VM_ENDED = "the work VM ended on its device with everything in it."
+NEW_VM = "The next workvm_exec starts a new work VM."
 UNCLAIMED_SECONDS = 120.0
 """How long the result of a mirror whose call answered `MIRRORING` serves the repetition (`_push_within`)."""
 MIRRORING = (
@@ -1108,6 +1122,23 @@ class CallFailed(Exception):
         self.message = message
 
 
+class CommandLost(CallFailed):
+    """The device of a placed VM gave no answer about the start of a command, or about one that had started (ML-18): the
+    tool error says once whether it ran, did not run or may have run, and never asks to try again what may have run.
+    `ended`: its VM ended there."""
+
+    def __init__(self, ran: bool | None, *, ended: bool = False) -> None:
+        cause = VM_ENDED if ended else "the device of its work VM did not answer."
+        if ran is False:
+            advice = NEW_VM if ended else "Run it again."
+        elif ended:
+            advice = f"Check what it did outside the work VM before you run it again. {NEW_VM}"
+        else:
+            advice = "Look for its job with workvm_status before you run it again."
+        super().__init__("unavailable", f"{COMMAND[ran]}: {cause} {advice}")
+        self.ran = ran
+
+
 @dataclass
 class TaskVolumes:
     """What this process knows of the task volumes of its VMs (ADR-776 section 4, `WorkVms.open_volume`)."""
@@ -1156,8 +1187,12 @@ class Ended:
     reason: str
     by: str | None = None
     """The session whose `workvm.release` deleted the VM."""
+    lost: bool = False
+    """The VM ended on another device: whether the job still ran then is not known."""
 
     def message(self, job_id: str) -> str:
+        if self.lost:
+            return JOB_LOST.format(job_id=job_id, workvm_id=self.workvm_id)
         by = "" if self.by is None else f", released by session {self.by}"
         return JOB_ENDED.format(job_id=job_id, workvm_id=self.workvm_id, action=self.action, reason=self.reason, by=by)
 
@@ -2091,22 +2126,23 @@ class WorkVms:
 
     async def _elsewhere(
         self, session: LocalSession, start: Callable[[str], Awaitable[WorkVm]], *, cpus: int, scope: str
-    ) -> WorkVm | None:
-        """A new VM of `start` this device cannot take now: the hub is asked before the device refuses it (rule E-92,
-        ML-18). Its polls name what the device lacks at that moment (`_central_start`), so the hub leaves the device
-        out while that lasts, and nothing starts here. None when the device can take the start, or when no other device
-        gave it a VM (`NotPlaced`; its ticket and its placement are ended by then): `check_new` answers, with the true
-        reason or, on a device that can start again, for a start by a ticket of its own that waits its own time."""
+    ) -> tuple[WorkVm | None, bool]:
+        """A new VM of `start` this device cannot take now, and whether the hub was asked for it: it is before the
+        device refuses the start (rule E-92, ML-18). Its polls name what the device lacks at that moment
+        (`_central_start`), so the hub leaves the device out while that lasts, and nothing starts here. No VM when the
+        device can take the start (nobody was asked), or when no other device gave it one (`NotPlaced`; its ticket and
+        its placement are ended by then): `check_new` answers, with the true reason or, on a device that can start
+        again, for a start by a ticket of its own that waits its own time."""
         self.check_request(session, cpus=cpus, scope=scope)
         reason = await self._unready()
         if reason is None:
-            return None
+            return None, False
         self.deps.log(f"runner.workvm asks_elsewhere session_id={session.id} scope={scope} cause={reason}")
         try:
-            return await start("")
+            return await start(""), True
         except NotPlaced:
             self.deps.log(f"runner.workvm not_placed session_id={session.id} scope={scope}")
-            return None
+            return None, True
 
     async def obtain_login(self, request_id: str, *, cpus: int = LOGIN_CPUS) -> WorkVm:
         """A new running login VM for the login request (module docstring): only the device's availability is checked
@@ -2164,10 +2200,20 @@ class WorkVms:
         )
         vm: WorkVm | None = None
         asks = kind == WORK and not hub_placed and self._asks_hub(session)
+        asked = not asks  # nobody is left to ask before a refusal
         if asks:
-            vm = await self._elsewhere(session, start, cpus=cpus, scope=scope)
+            vm, asked = await self._elsewhere(session, start, cpus=cpus, scope=scope)
         if vm is None:
-            image = await self.check_new(session, cpus=cpus, wait=wait, scope=scope)
+            try:
+                image = await self.check_new(session, cpus=cpus, wait=wait and asked, scope=scope)
+            except OperationFailed:
+                if asked:
+                    raise
+                # the device became unready since the look of `_elsewhere`: the hub is asked before the refusal
+                vm, _asked = await self._elsewhere(session, start, cpus=cpus, scope=scope)
+                if vm is None:
+                    image = await self.check_new(session, cpus=cpus, wait=wait, scope=scope)
+        if vm is None:
             if asks:
                 await self._ended_elsewhere(session, scope, workvm_id)
             vm = await start(image)
@@ -3841,7 +3887,8 @@ class WorkVms:
                     return False
                 raise InUse
             if current.state == "running" and not self._beyond(current):
-                ended = Ended(vm.id, vm.task_id, "deleted", reason, by)
+                lost = current.remote_placement is not None and vm.id in self.alerted  # `PlacedSource._silent`
+                ended = Ended(vm.id, vm.task_id, "deleted", reason, by, lost)
                 await self._settle_runs(current, ended=ended, ask=ask)
             await self.wait_captures(vm.id)
             if not await self._remove(current, reason=reason, by=by):
@@ -6267,7 +6314,8 @@ class WorkVms:
                 vm = await self.ensure_running(found)
             except WorkVmError:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
-            await self._volume_for_call(vm, session.task_id, tool)
+            async with self._placed_call(vm, tool, arguments, begun):
+                await self._volume_for_call(vm, session.task_id, tool)
             self.last_call[vm.id] = self.deps.now()
             # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`); only a job
             # (`workvm_exec`) records it, another tool leaves the mark for the job, and `_exec` drops it only once
@@ -6280,7 +6328,8 @@ class WorkVms:
             judged = need if choice is None else choice.need
             ran = self._ran(judged, vm, marked if tool == "workvm_exec" else previous)
             try:
-                result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
+                async with self._placed_call(vm, tool, arguments, begun):
+                    result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:
                 self._unclaim(vm.id, marked)
                 self.last_call[vm.id] = self.deps.now()
@@ -6290,6 +6339,43 @@ class WorkVms:
         finally:
             self.calls -= Counter({found.id: 1})  # drops the entry at zero
         return await self._for_guest(session, result)
+
+    @contextlib.asynccontextmanager
+    async def _placed_call(
+        self, vm: WorkVm, tool: str, arguments: Mapping[str, Any], begun: float
+    ) -> AsyncIterator[None]:
+        """The part of a tool call that reaches its VM. For a VM on another device (ML-18) the calls without a stream
+        end while the guest still waits for the answer (`jobs.ANSWER_BY`), and once the hub said that the placement
+        ended, the VM ends here and the tool error says so: of a command whether it ran (`CommandLost`; a failure
+        before its start is one that did not run), of a job what `lost_jobs` keeps (`call`)."""
+        placed = self.deps.placed
+        if vm.remote_placement is None or placed is None:
+            yield
+            return
+        left = _budget(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
+        due = jobs.ANSWER_BY.set(time.monotonic() + left)
+        try:
+            yield
+        except CallFailed as failed:
+            if not await placed.lost(self, vm):
+                raise
+            if tool in ("workvm_output", "workvm_kill"):
+                raise CallFailed("not_found", NO_VM) from None
+            if tool in IMPLICIT_TOOLS:
+                raise CommandLost(failed.ran if isinstance(failed, CommandLost) else False, ended=True) from None
+            raise CallFailed("unavailable", f"The call has no result: {VM_ENDED} {NEW_VM}") from None
+        finally:
+            jobs.ANSWER_BY.reset(due)
+
+    @contextlib.contextmanager
+    def _started_there(self, vm: WorkVm) -> Iterator[None]:
+        """After the start of a command: a failure must not read as if a command on another device had not run."""
+        try:
+            yield
+        except WorkVmError:
+            if vm.remote_placement is None:
+                raise
+            raise CommandLost(True) from None
 
     async def _call_size(
         self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]
@@ -6703,6 +6789,8 @@ class WorkVms:
         started = await self.deps.shell_for(vm)(
             jobs.start_argv(job_id, cwd, timeout), stdin=spec, timeout=30.0, limit=jobs.HEADER_LIMIT
         )
+        if started.lost is not None:
+            raise CommandLost(started.lost.ran)
         if started.returncode != 0:
             raise WorkVmError("workvm_answer_invalid")
         self._started(vm, session, job_id, command)
@@ -6768,7 +6856,8 @@ class WorkVms:
         if choice.reason == resources.ENLARGED:
             self.enlarged.pop(vm.id, None)  # the first job on the replacement VM started: the mark is used
         wait = _remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
-        view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait}, command)
+        with self._started_there(vm):
+            view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait}, command)
         self._record(job_id, view)
         result = view.result()
         if synced is not None:
@@ -6904,13 +6993,14 @@ class WorkVms:
             timeout=BROWSE_TIMEOUT,
         )
         wait = _remaining(30.0, begun, BROWSE_RESERVE)
-        view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait, "limit": jobs.OUTPUT_LIMIT}, command)
-        self._record(job_id, view)
-        answer = _browse_answer(view)
-        screenshot: str | None = None
-        if action == "screenshot" and answer.get("screenshot"):
-            screenshot = str(arguments.get("path", f".workvm/screenshots/{job_id}.png"))
-            await self.fetch_file(env, vm, session, str(answer["screenshot"]), screenshot)
+        with self._started_there(vm):
+            view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait, "limit": jobs.OUTPUT_LIMIT}, command)
+            self._record(job_id, view)
+            answer = _browse_answer(view)
+            screenshot: str | None = None
+            if action == "screenshot" and answer.get("screenshot"):
+                screenshot = str(arguments.get("path", f".workvm/screenshots/{job_id}.png"))
+                await self.fetch_file(env, vm, session, str(answer["screenshot"]), screenshot)
         return {
             "url": str(arguments["url"]),
             "final_url": str(answer.get("final_url", ""))[:8192],

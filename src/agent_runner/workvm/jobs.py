@@ -14,6 +14,7 @@ import json
 import re
 import secrets
 from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
@@ -66,11 +67,28 @@ class WorkVmError(RunnerError):
     """A work VM failure with a closed code (`workvm_*`)."""
 
 
+ANSWER_BY: ContextVar[float | None] = ContextVar("workvm_answer_by", default=None)
+"""When the answer of the tool call in progress is due (`time.monotonic`; None: no tool call): a call of a VM on another
+device whose stream is broken is not tried again beyond it (`placed_source.PlacedShell`)."""
+
+
+@dataclass(frozen=True)
+class Lost:
+    """What is known of a call whose answer did not come from the device of its VM (`placed_source.PlacedShell`)."""
+
+    ran: bool | None
+    """True: it ran, its result is lost. False: it did not run. None: that is not known."""
+    ended: bool
+    """The hub says that the placement of the VM ended, and the VM with it."""
+
+
 @dataclass(frozen=True)
 class ShellResult:
     returncode: int
     stdout: bytes
     truncated: bool
+    lost: Lost | None = None
+    """Only of a VM on another device, and only when no answer came (`EXIT_TIMEOUT`)."""
 
 
 class Shell(Protocol):

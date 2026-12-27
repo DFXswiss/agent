@@ -1480,6 +1480,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         party=functools.partial(_placed_party, context),
         log=shell_log,
         announced=functools.partial(_work_placed_announced, context),
+        ask=HubLink(context).start_request,
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
