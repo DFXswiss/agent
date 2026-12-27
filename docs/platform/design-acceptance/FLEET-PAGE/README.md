@@ -4,11 +4,12 @@ The pictures of the platform overview and of the page of one device after pull r
 A record of its time: the pictures show the web client as pull request #3035 built it and are not kept up to date afterwards.
 
 **How they were made.**
-With Playwright (Chromium) in a work VM, against the real screens of the web client rendered over the org world of its unit tests (`web/tests/core/org/world.ts`, `web/tests/ui/org-world.tsx`), without the app shell.
+With Playwright (Chromium) in a work VM, against the real screens of the web client rendered over the org world of its unit tests (`web/tests/core/org/world.ts`, `web/tests/ui/org-world.tsx`), without the app shell, in a frame of the app's content width (1184 px).
+They were taken again after develop was merged into the branch at `4a9f05bc`, which put the notes on the source of the figures behind the (i) symbols of the headings.
 The answers of `GET /v1/platform/fleet`, `GET /v1/platform/fleet/series` and `GET /v1/platform/fleet/{device}/series` are made-up data in the form of the contracts, seven devices with the neutral names `runner-01` to `runner-07`.
 The data show every state once or more: four devices online, one restricted (its runner below the minimum version), one paused and one offline.
 One online device has a load figure that is not fresh, so its figure is greyed with "(last report)".
-The series cover 24 hours in steps of 15 minutes, with a gap of an hour in which no device reported.
+The series cover 24 hours in steps of 5 minutes, the newest step not computed yet, with a gap of an hour in which no device reported.
 The charts are opened through the address (`?charts=1`).
 The theme was set to light or dark on the document's root.
 Desktop: 1440 CSS px wide.
