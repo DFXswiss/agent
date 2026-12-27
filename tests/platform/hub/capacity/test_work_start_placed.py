@@ -260,7 +260,8 @@ def test_switching_off_settles_the_live_placements(scene: Moves) -> None:
       ticket is judged anew in `A`'s class (no target, `A`'s RAM) and waits as today, and `B`'s report of it answers
       `cancelled`;
     - the running VM is served on: `B` keeps it in `work_placements` and reports it alive, the source's poll of the
-      closed ticket answers the placement, and the source's release cancels it;
+      closed ticket answers the placement, and the source's release cancels it (the job that ends it otherwise:
+      `test_work_start_placed_switched_off.py`);
     - nothing new is placed while it is off."""
     task, session = scene.task(state="working")
     sub = child(scene, task, session)
@@ -580,10 +581,9 @@ def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:
         assert connection.execute(without, later).fetchone() == (1,)
 
 
-def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:
-    """Review 2, 6: a work VM of 16 cores placed on an `M5` device while the switch was on (its ticket and placement
-    as `place` writes them); the caller `A` is an `M6`, which offers no 16 cores. With the switch off its next poll is
-    not refused: the placement is withdrawn, its grant goes back and the ticket ends `impossible` (reason `disk`)."""
+def placed_unoffered(scene: Moves) -> str:
+    """A session of `A`, an `M6`, with ticket 7 of 16 cores, a size only another class offers, placed on `B` while the
+    switch was on (its ticket and placement as `place` writes them for an `M5` target)."""
     _task, session = scene.task(state="working")
     now = scene.now()
     need = memory_mib(16, "M5")
@@ -614,12 +614,45 @@ def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene
         now,
         now + work.ATTEMPT_LEASE,
     )
+    return session
+
+
+def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:
+    """Review 2, 6: a placed work VM of 16 cores, which the caller's class does not offer (`placed_unoffered`). With the
+    switch off its next poll is not refused: the placement is withdrawn, its grant goes back and the ticket ends
+    `impossible` (reason `disk`)."""
+    session = placed_unoffered(scene)
     with switched_off(scene):
         answer = scene.fleet.client(scene.short).post(PATH, json=sized(session, 7, 16)).json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
     assert placements(scene, session) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
     target, _granted, closed, reason, _retry = ticket_of(scene, session)
     assert (target, closed, reason) == (None, True, starts.DISK)
+
+
+@pytest.mark.parametrize("switches", [True], indirect=True)
+def test_an_open_ticket_of_an_unoffered_size_that_was_never_placed_is_refused(scene: Moves) -> None:
+    """The switch off: an open ticket of 16 cores of the `M6` caller without any placement gives no evidence that the
+    hub placed it (`starts.PLACED_SQL`), so its poll stays `request_invalid` and the ticket is unchanged."""
+    _task, session = scene.task(state="working")
+    now = scene.now()
+    scene.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at) VALUES (%s, %s, %s, 'work', 16, %s, 61440, %s, %s, %s)",
+        session,
+        scene.short.id,
+        f"{7:016x}",
+        memory_mib(16, "M5"),
+        now,
+        now + starts.LEASE,
+        now,
+    )
+    ticket = "SELECT * FROM hub.work_start WHERE session_id = %s"
+    before = scene.desk.rows(ticket, session)
+    refused = scene.fleet.client(scene.short).post(PATH, json=sized(session, 7, 16))
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert placements(scene, session) == []
+    assert scene.desk.rows(ticket, session) == before
 
 
 def test_report_ended_before_the_start_gives_the_grant_back(scene: Moves) -> None:

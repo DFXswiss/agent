@@ -141,6 +141,18 @@ export function exactDate(epochMs: number, { locale, timeZone }: Pick<TimeOption
   ).format(epochMs);
 }
 
+const shortDateFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The local date as it is written in a sentence, without leading zeros (`10.1.2027`, `1/10/2027`): a day that stands
+ *  beside its relative label, such as the expiry of an ignored entry. */
+export function shortDate(epochMs: number, { locale, timeZone }: Pick<TimeOptions, 'locale' | 'timeZone'>): string {
+  return cached(
+    shortDateFormats,
+    `${locale} ${timeZone}`,
+    () => new Intl.DateTimeFormat(locale, { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' }),
+  ).format(epochMs);
+}
+
 /** The time of a log line: local `HH:MM:SS`, the date in front when it is not today (the event time without its
  *  milliseconds). */
 export function logTime(epochMs: number, options: TimeOptions): string {

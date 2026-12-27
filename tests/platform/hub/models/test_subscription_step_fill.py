@@ -10,6 +10,8 @@ from __future__ import annotations
 import random
 import threading
 import time
+from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime, timedelta
 from importlib.resources import files
 from typing import Any
@@ -216,6 +218,39 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
         _raw(meter, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
     _start(meter)
     meter.execute("UPDATE hub.subscription_step_fill SET record_id = %s WHERE id = 1", record)
+    # the former owner's samples and their steps
+    _delete_during(keys, reader.id, lambda connection: steps.fill(connection, now) or 0)
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
+    assert _table(meter, record, reader.id) == {}
+    # a later step finds none of the deleted owner's samples
+    _fill(keys, now, samples=100)
+    assert _table(meter, record, reader.id) == {}
+    assert _newest_table(meter) == _newest_expected(meter) == []
+
+
+def test_the_deletion_of_a_former_owner_meets_a_step_of_the_check_in_progress(keys: Keys) -> None:
+    """The same for a step of the check of the newest rows, also once the backfill is done; while the deletion holds
+    the cursor row, a step does nothing and stays at its place."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, writer)  # the writer's now, transferred from the reader
+    now = meter.hub.clock()
+    _fill(keys, now, samples=100)
+    moment = now - timedelta(hours=1)
+    _raw(meter, record, reader.id, moment, _record_sample(random.Random(61), moment, meter.low.id))
+    with transaction(keys.hub.pool) as deletion:
+        deletion.execute("SELECT 1 FROM hub.subscription_step_fill WHERE id = 1 FOR UPDATE")
+        with transaction(keys.hub.pool) as connection:
+            assert steps.check_newest(connection, steps.Checked()) == (steps.Checked(), 0)
+    _delete_during(keys, reader.id, lambda connection: steps.check_newest(connection, steps.Checked())[1])
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
+    assert _newest_table(meter) == []
+
+
+def _delete_during(keys: Keys, user: Any, step: Callable[[Any], int]) -> None:
+    """Delete the samples of `user` and their rows as `auth.jobs.USER_ROWS` does while a step that wrote rows has not
+    committed yet."""
+    meter = keys.bill.meter
     parts = ("subscription_step", "subscription_newest", "subscription_sample")
     deletion = [s for s in auth_jobs.USER_ROWS if any(part in s for part in parts)]
     errors: list[BaseException] = []
@@ -224,13 +259,13 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
         try:
             with transaction(keys.hub.pool) as connection:
                 for statement in deletion:
-                    connection.execute(statement, {"user": reader.id})
+                    connection.execute(statement, {"user": user})
         except BaseException as error:  # handed to the test's thread
             errors.append(error)
 
     thread = threading.Thread(target=delete)
     with transaction(keys.hub.pool) as connection:
-        assert steps.fill(connection, now)  # the former owner's samples and their steps, not yet committed
+        assert step(connection)
         thread.start()
         for _ in range(200):  # until the deletion waits for the step (or, without the cursor's lock, is done)
             if not thread.is_alive() or meter.rows("SELECT count(*) FROM pg_locks WHERE NOT granted")[0][0]:
@@ -239,12 +274,6 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
     thread.join(timeout=30)
     assert not thread.is_alive()
     assert errors == []
-    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
-    assert _table(meter, record, reader.id) == {}
-    # a later step finds none of the deleted owner's samples
-    _fill(keys, now, samples=100)
-    assert _table(meter, record, reader.id) == {}
-    assert _newest_table(meter) == _newest_expected(meter) == []
 
 
 def test_the_deletion_of_a_former_owner_takes_the_rows_of_its_newest_samples(keys: Keys) -> None:
@@ -553,6 +582,288 @@ def test_a_step_of_the_backfill_writes_nothing_while_a_push_of_the_device_runs(k
     assert _newest_table(meter) == []
     _fill(keys, now, samples=100)
     assert _newest_table(meter) == _newest_expected(meter) != []
+
+
+def test_the_check_after_a_start_brings_the_newest_rows_up_to_samples_an_older_hub_stored(keys: Keys) -> None:
+    """ADR-906 section 12, invariant 6: a hub of the release before the newest rows runs once more (a rollback) and
+    keeps samples without them - a newer one of a known record, the first of a new one, and one never read in place of
+    a token file's newest read one. The backfill is done, so it does not see them; the check of the next start does, one
+    pair per step, and the second round changes nothing."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    rng = random.Random(107)
+    now = meter.hub.clock()
+    known, new = _further(meter, writer), _further(meter, writer)
+    device = UUID(str(keys.issuer.id))
+    first = bucket_start(now) - timedelta(hours=3)
+    assert _store(keys, known, writer.id, first, _record_sample(rng, first, meter.low.id))
+    for minutes in (0, 60):
+        moment = first + timedelta(minutes=minutes, seconds=20)
+        with transaction(keys.hub.pool) as connection:
+            assert history.store_file_sample(connection, device, "seat-a", moment, _entry(rng, moment, True))
+    _fill(keys, now, samples=100)
+    assert _newest_table(meter) == _newest_expected(meter)
+    # the older hub's writes
+    for record, minutes in ((known, 90), (new, 100)):
+        moment = first + timedelta(minutes=minutes)
+        _raw(meter, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    replacing = first + timedelta(minutes=60, seconds=50)
+    meter.execute(
+        "UPDATE hub.operator_sample SET at = %s, entry = %s WHERE label = 'seat-a' AND bucket = %s",
+        replacing,
+        Jsonb(_entry(rng, replacing, False)),
+        bucket_start(replacing),
+    )
+    assert _newest_table(meter) != _newest_expected(meter)
+    assert jobs.fill_steps(keys.hub) == 0
+    pauses: list[float] = []
+    check = jobs.NewestCheck()
+    # two records; the read row of before the replaced sample and the row of the one never read
+    assert check(keys.hub, sleep=pauses.append) == 4
+    assert _newest_table(meter) == _newest_expected(meter)
+    assert check.place.done
+    # each pair, and the end of the records and of the token files; the same again over the rows themselves
+    assert pauses == [jobs.FILL_PAUSE_SECONDS] * 10
+    assert check(keys.hub, sleep=pauses.append) == 0
+    assert len(pauses) == 10
+    # after the next start: the same rows, none written
+    assert jobs.NewestCheck()(keys.hub, sleep=pauses.append) == 0
+    [job] = [job for job in jobs.JOBS if job.name == "subscriptions.check_newest"]
+    assert (job.at_start, type(job.run)) == (False, jobs.NewestCheck)
+
+
+def test_the_check_of_the_newest_rows_waits_for_a_push_and_stops_at_its_steps(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While a push of the device runs a step of the check writes nothing and stays at its place; a pass ends after
+    `CHECK_STEPS` steps and the next one goes on. The rows of a file no read sample is left of go."""
+    meter, rng, now = keys.bill.meter, random.Random(109), keys.hub.clock()
+    device = _token_file(keys, rng, bucket_start(now) - timedelta(hours=2), newest=True)
+    meter.execute(
+        "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0) ON CONFLICT (device_id) DO NOTHING",
+        device,
+    )
+    _fill(keys, now, samples=100)
+    assert [row[2] for row in _newest_table(meter)] == [True]
+    entry = _entry(rng, now, False)
+    meter.execute("UPDATE hub.operator_sample SET at = at + interval '9 seconds', entry = %s", Jsonb(entry))
+    monkeypatch.setattr(jobs, "CHECK_STEPS", 2)
+    check = jobs.NewestCheck()
+    with transaction(keys.hub.pool) as push:
+        push.execute("SELECT 1 FROM hub.device_stream WHERE device_id = %s FOR UPDATE", (device,))
+        pauses: list[float] = []
+        assert check(keys.hub, sleep=pauses.append) == 0
+    assert len(pauses) == 1  # the held step ended the pass
+    assert check.place == steps.Checked(stage=1)
+    assert check(keys.hub, sleep=lambda _seconds: None) == 1
+    assert check.place == steps.Checked(stage=2)
+    assert check(keys.hub, sleep=lambda _seconds: None) == 0
+    assert check.place.stage == 3
+    assert check(keys.hub, sleep=lambda _seconds: None) == 0
+    assert check.place.done
+    assert _newest_table(meter) == _newest_expected(meter)
+    assert meter.rows("SELECT read FROM hub.operator_newest") == [(False,)]
+
+
+@pytest.mark.parametrize("backfill", [False, True])
+def test_a_read_sample_pushed_during_a_step_of_the_newest_rows_keeps_its_row(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, backfill: bool
+) -> None:
+    """Review 1 of #2958: a step read a token file's newest sample; before it takes the device's row, a push stores a
+    newer read one in a new bucket and commits its row. The step leaves that row: its sample is stored."""
+    meter, rng, now = keys.bill.meter, random.Random(113), keys.hub.clock()
+    start = bucket_start(now) - timedelta(hours=2)
+    device = _token_file(keys, rng, start, newest=True)
+    if not backfill:
+        _fill(keys, now, samples=100)
+    pushed = start + timedelta(minutes=60, seconds=20)
+    hold = steps._hold_file
+    held: list[bool] = []
+
+    def pushed_before(*args: Any) -> bool:
+        if not held:
+            with transaction(keys.hub.pool) as push:
+                assert history.store_file_sample(push, UUID(device), "seat-a", pushed, _entry(rng, pushed, True))
+        held.append(hold(*args))
+        return held[-1]
+
+    monkeypatch.setattr(steps, "_hold_file", pushed_before)
+    with transaction(keys.hub.pool) as connection:
+        if backfill:
+            assert steps.fill(connection, now) == 0
+        else:
+            assert steps.check_newest(connection, steps.Checked(stage=1))[1] == 0
+    assert held == [True]
+    assert meter.rows("SELECT read, at FROM hub.operator_newest") == [(True, pushed)]
+    assert _newest_table(meter) == _newest_expected(meter)
+
+
+def test_the_check_after_a_start_removes_the_newest_rows_without_a_sample(keys: Keys) -> None:
+    """ADR-906 section 12, invariant 6: a hub of the release before the newest rows deletes the samples of a former
+    owner, or of a token file, without their rows. The check removes them, waits for a push of the device, and leaves
+    the rows of every pair with a sample."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    rng, now = random.Random(127), meter.hub.clock()
+    record, device = _further(meter, reader), str(keys.issuer.id)
+    for owner, hours in ((reader, 3), (writer, 1)):
+        meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", owner.id, record)
+        moment = now - timedelta(hours=hours)
+        assert _store(keys, record, owner.id, moment, _record_sample(rng, moment, meter.low.id))
+    for label in ("seat-a", "seat-b"):
+        for minutes, read in ((90, True), (30, False)):
+            moment = now - timedelta(minutes=minutes)
+            entry = {**_entry(rng, moment, read), "name": label}
+            with transaction(keys.hub.pool) as connection:
+                assert history.store_file_sample(connection, UUID(device), label, moment, entry)
+    meter.execute(
+        "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0) ON CONFLICT (device_id) DO NOTHING",
+        device,
+    )
+    _start(meter)
+    _fill(keys, now, samples=100)
+    assert len(_newest_table(meter)) == 2 + 4
+    # the older hub's deletions
+    meter.execute("DELETE FROM hub.subscription_sample WHERE owner_id = %s", reader.id)
+    meter.execute("DELETE FROM hub.operator_sample WHERE label = 'seat-b'")
+    with transaction(keys.hub.pool) as push:
+        push.execute("SELECT 1 FROM hub.device_stream WHERE device_id = %s FOR UPDATE", (device,))
+        place = steps.Checked(stage=3, device=UUID(device), label="seat-a")
+        with transaction(keys.hub.pool) as connection:
+            assert steps.check_newest(connection, place) == (place, 0)
+    check = jobs.NewestCheck()
+    assert check(keys.hub, sleep=lambda _seconds: None) == 1 + 2
+    assert check.place.done
+    assert _newest_table(meter) == _newest_expected(meter)
+    assert len(_newest_table(meter)) == 1 + 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "minutes"), [("record", 30), ("file", 30), ("record", 120)], ids=["record", "file", "late record"]
+)
+def test_a_sample_stored_while_the_check_removes_a_row_keeps_the_row(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, minutes: int
+) -> None:
+    """Review 2 of #2958: a step found no sample of a pair with newest rows; before it holds the record's row, or the
+    device's, a sample of the pair is stored and commits. The step looks again and leaves the rows, also the row of a
+    record whose new sample is older than it."""
+    meter, rng, now = keys.bill.meter, random.Random(131), keys.hub.clock()
+    writer, device = meter.scene.writer, UUID(str(keys.issuer.id))
+    record = _further(meter, writer)
+    stage, name = (2, "_hold_record_row") if kind == "record" else (3, "_hold_file")
+
+    def store(minutes: int) -> None:
+        moment = now - timedelta(minutes=minutes)
+        if kind == "record":
+            assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+            return
+        with transaction(keys.hub.pool) as connection:
+            assert history.store_file_sample(connection, device, "seat-a", moment, _entry(rng, moment, True))
+
+    store(90)
+    _start(meter)
+    _fill(keys, now, samples=100)
+    meter.execute("DELETE FROM hub.subscription_sample")
+    meter.execute("DELETE FROM hub.operator_sample")
+    hold = getattr(steps, name)
+    held: list[bool] = []
+
+    def stored_before(*args: Any) -> bool:
+        store(minutes)
+        held.append(hold(*args))
+        return held[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(steps, name, stored_before)
+        with transaction(keys.hub.pool) as connection:
+            place, changed = steps.check_newest(connection, steps.Checked(stage))
+    assert (changed, held) == (0, [True])
+    assert place != steps.Checked(stage)
+    kept = meter.rows("SELECT at FROM hub.subscription_newest UNION ALL SELECT at FROM hub.operator_newest")
+    assert len(kept) == 1
+    if minutes == 30:
+        assert len(_newest_table(meter)) == 1
+        assert _newest_table(meter) == _newest_expected(meter)
+    # without a sample the same step removes the row
+    meter.execute("DELETE FROM hub.subscription_sample")
+    meter.execute("DELETE FROM hub.operator_sample")
+    with transaction(keys.hub.pool) as connection:
+        assert steps.check_newest(connection, steps.Checked(stage))[1] == 1
+    assert _newest_table(meter) == []
+
+
+class _Undone(Exception):
+    """Rolls a write back."""
+
+
+def _orphaned(keys: Keys) -> Callable[[Any], None]:
+    """Leaves a record with a newest row and no sample; the write of a new sample of it on a given connection."""
+    meter, rng, now = keys.bill.meter, random.Random(137), keys.hub.clock()
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    old, new = now - timedelta(minutes=90), now - timedelta(minutes=30)
+    assert _store(keys, record, writer.id, old, _record_sample(rng, old, meter.low.id))
+    _start(meter)
+    _fill(keys, now, samples=100)
+    meter.execute("DELETE FROM hub.subscription_sample")
+    reading, state, fable = _record_sample(rng, new, meter.low.id)
+
+    def write(connection: Any) -> None:
+        assert history.store_sample(
+            connection,
+            UUID(record),
+            UUID(writer.id),
+            kind="claude_subscription",
+            primary=False,
+            at=new,
+            reading=reading,
+            state=state,
+            fable=fable,
+        )
+
+    return write
+
+
+def test_the_check_comes_back_to_a_row_whose_write_rolled_back(keys: Keys) -> None:
+    """Review 2 of #3076: a write that holds a newest row without a sample may still roll back, so the step stays at its
+    place, and the job's next pass removes the row."""
+    meter = keys.bill.meter
+    write = _orphaned(keys)
+    check = jobs.NewestCheck()
+    check.place = steps.Checked(stage=2)
+    with suppress(_Undone), transaction(keys.hub.pool) as connection:
+        write(connection)
+        assert check(keys.hub, sleep=lambda _seconds: None) == 0
+        assert check.place == steps.Checked(stage=2)
+        raise _Undone
+    assert len(meter.rows("SELECT 1 FROM hub.subscription_newest")) == 1
+    assert check(keys.hub, sleep=lambda _seconds: None) == 1
+    assert check.place.done
+    assert meter.rows("SELECT 1 FROM hub.subscription_newest") == []
+
+
+def test_a_write_puts_back_the_row_the_check_removed_before_it_took_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #3076: a write stored its sample and has not taken the newest row yet when a step removes that row
+    and commits; the write then stores the row anew."""
+    meter = keys.bill.meter
+    write = _orphaned(keys)
+    figures = steps.stretches
+    removed: list[int] = []
+
+    def after_the_step(sample: summary.Sample) -> dict[str, Any]:
+        with transaction(keys.hub.pool) as connection:
+            removed.append(steps.check_newest(connection, steps.Checked(stage=2))[1])
+        return figures(sample)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(steps, "stretches", after_the_step)
+        with transaction(keys.hub.pool) as connection:
+            write(connection)
+    assert removed == [1]
+    assert len(meter.rows("SELECT 1 FROM hub.subscription_newest")) == 1
+    assert _newest_table(meter) == _newest_expected(meter)
 
 
 REPAIR = files("agent_hub.db").joinpath("migrations", "20261226121933_subscription_step_repair.sql")

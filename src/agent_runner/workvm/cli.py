@@ -7,6 +7,7 @@ r"""`agent-runner workvm install|status` and `workvm firewall render|check` (doc
 | `workvm unquota [--run \| --rollback]` | the homes from a volume with a quota to one without (`unquota`, root) |
 | `workvm firewall render [--egress utunN] [--bandwidth-mbit M]` | print the anchor text for the slot accounts |
 | `workvm firewall check` | compare the live filter with the rendered anchor; exit 1 on a problem |
+| `workvm prove` | the running daemon proves its boundary and starts a real work VM (`proof`, runner account) |
 | `workvm status` | slots, self mode and the boundary as in `check` (read-only) |
 | `workvm image build [--name NAME]` | build and register the work image (`image.Builder`, runner account) |
 | `workvm image list` | one fact per row of `runner.workvm_image` |
@@ -24,8 +25,8 @@ watcher and its LaunchDaemon, the fail-closed anchor `com.apple/000.agent.workvm
 `install` and `install --plan` first run `firewall.preflight`: without Apple's hook in the running main ruleset the
 installation is refused (`workvm_firewall_unhooked`). Egress is the device's own Cloudflare client (see `firewall`).
 Every written file belongs to root:wheel. One fact per step: `runner.workvm.install step=<step> ...`, then
-`runner.workvm.install result=ok slots=<n>`. The number of slot accounts is what the device's admission could admit
-in standard work VMs - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (`accounts.slot_count`,
+`runner.workvm.install result=ok slots=<n>`. The number of slot accounts is what the device's RAM could ever hold
+in the smallest work VMs - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (`accounts.slot_count`,
 ADR-059 addendum 4; no setting): the accounts are isolation
 units, not a limit; the free resources decide how many VMs run. After more RAM or a smaller reserve, `install` again
 adds the missing accounts; with fewer, the accounts beyond the new number (`step=retired count=<n>`) have every process
@@ -75,7 +76,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -205,6 +206,8 @@ def register(subparsers: Any) -> None:
     unq.set_defaults(handler=cmd_unquota)
     status = actions.add_parser("status", help="slots, self mode and the boundary (read-only)")
     status.set_defaults(handler=cmd_status)
+    prove = actions.add_parser("prove", help="let the running daemon check the boundary and start a real work VM")
+    prove.set_defaults(handler=cmd_prove)
     fw = actions.add_parser("firewall", help="render or check the pf anchor com.apple/000.agent.workvm")
     fw_actions = fw.add_subparsers(dest="workvm_firewall_command", metavar="ACTION", required=True)
     render = fw_actions.add_parser("render", help="print the anchor text for the slot accounts")
@@ -232,8 +235,8 @@ def _require_slots(config: Config) -> None:
 
 
 def _slot_count(config: Config) -> int:
-    """What the device's admission could admit in standard work VMs (`accounts.slot_count`: the RAM above the reserve
-    times the overcommit; ADR-059 addendum 4, no fixed number)."""
+    """The slot accounts the device's RAM asks for (`accounts.slot_count`: the RAM above the reserve times the
+    overcommit in the smallest work VMs; ADR-059 addendum 4, no fixed number)."""
     return accounts.slot_count(physical_memory_mib(), config.memory_reserve_mib)
 
 
@@ -406,15 +409,22 @@ def _install_group(run: firewall.Run, prefix: str, used: set[int]) -> tuple[str,
 
 
 def _install_accounts(
-    machine: Machine, planned: Sequence[tuple[int, str, int]], group: str, gid: int, used: set[int]
+    machine: Machine,
+    planned: Sequence[tuple[int, str, int]],
+    group: str,
+    gid: int,
+    used: set[int],
+    *,
+    known: Mapping[str, int],
 ) -> tuple[list[firewall.Slot], int]:
-    """The slots (present accounts kept, missing ones created) and the number created. A present account's
+    """The slots (present accounts kept, missing ones created) and the number created. An account of `known` is there
+    with that UID (`_proven`) and never looked up again, so no lookup that fails makes it anew. A present account's
     `lima/_config` is given to the account again (`accounts.give_lima_config`, installations before HOT-18)."""
     run = machine.run
     slots: list[firewall.Slot] = []
     created = 0
     for index, account, port in planned:
-        uid = _uid(run, account)
+        uid = known[account] if account in known else _uid(run, account)
         home = f"{accounts.HOME_ROOT}/{account}"
         if uid is None:
             uid = accounts.free_uid(used)
@@ -495,7 +505,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     run, out = machine.run, ctx.out
-    planned = _served(machine, _slot_accounts(config)) if args.keep_running else _slot_accounts(config)
+    planned, known = _proven(machine, config) if args.keep_running else (_slot_accounts(config), {})
     names = [account for _, account, _ in planned]
     sudoers_text = accounts.sudoers(args.runner_account, names)
     firewall.render([], None, args.bandwidth_mbit)  # validates the bandwidth before anything changes
@@ -532,7 +542,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     used.add(gid)
     out.fact("workvm.install", {"step": "group", "action": action, "name": group, "gid": gid})
 
-    slots, created = _install_accounts(machine, planned, group, gid, used)
+    slots, created = _install_accounts(machine, planned, group, gid, used, known=known)
     out.fact("workvm.install", {"step": "accounts", "count": len(slots), "created": created})
 
     if not accounts.sudoers_check(machine.run_input, sudoers_text):
@@ -542,9 +552,9 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     # start there), then their processes - their VMs - end, while the old anchor still names them; the new anchor
     # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
     retired = _retired(config, run, len(planned))
-    if args.keep_running:
-        _refuse_running(machine, [account for account, _ in retired])
     wrapped = {slot.account: slot.uid for slot in slots}  # the UIDs written in: no lookup per call
+    if args.keep_running:
+        _refuse_retiring(machine, wrapped, retired)
     machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(wrapped), 0o755)
     out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
     machine.write_file(accounts.SUDOERS_PATH, sudoers_text, 0o440)
@@ -592,24 +602,69 @@ def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
         raise RunnerError("workvm_slots_busy", busy[0])
 
 
-def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequence[tuple[int, str, int]]:
-    """The slots an installation no person started keeps: those of `planned` a runner counts at its start
-    (`service.installed_slots`: from the first one on, as the installed wrapper names them, or beside a wrapper without
-    a table those whose account exists). A slot more would load an anchor the runner that just started does not know
-    (`anchor_mismatch`), and it would end every work VM; so more slots come only with `agent-runner workvm install`,
-    before a restart. All of `planned` on a device where none is installed yet, which is one without a wrapper; beside
-    a wrapper that names none of them (another `vm_prefix`, or no answer about the accounts) nobody can tell which
-    slots serve: `workvm_slots_busy unknown`."""
+def _served(
+    machine: Machine, planned: Sequence[tuple[int, str, int]]
+) -> tuple[Sequence[tuple[int, str, int]], dict[str, int]]:
+    """The slots an installation no person started keeps, and the UIDs it saw while it looked, which are never looked up
+    again: a later lookup without an answer would make the account anew. The slots are those of `planned` a runner
+    counts at its start (`service.installed_slots`: from the first one on, as the installed wrapper names them). A
+    slot more would load an anchor the runner that just started does not know (`anchor_mismatch`), and it would end
+    every work VM; so more slots come only with `agent-runner workvm install`, before a restart. Without a wrapper
+    those whose account exists, or all of `planned` on a device where none is installed yet. Beside a wrapper that
+    names none of them (another `vm_prefix`) or that has no table (an older installation), or beside an installed
+    boundary whose wrapper is gone, nobody can tell which slots serve: `workvm_slots_busy unknown`."""
     wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
     named = accounts.wrapper_accounts(wrapper or "")
+    if named is None and (wrapper is not None or machine.exists(firewall.ANCHOR_PATH)):
+        raise RunnerError("workvm_slots_busy", "unknown")
     kept: list[tuple[int, str, int]] = []
+    seen: dict[str, int] = {}
     for slot in planned:
-        if not (slot[1] in named if named is not None else _uid(machine.run, slot[1]) is not None):
+        account = slot[1]
+        if named is None and (uid := _uid(machine.run, account)) is not None:
+            seen[account] = uid
+        if account not in (seen if named is None else named):
             break
         kept.append(slot)
     if not kept and wrapper is not None:
         raise RunnerError("workvm_slots_busy", "unknown")
-    return kept or planned
+    return kept or planned, seen
+
+
+def _require_known(machine: Machine, found: Mapping[str, int]) -> None:
+    """A lookup without an answer looks like a missing account. `workvm_slots_busy unknown` unless `found` (account:
+    UID) holds every slot the installed wrapper names, with its UID, and every UID the installed anchor blocks: a slot
+    left out would change the boundary without a word."""
+    named = accounts.wrapper_accounts(_read_or_none(machine, accounts.WRAPPER_PATH) or "") or {}
+    blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
+    if any(found.get(account) != uid for account, uid in named.items()) or not blocked <= set(found.values()):
+        raise RunnerError("workvm_slots_busy", "unknown")
+
+
+def _there(
+    machine: Machine, config: Config, planned: Sequence[tuple[int, str, int]], seen: Mapping[str, int]
+) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """The accounts (account, UID) that exist of `planned`, those of `seen` (`_served`) without another lookup, and
+    beyond it (`_retired`), proven (`_require_known`)."""
+    looked = [(account, seen.get(account) or _uid(machine.run, account)) for _, account, _ in planned]
+    slots = [(account, uid) for account, uid in looked if uid is not None]
+    retired = _retired(config, machine.run, len(planned))
+    _require_known(machine, dict([*slots, *retired]))
+    return slots, retired
+
+
+def _proven(machine: Machine, config: Config) -> tuple[Sequence[tuple[int, str, int]], dict[str, int]]:
+    """The slots of an installation no person started (`_served`) and the UIDs of those that are there, before it
+    changes anything: a slot whose lookup gave no answer would be made anew."""
+    planned, seen = _served(machine, _slot_accounts(config))
+    slots, _ = _there(machine, config, planned, seen)
+    return planned, dict(slots)
+
+
+def _refuse_retiring(machine: Machine, slots: Mapping[str, int], retired: Sequence[tuple[str, int]]) -> None:
+    """Right before the boundary changes: the accounts are looked at again, and none that goes runs a VM."""
+    _require_known(machine, {**slots, **dict(retired)})
+    _refuse_running(machine, [account for account, _ in retired])
 
 
 def check_slots(ctx: Any, *, restarts: bool = True) -> int:
@@ -627,9 +682,7 @@ def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     config: Config = ctx.config(require=frozenset())
     _require_slots(config)
     machine = default_machine()
-    planned = _served(machine, _slot_accounts(config))
-    slots = [(account, uid) for _, account, _ in planned if (uid := _uid(machine.run, account)) is not None]
-    retired = _retired(config, machine.run, len(planned))
+    slots, retired = _there(machine, config, *_served(machine, _slot_accounts(config)))
     blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
     leaving = [account for account, uid in retired if uid not in blocked]
     changed = [*leaving, *(account for account, uid in slots if uid in blocked)]
@@ -813,6 +866,21 @@ def _left_over(machine: Machine, names: Sequence[str], group: str, *, with_volum
     if with_volume and volume.without_entry(_fstab(machine)) != _fstab(machine):
         left.append("fstab")
     return left
+
+
+def cmd_prove(_args: argparse.Namespace, ctx: Any) -> int:
+    """`runner.workvm.proof state=proven|failed cause=<proof.CAUSES|-> seconds=<n>`; exit 1 unless proven."""
+    from agent_runner.operations.cli import connect  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
+    from agent_runner.workvm import proof  # noqa: PLC0415 - as above
+
+    config: Config = ctx.config(require=frozenset())
+    started = time.monotonic()
+    with vm_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
+        cause = proof.ask(conn, time.monotonic, time.sleep)
+    fact = {"state": "failed" if cause else "proven", "cause": cause or "-", "seconds": int(time.monotonic() - started)}
+    ctx.out.fact("workvm.proof", fact)
+    return EXIT_FAILURE if cause else EXIT_OK
 
 
 def _image_log(config: Config) -> Callable[[str], None]:

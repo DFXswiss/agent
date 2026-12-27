@@ -193,7 +193,8 @@ SPEC_OUTBOX_AUDIT = (
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
     " read.session.read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
 )
-# 03-api.md section 8.1: the session platform tools that read (request_operation writes).
+# 03-api.md section 8.1: the session platform tools that read (request_operation writes); get_reference returns text
+# of the image only, so it has no audit row (ADR-2944).
 SPEC_MCP_TOOLS = (
     "get_context list_workgroups list_members list_tasks get_task get_task_messages get_whiteboard get_notifications"
     " request_operation get_operation list_operations"
@@ -447,7 +448,13 @@ SPEC_ATTENTION = {
         " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
-    "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
+    "done": (
+        "since_desc",
+        "idle closed unstarted"  # HOT-53: unstarted
+        # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
+        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing pull_checks_missing"
+        " pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
+    ),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
 SPEC_EVENT_MATRIX = [
@@ -670,6 +677,9 @@ of 2026-12-18, contracts/changes/ADR-1660.md)."""
 RELEASE_APPROVAL_AUDIT = "pr.release_approval pr.release_exception"
 """A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided, or its
 approval excepted the open checks of exactly its head (ADR-1821, contracts/changes/ADR-1821.md)."""
+RELEASE_REVIEWS_AUDIT = "pr.release_review_run read.org.release_reviews"
+"""A review of a release a person started, its result or its end, and the read of their states
+(contracts/changes/RELEASE-REVIEWS.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""
@@ -693,6 +703,9 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.watch"
+"""An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
+(contracts/changes/ORCHESTRATOR-CLAIM.md); the read comes from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""
@@ -723,8 +736,8 @@ INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop"
-"""An admin of the organization started or stopped a measuring run of develop by hand (ADR-2852,
+ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""

@@ -170,6 +170,19 @@ describe('FullListPage', () => {
     expect(screen.getByRole('searchbox', { name: 'Search subscriptions' })).toBeInTheDocument();
   });
 
+  it('takes the value of a filter for "All" as not set: no chip, every row, and the address keeps it', () => {
+    mount(page({ filters: [{ ...FILTERS[0]!, all: 'all' }], matches }), 'en', '/all?state=all');
+    expect(screen.getByLabelText('State')).toHaveValue('');
+    expect(screen.queryByTestId('calm.filter.chip')).toBeNull();
+    expect(names()).toHaveLength(3);
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
+    expect(names()).toEqual(['Atelier Bern']);
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
+    expect(address()).toBe('/all?state=all');
+    expect(names()).toHaveLength(3);
+  });
+
   it('shows the state of the caller instead of a count and a list while the items are not read', () => {
     const waiting = <p data-testid="page.loading">Loading…</p>;
     const view = mount(page({ items: [], text, sorts: SORTS, ready: false, empty: waiting, intro: <p>Week</p> }));
@@ -382,6 +395,9 @@ describe('FullListPage', () => {
       const view = mount(page({ items: SUBS.slice(0, 2), custom: { controls, chips } }));
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 2 entries$/);
       view.update(page({ items: SUBS.slice(0, 2), custom: { controls, chips: [], active: false } }));
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
+      // of items the hub filtered only their own number is known
+      view.update(page({ items: SUBS.slice(0, 2), filteredByHub: true, custom: { controls, chips } }));
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
     });
 

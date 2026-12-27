@@ -1513,11 +1513,15 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body.pop(name, None)
 
     revoke_at = [REVOKE_AT]
+    fallback: dict[str, str] = {}
 
     def program_edit(body: dict[str, Any]) -> None:
-        """Only the owner's words and the account's address stay, with why there is no token (`logged_out`)."""
+        """Only the owner's words and the account's address stay, with why there is no token (`logged_out`); the answer
+        names why that address is the stored one (`subaddresses.address_fallback`)."""
         kept = {name: body[name] for name in LIMITS if name in body}
         email = subaddresses.program_address(body)
+        fallback.clear()  # a second attempt opens a newer version
+        fallback.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
         body.clear()
         body.update(kept, relogin="logged_out")
         if email is not None:
@@ -1525,7 +1529,7 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         revoke_at[0] = PROGRAM_REVOKE_AT
 
     result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
-    return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0]}
+    return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0], **fallback}
 
 
 def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1639,7 +1643,7 @@ class OwnNames:
         self.addresses: dict[str, object] = {}
         """The hub's `address` of each subscription of another owner the list holds, by its ID."""
         self.opener = subaddresses.Opener(account)
-        self.program: tuple[str, str | None] | str | None = None
+        self.program: subaddresses.Program | str | None = None
         self.program_read = False
 
     def get(self, record_id: str) -> dict[str, Any]:
@@ -1900,14 +1904,13 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     """A subscription of a decision as the tool shows it, named as `list` names it: an own record by its `name`,
     another owner's by its `label` (`shared-` and the last eight characters of its ID), a token file by its label and
     one the hub sent without a name by none; its figure as `subscriptions summary` writes it (`net_free`, with
-    `net_free_percent` the hub's number)."""
+    `net_free_percent` the hub's number). `address_fallback` stands beside the title when that is the stored address
+    of an undecodable token (`subaddresses.address_fallback`)."""
     record, free = item.get("subscription_id"), item.get("free_percent")
     own = {} if record is None else names.get(record)
     label = item.get("label") if record is None else subsummary.shared_label(record)
     # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
-    title: str | None = None
-    if record is not None:
-        title = str(names.title(str(record))["title"])
+    naming: dict[str, Any] = {} if record is None else names.title(str(record))
     return {
         **{key: value for key, value in item.items() if key != "free_percent"},
         "own": bool(own),
@@ -1916,7 +1919,8 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
         "email": own.get("email") if email_text(own) is not None else None,
         "email_text": email_text(own),
         "label": None if own else label,
-        "title": title,
+        "title": naming.get("title"),
+        **subaddresses.fallback_field(naming.get("address_fallback")),
         "net_free": None if free is None else subsummary.percent(free),
         "net_free_percent": free,
     }
@@ -1934,7 +1938,8 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     free quota and why the chosen one ranked before it; else "the most" when the hub says so (`most_free`), else
     that the session keeps its subscription. Without a chosen subscription the sentence is the one of the access
     kind (`_kind_text`). The chosen subscription is named as `list` names it (`_candidate`), one without a name as
-    the page names it (`decision.unnamed`)."""
+    the page names it (`decision.unnamed`); a stored address of an undecodable token has its reason behind it
+    (`subaddresses.fallback_mark`), which the page does not say."""
     if chosen is None:
         return _kind_text(found)
     # its address with its own name in brackets, as the page (`fullName`, owner order of 2026-12-23); a token file by
@@ -1945,6 +1950,7 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
         if not chosen["name"] or chosen["name"] == title
         else TITLE_DETAIL.format(title=title, detail=chosen["name"])
     )
+    name = subaddresses.fallback_mark(name, chosen.get("address_fallback"))
     if found["wait"] is not None:
         why = chosen["reason"] if chosen["reason"] in WAITS_ON else "other"
         return _said(f"chosen.waits.{why}", name=name)
@@ -1973,9 +1979,10 @@ def _kind_text(found: dict[str, Any]) -> str:
 def decision_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     """Why the session runs on its model access, in one line: the sentences of the line of the session's page in the
     web client (`SessionAccess.tsx`), word for word (`DECISION_TEXTS`) and in its order - the sentence of the ordered
-    access (`access_text`), then the wait, with the choice of DFX access when the hub offers it, and, for an order no
-    runner carries out (`applied` false), that the device does not carry out the hub's choice yet. The end of the
-    wait is the hub's time as the tool writes times; the page writes it in the reader's time zone."""
+    access (`access_text`, which alone adds the reason of a stored address), then the wait, with the choice of DFX
+    access when the hub offers it, and, for an order no runner carries out (`applied` false), that the device does not
+    carry out the hub's choice yet. The end of the wait is the hub's time as the tool writes times; the page writes it
+    in the reader's time zone."""
     wait = found["wait"]
     lines = [access_text(found, chosen)]
     if wait is not None:
@@ -2123,9 +2130,7 @@ def usage_overview(
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
         # every subscription by its address (owner order of 2026-12-23): an own one as `list`, one of another owner
         # by the address sealed for the members, never by its owner (`OwnNames.named`)
-        title = {key: value for key, value in names.named(entry).items() if key in ("title", "address_missing")}
-        if not entry["own"]:
-            title.pop("email", None)
+        title = subsummary.naming_of(names.named(entry))
         found.append({**(row if entry["own"] else foreign_label(row)), **title})
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
