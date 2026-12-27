@@ -108,7 +108,7 @@ work start the hub judges still takes the lock for its judgement (`agent_hub.cap
 
 So do the write log's first rows of a device's asks for the answer of a log query (ADR-1191; `LOKI_ROUTE`:
 `POST /v1/device/loki/query`, the check widened in migration
-`20261227042815_audit_wait_loki`). Only the asks wait here: the admission of a query and its outcome write their
+`20261227081000_audit_wait_loki`). Only the asks wait here: the admission of a query and its outcome write their
 own rows `loki.read` as before.
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
@@ -209,7 +209,7 @@ WORK_START_ROUTES = (
 (ADR-1191 V23 and V66; migration `20261226103900_audit_wait_work_start`)."""
 LOKI_ROUTE = ("POST", "/v1/device/loki/query")
 """The route of a log query, whose write log rows - a device's asks for the answer - wait here (ADR-1191,
-`agent_hub.loki.routes`, migration `20261227042815_audit_wait_loki`)."""
+`agent_hub.loki.routes`, migration `20261227081000_audit_wait_loki`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,

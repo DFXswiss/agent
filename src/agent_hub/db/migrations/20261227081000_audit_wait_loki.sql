@@ -1,12 +1,12 @@
--- 20261227042815_audit_wait_loki: the write log rows of a log query's asks wait for their place
--- requires: 20261226234000_org_unique_name
+-- 20261227081000_audit_wait_loki: the write log rows of a log query's asks wait for their place
+-- requires: 20261227044500_audit_wait_installation
 --
 -- A device that announced `loki.pending` asks for the answer of a log query until it is there. An ask changes nothing,
 -- so the write log keeps the first one of a window as a row `request.write`, and that row was appended to the audit
 -- chain at once: the ask waited for whoever held the global audit lock, beyond the 100 ms of every request (ADR-1191).
 -- The check of the waiting rows now also admits the write log's rows of `POST /v1/device/loki/query`
 -- (`agent_hub.audit.readwait.LOKI_ROUTE`), so such a row waits for its place instead. The rest is the check of
--- 20261226234000_org_unique_name; it stays `NOT VALID` as before, so no stored row is read.
+-- 20261227044500_audit_wait_installation; it stays `NOT VALID` as before, so no stored row is read.
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
@@ -16,6 +16,7 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
       'audit.repeat',
       'org.pull_overview',
       'org.unique_name',
+      'github.installation',
       'github.head_read_installation',
       'device.launcher_order',
       'pr.release_approval'
@@ -28,6 +29,7 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
           AND detail->>'route' IN (
             '/v1/orgs/{org}/pull-overview',
             '/v1/orgs/{org}/unique-name',
+            '/v1/github-identities/{id}/installation',
             '/v1/github-identities/{id}/head-read-installation'
           )
         )
