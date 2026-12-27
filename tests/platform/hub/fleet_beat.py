@@ -1,6 +1,8 @@
 """The stored answer of the fleet for the tests (`agent_hub.platform.fleet_store`): the hub builds
-`GET /v1/platform/fleet` outside the request when a reader asks and serves the answer stored last, so a test that
-changed the database lets a build begin and end after the change before it reads (`built`)."""
+`GET /v1/platform/fleet` outside the request - once when a hub that runs its jobs starts, and when a reader asks - and
+serves the answer stored last, so a test that changed the database lets a build begin and end after the change before it
+reads (`built`). A test hub keeps the answer current for no span after a read (the fixture `fleet_read_once` of
+`tests/platform/hub/conftest.py`); a test that gives it one ends it with `idle`."""
 
 from __future__ import annotations
 
@@ -33,3 +35,11 @@ def built(browser: Any, timeout: float = WAIT_SECONDS) -> None:
             return
         assert time.monotonic() < deadline, f"no build of the fleet's answer began and was stored within {timeout} s"
         time.sleep(0.01)
+
+
+def idle(browser: Any) -> None:
+    """End the span in which the builder of `browser`'s app keeps the answer current (`fleet_store.Builds.idle`): it
+    builds no more once no sign stands. Nothing to end before the first read."""
+    found = builds(browser)
+    if found is not None:
+        found.idle()

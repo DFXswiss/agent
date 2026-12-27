@@ -266,7 +266,7 @@ time less `SKEW`; one that does not, what came before the hub received its capac
 moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but
 received after it never ends that grant's reservation. A VM is counted here until the first measurement that holds it,
 and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions placed on the device whose
-VM is not known yet (`vm_id` NULL, index `session_device_pending`) reserves one session VM of its size on the device's
+VM is not known yet (`vm_id` NULL, index `session_device_awaited`) reserves one session VM of its size on the device's
 class, and every stopped VM a session just placed or resumed names reserves its restart - each for at most `PENDING`:
 a session that hangs without a VM longer holds no room (ADR-2928), and the hub places it elsewhere. A grant whose start
 never cloned counts until that next change - on the safe side -, but never longer than `WINDOW`: the floor `%(floor)s`
@@ -290,17 +290,20 @@ _IMAGE_RAM_UNSEEN = (
     " WHERE p.device_id = b.device_id AND p.last_heartbeat_at > b.started_at))"
 )
 """A live image build `b` whose RAM and CPU the device's report does not show yet: its VM has not started, or no
-heartbeat came after its start (`hub.device_presence.last_heartbeat_at`, the device's primary key) - the one predicate
-of `IMAGE_RESERVED_SQL` and `IMAGE_MEMORY_SQL`."""
+heartbeat came after its start (`hub.device_presence.last_heartbeat_at`, the device's primary key).
+`IMAGE_RESERVED_SQL` asks the same (`_IMAGE_UNSEEN_JOINED`) of the device's one presence row it joins, so it probes that
+row once per device and not once per build."""
+_IMAGE_UNSEEN_JOINED = "(b.started_at IS NULL OR (p.last_heartbeat_at > b.started_at) IS NOT TRUE)"
 IMAGE_RESERVED_SQL = (
-    "SELECT d.id::text, coalesce(sum(b.disk_mib) FILTER (WHERE b.started_at IS NULL"
+    "SELECT d.id::text, i.disk, d.capacity, i.ram, i.cpus FROM hub.device d"
+    " LEFT JOIN hub.device_presence p ON p.device_id = d.id CROSS JOIN LATERAL"
+    " (SELECT coalesce(sum(b.disk_mib) FILTER (WHERE b.started_at IS NULL"
     f" OR NOT coalesce(d.capacity ? '{MEASURED_AT}' AND {_COMPLETE_SQL}, false)"
-    f" OR b.started_at > {_SINCE}), 0), d.capacity,"
-    f" coalesce(sum(b.memory_mib) FILTER (WHERE {_IMAGE_RAM_UNSEEN}), 0),"
-    f" coalesce(sum(b.cpus) FILTER (WHERE {_IMAGE_RAM_UNSEEN}), 0)"
-    " FROM hub.device d LEFT JOIN hub.vm_image_build b ON b.device_id = d.id"
-    f" AND b.state IN ({IMAGE_LIVE_SQL})"
-    " WHERE d.id = ANY(%(ids)s::uuid[]) GROUP BY d.id"
+    f" OR b.started_at > {_SINCE}), 0) AS disk,"
+    f" coalesce(sum(b.memory_mib) FILTER (WHERE {_IMAGE_UNSEEN_JOINED}), 0) AS ram,"
+    f" coalesce(sum(b.cpus) FILTER (WHERE {_IMAGE_UNSEEN_JOINED}), 0) AS cpus"
+    f" FROM hub.vm_image_build b WHERE b.device_id = d.id AND b.state IN ({IMAGE_LIVE_SQL})) i"
+    " WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device the disk of the live builds of VM images placed on it (ADR-2020 D-2020-8, ML-05,
 `agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`), with the
@@ -317,9 +320,9 @@ figures lack the container's free space (none, or only the legacy room), since n
 them. A build VM lands on the work volume
 and in the container, as a placed work VM. Read only while the hub counts the image builds
 (`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`), as a statement of its own, so the
-statements of the switch off are those of before, byte for byte; one row per asked device, the live builds joined once
-by the partial index `vm_image_build_device`, as many as the devices' CPU, RAM and disk took - read per device instead,
-250 builds on one of 300 devices took 107 ms (ADR-1191). Its disk is kept apart as well
+statements of the switch off are those of before, byte for byte; one row per asked device, its live builds read once
+for all three sums by the partial index `vm_image_build_device`, as many as the device's CPU, RAM and disk took - read
+once per sum instead, 250 builds on one of 300 devices took 107 ms (ADR-1191). Its disk is kept apart as well
 (`Reserved.image_mib`): while it is above 0, only measured disk figures admit what consumes the reservation. The last
 two columns are the RAM (`hub.vm_image_build.memory_mib`, `Reserved.image_memory_mib`) and the cores
 (`hub.vm_image_build.cpus`, `Reserved.image_cpus`) of the same live builds that the device's report does not show yet: a
