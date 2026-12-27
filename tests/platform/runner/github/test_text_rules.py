@@ -78,8 +78,17 @@ def test_the_rule_of_this_repository_is_read_from_its_contributing_md() -> None:
         ("Depends on", ("Companion PRs", "PRs touching the same files or functions", "Merge order")),
     )
     assert repo_rule(text, "here") == Rule(
-        en=4, de=4, labels=True, source="here", title_prefix=True, sections=True, lines=lines
+        en=4, de=4, labels=True, source="here", title_prefix=True, sections=True, lines=lines, both=True
     )
+
+
+def test_both_blocks_are_required_only_with_the_line_beside_a_german_limit() -> None:
+    """ADR-702, amendment of 2026-12-26: `Required summary:` alone states no rule, and without it `DE:` is optional."""
+    limits = "Visible summary: at most 4 sentences of English, {}labeled `EN:` / `DE:` on their own lines.\n"
+    german = limits.format("then at most 4 sentences of German, ")
+    required = "Required summary: both `EN:` and `DE:`, in every pull request.\n"
+    found = [repo_rule(text, "src") for text in (german + required, german, limits.format("") + required, required)]
+    assert [None if rule is None else rule.both for rule in found] == [True, False, False, None]
 
 
 @pytest.mark.parametrize(
