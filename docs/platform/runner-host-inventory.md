@@ -491,7 +491,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - The hub's filter of a child placed later takes the parent's device like every other one once that runner announced it (`agent_hub/sessions/child_retry.py` `taking`), for a first child that waited and for the next attempt of a refused or withdrawn child alike
     - The hub lists such a child in the parent's device's own `sessions` with `child_prompts` and without `parent_elsewhere`; that runner starts it like a child of a parent elsewhere, from its own request, and follows it as a local child from its session row on (`agent_runner/subagents/remote.py`, "Beside its parent")
     - A first child of its task's program also waits, instead of being denied, where only the parent's device of such a runner could ever take it (`agent_hub/operations/placement.py` `_by_order`, beside `other_mover`)
-    - Not run: the acceptance on two devices; a device places nothing beside its parent until its runner release announces the feature
+    - Not run: the acceptance on two devices; the hub places no child on its parent's device until that device's runner release announces the feature
     - #3402 built the same point with a feature of its own and, after #2965 merged, keeps none of that code
   - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device at its registration (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882)
     - Since #2965 (d) holds only at the registration: one that waited, or the next attempt, goes to its parent's device by (a) (ADR-1774 gap V5 (d), ADR-1882 as amended by ADR-2928)
