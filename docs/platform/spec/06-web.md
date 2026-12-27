@@ -225,6 +225,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/operations`
   - Screen: the full list of the operations of the task (§5.4, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/sessions`
+  - Screen: the full list of the sessions of the task (§5.3, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -244,9 +247,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
     The client computes and compares no figure (E-58).
     Nothing is shown for a session the hub never decided for.
-    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`) with the number of the task's sessions; it starts collapsed: the path from the task's main session down to this one, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
-    Its head holds "Show all" and "Back to the task"; "Show all" expands the whole tree of the task's sessions - the one implementation of that tree, `TaskSessionTree` of `SessionsTab.tsx`, the body of the task tab "Sessions", with this session marked - and "Hide" collapses it again (E-61: one implementation, shown on the task tab and, collapsed, on the session page; `one-place.test.tsx`).
-    Target (§12.3c C3): the path shows at most ten sessions, and one link "Show all {n}" leads to the list page of the task's sessions, with this session marked, in place of expanding the tree here.
+    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`): the path from the task's main session down to this one, at most ten sessions, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
+    "Show all {n}" with the hub's number leads to the list page of the task's sessions with this session marked (`/o/:org/t/:task/sessions?session=<id>`, §5.3); its head holds "Back to the task".
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)
@@ -3261,23 +3263,23 @@ The other task of a link row that the browser has not loaded is looked up once (
 
 A session's state reads in the words of the DFX Work design wherever a session is named (this tab, the session page, the agent tree of §4.0, the monitoring): Running for a working session, Waiting for an idle one, Finished for an ended one, each with its ring; the other states keep their words.
 
-Tree of sessions (main session, subagent children by `parent_session_id`, any depth, ADR-088) as the design's card
-table: Session (the name indented 16 px a level, the link to `/o/:org/s/:session`), Id (the short ID), Model, Started
+The ten newest sessions of the task (main sessions and subagents of any depth, ADR-088) as the design's card
+table: Session (its name with its place, `#42` or `#42.1.2`, the link to `/o/:org/s/:session`), Id (the short ID), Model, Started
 (the relative time, the exact time on demand) and Status (ring and word), and the row menu with "Start tmux" (below) and
 "Details": a sheet with the device and its reachability, the runtime, the usage, the role, who triggered the session,
 why the hub ended it, how many subagents it started, a subagent's identity and purpose.
-The tab shows the first ten rows, and "Show all {n}" leads to the list page of the task's sessions (§12.3c C3).
-The tree is flattened depth first (the depth indents a row), on the list page into a
-windowed list `task.sessions` (100 rows at first, 50 per move, at most 200 rendered); one selector delivers the task's
-sessions and their usage, rows are memoized.
+The tab reads `GET /v1/tasks/{task}/sessions?limit=10`, newest first, and "Show all {n}" with the hub's `total` leads to the list page of the task's sessions `/o/:org/t/:task/sessions` (`SessionsScreen.tsx`, §12.3c C3).
+Above 10 000 sessions the hub counts no further, and the link names no number.
+The list page has the same columns, a search over the session's name, state and ID, and the windowed list `task.sessions`; it reads pages of 100 while scrolling and marks the session named by `?session=`.
+A new session appears live in both; the hub's page and number are read again one second later, and after every reconnect.
+One selector delivers the task's sessions and their usage.
 The reachability of the sessions' devices is read once for the list
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row.
 Every row's sheet, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
-The tab is the start tree of the task (rule
-E-61, ADR-715): every row also shows when the session started, its sheet how many subagents it started; above the tree a link
+Every row also shows when the session started, its sheet how many subagents it started (the hub's `children`, ADR-715); in the head of the card a link
 "Who started whom in the organization" leads to the same view at the scope of the organization (§5.3a).
 
 The row menu of every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as
@@ -6930,7 +6932,6 @@ withdrawn.
 One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)"); everything else of the subscriptions stays at its one place.
 The chart "Token use per hour" stands on the start page as well ("Exception of 2026-12-26" there, ADR-1189 §11), and both charts do so whatever `start_net_free`.
-A second exception stands by the owner's order of 2026-12-18 (the DFX Work design): the tree of a task's sessions has one implementation (`TaskSessionTree`), shown on the task tab "Sessions" and, collapsed until "Show all", in the card "Sessions" of the session page (§1, the route `/o/:org/s/:session`).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
 second rendering of the same data is a defect (REVIEW.md "Every view in one place").

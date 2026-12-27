@@ -37,7 +37,6 @@ import {
   type ResultBody,
   selectOperation,
 } from '../../../core/operations/view';
-import type { ListPage } from '../../../core/org/pages';
 import { isRecord } from '../../../core/registry';
 import type { EventEntry, ScopeEvents } from '../../../core/store/slices/events';
 import { newestFirst, type OperationRow } from '../../../core/store/slices/operations';
@@ -45,11 +44,11 @@ import { memoize } from '../../../core/store/selectors';
 import type { StoreState } from '../../../core/store/store';
 import { pullOnce } from '../../../core/tasks/pull';
 import { CardBody, StateBadge, useTypeLabel } from '../../chat-items/operation/Card';
+import { type LiveList, useLiveList } from '../../hooks/useLiveList';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { Clipped } from '../../lists/Clipped';
 import { Dialog } from '../../screens/members/Dialog';
-import { type PagedList, usePagedList } from '../../screens/members/usePagedList';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import type { TaskTabProps } from '../../registries/task-tabs';
@@ -80,9 +79,6 @@ function Attribution({ org, row }: { readonly org: string; readonly row: Operati
     </p>
   );
 }
-
-/** How long the lists wait after a new operation before they read the hub's page and number again. */
-export const OPERATIONS_DEBOUNCE_MS = 1000;
 
 const KINDS: ReadonlySet<unknown> = new Set(OPERATION_KINDS);
 const NO_EVENTS: readonly EventEntry[] = [];
@@ -378,54 +374,28 @@ export const operationAttributes = (view: OperationView) => ({
 });
 const rowKey = (row: OperationRow): string => row.operation_id;
 
-export interface TaskOperationsList {
-  /** The hub's list as it was read: its state, its next page and what failed. */
-  readonly list: PagedList<OperationRow>;
-  /** The operations of the read range with their newest state, and the ones that arrived live since; newest first. */
-  readonly views: readonly OperationView[];
-  /** The hub's number of all operations; null while none is read or when the hub names none. */
-  readonly total: number | null;
-  readonly again: () => void;
-}
+const LIVE = { id: rowKey, rowOf: (view: OperationView): OperationRow => view.row!, order: newestFirst };
 
-/** The newest operations of a task, `limit` per page of the hub. The range is read again after every reconnect
- *  (`round`) and, debounced, when a newer operation arrived live, so that the hub's number follows. */
-export function useTaskOperations(org: string, wg: string, task: string, limit: number): TaskOperationsList {
+/** The newest operations of a task, `limit` per page of the hub. */
+export function useTaskOperations(
+  org: string,
+  wg: string,
+  task: string,
+  limit: number,
+): LiveList<OperationRow, OperationView> {
   const { app } = useAppEnv();
-  const live = useStore((state) => state.operations.round, app.store);
   const stored = useStore(
     useMemo(() => selectTaskOperations(wg, task), [wg, task]),
     app.store,
   );
-  const [round, setRound] = useState(0);
-  const again = useCallback(() => setRound((value) => value + 1), []);
-  const [total, setTotal] = useState<number | null>(null);
   const read = useCallback(
-    async (before: string | null): Promise<ListPage<OperationRow>> => {
-      const page = await loadOperations(app.tasks, task, limit, before);
-      setTotal(page.total);
-      return { rows: [...page.rows], nextBefore: page.next, truncated: false };
-    },
+    (before: string | null) => loadOperations(app.tasks, task, limit, before),
     [app, task, limit],
   );
-  const list = usePagedList(read, rowKey, `${live} ${round}`);
   useEffect(() => {
     pullOnce(app.tasks, org, wg, { kinds: OPERATION_KINDS, task }).catch(() => 0);
   }, [app, org, wg, task]);
-  // the store may hold operations of the task the range has not reached (a card of the chat, an opened link)
-  const last = list.more ? list.rows!.at(-1) : undefined;
-  const views = useMemo(
-    () => (last === undefined ? stored : stored.filter((view) => newestFirst(view.row!, last) <= 0)),
-    [stored, last],
-  );
-  const newest = stored[0]?.id;
-  const known = list.rows === null || newest === undefined || list.rows.some((row) => row.operation_id === newest);
-  useEffect(() => {
-    if (known) return;
-    const timer = setTimeout(again, OPERATIONS_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [known, newest, again]);
-  return { list, views, total, again };
+  return useLiveList(read, stored, LIVE);
 }
 
 /** The dialog of the operation the address opens (`?op=<id>`), also one no list has loaded: an older one, or the
@@ -448,7 +418,7 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
   const { t, error } = useI18n();
   // the tab is shown for a loaded task only (`TaskView`)
   const wg = useStore((state) => state.tasks.tasks[taskId]!.wg_id, app.store);
-  const { list, views, total } = useTaskOperations(orgId, wg, taskId, OPERATIONS_FIRST);
+  const { list, shown: views, total } = useTaskOperations(orgId, wg, taskId, OPERATIONS_FIRST);
   return (
     // the design's card "Operations": its title, the operations as its rows; no number beside the title, the
     // operations are read in pages (rule E-58)

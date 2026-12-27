@@ -62,7 +62,7 @@ function OperationsPage({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const task = useTaskWords(row);
   const typeLabel = useTypeLabel();
-  const { list, views, again } = useTaskOperations(row.org_id, row.wg_id, row.task_id, OPERATIONS_READ);
+  const { list, shown: views, again } = useTaskOperations(row.org_id, row.wg_id, row.task_id, OPERATIONS_READ);
   const failedFirst = list.rows === null && list.code !== null;
   return (
     <>

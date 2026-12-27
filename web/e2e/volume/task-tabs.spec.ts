@@ -14,6 +14,7 @@ export const COVERS = [
   'route:/o/:org/t/:task/queue',
   'list:task.queue',
   'route:/o/:org/t/:task/operations',
+  'route:/o/:org/t/:task/sessions',
   'tab:history',
   'list:task.history',
   'tab:sessions',
@@ -90,6 +91,17 @@ test('route:/o/:org/t/:task/operations', async ({ volume }, info) => {
   });
 });
 
+// every session of the task (§5.3): the list page behind "Show all" of the ten newest of the tab
+test('route:/o/:org/t/:task/sessions', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/sessions',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/sessions`),
+    ready: (page) => page.getByTestId('task.sessions.page.rows').getByTestId('sessions.node').first(),
+    primary: (page) => page.getByTestId('task.sessions.page.back'),
+    also: ['list:task.sessions'],
+  });
+});
+
 // the history of the task (ADR-455 §1): its own audit actions and its task.meta / task.fields events, oldest first
 test('tab:history', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -139,7 +151,6 @@ test('tab:sessions', async ({ volume }, info) => {
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'sessions'),
     ready: (page) => page.getByTestId('sessions.node').first(),
     primary: (page) => page.getByTestId('sessions.link').first(),
-    also: ['list:task.sessions'],
   });
 });
 

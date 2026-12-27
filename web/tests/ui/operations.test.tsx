@@ -12,7 +12,8 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { originOf } from '../../src/ui/screens/session/children/ChildrenTab';
 import { tab } from '../../src/ui/task-tabs/operations';
-import { OPERATIONS_DEBOUNCE_MS, selectTaskOperations } from '../../src/ui/task-tabs/operations/OperationsTab';
+import { LIVE_LIST_DEBOUNCE_MS } from '../../src/ui/hooks/useLiveList';
+import { selectTaskOperations } from '../../src/ui/task-tabs/operations/OperationsTab';
 import { CLIP_CHARS } from '../../src/ui/lists/Clipped';
 import { actor } from '../core/log/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -698,7 +699,7 @@ describe('Operations tab under volume', () => {
     expect(shown()).toEqual(Array.from({ length: 10 }, (_, n) => `op-${501 - n}`));
     expect(link).toHaveTextContent('Show all 500');
     await waitFor(() => expect(screen.getByTestId('operations.overview.show-all')).toHaveTextContent('Show all 501'), {
-      timeout: 3 * OPERATIONS_DEBOUNCE_MS,
+      timeout: 3 * LIVE_LIST_DEBOUNCE_MS,
     });
     expect(t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(2);
   });

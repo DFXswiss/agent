@@ -28,9 +28,9 @@ test('shows the session tree and the detail of a subagent', async ({ page, baseU
   const nodes = page.getByTestId('sessions.node');
   await expect(nodes).toHaveCount(3);
   expect(await nodes.evaluateAll((items) => items.map((item) => item.getAttribute('data-depth')))).toEqual([
-    '0',
-    '1',
     '2',
+    '1',
+    '0',
   ]);
   const childNode = page.locator(`[data-testid="sessions.node"][data-session="${child}"]`);
   await expect(childNode.getByTestId('sessions.model')).toHaveText('claude-sonnet');
