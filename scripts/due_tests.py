@@ -23,9 +23,10 @@ or moved further ahead, in any row, more than 3 days ahead or without the ID of 
 entry names the overrun of 100 ms the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
 comes, but one for an overrun only for the run it was given for.
 
-`check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
-request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
-starts nothing and does not see whether the branch changed its files again after the run.
+`check` is the same comparison with `origin/develop` (`--base` names another commit): it fails while a touched run is
+not renewed or did not pass. It starts nothing and does not see whether the branch changed its files again after the
+run. On a pull request the check `heavy test rows` says the same (`scripts/list_checks.py --rows`, ADR-3478), which is
+no light check; the light checks run `check` on develop, staging and main alone (`scripts/light_consistency.py`).
 
 `run` starts one run with its own commands, in a directory of its own that is removed at the end, and needs no other
 run. It lists the cases of the run first, so a case that did not run is noticed. What the suite's workflow installs has

@@ -25,9 +25,9 @@ applies its answer (KONZEPT E-76):
   place holds and names why (fail closed, visibly) until the hub answers or its device state names the switch off.
   Outside the contract is every answer whose objects do not have exactly the contract's keys and types, whose facts
   contradict each other (`clean` other than "counts and no merge blocker", a Review 1 that does not count, a run
-  without a pull request, a time outside its ranges) or that answers another head or another pull request than the
-  asked one - read without a number, a pull request whose current head is another (`BROKEN`): never `COMMENTS`, never
-  an exception.
+  without a pull request, `review2_follows` true for a head that is not the current one, a time outside its ranges)
+  or that answers another head or another pull request than the asked one - read without a number, a pull request whose
+  current head is another (`BROKEN`): never `COMMENTS`, never an exception.
 - `follows(repo, base)`: whether Review 2 of every such pull request follows the hub's merge (`limits.review2_after`,
   named by the hub from its setting and only while its switch `hub_self_merge` is on; ADR-1153, amendments of
   2026-12-24, 2026-12-26 and 2026-12-27): the approval gate then holds no merge for a missing Review 2, only for one

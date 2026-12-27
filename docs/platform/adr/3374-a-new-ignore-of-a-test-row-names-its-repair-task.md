@@ -8,7 +8,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
 - Deviates from DESIGN.md: no
 - Summary: In the list of the test runs of DFXswiss/agent, a new or extended `ignored_until` is valid only when it lies at most 3 days ahead and its entry names an open task that repairs the row.
   A row that is red only for an overrun of 100 ms names the overrun instead and may be ignored for 30 days.
-  The script, the light check and the hub refuse every other one.
+  The script, the check `heavy test rows` and the hub refuse every other one.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -16,7 +16,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
 
 - The goal is that every test run is green and none is ignored.
 - A time could lie 30 days ahead, and nothing held a pull request back whose ignored row nobody repaired: the assignment of ADR-2778 was a second step that could be left out.
-- The light check runs on GitHub without access to the hub, so it cannot know whether a task exists or is open.
+- The check of the rows, `heavy test rows` ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)), runs on GitHub without access to the hub, so it cannot know whether a task exists or is open.
 
 ## Decision
 
@@ -42,17 +42,17 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    A later entry that names a task for the same run and time takes the time over for newer runs too, but only when it lies at most 3 days after that entry.
 3. **What counts as new.**
    A time is new or extended when it lies ahead and is later than the row's time on the base branch.
-   The light check compares with the commit the branch left and with the tip of `develop`, the hub with its rows of the base branch.
+   The check `heavy test rows` compares with the commit the branch left and with the tip of `develop`, the hub with its rows of the base branch.
    A time that comes from the base branch is none of the branch.
    One the base branch has for an overrun holds no newer run, so a new time of such a run is judged although it is earlier.
-   The light check reads the reason in the entries of the base branch.
+   That check reads the reason in the entries of the base branch.
    The hub's rows hold no reason, so it judges every new time of a newer run that names one.
-   It passes over a time that is to the second the one the base branch has; the light check still judges its form.
+   It passes over a time that is to the second the one the base branch has; `heavy test rows` still judges its form.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
    With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.
-5. **The light check refuses the form.**
-   `scripts/due_tests.py check`, a part of `platform-pr-check`, fails for a new or extended time that is too far ahead or names neither a task ID nor the overrun of a red row, in any row, also in the CSV file.
+5. **The check of the rows refuses the form.**
+   The comparison of `scripts/due_tests.py check`, on a pull request the commit status `heavy test rows` (`scripts/list_checks.py --rows`, ADR-3478) and no light check, fails for a new or extended time that is too far ahead or names neither a task ID nor the overrun of a red row, in any row, also in the CSV file.
    Whether the run is red for the overrun alone no check can see, because a row says only that its run failed; the review compares the reason with the run (`REVIEW.md`).
 6. **The hub refuses the task.**
    The build of a pull request's merge facts reads the entries the pull request changes and judges the time again and the task by the hub's own tables (`agent_hub.automerge.ignores`).
@@ -75,7 +75,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    - An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set --repair-ignores on|off`, and each change is the audit row `org.merge_rule`.
    - A change counts with the next build of a pull request's facts, which a push to it or to its base starts.
    - `staging` takes no rule, and the hub refuses the field for `main`: a release carries the times `develop` took, and its gate reads them as before.
-   - The script and the light check of points 4 and 5 are this repository's own files and hold in it alone.
+   - The script and the check of points 4 and 5 are this repository's own files and hold in it alone.
 10. **An entry with a long line is tidied later.**
     With its reason a line may exceed the 128 bytes of ADR-3245 point 4, so its entry is removed only once every time in it has come and no row needs it.
     No new line names a task for such an old time, so git takes no new entry for the removed one renamed.
@@ -98,6 +98,6 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
 - **Every base that has a merge rule**: such a rule exists for another repository as well, whose lists this decision does not change.
 - **A column of its own in the entry**: the hub that runs reads the entries of `develop` and refuses a line with another number of fields, so the lists would stand still until the release.
 - **The task in `ignored_until`**: every older reader calls such a text an unreadable time.
-- **Only `hub.entry_repair`, without a name in the entry**: the light check could not see that a repair is missing, and the change itself would not show who repairs the row.
-- **A question of the light check to the hub**: it needs a credential in a check that runs the code of a pull request.
-- **A commit status of its own**: it is one more write to GitHub for each head, and the merge conditions already show the reason.
+- **Only `hub.entry_repair`, without a name in the entry**: the check of the rows could not see that a repair is missing, and the change itself would not show who repairs the row.
+- **A question of that check to the hub**: it needs a credential in a check that runs the code of a pull request.
+- **A commit status of its own for the hub's judgement**: it is one more write to GitHub for each head, and the merge conditions already show the reason.

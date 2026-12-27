@@ -34,7 +34,7 @@ insbesondere wenn agents sehen dass andere session bereits daran arbeiten besond
    One further ahead or in another form fails every check, also for a row that passes otherwise.
    A time that has come changes nothing any more: the row counts as every other one.
 3. While its time is valid, a row holds nothing back, whether it is red, too old, never ran or over 100 ms.
-   That holds for the light check of a pull request into `develop` (`scripts/due_tests.py check`, `scripts/response_times_touched.py`) and for the checks of the release (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`).
+   That holds for the checks of a pull request into `develop` (`heavy test rows` of `scripts/list_checks.py`, `scripts/response_times_touched.py`) and for the checks of the release (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`).
 4. Nothing is ignored silently: each of these checks names the count in its first line and every ignored row with its result and its time.
    A check judges that at the moment of its run; a green verdict names no time until which it holds.
 5. Only the script of a list writes the column: `--ignore "<name>" <time>` and `--unignore "<name>"`.

@@ -12,7 +12,7 @@ hub knows the task itself, so the build of the facts judges all of it (`with_ign
 
 - It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of the base
   (`hub.core_list_row`). A row that is then ignored longer than before, and still is, was ignored by this pull request.
-  A line of the CSV file itself can name no task, which the light check refuses, so its change is not read here.
+  A line of the CSV file itself can name no task, which `heavy test rows` refuses, so its change is not read here.
   A newer run with another time and a reason of its own is judged as well, also when the base has a later time:
   that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
