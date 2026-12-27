@@ -15,9 +15,10 @@ A device that is not ready yet - the start reconciliation, a watcher that was ju
 looked at again every `RETRY_S` for `SETTLE_S`; then the last cause is the answer (`CAUSES`).
 
 Test runs outlive the update and hold their VMs for up to 88 minutes (ADR-3021). When the proof's VM was refused for
-RAM, disk or a slot, but there would be room with what those VMs measurably hold (`WorkVms.held_by_runs`), and the
-boundary holds at a last fresh look, the answer is `OCCUPIED`: no fault of the device, so it stops no rollout; that a
-new work VM starts is then not proven. Every other refusal, a busy CPU too, stays `no_room`.
+RAM, disk or a slot and still lacks it, but there would be room with what the host measured for those VMs
+(`WorkVms.held_by_runs`; never a figure of their guests), and the boundary holds at a last fresh look, the answer is
+`OCCUPIED`: no fault of the device, so it stops no rollout; that a new work VM starts is then not proven. Every other
+refusal, a busy CPU too, stays `no_room`.
 """
 
 from __future__ import annotations

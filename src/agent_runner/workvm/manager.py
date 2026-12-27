@@ -894,6 +894,11 @@ class Deps:
     disk_measured: Callable[[int], Awaitable[diskfit.Figures | None]] = field(default_factory=lambda: _no_disk_measured)
     """The device's measured disk figures (`service.disk_measured_of`, `agent_runner.vm.diskfit`, #1855): free space
     per volume and what the disks there may still take, each pool entry with the GiB given; None: not measured."""
+    footprints_mib: Callable[[Sequence[int]], Awaitable[Mapping[int, int]]] = field(
+        default_factory=lambda: _no_footprints
+    )
+    """The RAM the VM of each of these slots holds, measured on the host and never asked of the guest
+    (`service.footprints_of`); a slot it cannot tell is missing."""
     refresh_disk: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_refresh_disk)
     """Ask the slots' wrappers again for what their VM disks hold (`service.SlotAllocations.refresh`, #1855), outside
     every lock: the daemon task `workvm_disk`; the number of slots asked."""
@@ -1228,6 +1233,10 @@ async def _no_name(_org_id: str) -> str | None:
 
 async def _no_disk_measured(_pool_gib: int) -> diskfit.Figures | None:
     return None
+
+
+async def _no_footprints(_slots: Sequence[int]) -> Mapping[int, int]:
+    return {}
 
 
 async def _no_refresh_disk() -> int:
@@ -2725,33 +2734,27 @@ class WorkVms:
 
     async def held_by_runs(self, cpus: int, reason: str | None) -> bool:
         """Whether the test runs that went on over the restart (`kept_runs`) hold the room for which a new VM of `cpus`
-        cores was refused with `reason` (`NoRoom.reason`): with what their VMs measurably hold it would fit. Only RAM,
-        disk or a slot, which any one of them gives back; a busy CPU, another request's turn or an unknown reason is
-        no evidence against them. Their configured size is none either: a VM counts with the RAM its guest touched and
-        the disk it wrote on its own, and with nothing while that is not known."""
+        cores was refused with `reason` (`NoRoom.reason`): it still lacks that room, and with what their VMs measurably
+        hold it would fit. Only RAM, disk or a slot, which any one of them gives back; a busy CPU, another request's
+        turn, an unknown reason or a slot whose port something else holds is no evidence against them. Their
+        configured size is none either, nor is anything a guest says, which its root may make up: a VM counts with
+        the RAM and the disk the host itself measured for it, and with nothing while that is not known."""
         kept = [vm for vm in await records.live(self.deps.db, "running") if vm.id in self.kept_runs]
         if not kept or reason not in (MEMORY, DISK, SLOT):
             return False
-        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
-        held_mib = sum(await asyncio.gather(*(self._touched_mib(vm) for vm in kept)))
-        if await self.deps.free_memory_mib() + held_mib < vm_footprint_mib(memory_mib):
+        if reason == SLOT and set(range(self.deps.settings.slots)) - await records.used_slots(self.deps.db):
             return False
+        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
+        need_mib, start_mib = vm_footprint_mib(memory_mib), diskfit.start_gib(disk_gib) * 1024
         disk = await self.deps.disk_measured(self.pool_gib)
-        if disk is None:  # not measured: it refuses no start either (`_disk_fits`)
-            return True
+        if disk is None:
+            return False
+        free_mib, room_mib = await self.deps.free_memory_mib(), disk.room_mib()
+        if (reason == MEMORY and free_mib >= need_mib) or (reason == DISK and room_mib >= start_mib):
+            return False  # what refused it is over: no evidence of who held it
+        held_mib = sum((await self.deps.footprints_mib([vm.slot for vm in kept])).values())
         written_mib = sum(disk.written_mib.get(vm.lima_name, 0) for vm in kept)
-        return disk.room_mib() + written_mib >= diskfit.start_gib(disk_gib) * 1024
-
-    async def _touched_mib(self, vm: WorkVm) -> int:
-        """The RAM a running VM holds on the host at least: what its guest touched (`MemTotal` less `MemFree`); 0 when
-        it does not answer. The host's own figure of a slot account's VM is not readable (`metrics.workvm`)."""
-        from agent_runner.metrics.workvm import read_memory  # noqa: PLC0415 - the monitoring imports this module
-
-        memory = await read_memory(self.deps.shell_for(vm))
-        if memory is None:
-            return 0
-        free = memory.available_bytes if memory.free_bytes is None else memory.free_bytes
-        return max(memory.total_bytes - free, 0) // diskfit.MIB
+        return free_mib + held_mib >= need_mib and room_mib + written_mib >= start_mib
 
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
         """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (`_judged`), and

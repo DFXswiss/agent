@@ -6,7 +6,7 @@
 | the boundary does not hold, before the start or beside the running VM | `boundary` |
 | no slots, no image, no volume, no room, a VM that does not start, a daemon that still reconciles | that cause |
 | test runs that outlived the restart hold the missing RAM, disk or slot, the boundary holds | `test_runs`, no fault |
-| the CPU refuses the VM, or their VMs hold too little or an unknown part | `no_room` |
+| the CPU refuses the VM, their VMs hold too little or an unknown part, the shortage is over or not theirs | `no_room` |
 | warm reserve VMs are ready, but no new VM starts | `start` |
 | the VM cannot be deleted | `delete`; proven once the sweep deleted it |
 | the device settles meanwhile | asked again, then proven |
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,12 +29,10 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner.cli import run_cli
-from agent_runner.metrics.workvm import PROC_ARGV
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.store.migrate import migrate
 from agent_runner.vm import diskfit
 from agent_runner.workvm import cli, firewall, proof, records, service
-from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 
 from .kit import SESSION, World
@@ -132,20 +130,27 @@ def test_each_other_cause_is_named(world: World, cause: str) -> None:
         ("boundary", "boundary"),
         ("cpu", "no_room"),
         ("untouched", "no_room"),
-        ("silent", "no_room"),
+        ("unknown", "no_room"),
+        ("freed", "no_room"),
         ("unwritten", "no_room"),
+        ("unmeasured", "no_room"),
+        ("emptied", "no_room"),
+        ("port", "no_room"),
         ("gone", "no_room"),
     ],
 )
 def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
     world: World, case: str, answer: str
 ) -> None:
-    """Test runs outlive the restart (ADR-3021). A device that lacks more room than their VMs really hold - never their
-    configured size - has a fault, and so has one whose CPU refuses the VM (`cpu`: a free slot, enough RAM and disk, an
-    idle kept VM) or whose boundary does not hold at the last look."""
+    """Test runs outlive the restart (ADR-3021). A device that lacks more room than the host measures for their VMs -
+    never their configured size, never a figure of a guest, which is not even asked - has a fault, and so has one whose
+    CPU refuses the VM (`cpu`: a free slot, enough RAM and disk, an idle kept VM) or whose boundary does not hold at
+    the last look. A shortage that is over at that look (`freed`, `emptied`), a disk no longer measured (`unmeasured`)
+    and a free slot whose port is taken (`port`) are no evidence either."""
     vm = dataclasses.replace(ROW, scope="run", session_id=SESSION, memory_mib=65536, disk_gib=200)
-    refusal = {"standalone": "memory", "boundary": "memory", "untouched": "memory", "silent": "memory"}
-    refusal |= {"gone": "memory", "unwritten": "disk"}
+    short_disk = ("disk", "unwritten", "unmeasured", "emptied")
+    refusal = dict.fromkeys(("standalone", "boundary", "untouched", "unknown", "freed", "gone"), "memory")
+    refusal |= dict.fromkeys(short_disk, "disk") | {"port": "slot"}
     settled: list[str | None] = []
 
     async def look() -> bool:
@@ -157,15 +162,19 @@ def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
     async def busy() -> float:
         return 1.0
 
-    async def shell(argv: Any, **_limits: Any) -> ShellResult:
-        assert argv == PROC_ARGV
-        free_kib = (65 if case == "untouched" else 32) * 1024**2
-        text = f"MemTotal: {66 * 1024**2} kB\nMemFree: {free_kib} kB\nMemAvailable: {60 * 1024**2} kB\n"
-        return ShellResult(255 if case == "silent" else 0, text.encode(), False)
+    def no_guest(_vm: Any) -> Any:
+        raise AssertionError("a guest has no say in a rollout")
 
-    async def disk_measured(_pool_gib: int) -> diskfit.Figures:
-        """At the reserve (`disk`, `unwritten`), else with room; the VM wrote 30 GiB or 1 GiB beside its base."""
-        free = diskfit.RESERVE_MIN_MIB * diskfit.MIB + (0 if case in ("disk", "unwritten") else 100 * diskfit.GIB)
+    async def footprints(slots: Sequence[int]) -> dict[int, int]:
+        assert list(slots) == [vm.slot]
+        return {} if case == "unknown" else {vm.slot: 1024 if case == "untouched" else 32 * 1024}
+
+    async def disk_measured(_pool_gib: int) -> diskfit.Figures | None:
+        """At the reserve while the disk is short, else with room; the VM wrote 30 GiB or 1 GiB beside its base."""
+        if case == "unmeasured" and settled:
+            return None
+        short = case in short_disk and not (case == "emptied" and settled)
+        free = diskfit.RESERVE_MIN_MIB * diskfit.MIB + (0 if short else 100 * diskfit.GIB)
         wrote = (1 if case == "unwritten" else 30) * diskfit.GIB
         disk = diskfit.Disk(200 * diskfit.GIB, 5 * diskfit.GIB + wrote, True, 5 * diskfit.GIB, vm.lima_name)
         return diskfit.figures(free, None, [disk]) or pytest.fail("no figures")
@@ -173,14 +182,17 @@ def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
     async def body(vms: WorkVms) -> str | None:
         vms.reconciled = True
         vms.deps.boundary_look = look
-        vms.deps.shell_for = lambda _vm: shell
+        vms.deps.shell_for = no_guest
+        vms.deps.footprints_mib = footprints
         vms.deps.disk_measured = disk_measured
+        if case == "port":  # the other slot is free, but something else holds its port
+            vms.deps.port_free = lambda port: port == vms.deps.settings.ssh_port_base + vm.slot
         if case != "standalone":
             vms.deps.start_request = connected
         if case == "cpu":
             vms.deps.admission.cpu_load = busy
             vms.deps.admission.cpu_load_max = 0.85
-        elif case not in ("disk", "unwritten", "slot"):
+        elif case not in (*short_disk, "slot", "port"):
             world.free_mib = 0
         if case != "gone":
             await records.insert(vms.deps.db, vm)
@@ -189,6 +201,7 @@ def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
 
         async def held(cpus: int, reason: str | None) -> bool:
             settled.append(reason)
+            world.free_mib = 1_000_000 if case == "freed" else world.free_mib
             return await judge(cpus, reason)
 
         vms.held_by_runs = held  # type: ignore[method-assign]
