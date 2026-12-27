@@ -5,10 +5,10 @@
 task, empty `session` and `ref`; 04-crypto.md section 4.3 allows a device author for exactly this) through the
 outbox; the result is `{}`. The title was checked by the formal checks (1-120 characters, single line).
 
-`human.question` / `human.approval` (KOR-39, ADR-076 section 3): nothing to do - the question travels sealed in the
-operation's `operation.params` event, the hub derives `needs_decision` from the succeeded operation, and the result is
-`{}` at once. Only a main session may ask a person: the hub denies a subagent's request (`rights_denied`, check H4);
-should a hub accept one anyway (00 section 3 B2: the hub is not trusted), the executor fails it `rights_denied`.
+`human.question` / `human.approval` (KOR-39, ADR-076 section 3): no session asks a question (ADR-2911), so the pre-check
+of the rules area refuses them with `question_needs_reason` and the hub does as well (check H4a). The executor stays for
+one an older runner registered before its update: nothing to do, the result is `{}`; a subagent's it fails
+`rights_denied`.
 
 `task.complete` (HOT-53): the main session books its own task as done with one sentence of result. Nothing to do on
 the device - the sentence travels sealed in `operation.params`, and the hub books the task at the end of the turn when
@@ -17,8 +17,9 @@ result is `{}`. Only a main session may book its task: the hub denies a subagent
 and the executor fails one a hub accepted anyway.
 
 `person.request` (ADR-351): the same rule; the hub captured the task for the person when it accepted the registration
-(`register.person_request`), the result is `{task_id}` of that task. The session reads the answers on its whiteboard
-(`get_whiteboard` level task) and is pinged for each one and for the close.
+(`register.person_request`), the result is `{task_id}` of that task. It is the open step of a person, the task owner
+included (ADR-2911). The session reads the answers on its whiteboard (`get_whiteboard` level task), is pinged for each
+one and for the close, and an idle session is woken by the close (`agent_runner.pings.wake`).
 
 `task.capture` (ADR-2778): the hub answered who repairs the entry when it accepted the registration
 (`register.task_capture`); the result is that answer, `{target}`, with `existing: true` when the target was open
@@ -65,7 +66,7 @@ async def set_title(ctx: OperationContext) -> dict[str, Any]:
 
 async def ask_person(ctx: OperationContext) -> dict[str, Any]:
     if ctx.session.depth > 0:
-        raise OperationFailed("rights_denied", message="Only the main session of a task may ask a person.")
+        raise OperationFailed("rights_denied", message="Only the main session of a task may turn to a person.")
     return {}
 
 

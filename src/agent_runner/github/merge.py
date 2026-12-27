@@ -664,8 +664,8 @@ GATE_UNDEFINED = (
 )
 GATE_NO_APP = (
     "This repository's merges need green checks of agent CI, and the CI controller of this device has not named the"
-    " app that posts them yet; try again shortly, and while it stays so ask a person with human.question and the reason"
-    " missing_access (the operator names the app)."
+    " app that posts them yet; try again shortly, and while it stays so record an open step with person.request and"
+    " the reason missing_access (the operator names the app)."
 )
 
 
@@ -878,7 +878,10 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     raise CheckFailed("not_found", message="The pull request does not exist.") from None
                 denied = reach.forbidden(github, repo, error)  # the cause and next step of the repository check
                 if denied is not None:
-                    raise denied from None
+                    try:
+                        raise denied from None
+                    finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                        del denied
                 raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     if refused is not None:
         raise CheckFailed("merge_outdated", message=refused)
