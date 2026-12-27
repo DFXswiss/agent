@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-links.request.json",
   "title": "GET /v1/tasks/{task}/links request",
-  "description": "Query of GET /v1/tasks/{task}/links (03-api.md section 4.6, ADR-455 section 4): no parameters.",
+  "description": "Query of GET /v1/tasks/{task}/links (03-api.md section 4.6, ADR-455 section 4): before, next_before of the page before; limit, the most links of the page, 1 to 200 (#2825). Without limit the answer holds every link the caller reads.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

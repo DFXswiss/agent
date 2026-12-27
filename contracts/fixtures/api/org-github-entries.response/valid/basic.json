@@ -1,0 +1,52 @@
+{
+  "owner": "example-org",
+  "now": "2026-12-26T10:00:00.000Z",
+  "branch": "develop",
+  "repos": [
+    {
+      "repo": "example-org/example-repo",
+      "read_at": "2026-12-26T10:00:00.000Z",
+      "problem": null,
+      "lists": {
+        "test-results": {
+          "state": "current",
+          "reason": null,
+          "seen_at": "2026-12-26T10:00:00.000Z",
+          "written_at": "2026-12-26T10:00:00.000Z",
+          "counts": {
+            "total": 101,
+            "red": 0,
+            "due": 0,
+            "fresh": 0,
+            "ignored": 101,
+            "never": 0,
+            "slow": 0,
+            "expiring": 0,
+            "invalid": 0
+          }
+        }
+      }
+    }
+  ],
+  "total": 101,
+  "entries": [
+    {
+      "repo": "example-org/example-repo",
+      "branch": "develop",
+      "list": "test-results",
+      "entry": "hub/tasks",
+      "state": "ignored",
+      "reason": "failed",
+      "at": "2026-12-26T10:00:00.000Z",
+      "duration": 48.016,
+      "cores": 1,
+      "result": "fail",
+      "slow": false,
+      "invalid": false,
+      "ignored_until": "2027-01-10T00:00:00.000Z",
+      "due_at": "2027-01-10T00:00:00.000Z",
+      "target": null
+    }
+  ],
+  "next": 100
+}

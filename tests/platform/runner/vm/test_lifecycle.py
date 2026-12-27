@@ -622,7 +622,9 @@ def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
     async def body(manager: VmManager) -> tuple[int, int, int]:
         free_gib(manager, 20 + 31)
         none = await manager.refill()
-        free_gib(manager, 20 + 32)
+        golden = len(harness.fake.instances)
+        # every clone made is measured from then on: it wrote its 16 GiB
+        manager.env.disk_free_mib = lambda: (20 + 32 - 16 * (len(harness.fake.instances) - golden)) * 1024
         added = await manager.refill()
         return none, added, len(await records.live(manager.env.db, "pool"))
 

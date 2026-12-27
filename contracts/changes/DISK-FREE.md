@@ -6,6 +6,7 @@ The room of DISK-MEASURED.md was the free space less what every disk could take 
 ## Capacity of a heartbeat
 
 No counter is added, removed or renamed: `common.json#/$defs/capacity` stays as it is, and the runners of today are judged by the new rule at once.
+A heartbeat that still carries `disk_container_expected_mib` or `disk_work_expected_mib`, which a runner of 2026-12-26 sent, is accepted; the hub drops both.
 What changes is what the hub reads from the counters:
 
 - `disk_container_growth_mib` and `disk_work_growth_mib` are shown and decide nothing; figures without them are complete.

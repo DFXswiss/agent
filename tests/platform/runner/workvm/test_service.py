@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import io
 import math
@@ -17,6 +18,7 @@ import os
 import plistlib
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -29,6 +31,7 @@ import pytest
 
 import agent_runner.sessions.service as sessions_service
 from agent_runner import admission, vm_size
+from agent_runner.runplace import wiring
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -38,6 +41,7 @@ from agent_runner.vm.lima import Lima, LimactlRun, LimaError
 from agent_runner.workvm import accounts, firewall, records, service
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import VOLUME_POLL, Identity, Settings, WorkVms
+from agent_runner.workvm.placed_source import PlacedShell
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -406,10 +410,10 @@ def test_the_installed_slots_come_from_the_wrapper_without_a_lookup(tmp_path: Pa
     slots = accounts.slot_accounts("agent", 4, 47200)
     text = accounts.wrapper_script({"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604})
     assert accounts.wrapper_accounts(text) == {"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604}
-    assert service.installed_slots(slots, lambda: text) == slots[:2]  # from the first one on, as before
+    assert INSTALLED_SLOTS(slots, lambda: text) == slots[:2]  # from the first one on, as before
     older = 'user=$(/usr/bin/id -un)\ncase "$user" in\n  agentwvm00|agentwvm01) ;;\n'
     assert accounts.wrapper_accounts(older) is None
-    assert service.installed_slots(slots, lambda: older) == slots  # asked one by one (`installed`, faked here)
+    assert INSTALLED_SLOTS(slots, lambda: older) == slots  # asked one by one (`installed`, faked here)
     wrapper = tmp_path / "wrapper"
     assert service._wrapper_text(str(wrapper)) == ""
     wrapper.write_text(text, encoding="utf-8")
@@ -528,7 +532,7 @@ def test_base_template_of_the_real_work_template() -> None:
 class FakeLimactl:
     """`limactl list --json NAME`, `create` and `delete -f` of one slot's Lima home; `disks` names the disk in GiB of an
     instance (else none listed), `delete_fails` and `create_fails` make that call fail; `specs` holds the text and the
-    mode of each template at its `create`."""
+    mode of each template at its `create`; `hold` keeps a `create` running from `began` until it is set."""
 
     instances: set[str] = field(default_factory=set)
     calls: list[list[str]] = field(default_factory=list)
@@ -536,6 +540,8 @@ class FakeLimactl:
     delete_fails: bool = False
     create_fails: bool = False
     specs: list[tuple[str, int]] = field(default_factory=list)
+    began: threading.Event = field(default_factory=threading.Event)
+    hold: threading.Event | None = None
 
     def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
         self.calls.append(list(argv))
@@ -550,6 +556,8 @@ class FakeLimactl:
             if self.create_fails:
                 return subprocess.CompletedProcess(list(argv), 1, "", 'level=fatal msg="boom"')
             spec = Path(argv[3])
+            self.began.set()
+            assert self.hold is None or self.hold.wait(10)
             self.specs.append((spec.read_text(encoding="utf-8"), spec.stat().st_mode & 0o777))
             self.instances.add(argv[2].removeprefix("--name="))
         if argv[0] == "delete":
@@ -605,6 +613,38 @@ def test_a_base_that_cannot_be_created_leaves_no_template(tmp_path: Path) -> Non
     with pytest.raises(LimaError):
         asyncio.run(bases(0, "agent-wimg-1"))
     assert [path.name for path in (tmp_path / "images").iterdir()] == ["agent-wimg-1.img"]
+
+
+def test_a_cancelled_creation_of_a_base_keeps_its_template_until_lima_ended(tmp_path: Path) -> None:
+    bases, home = base_world(tmp_path, 3)
+    home.hold = threading.Event()
+
+    async def scenario() -> None:
+        assert home.hold is not None
+        start = asyncio.create_task(bases(0, "agent-wimg-1"))
+        while not home.began.is_set():
+            await asyncio.sleep(0.01)
+        start.cancel()
+        await asyncio.sleep(0.05)
+        assert not start.done()  # the caller still holds the slot's base lock
+        assert (tmp_path / "images" / ".agent-wimg-1.0.yaml").is_file()
+        home.hold.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    asyncio.run(scenario())
+    assert len(home.specs) == 1  # Lima read the whole template
+    assert [path.name for path in (tmp_path / "images").iterdir()] == ["agent-wimg-1.img"]
+
+
+def test_the_templates_a_crash_left_are_removed_per_slot(tmp_path: Path) -> None:
+    bases, _home = base_world(tmp_path, 3)
+    images = tmp_path / "images"
+    for name in (".agent-wimg-0.1.yaml", ".agent-wimg-1.1.yaml", ".agent-wimg-1.11.yaml"):
+        (images / name).write_text("cpus: 4\n", encoding="utf-8")
+    asyncio.run(bases.clear_templates(1))
+    assert sorted(path.name for path in images.iterdir()) == [".agent-wimg-1.11.yaml", "agent-wimg-1.img"]
+    asyncio.run(Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", None).clear_templates(1))  # self mode: none
 
 
 def test_base_template_sets_the_disk_of_the_base() -> None:
@@ -760,21 +800,24 @@ def fake_service(monkeypatch: pytest.MonkeyPatch, db: Any = None, found: bool = 
 
     def service_for(ctx: Any) -> Any:
         seen.append(ctx)
-        return SimpleNamespace(env=SimpleNamespace(db=db, wall=lambda: WALL)) if found else None
+        env = SimpleNamespace(db=db, wall=lambda: WALL, storage_key=b"k" * 32)
+        return SimpleNamespace(env=env) if found else None
 
     monkeypatch.setattr(sessions_service, "service_for", service_for)
     return seen
 
 
 INSTALLED = service.installed
+INSTALLED_SLOTS = service.installed_slots
 
 
 @pytest.fixture(autouse=True)
 def installed_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An installed device whose RAM above the reserve (4096 MiB here) holds one standard work VM, two with the
-    overcommit of the admission: two accounts."""
+    """An installed device whose RAM above the reserve (4096 MiB here) holds one VM of four cores, seven work VMs of one
+    core with the overcommit of the admission, and whose install created two accounts."""
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 8400 + 100)
     monkeypatch.setattr(service, "installed", lambda slots: True)
+    monkeypatch.setattr(service, "installed_slots", lambda slots: slots[:2] if service.installed(slots) else [])
     monkeypatch.setattr(os, "cpu_count", lambda: 12)
 
 
@@ -809,6 +852,7 @@ def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
     """ADR-059 addendum 4, ADR-075 addendum 2: no setting of a number; the slot accounts follow the RAM above the
     reserve, and work VMs are on once `workvm install` created the first slot account (checked once per daemon)."""
     monkeypatch.setattr(service, "installed", INSTALLED)
+    monkeypatch.setattr(service, "installed_slots", INSTALLED_SLOTS)
     seen = fake_service(monkeypatch)
     probed: list[list[str]] = []
     present: set[str] = set()
@@ -832,10 +876,11 @@ def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
 def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """HOT-45: the admission would admit ten (the RAM holds five, twice with the overcommit), `workvm install` created
-    three (an older install). Before, the daemon counted every slot and its boundary check failed for the missing
-    accounts; now it offers the three and says so."""
+    """HOT-45: the admission would admit 37 work VMs of one core (twice the RAM above the reserve), `workvm install`
+    created three (an older install). Before, the daemon counted every slot and its boundary check failed for the
+    missing accounts; now it offers the three and says so."""
     monkeypatch.setattr(service, "installed", INSTALLED)
+    monkeypatch.setattr(service, "installed_slots", INSTALLED_SLOTS)
     fake_service(monkeypatch)
     present = {"agentwvm00", "agentwvm01", "agentwvm02"}
 
@@ -853,7 +898,7 @@ def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
     assert isinstance(bases, Bases)
     assert [account for _, account, _ in boundary.slots] == sorted(present)
     assert bases.command.accounts == ("agentwvm00", "agentwvm01", "agentwvm02")
-    assert "runner.workvm slots_short installed=3 possible=10\n" in ctx.log.getvalue()
+    assert "runner.workvm slots_short installed=3 possible=37\n" in ctx.log.getvalue()
 
 
 def test_no_work_vms_before_enrollment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -927,12 +972,53 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     deps.log("runner.workvm started")
     deps.log("second")
-    assert ctx.log.getvalue() == "runner.workvm started\nsecond\n"
+    short = "runner.workvm slots_short installed=2 possible=7\n"  # the accounts `workvm install` can add (HOT-45)
+    assert ctx.log.getvalue() == f"{short}runner.workvm started\nsecond\n"
     # the volume of the slot homes is checked at its mount point (HOT-25)
     assert isinstance(deps.volume_ok, service.VolumeCheck)
     assert deps.volume_ok.self_mode is False
     assert deps.volume_look == deps.volume_ok.fresh  # the same check: a fresh look updates the cached answer
     assert deps.volume_away_at == deps.volume_ok.last_away  # and records when it found the volume away
+
+
+def test_a_vm_on_another_device_gets_the_shell_of_its_placement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ML-18: the calls of a placed VM go to its target with this device's own identity and storage key."""
+    fake_service(monkeypatch)
+    ctx = context(tmp_path)
+    workvms = service.workvms_for(ctx)
+    assert workvms is not None
+    placed = workvms.deps.placed
+    assert placed is not None
+    vm = dataclasses.replace(
+        workvm_row("wvm-0000000a", slot=1, state="running", memory_mib=8192),
+        slot=records.NO_SLOT,
+        remote_placement="0193002d-0000-7000-8000-0000000000d1",
+    )
+    shell = workvms.deps.shell_for(vm)
+    assert isinstance(shell, PlacedShell)
+    assert workvms.deps.shell_for(vm) is shell
+    assert placed.storage_key() == b"k" * 32
+    asked: list[Any] = []
+    monkeypatch.setattr(wiring, "party_for", asked.append)
+    assert placed.party() is None
+    assert asked == [ctx]
+
+
+def test_the_link_hands_a_placed_start_on_with_its_placement() -> None:
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Any) -> Any:
+            return {"state": "placed", "placement_id": "p", "device_id": "d", "placement_state": "accepted", "x": 1}
+
+    answered = asyncio.run(Link(SimpleNamespace()).start_request({}))
+    assert answered == {
+        "state": "placed",
+        "placement_id": "p",
+        "device_id": "d",
+        "placement_state": "accepted",
+        "reason": None,
+    }
 
 
 def test_wiring_in_self_mode_with_a_template(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1736,7 +1822,7 @@ def test_the_browser_is_built_once_with_its_live_picture(monkeypatch: pytest.Mon
         return "process"
 
     monkeypatch.setattr(service, "spawn_process", spawn_process)
-    vm: Any = SimpleNamespace(slot=1, lima_name="agentwvm-0000000a")
+    vm: Any = SimpleNamespace(slot=1, lima_name="agentwvm-0000000a", remote_placement=None)
     assert asyncio.run(browsers.live.link.spawn(vm, ["a"])) == "process"
     [(shell, argv)] = spawned
     assert (shell.slot, shell.lima_name, argv) == (1, "agentwvm-0000000a", ["a"])

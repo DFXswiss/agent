@@ -93,6 +93,19 @@ BY_RECORD = {
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
+    # what an open pull request of the resting task lacks (contracts/changes/PULL-LACKS.md)
+    "done/pull_draft": "pull",
+    "done/pull_conflict": "pull",
+    "done/pull_checks_red": "pull",
+    "done/pull_review_defects": "pull",
+    "done/pull_review_missing": "pull",
+    "done/pull_checks_missing": "pull",
+    "done/pull_checks_running": "pull",
+    "done/pull_person": "pull",
+    "done/pull_held": "pull",
+    "done/pull_undecided": "pull",
+    "done/pull_unread": "pull",
+    "done/pull_hub_merge": "pull",
 }
 """The state word of every record of `contracts/enums/attention.json` (the web client's table before the move)."""
 
@@ -145,6 +158,7 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "device_failed", None),
         ("working", "working", None),
         ("done", "idle", None),
+        ("done", "pull_review_missing", None),
     ],
 )
 def test_the_next_step_of_a_record(category: str, reason: str, expected: str | None) -> None:

@@ -124,6 +124,9 @@ class Reserved:
     pending: tuple[tuple[str, int, int], ...] = ()
     """Per workgroup with sessions placed on the device whose VM is not known yet, for at most `PENDING` after their
     placement: the disk and the RAM of the one session VM they wait for, `(wg_id, disk, RAM)`."""
+    booked_memory_mib: int = 0
+    """The part of the RAM of `pending` that the bookings hold as well: a workgroup whose sessions waiting there are all
+    children is counted once per child by `agent_hub.operations.placement.booked_mib` (`CHILD_VM_MIB` each)."""
     restarts: tuple[tuple[str, int, int], ...] = ()
     """The stopped session VMs a session just placed or resumed names, each `(vm_id, disk, RAM)`, for at most `PENDING`:
     their restart takes room no measurement holds yet (review 2 of #1855)."""
@@ -174,10 +177,11 @@ class Reserved:
     @property
     def unbooked_memory_mib(self) -> int:
         """The RAM of the promises no booking holds (`agent_hub.capacity.room.booked_many`, which counts the open grants
-        itself): the session VMs created, awaited and restarted, and the image builds."""
+        and the children itself): the session VMs created, awaited and restarted, and the image builds."""
         return (
             self.session_memory_mib
             + sum(ram for _, _, ram in self.pending)
+            - self.booked_memory_mib
             + sum(ram for _, _, ram in self.restarts)
             + self.image_memory_mib
         )
@@ -185,7 +189,7 @@ class Reserved:
     @property
     def memory_mib(self) -> int:
         """The RAM of every promise."""
-        return self.work_memory_mib + self.unbooked_memory_mib
+        return self.work_memory_mib + self.unbooked_memory_mib + self.booked_memory_mib
 
 
 NONE = Reserved()
@@ -215,11 +219,11 @@ def _sums(alias: str) -> str:
 RESERVED_SQL = (
     "SELECT d.id::text, w.disk + r.disk + p.disk, w.ram + r.ram + p.ram, v.disk, v.ram,"
     # the workgroups with sessions placed on the device whose VM is not known yet, placed within `PENDING`: each waits
-    # for one session VM of its size
-    " (SELECT coalesce(array_agg(DISTINCT s.wg_id::text || ':' || g.session_vm_cpus), '{}') FROM hub.session s"
-    " JOIN hub.wg g ON g.id = s.wg_id"
-    f" WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
-    " AND coalesce(s.placed_at, s.created_at) > %(pending)s),"
+    # for one session VM of its size; whether they are all children, whose RAM the bookings hold
+    " (SELECT coalesce(array_agg(q.wg_id::text || ':' || g.session_vm_cpus || ':' || q.booked::int), '{}')"
+    " FROM (SELECT s.wg_id, bool_and(s.parent_session_id IS NOT NULL AND s.state <> 'stopping') AS booked"
+    f" FROM hub.session s WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
+    " AND coalesce(s.placed_at, s.created_at) > %(pending)s GROUP BY s.wg_id) q JOIN hub.wg g ON g.id = q.wg_id),"
     f" {vm_size.class_sql('d')}, (d.capacity->>'vm_memory_budget_mib')::bigint,"
     # the stopped session VMs a session placed or resumed within `PENDING` names: the device's few stopped VMs
     # (`vm_device_stopped`), each probed for such a session by its own index (`session_vm_occupying`)
@@ -268,6 +272,8 @@ probes."""
 WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 room is in its measurement within a minute; a grant whose VM never came (refused, lapsed) frees its room then."""
+CHILD_VM_MIB = 8192
+"""What a child placed on a device books there (`agent_hub.operations.placement.CHILD_MIB`, the same number)."""
 PENDING_SECONDS = 120
 PENDING = timedelta(seconds=PENDING_SECONDS)
 """How long a placed session without a VM, or a stopped VM it restarts, reserves room at most (`RESERVED_SQL`), from its
@@ -353,6 +359,7 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
             work_mib=int(row[1]) + images.get(str(row[0]), (0, (), 0))[0],
             session_mib=int(row[3]),
             pending=_pending(row[5], row[6], row[7]),
+            booked_memory_mib=_booked(row[5], row[6], row[7]),
             restarts=_restarts(row[8]),
             work_memory_mib=int(row[2]),
             session_memory_mib=int(row[4]),
@@ -428,7 +435,7 @@ def _restarts(found: Iterable[str]) -> tuple[tuple[str, int, int], ...]:
 
 
 def _pending(found: Iterable[str], vm_class: object, budget_mib: int | None) -> tuple[tuple[str, int, int], ...]:
-    """`Reserved.pending` from `wg:cores` of the statement on a device of `vm_class` with the VM memory budget
+    """`Reserved.pending` from `wg:cores:booked` of the statement on a device of `vm_class` with the VM memory budget
     `budget_mib`: per workgroup the disk (`vm_size.disk_gib`, `start_mib`) and the RAM (`vm_size.memory_mib`) of one
     session VM; none on a device without a class, which takes no placement."""
     if vm_class not in vm_size.CLASSES:
@@ -436,8 +443,15 @@ def _pending(found: Iterable[str], vm_class: object, budget_mib: int | None) -> 
     name = str(vm_class)
     return tuple(
         (wg, start_mib(vm_size.disk_gib(int(cpus), name) * 1024), vm_size.memory_mib(int(cpus), name, budget_mib))
-        for wg, cpus in (item.split(":", 1) for item in sorted(found))
+        for wg, cpus, _booked_too in (item.split(":", 2) for item in sorted(found))
     )
+
+
+def _booked(found: Iterable[str], vm_class: object, budget_mib: int | None) -> int:
+    """`Reserved.booked_memory_mib` from the same rows as `_pending`: of each workgroup whose waiting sessions are all
+    children the RAM of its one session VM, at most `CHILD_VM_MIB`, which at least one booking holds."""
+    children = [item for item in found if item.endswith(":1")]
+    return sum(min(ram, CHILD_VM_MIB) for _wg, _disk, ram in _pending(children, vm_class, budget_mib))
 
 
 class Refusal(Enum):

@@ -52,6 +52,7 @@ import {
 } from '../../../../core/work/worklogs';
 import { useFocusAfter } from '../../../a11y/focusAfter';
 import { LiveRegion } from '../../../a11y/LiveRegion';
+import { Info, InfoField } from '../../../calm/Info';
 import { RowMenu } from '../../../calm/RowMenu';
 import { StateLabel } from '../../../calm/StateLabel';
 import { TimeLabel } from '../../../calm/TimeLabel';
@@ -366,19 +367,28 @@ function EstimateEditor({ row, time }: { readonly row: DetailSectionProps['row']
           aria-label={t('watching.estimate.open')}
           data-testid="task.time.estimate.form"
         >
-          <label htmlFor={ids.original} className="text-xs text-theme-text-subtle">
-            {t('watching.time.original')}
-          </label>
-          <input
-            id={ids.original}
-            ref={first}
-            className={FIELD}
-            value={original}
-            onChange={(event) => setOriginal(event.target.value)}
-            placeholder={t('watching.duration.placeholder')}
-            aria-describedby={`${ids.original}-hint`}
-            data-testid="task.time.estimate.original"
-          />
+          <InfoField
+            info={
+              <Info topic={t('watching.time.original')} testId="task.time.estimate.info">
+                {t('watching.duration.hint')}
+              </Info>
+            }
+          >
+            <div className="flex flex-col gap-2">
+              <label htmlFor={ids.original} className="text-xs text-theme-text-subtle">
+                {t('watching.time.original')}
+              </label>
+              <input
+                id={ids.original}
+                ref={first}
+                className={FIELD}
+                value={original}
+                onChange={(event) => setOriginal(event.target.value)}
+                placeholder={t('watching.duration.placeholder')}
+                data-testid="task.time.estimate.original"
+              />
+            </div>
+          </InfoField>
           <label htmlFor={ids.remaining} className="text-xs text-theme-text-subtle">
             {t('watching.time.remaining')}
           </label>
@@ -388,12 +398,8 @@ function EstimateEditor({ row, time }: { readonly row: DetailSectionProps['row']
             value={remaining}
             onChange={(event) => setRemaining(event.target.value)}
             placeholder={t('watching.duration.placeholder')}
-            aria-describedby={`${ids.original}-hint`}
             data-testid="task.time.estimate.remaining"
           />
-          <p id={`${ids.original}-hint`} className="text-xs text-theme-text-muted">
-            {t('watching.duration.hint')}
-          </p>
           {problem !== null && (
             <p className="text-sm text-theme-danger-text" data-testid="task.time.estimate.problem">
               {problem}
@@ -651,22 +657,28 @@ export function LogForm({
       aria-label={t(replaces === null ? 'watching.log.open' : 'watching.log.correct')}
       data-testid={testId}
     >
-      <label htmlFor={ids.duration} className="text-xs text-theme-text-subtle">
-        {t('watching.log.duration')}
-      </label>
-      <input
-        id={ids.duration}
-        ref={first}
-        className={FIELD}
-        value={duration}
-        onChange={(event) => setDuration(event.target.value)}
-        placeholder={t('watching.duration.placeholder')}
-        aria-describedby={`${ids.duration}-hint`}
-        data-testid={`${testId}.duration`}
-      />
-      <p id={`${ids.duration}-hint`} className="text-xs text-theme-text-muted">
-        {t('watching.duration.hint')}
-      </p>
+      <InfoField
+        info={
+          <Info topic={t('watching.log.duration')} testId={`${testId}.info`}>
+            {t('watching.duration.hint')}
+          </Info>
+        }
+      >
+        <div className="flex flex-col gap-2">
+          <label htmlFor={ids.duration} className="text-xs text-theme-text-subtle">
+            {t('watching.log.duration')}
+          </label>
+          <input
+            id={ids.duration}
+            ref={first}
+            className={FIELD}
+            value={duration}
+            onChange={(event) => setDuration(event.target.value)}
+            placeholder={t('watching.duration.placeholder')}
+            data-testid={`${testId}.duration`}
+          />
+        </div>
+      </InfoField>
       <label htmlFor={ids.started} className="text-xs text-theme-text-subtle">
         {t('watching.log.started')}
       </label>

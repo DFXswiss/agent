@@ -66,6 +66,39 @@ def timed(call: Any) -> list[float]:
     return durations
 
 
+def role(owner: psycopg.Connection[Any], scene_: Any, wanted: str) -> None:
+    """The role of the person all tasks of the seed belong to: `timing_links.LINKS` names the organization's own ID as
+    their owner."""
+    owner.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 0)"
+        " ON CONFLICT (org_id, principal_id) DO UPDATE SET role = EXCLUDED.role",
+        (str(scene_.org), str(scene_.org), wanted),
+    )
+
+
+def of_a_member(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: datetime,
+    scene_: Any,
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """What waits for a person (`hubdecide.BY_ADMIN`): 1,000 finished pull requests of a member, far more than ever wait
+    at once - each is asked whose it is, and none is found. The other finished ones are none afterwards."""
+    owner.execute(
+        "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number %% 4 = 0 AND number > 80",
+        (str(scene_.org),),
+    )
+    role(owner, scene_, "member")
+    quiet(database, "hub.core_pull", "hub.org_member")
+    with hub.pool.connection() as connection:
+        assert hubdecide._candidates(connection, now, None) == []
+        measured["1,000 of a member"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    role(owner, scene_, "admin")
+
+
 def reviewed_once(
     owner: psycopg.Connection[Any],
     hub: Any,
@@ -104,6 +137,8 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
             owner.execute(statement, values if "%(" in statement else None)
     quiet(migrated_db, *SEEDED)
     now = hub.clock()
+    # the hub merges only an admin's pull request: the seed's tasks belong to one person
+    role(owner, scene_, "admin")
     pulls = [
         (repo, number)
         for repo, number in owner.execute(
@@ -118,6 +153,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         measured["every finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
         assert hubdecide._candidates(connection, now, pulls)
         measured["the pull requests of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
+    of_a_member(owner, hub, now, scene_, database=migrated_db, measured=measured)
     # the usual state of production: few or no finished pull requests among many open ones (Review 2 of #2083 at
     # aa7aca36: without the partial index `core_pull_finished` the statement read every open pull request then)
     owner.execute(
@@ -151,9 +187,6 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         hubdecide._candidates(connection, now, None)
         measured["every finished draft"] = timed(lambda: hubdecide._candidates(connection, now, None))
         measured["the drafts of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
-        for repo, number in pulls:
-            selfmerge.worked_on(connection, repo, number)
-        measured["who works on a draft"] = timed(lambda: selfmerge.worked_on(connection, *pulls[0]))
     owner.execute(
         "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number %% 4 = 0 AND number <> 4",
         (str(scene_.org),),

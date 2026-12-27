@@ -24,7 +24,15 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from agent_hub.automerge.conditions import Conditions, Facts, dispatch_wanted, first_missing, ready_wanted
+from agent_hub.automerge.conditions import (
+    NOT_ADMIN,
+    Conditions,
+    Facts,
+    beside_author,
+    dispatch_wanted,
+    first_missing,
+    ready_wanted,
+)
 from agent_hub.mergepolicy.contract import ADR, Assessment
 
 KINDS = ("agree", "explained", "unexplained")
@@ -88,13 +96,14 @@ def legacy_of(facts: Facts | None, conditions: Conditions, now: datetime, *, unr
     if facts is None:
         return Legacy(unread or "not_read_yet", False, False)
     reason = first_missing(facts, conditions, now, enabled=True, account=True)
-    return Legacy(reason, ready_wanted(facts, conditions, now, reason), dispatch_wanted(facts, reason))
+    beside = beside_author(facts, conditions, now, reason)
+    return Legacy(reason, ready_wanted(facts, conditions, now, reason), dispatch_wanted(facts, beside))
 
 
 def expected_reason(assessment: Assessment) -> str | None:
     """The legacy reason the assessment of a `feature` head implies (module docstring, `agree`)."""
     if assessment.authorization == "person_order":
-        return "not_eligible"
+        return "not_eligible" if assessment.provenance.get("from_admin") is True else NOT_ADMIN
     return assessment.first_failing
 
 

@@ -164,6 +164,21 @@ def test_the_hubs_own_requests_pass_only_unattended(
     assert found.reasons == (() if reason is None else (reason,))
 
 
+@pytest.mark.parametrize("change_class", ["tests", "none"])
+@pytest.mark.parametrize(
+    ("origin", "passes"), [("auto_merge", False), ("coordinator", False), ("merge_order", True), ("api", True)]
+)
+def test_a_members_head_passes_only_on_an_admins_order_or_a_persons_own_request(
+    origin: str, passes: bool, change_class: str
+) -> None:
+    """The owner's decision of 2026-12-26: no request of the hub's own merges a member's pull request, whatever its
+    class; the refusal says why."""
+    facts = feature_facts(APP, change_class=change_class, from_admin=False)
+    found = assessor(row(stored(facts), origin=origin)).assess(request())
+    assert found.passes is passes
+    assert found.reasons == (() if passes else ("not_admin",))
+
+
 def test_a_failing_rule_refuses_with_its_code() -> None:
     found = assessor(row(stored(feature_facts(APP, review2="defects")))).assess(request())
     assert (found.passes, found.method, found.reasons) == (False, None, ("review2",))
@@ -341,7 +356,8 @@ def test_with_records_the_executor_takes_the_reviews_of_the_review_columns(recor
 
 def test_the_switched_statement_appends_the_review_columns_to_the_one_from_before() -> None:
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
-    columns, rest = engine._ROW.split(" FROM hub.", 1)
+    columns, rest = engine._COLUMNS, engine._FROM.removeprefix(" FROM hub.")
+    assert columns + " FROM hub." + rest == engine._ROW
     assert "review" not in columns
     assert "open_blockers" not in engine._ROW + engine._ROW_RECORDED
     assert columns + ", " + review_columns.COLUMNS + " FROM hub." + rest == engine._ROW_RECORDED

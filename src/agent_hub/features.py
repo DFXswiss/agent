@@ -222,10 +222,11 @@ with the origin `coordinator`; the executor revalidates it and merges nothing wh
 job enqueues nothing. No route is behind it."""
 HUB_PR_LIVE = "hub_pr_live"
 """Step 5 of ADR-1661 (`agent_hub.prflow.live`): while `hub_pr_orchestration` is on too, the job `prflow.live` carries
-out the recorded GitHub writes of the orchestration (status, Ready, back to draft, dispatch, re-run, cancel) through
-the writer the hub's start registered for each pull request's own organization (`prflow.live.OrgWriters`), over that
-organization's existing installation and its authorized repository scope; an organization without one is never written
-for. Off, the job reads and writes nothing. No route is behind it."""
+out the recorded GitHub writes of the orchestration (the status, back to draft, the dispatch, re-run, cancel and
+approval of workflow runs) through the writer the hub's start registered for each pull request's own organization
+(`prflow.live.OrgWriters`, `prflow.full_writer`), over that organization's existing installation and its authorized
+repository scope; an organization without one is never written for. The hub's own Ready keeps its job `prflow.ready` and
+goes through the same writer. Off, the job reads and writes nothing. No route is behind it."""
 E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 """KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
 repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
@@ -397,8 +398,10 @@ reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST
 Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
 also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
 a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
-poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
-switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
+poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more, and
+an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it runs no statement); the reports, the
+cancel and the target's `work_placements` are served meanwhile - so switching off never strands a live placement. It
+stays off until the session's calls can reach a placed VM between two
 devices (the stream of #1776, the runner's wiring)."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
@@ -558,15 +561,15 @@ PULL_RECORDS_OUTSIDE_HUB = "pull_records_outside_hub"
 hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agent_hub.records.outside_write`). It acts
 only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
 rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
-such a pull request from that read and its review records instead of `not_coordinated`, the job
-`records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
-its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
-start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
-`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. While `merge_executor` is on as
-well, the reader builds the facts of auto-merge of such a pull request and the job `records.outside_merge` asks the one
-merge executor for its merge on the rule and the conditions of a core pull request (`agent_hub.records.outside_merge`).
-Off, all of that is exactly as before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no
-record marks a start, no writer is registered and nothing is merged."""
+such a pull request from that read and its review records instead of `not_coordinated`, the job `records.outside_write`
+marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of its light checks, which
+the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's start registers the
+Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`; while `hub_pr_live` is on the
+full one, which writes Ready alike), which also lets the hub write Ready in the core repositories. While
+`merge_executor` is on as well, the reader builds the facts of auto-merge of such a pull request and the job
+`records.outside_merge` asks the one merge executor for its merge on the rule and the conditions of a core pull request
+(`agent_hub.records.outside_merge`). Off, all of that is exactly as before: nothing reads GitHub for such a pull
+request, H3e answers `not_coordinated`, no record marks a start, no writer is registered and nothing is merged."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
@@ -616,10 +619,10 @@ true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
 HUB_SELF_MERGE = "hub_self_merge"
-"""The hub merges every finished pull request by itself (KONZEPT E-60, supplement of 2026-12-24;
-docs/pull-request-lifecycle.md, "The hub merges by itself"; `agent_hub.automerge.selfmerge`): on, a pull request into an
-allowed base needs no class of ADR-1276 any more - the class stays recorded information -, and the hub takes a finished
-draft no session works on out of draft by itself. Every other condition holds as before, and nothing here merges into
+"""The hub merges every finished pull request of an admin by itself (KONZEPT E-60, supplements of 2026-12-24 and
+2026-12-26; docs/pull-request-lifecycle.md, "The hub merges by itself"; `agent_hub.automerge.selfmerge`): on, a pull
+request into an allowed base needs no class of ADR-1276 any more - the class stays recorded information -, and the hub
+takes a finished draft out of draft by itself. Every other condition holds as before, and nothing here merges into
 `staging` or `main`. It acts only where the hub hands merges to its executor (`agent_hub.merging.policy.hands_over`).
 Off, every decision is as before. No route is behind it."""
 CENTRAL_IMAGES = "central_images"
@@ -635,8 +638,8 @@ and writes nothing and the occupancy runs no statement of it; every device build
 stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
 went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
-marked `timing` and run only in the job `timing` of the heavy suite platform-runner, on a manual start or in an
-ordered run of all heavy suites, and their figures of a test VM with 1 core are no measurement at the hub."""
+marked `timing` and run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`), whose last
+results docs/platform/test-results.csv holds; figures of some of them stand in docs/platform/hub-call-inventory."""
 HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,

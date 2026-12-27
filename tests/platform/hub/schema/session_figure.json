@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["started_at", "timestamp with time zone"],
+    ["requests", "bigint"],
+    ["input_tokens", "bigint"],
+    ["output_tokens", "bigint"],
+    ["cache_read_tokens", "bigint"],
+    ["cache_write_tokens", "bigint"],
+    ["cost_micro_usd", "bigint"],
+    ["charged_micro_usd", "bigint"],
+    ["ended_ms", "bigint"],
+    ["operations", "bigint"],
+    ["failed_operations", "bigint"]
+  ],
+  "primary_key": ["session_id"],
+  "indexes": [
+    "(wg_id, started_at) INCLUDE (task_id, session_id, requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd, charged_micro_usd, ended_ms, operations, failed_operations)",
+    "(task_id)"
+  ],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "columns": [
+      "one row per session with its usage, charge, runtime and operations (V54, migration",
+      "20261226123000_session_figures)"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes: the figures of the sessions only through the owner's trigger functions",
+      "`hub.session_figure_session`, `_usage`, `_charge` and `_operation` and the fold `hub.session_figure_fold`, migration",
+      "20261226123000_session_figures: the writer may read them, nothing else."
+    ]
+  }
+}

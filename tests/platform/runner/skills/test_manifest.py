@@ -249,34 +249,6 @@ def test_a_listed_directory_in_a_dot_directory_of_the_manifest_is_refused() -> N
     assert code(manifest.plan, GOOD_TREE, ".config/skills.json", ["review-rules"]) == "path_invalid"
 
 
-@pytest.mark.parametrize(
-    ("text", "keys"),
-    [
-        ("---\nname: a\ndescription: b\n---\n", {"name": "a", "description": "b"}),
-        ("---\r\nname: 'a'\r\ndescription: \"b c\"\r\n---\r\nbody", {"name": "a", "description": "b c"}),
-        ("---\nname: x\n---", {"name": "x"}),
-    ],
-)
-def test_frontmatter(text: str, keys: dict[str, str]) -> None:
-    assert manifest.frontmatter(text) == keys
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "",
-        "name: a\n",
-        "---\nname: a",
-        "---\nname: a\n",
-        "---\nname: a\nname: b\n---\n",
-        "---\nnot a key\n---\n",
-        "---\n:x\n---\n",
-    ],
-)
-def test_a_frontmatter_outside_the_rules(text: str) -> None:
-    assert code(manifest.frontmatter, text) == "skill_invalid"
-
-
 def planned_skill() -> Planned:
     return Planned("review-rules", "review-rules", (("SKILL.md", BLOB, len(GOOD_MD)), ("notes.md", BLOB, 2)))
 
@@ -314,8 +286,9 @@ def test_a_skill_outside_the_rules(text: bytes) -> None:
     ],
 )
 def test_a_skill_that_copies_a_platform_line_is_refused(line: str) -> None:
-    """Review 1 round 14 of #433: the text of a skill reaches the hook context of a resumed conversation right after the
-    real sender line, so a copy of a line only the platform writes is `skill_invalid` - on the runner and the guest."""
+    """Review 1 round 14 of #433: the description of a skill reaches the hook context of a resumed conversation
+    right after the real sender line, so a copy of a line only the platform writes is `skill_invalid`,
+    here and in the guest."""
     text = GOOD_MD + f"\n{line}\n".encode()
     assert code(manifest.check_skill, planned_skill(), {"SKILL.md": text, "notes.md": b""}) == "skill_invalid"
     # a skill may name the platform and its other notes
@@ -341,20 +314,38 @@ def test_the_guest_folds_like_the_sender_line_and_knows_its_look_alikes() -> Non
     assert guest_skills.fold(speaker.PREFIX).strip() in set(guest_skills.PLATFORM_LINES)
 
 
+def one(name: str, body: str = "", description: str = "What it is for.") -> Skill:
+    text = f"---\nname: {name}\ndescription: {description}\n---\n{body}".encode()
+    return Skill(name, (SkillFile("SKILL.md", text),))
+
+
+def a_set(*skills: Skill) -> SkillSet:
+    return SkillSet(SOURCE, SHA, skills)
+
+
 def test_a_set_fits_the_guest_or_fails_with_its_code() -> None:
-    """Review 1 of #433: the guest's own check runs on the runner, so a set the guest would refuse (here: a harness
-    block over `MAX_BLOCK_CHARS`) fails the start `skills_unavailable`, never `sandbox_failed`."""
-    from agent_guest import skills as guest_skills  # noqa: PLC0415
-
-    def one(name: str, text: bytes) -> Skill:
-        return Skill(name, (SkillFile("SKILL.md", text),))
-
-    fits = SkillSet(SOURCE, SHA, (one("a", GOOD_MD),))
+    """Review 1 of #433: the guest's own check runs on the runner, so a set the guest would refuse (a harness block over
+    `MAX_BLOCK_CHARS`, too long paths) fails the start `skills_unavailable`, never `sandbox_failed`."""
+    fits = a_set(*(one(f"s{i}", "x" * 60_000, "d" * 1000) for i in range(15)))
     assert manifest.fits_guest(fits) is fits
-    half = b"x" * (guest_skills.MAX_BLOCK_CHARS // 2 + 1)
-    assert code(manifest.fits_guest, SkillSet(SOURCE, SHA, (one("a", half), one("b", half)))) == "size_exceeded"
-    without = SkillSet(SOURCE, SHA, (Skill("a", (SkillFile("notes.md", b"x"),)),))
-    assert code(manifest.fits_guest, without) == "skill_invalid"
+    over = a_set(*(one(f"s{i}", description="d" * 1000) for i in range(17)))
+    assert code(manifest.fits_guest, over) == "size_exceeded"
+    long_paths = tuple(SkillFile("é" * 250 + f"{i:02d}", b"x") for i in range(60))
+    assert code(manifest.fits_guest, a_set(Skill("a", (*one("a").files, *long_paths)))) == "size_exceeded"
+    assert code(manifest.fits_guest, a_set(Skill("a", (SkillFile("notes.md", b"x"),)))) == "skill_invalid"
+
+
+def test_a_set_an_earlier_guest_would_refuse_is_known_before_the_start() -> None:
+    """A guest without the change `ADR-433-on-demand` pastes every `SKILL.md` into the harness and refuses a block over
+    56 Ki characters or a run of more than 64 backticks (`fits_pasting_guest`)."""
+    assert manifest.fits_pasting_guest(a_set(one("a", "x" * 1000), one("b", "`" * manifest.PASTED_BACKTICKS)))
+    assert not manifest.fits_pasting_guest(a_set(one("a", "`" * (manifest.PASTED_BACKTICKS + 1))))
+    # the block it renders, to the character: heading, then per skill an empty line, `## <name>`, the fenced text
+    text = one("a").files[0].content.decode().strip("\n")
+    rendered = len("\n".join(["# Organization skills", "", "## a", "", "```", text, "```"]))
+    room = manifest.PASTED_BLOCK_CHARS - rendered - 1
+    assert manifest.fits_pasting_guest(a_set(one("a", "x" * room)))
+    assert not manifest.fits_pasting_guest(a_set(one("a", "x" * (room + 1))))
 
 
 def test_a_kept_set_reads_back_exactly() -> None:

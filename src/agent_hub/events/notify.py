@@ -16,8 +16,9 @@ the event with `agent_hub.events.read`. `parse` checks a payload and returns it 
   filters by the scopes and watched sessions of each browser, HUB-07);
 - the device hint `events {scope_id, scope_seq}` to every active device that reads the scope, except the author, only
   for a kind of `HINTED_KINDS`, the kinds a device acts on when it pulls them (ADR-1191, ADR-820: the hub decides what
-  it hints). An event of another kind wakes no pull of a current runner: no device consumes it, it only moves the
-  device's cursor, and the next pull (a hinted one or the runner's period) still returns it, so nothing is withheld.
+  it hints). An event of another kind wakes no pull of a current runner: no device consumes it. A runner that names
+  its kinds passes it with its next pull (a hinted one or its period) by the scope's head, without receiving it; the
+  next pull of an older one still returns it.
   Its `events` hint carries the internal field `UNCONSUMED` (`agent_hub.stream.publish`): the process holding the
   device's socket removes it and sends the hint only to a runner that did not announce
   `agent_hub.device.features.SELF_PULL`: such a runner waits for any pull to settle a remote subagent, so it keeps

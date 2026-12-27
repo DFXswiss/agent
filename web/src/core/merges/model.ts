@@ -288,6 +288,7 @@ export const RULES = [
   'approvals',
   'named_checks',
   'quiet_time',
+  'not_admin',
   'release_head',
   'release_reviews',
   'release_gate',

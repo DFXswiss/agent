@@ -36,6 +36,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
       '"Merge by the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
+  'src/ui/screens/github-owner/OwnerScreen.tsx': {
+    count: 8,
+    reason:
+      'the maintained repositories of one GitHub owner (those of the closed list src/agent_hub/pulls/core_repos.json, a ' +
+      'handful) and in each card its pull request states and two lists (closed lists), its branches (at most three in ' +
+      'that file) and the release pull requests between them, and the organisations of the user (a handful)',
+  },
+  'src/ui/screens/github-owner/holds.tsx': {
+    count: 1,
+    reason: 'what holds one release pull request: the kinds of the hub (closed) and items of its gate (a handful)',
+  },
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -770,6 +781,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/release/ReleaseReviews.tsx': {
+    count: 1,
+    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
   'src/ui/release/RolloutSteps.tsx': {
     count: 1,

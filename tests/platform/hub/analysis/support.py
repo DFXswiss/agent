@@ -147,12 +147,13 @@ class Reads:
         operation = new_id()
         self.execute(
             "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-            " error_code, created_at, finished_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, %s,"
-            " %s, %s, %s FROM hub.session WHERE id = %s",
+            " error_code, duplicate_of, created_at, finished_at) SELECT %s, org_id, wg_id, task_id, id, device_id,"
+            " owner_id, %s, %s, %s, %s, %s, %s FROM hub.session WHERE id = %s",
             operation,
             op_type,
             state,
             error,
+            new_id() if state == "duplicate" else None,
             at,
             finished,
             session,

@@ -33,10 +33,19 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_hub.automerge.conditions import CHECKS, METHODS, Conditions, Facts, class_reason, classed, method_of
+from agent_hub.automerge.conditions import (
+    CHECKS,
+    METHODS,
+    NOT_ADMIN,
+    Conditions,
+    Facts,
+    class_reason,
+    classed,
+    method_of,
+)
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.mergepolicy import constraints
-from agent_hub.mergepolicy.assess import MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs
+from agent_hub.mergepolicy.assess import AUTHORIZING, MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs
 from agent_hub.mergepolicy.contract import Assessment
 
 WIDTH = 10
@@ -46,7 +55,7 @@ STATES = (MET, OPEN, RUNNING, UNKNOWN, NOT_NEEDED)
 DONE = frozenset({MET, NOT_NEEDED})
 """The states that count as fulfilled."""
 FEATURE, STAGING, MAIN, DIRECT = "feature", "release_staging", "release_main", "main_direct"
-FEATURE_RULES = (*(code for code, _test in CHECKS if code != "not_eligible"), "merge_blockers")
+FEATURE_RULES = (*(code for code, _test in CHECKS if code not in AUTHORIZING), "merge_blockers")
 STAGE_RULES: Mapping[str, tuple[str, ...]] = {
     FEATURE: FEATURE_RULES,
     STAGING: RELEASE_ORDER,
@@ -86,6 +95,7 @@ PLACES: Mapping[str, str] = {
     "migrations": "migrations",
     "protected_path": "protected_paths",
     "not_eligible": "change_class",
+    NOT_ADMIN: "by_admin",
     # the workgroup
     "merge_criteria": "criteria_kept",
     "constraints_unjudged": "criteria_kept",
@@ -386,6 +396,8 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
         word = facts.change_class if holds else class_reason(facts)
         lifted = "not_applicable" if inputs.conditions.self_merge is True else "fail"
         rules.append(["not_eligible", "pass" if holds else lifted, word])
+        # whose pull request it is authorizes the merge as the class does (`assess.AUTHORIZING`)
+        rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
     return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
 
 
@@ -438,6 +450,7 @@ FOUND: frozenset[str] = frozenset(
         "class_unproven",
         "criteria_kept", "criteria_missing", "base_free", "base_protected", "not_asked", "verdicts_asked",
         "duties_asked", "approvals_reached", "approvals_short",
+        "from_admin", "from_member", "ordered_by_admin",
         "switch_on", "switch_off", "account_set", "account_missing", "not_set_off", "set_off",
         "quiet_over", "quiet_waits",
         "not_frozen", "frozen", "facts_fresh", "facts_waiting", "same_commit", "new_commit", "policy_current",
@@ -800,6 +813,14 @@ class Tree:
             )  # fmt: skip
         return group("extra", entries)
 
+    def author(self) -> Node:
+        """Whether the pull request comes from an admin (`agent_hub.automerge.admins`), or an admin's merge order covers
+        it; without either a person merges it."""
+        found = self.rule(NOT_ADMIN, "from_admin", "from_member")
+        if found.state == OPEN and self.source.ordered:
+            return Node(found.kind, MET, "ordered_by_admin", read_at=self.source.now)
+        return found
+
     def workgroup(self) -> Node:
         source = self.source
         if self.stage != FEATURE:
@@ -809,6 +830,7 @@ class Tree:
             "workgroup",
             [
                 group("criteria", self.criteria(), link=SETTINGS),
+                self.author(),
                 self.flag("switch", source.switch_on, "switch_on", "switch_off", link=SETTINGS),
                 self.flag("account", source.account, "account_set", "account_missing", link=SETTINGS),
                 self.flag("not_set_off", not source.set_off, "not_set_off", "set_off"),

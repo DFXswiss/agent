@@ -81,6 +81,8 @@ class Git:
         path, method = request.url.path, request.method
         query = request.url.query.decode()
         self.seen.append(f"{method} {path}?{query}" if query else f"{method} {path}")
+        if request.url.path.endswith("/git-upload-pack"):
+            return httpx.Response(404)  # no Git fetch here: the contents come from the REST reads (`objects.fetch`)
         body: Any = json.loads(request.content) if request.content else None
         if method == "GET" and path == f"/repos/{FORK}":
             return httpx.Response(200, json=self.fork)
@@ -427,6 +429,55 @@ def test_a_conflict_stops_and_moves_nothing(kind: str) -> None:
     assert git.patches == []
 
 
+def test_a_generated_list_is_merged_by_its_rows() -> None:
+    """ADR-3037: both sides renewed a row beside the other's; the lines conflict and the rows do not."""
+    header = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+    old, ours, theirs = (f"{name},2026-12-24T10:00:00Z,1.000,1,pass,\n" for name in ("m", "a", "b"))
+    git = Git()
+    base = git.commit({"list.csv": header + old}, [])
+    git.refs[(UPSTREAM, "develop")] = git.commit({"list.csv": f"{header}{ours}\n{old}"}, [base], "Upstream.")
+    git.refs[(FORK, "feat")] = git.commit({"list.csv": f"{header}{theirs}\n{old}"}, [base], "Mine.")
+    files = git.trees[git.commits[run(git)["new_sha"]]["tree"]]
+    assert git.blobs[files["list.csv"][1]].decode() == f"{header}{ours}\n{theirs}\n{old}"
+
+
+@pytest.mark.parametrize(
+    ("modes", "want"),
+    [
+        (("100644", "100644", "100755"), "100755"),
+        (("100644", "100755", "100644"), "100755"),
+        (("100755", "100755", "100644"), "100644"),
+        ((None, "100755", "100644"), None),
+    ],
+)
+def test_a_list_merged_by_its_rows_keeps_a_changed_mode(modes: tuple[str | None, str, str], want: str | None) -> None:
+    """ADR-3037: the mode one side changed is kept, whichever side it is; two modes nothing decides stay a conflict."""
+    header = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+    texts = [f"{header}{name},2026-12-24T10:00:00Z,1.000,1,pass,\n" for name in ("m", "a", "b")]
+    git = Git()
+
+    def commit(mode: str | None, text: str, parents: list[str]) -> str:
+        sha = git.commit({} if mode is None else {"list.csv": text}, parents)
+        if mode is not None:
+            git.commits[sha]["tree"] = git.tree({"list.csv": (mode, git.blob(text)[1])})
+        return sha
+
+    base = commit(modes[0], texts[0], [])
+    git.refs[(UPSTREAM, "develop")] = commit(modes[1], texts[1], [base])
+    head = git.refs[(FORK, "feat")] = commit(modes[2], texts[2], [base])
+    if want is None:
+        with pytest.raises(OperationFailed) as failed:
+            run(git)
+        assert failed.value.code == "conflicts_unresolved"
+        assert git.refs[(FORK, "feat")] == head
+        return
+    files = git.trees[git.commits[run(git)["new_sha"]]["tree"]]
+    assert files["list.csv"][0] == want
+    rows = git.blobs[files["list.csv"][1]].decode()
+    assert "\na," in rows
+    assert "\nb," in rows
+
+
 def test_a_conflict_message_names_at_most_twenty_paths() -> None:
     paths = [f"p{index}" for index in range(25)]
     assert rebase._conflict_message("a" * 40, "develop", paths).endswith(
@@ -515,7 +566,7 @@ def test_too_many_blob_reads() -> None:
     async def main() -> None:
         git2, _ = world()
         async with client_for(git2) as github:
-            reads = rebase._Reads(github, FORK)
+            reads = rebase._Reads(github, FORK, UPSTREAM)
             reads.count = rebase.MAX_BLOB_READS
             assert await reads.blob(None) is None
             with pytest.raises(OperationFailed) as failed:

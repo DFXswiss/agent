@@ -178,7 +178,7 @@ def test_work_image_export_to_a_running_slot_vm(lima: Lima, tmp_path: Path) -> N
     found = lima.get(base)
     assert found is not None
     assert Path(shell.disk_path(found.dir)).stat().st_size == 10 << 30
-    assert (exports / f"{built.name}.yaml").is_file()
+    assert [path.name for path in exports.iterdir()] == [f"{built.name}.img"]  # its template went with its creation
 
     vm = lima.name(f"wvm-{suffix}")
     lima.clone(base, vm, sets=clone_sets(0))

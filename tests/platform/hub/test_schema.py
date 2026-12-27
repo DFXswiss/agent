@@ -269,6 +269,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
             ("session_agent_path",),
             ("session_binding_fixed",),
+            # V54, migration 20261226123000_session_figures: the figures per session, their delta rows and their fold
+            ("session_figure_charge",),
+            ("session_figure_fold",),
+            ("session_figure_operation",),
+            ("session_figure_session",),
+            ("session_figure_usage",),
             # the device of a child's parent on the child's row (ADR-1191, migration
             # 20261224133000_session_parent_device_kept): written into the children on a move, read from the parent
             ("session_children_device",),

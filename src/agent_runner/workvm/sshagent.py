@@ -35,6 +35,12 @@ Each end kills the process, drops every private key from memory and writes one a
 the outbox (`Link.audit`: the job, the item's scope, the count of the owner's host entries, the job's connections, the
 key's signatures and refusals and the result - never the key, a host or a command) and one log line
 `runner.workvm ssh_agent_ended`.
+
+For a VM on another device the relay is a `remote.RemoteProcess`: the keys and every decision stay here, only the
+helper's frames travel, sealed; a stream that breaks ends the forwarding like a channel to the VM that breaks (`stopped`
+while the job runs). The device that holds the VM ends the seal, so while the relay is open it can ask this module for
+signatures like the VM's root and read the agent's messages; it never sees a key, and the hub's decision on each use,
+the hosts of a key and the end of the relay bound it like the VM's root (ADR-101, "Residual, stated plainly").
 """
 
 from __future__ import annotations
@@ -163,7 +169,7 @@ class Forwarding:
         """The relay's first frame is `(0, "ready")` within `timeout`."""
         try:
             first = await asyncio.wait_for(read_frame(self.process.stdout), timeout)
-        except (TimeoutError, Broken):
+        except (TimeoutError, Broken, ConnectionResetError):  # the last: the stream to another device broke (`remote`)
             return False
         return first == (0, READY)
 

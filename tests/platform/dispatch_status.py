@@ -70,11 +70,15 @@ case "$RESULT" in
   pending)
     state=pending description=running
     if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-    file="${GITHUB_WORKFLOW_REF%%@*}"
-    usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-      --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-        | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-    if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+    # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
+    # context of the static checks, which take a part of the run, says no time it does not measure
+    if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
+      file="${GITHUB_WORKFLOW_REF%%@*}"
+      usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+        --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+          | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+      if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+    fi
     ;;
   success)
     state=success description=passed
@@ -131,9 +135,12 @@ exit 1
 """The script of the two status steps of each light workflow (#2526): the description says what is happening. The times
 start at the earliest start of the attempt's jobs that ran, since the result of platform-pr-check is posted by its last
 job `check`, which starts after the parts (ADR-1998, amendment on runners of their own). `pending` reads
-`running since HH:MM UTC` and adds `usually about N min`, the median of the last ten successful dispatched runs of the
-workflow, rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with
-`@` keeps it); `success` reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time
+`running since HH:MM UTC` and, only for a context that starts with the workflow's own name and ` / `
+(`GITHUB_WORKFLOW`), adds `usually about N min`, the median of the last ten successful dispatched runs of the workflow,
+rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with `@` keeps
+it): that figure is the time of a whole run, so the context `platform-static / static (workflow_dispatch)` that the part
+`platform` of platform-pr-check posts for its static checks (ADR-2775) names no such time and reads no runs; `success`
+reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time
 they could not read. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: <part>`),
 else the first failed step of this job (`failed: <step>`, the attempt's job whose ID is `OWN_JOB`, GitHub's
 `job.check_run_id` of this job, not a match by runner or name), never a step of another job; `cancelled` reads

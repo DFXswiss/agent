@@ -90,6 +90,7 @@ const SUMMARY = {
   open_decision: 0,
   open_stuck: 3,
   open_paused: 0,
+  open_pull: 0,
   open_result: 2,
   open_todo: 0,
   open_total: 8,
@@ -352,6 +353,7 @@ describe('situation view', () => {
       open_merge: 0,
       open_stuck: 0,
       open_paused: 0,
+      open_pull: 0,
       open_result: 0,
       open_todo: 0,
       open_total: 0,
@@ -848,9 +850,9 @@ describe('situation view', () => {
         finished_at: null,
       },
     ]);
-    let fail = true;
+    let fail: HubError | null = new HubError('forbidden', 403);
     t.client.on(`POST /v1/tasks/${Q}/prompts`, () => {
-      if (fail) throw new HubError('forbidden', 403);
+      if (fail !== null) throw fail;
       return { scope_seq: 9, session_id: 's9' };
     });
     mount(t);
@@ -869,13 +871,20 @@ describe('situation view', () => {
     fireEvent.change(screen.getByTestId('attention.answer'), { target: { value: 'main' } });
     fireEvent.click(send);
     expect(await screen.findByTestId('attention.error')).toHaveAttribute('data-code', 'forbidden');
-    fail = false;
+    // a running review of a release takes no answer, and says so
+    fail = new HubError('conflict', 409, { reason: 'release_review_running' });
+    fireEvent.submit(send.closest('form')!);
+    expect(await screen.findByText(/^This task is a review of a release that is still running\./)).toHaveAttribute(
+      'data-code',
+      'conflict',
+    );
+    fail = null;
     fireEvent.submit(send.closest('form')!);
     expect(await screen.findByTestId('attention.sent')).toBeInTheDocument();
     expect(screen.getByTestId('attention.answer')).toHaveValue('');
     // an empty field sends nothing
     fireEvent.submit(send.closest('form')!);
-    expect(await sent(t, Q)).toEqual(['main', 'main']);
+    expect(await sent(t, Q)).toEqual(['main', 'main', 'main']);
   });
 
   it('shows with the question why only a person can answer it (ADR-2194)', async () => {
@@ -1510,6 +1519,7 @@ describe('the one overview of all tasks', () => {
     expect(tiles()).toEqual([
       ...summary,
       'overview.count.paused',
+      'overview.count.pull',
       'overview.count.todo',
       'overview.count.working',
       'overview.count.done',
@@ -1543,7 +1553,9 @@ describe('the one overview of all tasks', () => {
     expect(router.state.location.search).toBe('?show=merge');
     const merge = await screen.findByTestId('attention.group.situation:merge');
     await waitFor(() => expect(within(merge).getAllByTestId('attention.item')).toHaveLength(1));
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A pull request waits for its merge$/);
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(
+      /^The pull request is finished, only a person's merge is missing$/,
+    );
     // the card says what the tile says (#376: one state per card)
     expect(within(entry('m')).getByTestId('attention.item.state')).toHaveTextContent(/^Waiting for the merge$/);
     expect(t.client.calls.map((call) => call.target)).toContain(`/v1/orgs/${t.org}/attention?situation=merge&limit=50`);
@@ -1924,7 +1936,18 @@ const waitingCounts = (waiting: number) => ({
   by_status: { todo: 0, inProgress: waiting, completed: 0 },
   by_urgency: { low: 0, normal: waiting, high: 0, urgent: 0 },
   by_overview: { working: 0, waiting, no_agent: 0 },
-  by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 },
+  by_situation: {
+    answer: 0,
+    person: 0,
+    merge: 0,
+    decision: 0,
+    stuck: 0,
+    paused: 0,
+    pull: 0,
+    result: 0,
+    todo: 0,
+    working: 0,
+  },
   total: waiting,
 });
 
