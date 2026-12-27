@@ -230,9 +230,18 @@ describe('changing a managed subscription', () => {
     expect(await w.opened(id)).toMatchObject({ name: 'Mine', note: 'by hand' });
     await noteManaged(w.t.context, { id }, '');
     await logoutManaged(w.t.context, { id });
-    const writes = w.t.client.calls.filter((call) => call.method === 'PUT').map((call) => call.target);
-    // the first provider's writes go to `hub.handle`, which the client double does not record
-    expect(writes).toEqual(id === SEAT ? [] : [path, path, path, path]);
+    const writes = w.t.client.calls
+      .filter((call) => call.method === 'PUT')
+      .map((call) => [call.target, (call.body as Record<string, unknown>).same_login]);
+    // the first provider's writes go to `hub.handle`, which the client double does not record; the owner's words are no
+    // new login, which an older hub refuses to hear, and the logout is not one of them
+    const changed = older
+      ? [
+          [path, true],
+          [path, undefined],
+        ]
+      : [[path, true]];
+    expect(writes).toEqual(id === SEAT ? [] : [...changed, ...changed, ...changed, [path, undefined]]);
     expect(await w.opened(id)).toEqual(
       id === SEAT
         ? { email: 'seat@example.com', kind: 'setup_token', name: 'Mine' }

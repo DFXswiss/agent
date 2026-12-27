@@ -181,11 +181,21 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
     return {"owner_id": account.user_id, "primary": True, "record": found.get("record"), BY_KIND: True}
 
 
-def store(account: Account, record_id: str, put: dict[str, Any], *, own_second: bool = False) -> dict[str, Any]:
-    """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind."""
-    if own_second:
-        return account.call("PUT", SECOND_PATH, put)
-    return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
+def store(
+    account: Account, record_id: str, put: dict[str, Any], *, own_second: bool = False, same_login: bool = False
+) -> dict[str, Any]:
+    """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
+    There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
+    changed); a hub before that field refuses it, points at the body and is asked once more without it."""
+    if not own_second:
+        return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
+    if same_login:
+        try:
+            return account.call("PUT", SECOND_PATH, {**put, "same_login": True})
+        except PlatformError as error:
+            if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
+                raise
+    return account.call("PUT", SECOND_PATH, put)
 
 
 def discard(account: Account, record_id: str, *, by_kind: bool = False) -> object:

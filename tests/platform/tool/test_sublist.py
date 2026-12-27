@@ -291,6 +291,37 @@ def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind() ->
     assert (account.calls, account.bodies) == ([("PUT", BY_ID), ("PUT", sublist.SECOND_PATH)], [put, put])
 
 
+class Older(Account):
+    """A hub before `same_login`: it does not know the field and points at the body."""
+
+    def call(self, method: str, path: str, body: Any = None) -> Json:
+        answer = super().call(method, path, body)
+        if "same_login" in body:
+            raise refused("request_invalid", {"pointers": [""]})
+        return answer
+
+
+def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it() -> None:
+    put = {"record": login(), "expected_version": 3}
+    said = {**put, "same_login": True}
+    path = ("PUT", sublist.SECOND_PATH)
+    account = at({path: {"version": 4}})
+    assert sublist.store(account, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert account.bodies == [said]
+    older = cast(Any, Older({path: {"version": 4}}))
+    assert sublist.store(older, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert older.bodies == [said, put]
+    # by its ID the hub compares nothing it could be told, and every other refusal stands
+    account = at({("PUT", BY_ID): {"version": 4}})
+    sublist.store(account, RECORD, put, same_login=True)
+    assert account.bodies == [put]
+    for error in (refused("version_conflict"), refused("request_invalid", {"pointers": ["/record/header/id"]})):
+        account = at({path: error})
+        with pytest.raises(PlatformError):
+            sublist.store(account, RECORD, put, own_second=True, same_login=True)
+        assert account.bodies == [said]
+
+
 def test_a_removal_names_the_kind_the_hub_names() -> None:
     kind = PROGRAM_KIND
     assert sublist.discard(at({("DELETE", BY_ID): {"kind": kind}}), RECORD) == kind

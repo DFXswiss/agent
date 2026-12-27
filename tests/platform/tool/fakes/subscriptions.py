@@ -7,6 +7,8 @@
   with `list=one` the records of both providers in one shape (PR-3381), without it the first provider's in the answer of
   before; with `older` the hub is one before that form: it refuses the parameter (`400 request_invalid`) and serves the
   second provider's record by its kind alone (`/v1/me/credentials/{kind}`);
+- `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
+  `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
@@ -66,6 +68,8 @@ class Subscriptions:
     programs: set[str] = field(default_factory=set)
     """Devices that announce `login.program`: they run the second agent program's login (`program.login`)."""
     puts: list[Json] = field(default_factory=list)
+    kind_puts: list[Json] = field(default_factory=list)
+    """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
     conflicts: int = 0
     """The next PUTs answered `409 version_conflict` regardless."""
     raw_list: Json | None = None
@@ -300,6 +304,14 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             del found.records[record_id]
         return 200, {} if found.older else {"kind": row["kind"]}
 
+    original_kind_put = hub.r_credential_put
+
+    def kind_put(request: Request, body: Json, kind: str) -> tuple[int, Any]:
+        found.kind_puts.append(body)
+        if found.older and "same_login" in body:
+            return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
+        return original_kind_put(request, body, kind)
+
     original_devices = hub.r_devices
 
     def devices(request: Request, body: Any) -> tuple[int, Any]:
@@ -386,6 +398,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 404, {"error": "not_found"}
         return 200, pages[request.query.get("cursor", "")]
 
+    hub.override("r_credential_put", kind_put)
     hub.override("r_devices", devices)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/usage/hours", workspace_hours)
     hub.add_route("GET", r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)/limits", limits)

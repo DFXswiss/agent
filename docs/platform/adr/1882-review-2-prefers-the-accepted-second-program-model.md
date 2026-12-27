@@ -923,6 +923,15 @@ A person's own login of the second provider was in the figures alone, with the s
    The list has one order for both providers, the newest change first, and no primary one before the others.
    So a second login of one account is marked on the later entry of that order (`same_account_as`).
 7. **The switches** stay as they are: while `multi_agent` is off a person's list and routes by ID name no record of the second provider, and its removal works.
+8. **A login keeps its owner's words on every path.**
+   The device that stores a login over a stored record, an organization's or a person's, keeps its `name`, `note` and `use`, and for the same account its `email`, also when the request names none of them (`program_records.store_login`, `subscriptions.kept_fields`).
+   A token pasted in the web keeps the first three (`core/credentials/records.ts`); its address goes, because a pasted token names no account.
+   The rule stands where the record is written, not in the request, so an older client that sends no words loses none.
+9. **A write says when the login is the stored one.**
+   A person's primary record is written by its kind, and there the hub takes every new version for a new login: it ends used-up marks and blocks and clears the stored addresses.
+   The hub cannot open the record to see that only the name or the note changed, so the owner's client says it with `same_login`, as it states the mirror of a sealed use.
+   A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
+   Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
 
 ### Built: the need of every login
 

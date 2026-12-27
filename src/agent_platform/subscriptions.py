@@ -942,12 +942,13 @@ def _seal_put(
     org: str | None = None,
     kind: str = KIND,
     primary: bool = False,
+    same_login: bool = False,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
     use (the first provider's only: a record of the second one seals none); a new record of the organization names it
-    (`org_id`). The user's own primary login of the second provider (`primary`) goes where the hub takes it
-    (`sublist.store`)."""
+    (`org_id`). The user's own primary login of the second provider (`primary`) goes where the hub takes it, and says
+    whether its login is the stored one (`same_login`, `sublist.store`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -964,7 +965,8 @@ def _seal_put(
         put["use"] = body.get("use", {"pool": False, "orgs": []})
     if org is not None and version == 0:
         put["org_id"] = org
-    return sublist.store(account, record_id, put, own_second=primary and org is None and kind == PROGRAM_KIND)
+    own_second = primary and org is None and kind == PROGRAM_KIND
+    return sublist.store(account, record_id, put, own_second=own_second, same_login=same_login)
 
 
 def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, dict[int, bytes]]:
@@ -1221,7 +1223,8 @@ def _run_program_login(
 def _login_program(account: Account, args: Any, context: Context, record_id: str, answer: Any) -> dict[str, Any]:
     """`subscriptions login --id` of a subscription of the second provider. The primary one is logged in as `program
     login` does (with `--org` for an organization's), which every device takes, unless an organization's record holds a
-    name or a note: only a device that keeps the records by their ID leaves those on it."""
+    name or a note: only a device that keeps the records by their ID leaves those on it. A user's own record keeps its
+    name and note on the device itself, without its ID in the request (`program_records.store_login`)."""
     _program_options(args)
     org, keys = owner_keys(account, answer)
     by_id = answer.get("primary") is not True
@@ -1465,6 +1468,13 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 PINNED_ANY = object()
 """`change(..., owner=PINNED_ANY)`: the record's current owner, whoever it is (the default)."""
+OWNERS_WORDS = frozenset({*LIMITS, "use"})
+"""The body fields that are no part of the login: its owner's name, note and use."""
+
+
+def _login_of(body: dict[str, Any]) -> dict[str, Any]:
+    """The login of a body without its owner's words; an edit that leaves it alone is no new login (`change`)."""
+    return {name: value for name, value in body.items() if name not in OWNERS_WORDS}
 
 
 def change(
@@ -1500,11 +1510,16 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
+        login_before = _login_of(body)
         (edit if kind == KIND else program_edit)(body)
+        same = _login_of(body) == login_before
+        login_before.clear()
         version = int(str(header["version"]))
         try:
             primary = answer.get("primary") is True
-            stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind, primary=primary)
+            stored = _seal_put(
+                account, record_id, version, body, keys, org=org, kind=kind, primary=primary, same_login=same
+            )
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
                 continue

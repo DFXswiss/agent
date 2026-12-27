@@ -4,7 +4,7 @@
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
 // `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
-// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone.
+// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { formatTime } from '../../../src/core/encoding/time';
@@ -182,7 +182,11 @@ export async function manageWorld(options: ManageOptions = {}) {
   };
   const byKind = `/v1/me/credentials/${PROGRAM_KIND}`;
   t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn()[1].record }));
-  t.client.on(`PUT ${byKind}`, (sent) => byId('PUT', primaryOwn()[0], sent as Record<string, unknown>));
+  t.client.on(`PUT ${byKind}`, (sent) => {
+    // a field an older hub does not know: it points at the body
+    if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+    return byId('PUT', primaryOwn()[0], sent as Record<string, unknown>);
+  });
   t.client.on(`DELETE ${byKind}`, () => byId('DELETE', primaryOwn()[0], {}));
 
   // the transfer jobs (`agent_hub.subscriptions.orgowned`)

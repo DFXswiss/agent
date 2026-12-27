@@ -4829,6 +4829,7 @@ German addresses the person as "du" and says "Session".
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser.
+  Both keep the name, the note and the use of the record they replace (PR-3381); a pasted token names no account, so the stored address goes.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).

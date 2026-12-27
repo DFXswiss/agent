@@ -145,6 +145,35 @@ export async function readById(context: RequestsContext, id: string, second: boo
   }
 }
 
+/** Whether a hub refused a field of the body it does not know: it points at the body, never at the field's name. */
+const unknownField = (error: unknown): boolean =>
+  error instanceof HubError &&
+  error.code === 'request_invalid' &&
+  isRecord(error.detail) &&
+  Array.isArray(error.detail.pointers) &&
+  error.detail.pointers.length === 1 &&
+  error.detail.pointers[0] === '';
+
+/** Writes a new version of the user's own login of the second provider by its kind, the one route the hub takes it on.
+ *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
+ *  changed); a hub before that field is asked once more without it. */
+export async function writeSecond(
+  context: RequestsContext,
+  body: Readonly<Record<string, unknown>>,
+  sameLogin: boolean,
+): Promise<void> {
+  const target = `/v1/me/credentials/${PROGRAM_KIND}`;
+  if (sameLogin) {
+    try {
+      await context.client.request('PUT', target, { body: { ...body, same_login: true } });
+      return;
+    } catch (error) {
+      if (!unknownField(error)) throw error;
+    }
+  }
+  await context.client.request('PUT', target, { body });
+}
+
 /** `DELETE /v1/subscriptions/{id}`, `not_found` counts as done; `second` as `readById` has it. */
 export async function removeById(context: RequestsContext, id: string, second: boolean): Promise<void> {
   try {

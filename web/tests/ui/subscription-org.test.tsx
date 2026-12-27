@@ -712,6 +712,16 @@ describe('moving a subscription', () => {
     fireEvent.change(named.getByTestId('subcard.name'), { target: { value: 'Second' } });
     fireEvent.click(named.getByTestId('subcard.save'));
     await waitFor(async () => expect(await again.opened(MINE)).toMatchObject({ name: 'Second' }));
+    // a new name is no new login, and the hub, which cannot open the record, is told so
+    const renamed = again.t.client.of('PUT /v1/me/credentials/openai_subscription');
+    expect(renamed.map((call) => (call.body as Record<string, unknown>).same_login)).toEqual([true]);
+    // the next login names neither words nor a record: the device takes them from the one it replaces
+    const next = await act(MINE, 'login');
+    await waitFor(() => expect(again.d.sent).toHaveLength(2));
+    expect(await again.d.opened(1)).toEqual({ kind: 'openai_subscription' });
+    await again.d.respond(1, { step: 'done' }, true);
+    await waitFor(() => expect(next.queryByTestId('orgprogram')).toBeNull());
+    expect(await again.opened(MINE)).toMatchObject({ name: 'Second' });
     await act(MINE, 'logout');
     expect(await screen.findByTestId('subcard.revoke')).toHaveTextContent('https://chatgpt.com/');
     await act(MINE, 'remove');

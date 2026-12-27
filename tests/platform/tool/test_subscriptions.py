@@ -795,6 +795,10 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
     assert _held(hub, account) == {"name": "Seat", "relogin": "logged_out", "email": "gpt@example.com"}
     assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
+    # the owner's words are no new login, the logout is none of them; an older hub does not know the field
+    changed = [True, False] if form == "older-hub" else [True]
+    said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
+    assert said == [*changed, *changed, *changed, False]
     # a use and a mailbox are the first provider's
     assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "first_program_only"
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]

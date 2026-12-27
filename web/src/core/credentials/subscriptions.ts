@@ -20,7 +20,8 @@
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}`, for the first provider with the mirror of its
 //   sealed use; one retry after a concurrent write. The user's primary record of the second provider is written by its
-//   kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on. `renameSubscription`,
+//   kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, and says there when the edit left the
+//   login alone (`same_login`), so a new name or note never counts as a new login. `renameSubscription`,
 //   `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` = measure only) build
 //   on it. The primary record of the first provider is never changed here (`invalid_argument`).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
@@ -76,7 +77,7 @@ import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
 import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
-import { ownList, readById, removeById } from '../subscriptions/onelist';
+import { ownList, readById, removeById, writeSecond } from '../subscriptions/onelist';
 import { need as listedNeed } from '../subscriptions/subscriptions';
 import type { LoginMode } from './login';
 
@@ -798,6 +799,13 @@ async function changeKeys(
   return { opening: owned.keys, latest: sealingKey(context.store, owned) };
 }
 
+/** The body fields that are no part of the login: its owner's name, note and use. */
+const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use'];
+
+/** The login of a body without its owner's words, to tell whether an edit left it alone. */
+const loginOf = (body: Readonly<Record<string, unknown>>): string =>
+  JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
+
 async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?: string): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -823,13 +831,10 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   // the mirror of the sealed use, which the second provider's records do not have
   const use = provider === 'openai' ? {} : { use: isUse(body.use) ? body.use : { pool: false, orgs: [] } };
-  const own = org === undefined && primary;
+  const put = { record, expected_version: version, ...use };
   try {
-    await context.client.request(
-      'PUT',
-      own ? `/v1/me/credentials/${PROGRAM_KIND}` : `/v1/subscriptions/${encodeURIComponent(id)}`,
-      { body: { record, expected_version: version, ...use } },
-    );
+    if (org === undefined && primary) await writeSecond(context, put, loginOf(body) === loginOf(opened.body));
+    else await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, { body: put });
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
