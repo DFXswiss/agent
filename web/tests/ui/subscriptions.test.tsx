@@ -391,6 +391,40 @@ async function oneWorld(body: Record<string, unknown>, figures: Record<string, u
   return t;
 }
 
+const FIVE_DONE = NOW + 90 * 60_000;
+const WEEK_DONE = NOW + 2 * DAY;
+
+/** Three subscriptions of "DFX Workspace" and of one provider: used up for the 5 hours, for the week, and usable. */
+async function threeWorld(): Promise<CredWorld> {
+  const t = await world();
+  await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Nora', use: POOL });
+  await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Otto', use: POOL });
+  await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Pia', use: POOL });
+  const subs = [
+    sub(id(1), {
+      measured_at: iso(FRESH),
+      state: 'exhausted',
+      release: iso(FIVE_DONE),
+      figure: figure(0, false, FIVE_DONE),
+      factors: [factor('five_hour', 100, FIVE_DONE, 0), factor('seven_day', 13, NOW + 4 * DAY, 87)],
+    }),
+    sub(id(2), {
+      measured_at: iso(FRESH),
+      state: 'exhausted',
+      release: iso(WEEK_DONE),
+      figure: figure(0, false, WEEK_DONE),
+    }),
+    sub(id(3), { measured_at: iso(FRESH), state: 'usable', figure: figure(72, true, NOW + 3 * DAY) }),
+  ];
+  const parts = [part(id(1), 0), part(id(2), 0), part(id(3), 72)];
+  const counts = { headline: headline(24, 3, FRESH), counted: 3, usable: 1, next_release: iso(FIVE_DONE) };
+  const found = answer(NOW, variant(NOW, subs, { sections: [section('workspace', parts, counts)] }));
+  // the list with the readings the hub's rows come from
+  listWith(t, found, [1, 2, 3]);
+  summary(t, found);
+  return t;
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
 });
@@ -400,39 +434,6 @@ afterEach(() => {
 });
 
 describe('one figure per subscription, as the hub gives it', () => {
-  const FIVE_DONE = NOW + 90 * 60_000;
-  const WEEK_DONE = NOW + 2 * DAY;
-
-  async function threeWorld(): Promise<CredWorld> {
-    const t = await world();
-    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Nora', use: POOL });
-    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Otto', use: POOL });
-    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Pia', use: POOL });
-    const subs = [
-      sub(id(1), {
-        measured_at: iso(FRESH),
-        state: 'exhausted',
-        release: iso(FIVE_DONE),
-        figure: figure(0, false, FIVE_DONE),
-        factors: [factor('five_hour', 100, FIVE_DONE, 0), factor('seven_day', 13, NOW + 4 * DAY, 87)],
-      }),
-      sub(id(2), {
-        measured_at: iso(FRESH),
-        state: 'exhausted',
-        release: iso(WEEK_DONE),
-        figure: figure(0, false, WEEK_DONE),
-      }),
-      sub(id(3), { measured_at: iso(FRESH), state: 'usable', figure: figure(72, true, NOW + 3 * DAY) }),
-    ];
-    const parts = [part(id(1), 0), part(id(2), 0), part(id(3), 72)];
-    const counts = { headline: headline(24, 3, FRESH), counted: 3, usable: 1, next_release: iso(FIVE_DONE) };
-    const found = answer(NOW, variant(NOW, subs, { sections: [section('workspace', parts, counts)] }));
-    // the list with the readings the hub's rows come from
-    listWith(t, found, [1, 2, 3]);
-    summary(t, found);
-    return t;
-  }
-
   /** The one figure of an account: usable or not, when, what is left and its bar. */
   const shown = (key: string) => {
     const found = within(account(key));
