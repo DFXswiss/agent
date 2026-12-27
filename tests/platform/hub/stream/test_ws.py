@@ -69,7 +69,7 @@ def test_connect_heartbeat_disconnect(hub: HubHarness, live: LiveHub, emitted: E
     assert capacity
     assert wait_for(lambda: ("device.capacity", {"device_id": device}) in emitted)
     client.heartbeat()
-    client.heartbeat({**CAPACITY, "vm_slots_free": 3})
+    client.heartbeat({**CAPACITY, "pool_ready": 3})
     assert wait_for(lambda: [name for name, _ in emitted].count("device.capacity") == 2)
     with hub.pool.connection() as connection:
         assert presence.is_online(connection, device, hub.clock(), hub.config.device_online_seconds)
@@ -272,7 +272,7 @@ def test_heartbeat_parser_refuses_everything_else() -> None:
     good = {"type": "heartbeat", "capacity": dict(CAPACITY), "sessions": [], "vms": []}
     assert parse_heartbeat(json.dumps(good)) == CAPACITY
     # ADR-075 section 2: optional counters and settings
-    more = {**CAPACITY, "cpus": 18, "sessions_per_vm": 16, "vms_max": 0}
+    more = {**CAPACITY, "cpus": 18, "sessions_active": 16}
     assert parse_heartbeat(json.dumps({**good, "capacity": more})) == more
     session = {"session_id": new_id(), "state": "idle"}
     invalid: list[Any] = [
@@ -295,7 +295,7 @@ def test_heartbeat_parser_refuses_everything_else() -> None:
     ]
     invalid += [
         {**good, "capacity": {**CAPACITY, "features": ["vm.choice"]}},
-        {**good, "capacity": {**CAPACITY, "sessions_per_vm": -1}},
+        {**good, "capacity": {**CAPACITY, "vms_max": -1}},  # a counter of an older runner is checked, then dropped
     ]
     for frame in invalid:
         with pytest.raises(FrameInvalid):

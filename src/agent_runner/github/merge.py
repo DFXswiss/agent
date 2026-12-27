@@ -236,7 +236,7 @@ async def checks_of(github: GitHubClient, repo: str, ref: str, *, suites: bool =
 async def session_checks(ctx: OperationContext, github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
     """The checks of `ref` as `checks_of` answers them, from the hub's mirror while it keeps them current (`mirror`,
     ADR-2032 S9d), else from GitHub."""
-    kept = await mirror.checks(ctx, repo, ref)
+    kept = await mirror.checks(mirror.Asker(ctx, github), repo, ref)
     if kept is None:
         return await checks_of(github, repo, ref)
     sha = ops.text(kept.get("head_sha"), ops.SHA_RE)
@@ -292,9 +292,9 @@ async def _with_task_verdicts(
 
 async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
-    kept = await mirror.pull(ctx, repo, number)
+    kept = await mirror.pull(mirror.Asker(ctx, github), repo, number)
     head = ops.text(kept["head"]["sha"], ops.SHA_RE) if kept else (await _pull(github, repo, number))["head_sha"]
-    listed = None if kept is None else await mirror.reviews(ctx, repo, number)
+    listed = None if kept is None else await mirror.reviews(mirror.Asker(ctx, github), repo, number)
     items = await github.items(f"/repos/{repo}/pulls/{number}/reviews") if listed is None else listed
     found = [entry for entry, _key in _review_entries(items)]
     reach = await profile_check.reach(ctx.context.pool, ctx.session.id, ctx.session.parent_id)

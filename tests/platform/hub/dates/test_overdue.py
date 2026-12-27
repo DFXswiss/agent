@@ -28,14 +28,17 @@ OFF: dict[str, Any] = {"extensions": {"contract": False}}
 
 
 def _answering_routes() -> list[tuple[str, str]]:
-    """`(name, path)` of every `GET` route whose answer holds `reader` or `readers` (its response contract)."""
+    """`(name, path)` of every `GET` route whose answer holds the per-reader object of a task, `task_reader`, as
+    `reader` or in `readers` (its response contract); `pulls-summary` names the reader of a repository `reader`."""
     index = json.loads((REPO / "contracts" / "api" / "INDEX.json").read_text())
     found = []
     for entry in index["endpoints"]:
         if entry["method"] != "GET" or entry.get("response") is None:
             continue
         schema = json.loads((REPO / "contracts" / entry["response"]).read_text())
-        if {"reader", "readers"} & set(schema.get("properties", {})):
+        properties = schema.get("properties", {})
+        held = json.dumps([properties.get("reader"), properties.get("readers")])
+        if "objects.json#/$defs/task_reader" in held:
             found.append((entry["name"], entry["path"]))
     return found
 

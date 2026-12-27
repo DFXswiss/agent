@@ -6,8 +6,6 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 8192,
-        "vm_slots_total": 8,
-        "vm_slots_free": 6,
         "pool_ready": 2
       },
       "capacity_low": false,
@@ -20,7 +18,6 @@
         "low_below_mib": 6553.6
       },
       "load": null,
-      "session_limit": null,
       "latest": {
         "ts": "2026-11-21T12:00:00.000Z",
         "cpu_ratio": 0.75,
@@ -33,7 +30,6 @@
         "uptime_seconds": 120,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
         "net_tx_rate": null,
@@ -62,7 +58,6 @@
         "uptime_seconds": 120,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
         "net_tx_rate": null,
@@ -118,7 +113,6 @@
         "uptime_seconds": 120,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
         "net_tx_rate": null,

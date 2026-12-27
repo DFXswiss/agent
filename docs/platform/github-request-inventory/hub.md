@@ -124,6 +124,10 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   For a VM of a measuring run that waits for its source it sends `GET /repos/{o}/{r}/tarball/{sha}`, once per repository the VM needs, and keeps the link of the redirect, which it never follows; no code reaches the hub.
   VMs that wait at the same time share a link, a failed read is repeated every 5 seconds for at most 20 minutes, and nothing is read while no VM waits.
   No new exit.
+- Amended on 2026-12-27: #3234 adds one caller to `SourceReader` (E2, role `reader`, operation `measuring.source`), the job `pulls.skips` (`agent_hub.pulls.skips.Source`), which counts the tests a core repository skips in its code.
+  For a private repository it sends `GET /repos/{o}/{r}/tarball/{sha}` once per read; a public one needs no request of the API.
+  A repository is read only when its head changed, at most once in three hours, or one hour after a failed read: at most eight counted requests a day and private repository, and 24 only when every read fails.
+  It then downloads the archive itself from GitHub's archive host (`codeload.github.com`), which is no request of the API and spends no quota; the code passes through memory and is stored nowhere (E-67).
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -528,6 +532,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-102 | Once per blob SHA of a new migration |
 | H-104 | About 5 per head of an open pull request: Review 1 ordered, runs, checks started, run, ended; ≤ 60 per minute |
 | H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
+| H-111, H-112 | One per request a user's agent stored, ≤ 20 per pass of 5 s |
 | H-113 | ≤ 12 per finished measuring run: one per repository and night, and those started by hand |
 | H-114 | ≤ 1 per measuring VM and repository it needs |
 
