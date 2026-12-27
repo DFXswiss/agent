@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-27T00:26:36Z,300.691,2,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
-hub/basics,2026-12-27T05:11:21Z,298.480,4,pass,
+hub/basics,2026-12-27T08:10:11Z,369.134,4,fail,2027-01-10T00:00:00Z
 
 hub/billing and costs,2026-12-27T01:13:26Z,283.418,4,fail,2027-01-09T00:00:00Z
 
@@ -73,7 +73,7 @@ hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
 hub/contexts,2026-12-27T00:25:18Z,147.688,4,pass,
 
-hub/contexts: core reads and reviews,2026-12-27T05:22:59Z,189.174,2,fail,2027-01-10T00:00:00Z
+hub/contexts: core reads and reviews,2026-12-27T08:25:51Z,158.402,4,fail,2027-01-10T00:00:00Z
 
 hub/contexts: device records and occupancy,2026-12-26T20:32:51Z,161.152,4,pass,
 
@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
-hub/coordinator,2026-12-27T06:51:18Z,544.833,2,pass,
+hub/coordinator,2026-12-27T08:14:00Z,594.200,4,pass,
 
 hub/core,2026-12-27T06:04:17Z,472.209,8,fail,2027-01-10T00:00:00Z
 
@@ -119,7 +119,7 @@ hub/guest link and host bridge,2026-12-27T00:49:53Z,150.188,4,pass,
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
-hub/logs,2026-12-27T06:27:56Z,265.268,4,pass,
+hub/logs,2026-12-27T08:20:45Z,336.264,4,fail,2027-01-10T00:00:00Z
 
 hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
@@ -183,7 +183,7 @@ hub/platform,2026-12-27T03:08:26Z,121.792,4,pass,
 
 hub/profiles and reports,2026-12-27T07:14:52Z,141.903,4,fail,2027-01-10T00:00:00Z
 
-hub/pull request flow,2026-12-27T05:47:08Z,272.152,4,pass,
+hub/pull request flow,2026-12-27T08:07:31Z,214.436,4,pass,
 
 hub/pulls,2026-12-27T07:13:54Z,286.338,4,pass,
 
