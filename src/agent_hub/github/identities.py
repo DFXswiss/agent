@@ -80,6 +80,8 @@ from agent_hub.credentials.records import (
     metas,
 )
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -494,7 +496,7 @@ def set_installation(
     # the audit detail is flat: the list as `<installation>:<account>`, named when there is or was one
     names = ",".join(f"{item['installation_id']}:{item['account_id']}" for item in wanted)
     detail = {**chosen, "further": names} if wanted or row[3] else chosen
-    append_audit(
+    waiting = readwait.record(
         connection,
         AuditRow(
             at=now,
@@ -508,6 +510,8 @@ def set_installation(
             detail=detail,
         ),
     )
+    if waiting is not None:
+        deferred()  # the row is committed with the change and waits for its place (`agent_hub.audit.readwait`)
     return {**chosen, "further": wanted}
 
 
@@ -589,15 +593,19 @@ def set_head_read_installation(
     return chosen
 
 
+def enablement_read(assigned: Iterable[tuple[str, str]]) -> Read:
+    """The read of `device_enablement`."""
+    return Read(
+        "SELECT identity_id, wg_id FROM hub.github_enablement WHERE wg_id = ANY(%s::uuid[])"
+        " ORDER BY identity_id, wg_id",
+        (sorted({wg for _org, wg in assigned}),),
+    )
+
+
 def device_enablement(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
     """The enablement of company records for the workgroups of the `(org, wg)` assignments, sorted by record and
     workgroup."""
-    wgs = sorted({wg for _org, wg in assigned})
-    rows = connection.execute(
-        "SELECT identity_id, wg_id FROM hub.github_enablement WHERE wg_id = ANY(%s::uuid[])"
-        " ORDER BY identity_id, wg_id",
-        (wgs,),
-    ).fetchall()
+    rows = kept.rows(connection, enablement_read(assigned))
     return [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in rows]
 
 
@@ -610,15 +618,20 @@ def has_default(connection: Connection, org_id: UUID, wg_id: UUID) -> bool:
     return row is not None
 
 
-def device_defaults(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
-    """The defaults of the organizations and workgroups of the `(org, wg)` assignments, sorted by scope and ID."""
+def defaults_read(assigned: Iterable[tuple[str, str]]) -> Read:
+    """The read of `device_defaults`."""
     pairs = list(assigned)
-    rows = connection.execute(
+    return Read(
         "SELECT scope, scope_id, identity_id FROM hub.github_default"
         " WHERE (scope = 'org' AND scope_id = ANY(%s::uuid[])) OR (scope = 'wg' AND scope_id = ANY(%s::uuid[]))"
         " ORDER BY scope, scope_id",
         (sorted({org for org, _wg in pairs}), sorted({wg for _org, wg in pairs})),
-    ).fetchall()
+    )
+
+
+def device_defaults(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
+    """The defaults of the organizations and workgroups of the `(org, wg)` assignments, sorted by scope and ID."""
+    rows = kept.rows(connection, defaults_read(assigned))
     return [
         {"scope": scope, "scope_id": str(scope_id), "identity_id": str(identity)} for scope, scope_id, identity in rows
     ]

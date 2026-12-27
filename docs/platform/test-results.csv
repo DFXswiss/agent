@@ -21,13 +21,13 @@ hub volume/calls,2026-12-27T05:18:39Z,2568.776,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-27T04:38:03Z,964.603,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-27T05:38:53Z,112.472,4,pass,
+hub/agents,2026-12-27T05:56:51Z,146.338,4,pass,
 
 hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
 
 hub/attention,2026-12-27T06:47:09Z,355.725,4,pass,
 
-hub/audit,2026-12-27T02:59:53Z,177.888,2,pass,
+hub/audit,2026-12-27T06:21:36Z,195.748,4,pass,
 
 hub/auth,2026-12-27T05:50:54Z,231.871,8,pass,
 
@@ -65,7 +65,7 @@ hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,20
 
 hub/capacity: work start,2026-12-27T04:30:20Z,515.300,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-27T07:01:29Z,171.841,4,fail,2027-01-10T00:00:00Z
+hub/central,2026-12-27T07:30:45Z,230.585,4,fail,2027-01-10T00:00:00Z
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
@@ -109,15 +109,15 @@ hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
 hub/evaluation and glance,2026-12-26T16:39:20Z,122.719,2,pass,
 
-hub/failover,2026-12-26T20:15:02Z,169.977,4,fail,2027-01-10T00:00:00Z
+hub/failover,2026-12-27T06:11:12Z,104.813,2,pass,
 
-hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
+hub/github,2026-12-27T06:18:44Z,228.525,4,fail,2027-01-10T00:00:00Z
 
 hub/github mirror,2026-12-26T23:52:42Z,325.619,4,pass,
 
 hub/guest link and host bridge,2026-12-27T00:49:53Z,150.188,4,pass,
 
-hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
+hub/launcher and mac booking,2026-12-27T05:44:43Z,102.286,4,pass,
 
 hub/logs,2026-12-27T06:27:56Z,265.268,4,pass,
 
@@ -149,7 +149,7 @@ hub/models: reviews,2026-12-27T02:29:05Z,661.897,4,fail,2027-01-24T00:00:00Z
 
 hub/models: subscriptions,2026-12-27T06:36:55Z,328.620,4,fail,2027-01-20T00:00:00Z
 
-hub/monitor operations,2026-12-27T01:30:00Z,186.587,4,pass,
+hub/monitor operations,2026-12-27T05:41:55Z,177.031,4,pass,
 
 hub/monitoring,2026-12-27T05:45:57Z,235.707,2,fail,2027-01-10T00:00:00Z
 
@@ -165,7 +165,7 @@ hub/operations,2026-12-27T06:50:20Z,230.579,4,pass,
 
 hub/operations: central,2026-12-27T03:42:41Z,125.406,4,pass,
 
-hub/operations: child sessions,2026-12-26T22:47:51Z,274.136,4,fail,2026-12-28T00:00:00Z
+hub/operations: child sessions,2026-12-27T05:36:31Z,286.881,4,pass,
 
 hub/operations: records,2026-12-27T02:34:46Z,273.322,4,pass,
 
@@ -193,7 +193,7 @@ hub/pulls: routes,2026-12-27T04:43:17Z,453.833,4,pass,
 
 hub/records,2026-12-27T03:15:57Z,82.704,2,pass,
 
-hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
+hub/requests,2026-12-27T06:06:54Z,55.662,2,pass,
 
 hub/scheduler,2026-12-27T07:04:30Z,248.377,4,fail,2027-01-10T00:00:00Z
 
@@ -215,7 +215,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T05:29:25Z,343.055,4,fail,2027-01-20T00:00:00Z
+hub/subscriptions,2026-12-27T06:42:07Z,258.128,2,pass,
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
@@ -229,7 +229,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-27T03:09:13Z,147.437,4,pass,
+hub/usage,2026-12-27T06:45:06Z,115.391,2,pass,
 
 hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
@@ -325,7 +325,7 @@ runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
 runner/github: watch,2026-12-27T03:28:32Z,64.970,2,pass,
 
-runner/guest link and inbox,2026-12-27T05:20:43Z,335.255,4,pass,
+runner/guest link and inbox,2026-12-27T07:59:22Z,155.586,4,pass,
 
 runner/install and metrics,2026-12-26T22:25:49Z,73.987,2,pass,
 
@@ -371,11 +371,11 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T07:46:37Z,155.485,2,fail,2027-01-10T00:00:00Z
+runner/workvm,2026-12-27T07:52:26Z,228.016,4,fail,2027-01-10T00:00:00Z
 
 runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T06:56:23Z,98.511,4,pass,
+runner/workvm: manager and remote shell,2026-12-27T07:50:51Z,143.318,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-27T05:58:45Z,132.922,4,pass,
 
