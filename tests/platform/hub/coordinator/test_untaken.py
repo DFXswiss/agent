@@ -45,7 +45,7 @@ from tests.platform.hub.coordinator.test_coordinator_timing import BOUND_S, CALL
 from tests.platform.hub.coordinator.test_hand_back import ELSEWHERE, KEY, _take_part
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.tasks.support import CAPACITY, audit_rows
+from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org"]
 HOUR = timedelta(minutes=61)
@@ -220,7 +220,7 @@ def test_a_session_whose_runner_was_just_updated_takes_the_job_in_place(ops: Ops
     )
     connected = restart + timedelta(minutes=2)
     _connected(ops, connected)
-    _sweep(ops, connected + timedelta(seconds=30))
+    _sweep(ops, connected + timedelta(seconds=20))
     assert _main_sessions(ops, task) == [(session, "idle", None)]
     later = connected + timedelta(minutes=16)
     _online(ops, later)
@@ -407,8 +407,11 @@ def test_a_session_with_a_reason_to_rest_stays(ops: Ops, monkeypatch: pytest.Mon
         _able(ops, now)
     _online(ops, later)
     if case == "no_device":
-        for device in (ops.device, ops.scene.other_device):  # online, but without room for a session
-            ops.desk.set_capacity(device, {**CAPACITY, "vm_memory_used_mib": 65536, "pool_ready": 0})
+        ops.desk.execute(  # online, but none takes a new session
+            "UPDATE hub.device SET placement_paused_at = %s, placement_pause_reason = 'maintenance',"
+            " placement_paused_by = (SELECT owner_id FROM hub.session WHERE id = %s)",
+            *(later, session),
+        )
     if case == "held":
         with transaction(ops.hub.pool) as other:
             other.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (session,))
