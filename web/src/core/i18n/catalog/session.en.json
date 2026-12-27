@@ -51,5 +51,7 @@
   "overview.reachable": "reachable",
   "overview.unreachable": "not reachable",
   "overview.workvm": "Work VM time",
-  "overview.workvm.task": "{task} in the task"
+  "overview.workvm.task": "{task} in the task",
+  "overview.workvm.partial": "at least {runtime}",
+  "overview.workvm.listed": "counted from the {count} measured last"
 }

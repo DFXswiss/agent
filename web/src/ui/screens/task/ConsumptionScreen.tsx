@@ -164,6 +164,7 @@ function MachinesPage({ row }: { readonly row: TaskRow }) {
     row.task_id,
     figures.status === 'ready' ? figures.found : null,
     round,
+    false,
   );
   const read = useCallback(
     (before: string | null) => loadConsumptionWorkvms(app.tasks, row.task_id, before),

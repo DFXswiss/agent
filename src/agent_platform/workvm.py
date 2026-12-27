@@ -12,7 +12,9 @@
   `workvm.request` operation of the session is open, with the countdown to the 10 s target; else `measured` once the
   hub measured one of the session, with its newest row as `vm` and `last_at` as the time of the last measurement;
   else `none`, which says only that nothing was measured) and the measured runtime of the session's and of the task's
-  work VMs (the header). The operations are the first page of the task's list (`ensureOperations`). There is no
+  work VMs (the header). The hub lists at most the 1,000 work VMs of the task measured last (its sums count all):
+  beyond them `runtime.partial` is true, `session_ms` is the least it was, and `none` becomes `unlisted`. The
+  operations are the first page of the task's list (`ensureOperations`). There is no
   release command: only the session can request or release its VM (decision UI-1 of KOR-29).
 """
 
@@ -277,15 +279,20 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
         raise unverified("response_invalid")
     total, rows = _measured(account, task)
     own = [vm for vm in rows if vm.get("session_id") == session]
+    partial = total["workvms"] > len(rows)  # the hub's list left work VMs of the task out
+    panel = workvm_panel(own, _requests(account, task, session), now_ms())
+    if partial and panel["phase"] == "none":
+        panel["phase"] = "unlisted"
     return {
         "session_id": session,
         "task_id": task,
         "url": task_url(account, find_org(account, wg), task),  # the task's page (`agent_platform.weblinks`)
-        **workvm_panel(own, _requests(account, task, session), now_ms()),
+        **panel,
         "runtime": {
             "session_ms": sum(int(vm["measured_ms"]) for vm in own),
             "task_ms": total["workvm_measured_ms"],
             "vms": total["workvms"],
+            "partial": partial,
         },
     }
 
