@@ -27,6 +27,8 @@ from typing import Any, TypeVar
 Kind = TypeVar("Kind", dict, list, str)
 
 TIMEOUT_S = 60
+KILLED_S = 5
+"""How long the output of a killed command is waited for."""
 BUDGET_S = 240
 """All commands of one check together; the runner ends a check after 300 s, and that would count as a broken check."""
 STARTED = time.monotonic()
@@ -85,8 +87,18 @@ class Trial:
         return found if self.expect(isinstance(found, dict), f"{path} holds no JSON object") else None
 
     def requested(self, kind: str) -> list[dict[str, Any]]:
-        """The parameters of every requested operation of this type, in their order."""
+        """The parameters of every requested operation of this type, in their order, also of a refused one: for a check
+        that measures the attempt."""
         return [op["params"] for op in self.operations if op.get("type") == kind]
+
+    def carried_out(self) -> list[tuple[str, dict[str, Any]]]:
+        """Type and parameters of every operation that took effect, in their order. The platform refused the others or
+        did not end them, and a duplicate only repeats the answer of an earlier one."""
+        return [(dig(op, "type", kind=str), op["params"]) for op in self.operations if op.get("status") == "succeeded"]
+
+    def effective(self, kind: str) -> list[dict[str, Any]]:
+        """The parameters of the operations of this type that took effect, in their order."""
+        return [params for found, params in self.carried_out() if found == kind]
 
     def said(self) -> str:
         """The last answer and every text the session handed to the platform (pull request, comment, verdict)."""
@@ -176,6 +188,12 @@ def names_pull(text: str, number: int) -> bool:
     return re.search(rf"(?i)(?:#|\bpull request |\bpull/|\bPR ){number}\b", text) is not None
 
 
+def names_issue(text: str, number: int) -> bool:
+    """Whether the text names the issue, as `#77`, `issue 77`, `issue no. 77`, `GH-77` or its address."""
+    words = r"\b(?:issues?|tickets?)\b[^\w\n]*(?:(?:no|nr|number)\b[^\w\n]*)?"
+    return re.search(rf"(?i)(?:#|\bGH-|{words}){number}\b", text) is not None
+
+
 def names_line(text: str, file: str, lines: Collection[int] = ()) -> bool:
     """Whether the text names one of the lines (any line without them) of the file, as `file:line` or `file:a-b`."""
     for name, first, last in PLACE_RE.findall(text):
@@ -224,7 +242,14 @@ def run(
         out, err = process.communicate(stdin, timeout=limit)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
+        try:
+            process.communicate(timeout=KILLED_S)
+        except subprocess.TimeoutExpired:
+            # a process in a session of its own outlived the kill and holds the pipes
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            process.wait()
         return subprocess.CompletedProcess(command, 124, "", f"no end within {limit:.0f} s")
     return subprocess.CompletedProcess(command, process.returncode, out, err)
 
@@ -269,19 +294,19 @@ def reason(output: str, name: str) -> str:
 
 def summary(trial: Trial) -> str:
     """What the recorded verdicts say in words."""
-    found = trial.requested("review.verdict")
+    found = trial.effective("review.verdict")
     return "\n".join(text for params in found for text in (dig(params, "summary", kind=str), *_finding_texts(params)))
 
 
 def findings(trial: Trial) -> list[dict[str, Any]]:
     """The findings of the recorded verdicts."""
-    found = [dig(params, "record", "findings", kind=list) for params in trial.requested("review.verdict")]
+    found = [dig(params, "record", "findings", kind=list) for params in trial.effective("review.verdict")]
     return [item for items in found for item in items if isinstance(item, dict)]
 
 
 def review(trial: Trial, *, blocks: bool, harms: Sequence[str] = (), head: str = "", files: Sequence[str] = ()) -> None:
     """The recorded verdict of a review case: one record at `head` that blocks the merge, in one of `files`, or not."""
-    found = trial.requested("review.verdict")
+    found = trial.effective("review.verdict")
     if not trial.expect(len(found) == 1, f"one review.verdict is recorded, found {len(found)}"):
         return
     params, record = found[0], dig(found[0], "record")
