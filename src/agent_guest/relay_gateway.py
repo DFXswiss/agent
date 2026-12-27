@@ -53,7 +53,7 @@ from urllib.parse import urlencode
 from agent_guest import peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
 from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for
-from agent_guest.gateway_credentials import Credential
+from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential
 from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
@@ -178,12 +178,18 @@ class _Metered(_Body):
 
 
 def usage_body(
-    call: RelayCall, credential: Credential, status: int, meter: ResponsesMeter, *, own: bool = False
+    call: RelayCall,
+    credential: Credential,
+    status: int,
+    meter: ResponsesMeter,
+    *,
+    own: bool = False,
+    named: str | None = None,
 ) -> dict[str, Any]:
     """The ``usage`` record of a request on the direct path (``guest/journal/usage.json``): the fields the first
     program's gateway writes (``gateway.Gateway._usage``) from what the Responses answer names. ``own``: the direct path
     answered the request itself (``_own_refusal``), so the record carries ``GATEWAY_REFUSAL``: its status is no answer
-    of the provider."""
+    of the provider. ``named``: the subscription record the relay's answer names (``Credential.served_by``)."""
     body: dict[str, Any] = {
         "request_id": f"gw_{uuid.uuid4().hex}",
         "model": call.checked.model,
@@ -197,6 +203,7 @@ def usage_body(
         body[GATEWAY_REFUSAL] = True
     if meter.refusal is not None and status >= 400:
         body["refusal"] = meter.refusal
+    body.update(credential.served_by(named))
     return body
 
 
@@ -216,9 +223,10 @@ def _own_refusal(gateway: Gateway, call: RelayCall, credential: Credential, refu
 def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
     status = upstream.status
     wait = (upstream.getheader("Retry-After") or "").strip()
+    named = upstream.getheader(SUBSCRIPTION_HEADER)
 
     def journal(meter: ResponsesMeter) -> None:
-        body = usage_body(call, credential, status, meter)
+        body = usage_body(call, credential, status, meter, named=named)
         if status >= 400 and wait.isdigit() and len(wait) <= 9:
             body["retry_after"] = int(wait)
         try:
