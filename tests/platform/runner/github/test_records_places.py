@@ -233,13 +233,22 @@ def test_the_gate_judges_the_records_of_the_head(found: Any, reasons: tuple[str,
         (NONE, (approval_gate.RECORD1_MISSING,)),
         (review_records.Reviews(records=True, head=HEAD, review1=run()), ()),
         (review_records.Reviews(records=True, head=HEAD, review1=run(), review2=run(counts=False)), ()),
+        (
+            review_records.Reviews(records=True, head=HEAD, review1=run(), review2=run(defects=1)),
+            (approval_gate.RECORD2_NOT_CLEAN,),
+        ),
+        (
+            review_records.Reviews(records=True, head=HEAD, review1=run(), review2=run(defects=1, counts=False)),
+            (approval_gate.RECORD2_NOT_CLEAN,),
+        ),
         (UNREAD, (f"{approval_gate.RECORDS_UNREAD}: {review_records.UNREACHABLE}",)),
     ],
-    ids=["none", "review1-only", "review2-not-clean", "unread"],
+    ids=["none", "review1-only", "review2-uncounted", "review2-blocker", "uncounted-blocker", "unread"],
 )
-def test_where_review_2_follows_the_merge_the_gate_judges_review_1_alone(found: Any, reasons: tuple[str, ...]) -> None:
-    """ADR-1153, amendment of 2026-12-24 (switch `hub_self_merge`): a missing or unclean Review 2 holds nothing, an
-    unread answer still holds everything (fail closed)."""
+def test_where_review_2_follows_the_merge_only_its_blocker_holds(found: Any, reasons: tuple[str, ...]) -> None:
+    """ADR-1153, amendments of 2026-12-24 and 2026-12-27 (switch `hub_self_merge`): a missing Review 2 holds nothing,
+    one with a merge blocker holds whoever reviewed (red before), and an unread answer holds everything (fail
+    closed)."""
     assert approval_gate.record_reasons(found, after=True) == reasons
 
 

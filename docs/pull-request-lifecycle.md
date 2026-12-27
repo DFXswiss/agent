@@ -388,9 +388,9 @@ While it is off, the rules above hold as written.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
   The values of 2026-12-26 are Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of DFXswiss/app, for those of admins.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
-- **Where Review 2 follows the merge**, Review 1 without a merge blocker and green checks at the head are enough; neither a missing Review 2 nor one with a merge blocker holds the merge.
+- **Where Review 2 follows the merge**, Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge (ADR-1153, amendment of 2026-12-27).
   The hub takes the draft out of draft once its checks passed.
-  Review 2 stays mandatory for the same head, and its findings are repaired in one follow-up pull request.
+  Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
 - **A label or an earlier pull request holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.

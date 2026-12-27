@@ -27,7 +27,8 @@ With the query `follows=1` (a hub of `limits.api` 15 takes it) the answer with `
 `review2_follows`: whether Review 2 of exactly the named pull request follows the hub's merge, by the setting of its
 repository and base (`agent_hub.automerge.mergerules.FACT`, in the same statement) and while the switch
 `hub_self_merge` is on; false without a pull request, for another head than its current one and outside the core list.
-The approval gate then holds no merge on that Review 2. A runner that does not ask gets the answer without the field.
+The approval gate then holds no merge for a missing Review 2, only for one with a merge blocker. A runner that does not
+ask gets the answer without the field.
 
 A device that cannot read this answer, or reads one outside the contract, while the records decide holds what waits
 for the review (fail closed, `agent_runner.github.review_records`): no failed read counts as a clean review.

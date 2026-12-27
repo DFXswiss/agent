@@ -10,7 +10,8 @@ of 2026-12-26), never a constant of the code.
   (`FACT`, part of `agent_hub.automerge.holds.FACTS`), so a change counts with the next decision, the merge executor's
   own included, without a deploy or a new build of the facts. The fact is the base Review 2 follows into, else null: a
   pull request retargeted since is never decided by the rule of its old base (`selfmerge.review2_after`).
-- **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`):
+- **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`),
+  and only for a Review 2 that is not there yet: a merge blocker recorded at the head holds (`conditions.review2_holds`);
   conflicts, checks, protected paths, holds, the freeze and a link's `off` stay, and `staging` and `main` take no rule -
   the table and `put` refuse them.
 - `answer(connection, org)`: `GET /v1/orgs/{org}/merge-rules` (a member of the organization): the stored rules, or the

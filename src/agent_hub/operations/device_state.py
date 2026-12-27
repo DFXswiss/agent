@@ -26,8 +26,9 @@ extension point `<area>/device_state.py:SECTION`).
   states the session rules as well; `review2_after` names, only while it is on and only to a device of the core
   organization, the repositories and bases whose Review 2 follows the merge of every pull request by that
   organization's setting as it is now (`agent_hub.automerge.mergerules.for_all`; empty while it is off), so the device's
-  approval gate holds no merge there on Review 2 (`agent_runner.github.review_records.follows`). A rule for the pull
-  requests of admins alone is not in it: the gate asks per pull request (`agent_hub.pulls.device_reviews`, API 15).
+  approval gate holds no merge there for a missing Review 2 (`agent_runner.github.review_records.follows`). A rule for
+  the pull requests of admins alone is not in it: the gate asks per pull request (`agent_hub.pulls.device_reviews`,
+  API 15).
   `pull_records_outside_hub` is the hub's switch of that name (the hub's own light checks, Ready and merge outside the
   core repositories, `agent_hub.records.outside_read.acting`), which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device

@@ -14,6 +14,7 @@
   Whether the hub waits for Review 2 is a setting of the organization per repository and target branch, which only an
   admin changes; `agent-platform repo merge-rule list` shows it, and without a rule both reviews hold the merge.
   Where Review 2 follows the merge, for every pull request or only for those of admins, Ready and the merge need Review
-  1 alone: still run Review 2 of the same head, and repair its findings in one later pull request.
+  1 alone: still run Review 2 of the same head, and repair what it finds after the merge in one later pull request.
+  A merge blocker Review 2 has already recorded at the head holds both there as well.
   The waiting reason `review2` means that Review 2 holds the merge.
 <!-- switch end -->

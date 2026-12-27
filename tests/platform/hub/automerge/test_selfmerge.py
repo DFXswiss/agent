@@ -459,12 +459,25 @@ def test_review_2_follows_the_merge_only_into_the_base_the_setting_names_and_whi
     assert not selfmerge.review2_after(named, "develop")
 
 
-@pytest.mark.parametrize("review2", ["missing", "defects"])
-def test_a_clean_review_1_and_green_checks_merge_where_review_2_follows(checkpoints: Checkpoints, review2: str) -> None:
-    switched(checkpoints, facts(**UNCLASSED, review2=review2), repo=AGENT)
-    unreviewed(checkpoints, review2)
+def test_a_clean_review_1_and_green_checks_merge_where_review_2_follows(checkpoints: Checkpoints) -> None:
+    switched(checkpoints, facts(**UNCLASSED, review2="missing"), repo=AGENT)
+    unreviewed(checkpoints, "missing")
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
+
+
+@pytest.mark.parametrize("draft", [False, True])
+@pytest.mark.parametrize("known", [False, True])
+def test_a_review_2_with_defects_holds_ready_and_the_merge_also_where_it_follows(
+    checkpoints: Checkpoints, recorded: list[str], *, draft: bool, known: bool
+) -> None:
+    """Red before (DFXswiss/agent#3120: merged three minutes after its Review 2 had recorded a merge blocker). `known`:
+    the reader's row names the review as well, so the pass does not even take the pull request; without it the facts
+    alone hold it."""
+    switched(checkpoints, facts(**UNCLASSED, review2="defects", draft=draft), repo=AGENT)
+    unreviewed(checkpoints, "defects" if known else "missing")
+    hub_pass(checkpoints)
+    assert (recorded, requests(checkpoints)) == ([], 0)
 
 
 @pytest.mark.parametrize("held", ["elsewhere", "off", "review1", "checks"])
@@ -500,3 +513,5 @@ def test_a_reason_is_told_after_a_clean_review_1_only_where_review_2_follows() -
     assert store._told("checks", red, after)  # type: ignore[arg-type]
     assert not store._told("checks", red, conditions.Conditions())  # type: ignore[arg-type]
     assert not store._told("checks", red)  # type: ignore[arg-type]
+    red.review2 = "defects"  # such a head is not finished: its Review 2 holds it (amendment of 2026-12-27)
+    assert not store._told("checks", red, after)  # type: ignore[arg-type]

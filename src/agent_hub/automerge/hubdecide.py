@@ -136,6 +136,7 @@ _REVIEWED_ONCE = (
     " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
     " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
+    " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
     " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated"
     " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
     " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
@@ -144,8 +145,9 @@ _REVIEWED_ONCE = (
     " ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
 )
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
-and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough. Whose they are is asked as above (`BY_ADMIN`;
-under a rule for `admins` a merge order does not stand in for it), of the `ASKED_LIMIT` newest at most.
+and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough, but for a head whose Review 2 has defects: the
+decision holds it, so it takes no place of another one. Whose they are is asked as above (`BY_ADMIN`; under a rule for
+`admins` a merge order does not stand in for it), of the `ASKED_LIMIT` newest at most.
 Read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_review1_clean`."""
 _LINKS_OF = (
